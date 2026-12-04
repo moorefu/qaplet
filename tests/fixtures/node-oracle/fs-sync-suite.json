@@ -1,0 +1,100 @@
+{
+  "cases": [
+    {
+      "id": "26-sync-files",
+      "api": "fs.openSync, fs.readSync, fs.writeSync, fs.closeSync, fs.readFileSync, fs.writeFileSync, fs.appendFileSync",
+      "option": "Logical descriptor cursor and whole-file operations on an open descriptor",
+      "fixture": "../node-fs/basic.mjs",
+      "files": [
+        "qaplet-fs-26-basic.tmp"
+      ],
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "26-options",
+      "api": "fs.openSync, fs.readSync, fs.writeSync, fs.readFileSync, fs.writeFileSync, fs.appendFileSync",
+      "option": "Encodings, typed views, positioned operations and synchronous errors",
+      "fixture": "../node-fs/options.mjs",
+      "files": [
+        "qaplet-fs-26-options.tmp"
+      ],
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "26-spans",
+      "api": "fs.readSync, fs.writeSync",
+      "option": "Shared and resizable backing, positioned typed views and ordered options getters",
+      "fixture": "../node-fs/spans.mjs",
+      "files": [
+        "qaplet-fs-26-spans.tmp"
+      ],
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "26-numeric-flags",
+      "api": "fs.openSync, fs.readFileSync, fs.writeFileSync, fs.appendFileSync",
+      "option": "Native numeric modes, signed flag validation and whole-file options",
+      "fixture": "../node-fs/numeric-flags.mjs",
+      "files": [
+        "numeric-0.tmp",
+        "numeric-1.tmp",
+        "numeric-2.tmp",
+        "numeric-3.tmp",
+        "numeric-4.tmp",
+        "numeric-5.tmp",
+        "numeric-6.tmp",
+        "numeric-7.tmp",
+        "numeric-8.tmp",
+        "numeric-9.tmp",
+        "numeric-10.tmp",
+        "numeric-11.tmp",
+        "numeric-12.tmp",
+        "numeric-13.tmp",
+        "numeric-14.tmp",
+        "numeric-15.tmp",
+        "numeric-16.tmp",
+        "numeric-17.tmp",
+        "numeric-18.tmp",
+        "numeric-19.tmp",
+        "numeric-20.tmp",
+        "numeric-21.tmp",
+        "new-numeric-1.tmp",
+        "new-numeric-3.tmp",
+        "new-numeric-5.tmp",
+        "new-numeric-8.tmp",
+        "new-numeric-9.tmp",
+        "new-numeric-10.tmp",
+        "new-numeric-11.tmp",
+        "new-numeric-12.tmp",
+        "new-numeric-14.tmp",
+        "new-numeric-17.tmp",
+        "new-numeric-18.tmp",
+        "new-numeric-19.tmp",
+        "new-numeric-20.tmp",
+        "new-numeric-21.tmp",
+        "numeric-whole.tmp"
+      ],
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    }
+  ]
+}

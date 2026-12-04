@@ -42,6 +42,9 @@ WINDOWS=(
 FAULT=(
  ("--restore","controlled TTY restore: syscall failure is IO_ERROR; lease and duplicate remain charged and exclude aliases across CLOSED; quiesce pending and destroy BUSY; actual retry restores all state before retirement; original error retained: pass\n"),
 )
+NODE_FAULT=(
+ ("--node-raw-rollback","controlled Node raw rollback: readback mismatch, rollback blocked, stdin close waits for restoration, exact mode and resources recovered: pass\n"),
+)
 POSIX_FAULT=(("--io-error","controlled TTY POSIX IO error: real EBADF preserves errno; group cancels unissued output without bytes; full mode/flags restore while Runtime OPEN; retained results released and native cleanup complete: pass\n"),)
 WINDOWS_FAULT=(
  ("--control-start","controlled TTY control startup: pthread EAGAIN refuses lease before mode mutation; original errno and OPEN retained; no accepted endpoint/helper; retry succeeds and all native resources retire: pass\n"),
@@ -82,9 +85,11 @@ def mode_readback(directory):
     if any(fields(g['before'])!=fields(g['restored']) for g in groups.values()) or all(fields(g['before'])==fields(g['modified']) for g in groups.values()):raise BuildError('Native terminal full readback differs')
     return {'artifact':identity(path),'complete_original_equals_restored':True,'modified_differs':True,'rows':rows}
 
-def run_supplied(args,report,directory,artifacts,loader):
+def run_supplied(args,report,directory,artifacts,loader,*,node_faults=False):
     windows=report['host']['os']=='Windows'
-    for fault,cases in ((False,NORMAL+(WINDOWS if windows else POSIX)),(True,FAULT+(WINDOWS_FAULT if windows else POSIX_FAULT))):
+    profiles=((True,NODE_FAULT),) if node_faults else (
+        (False,NORMAL+(WINDOWS if windows else POSIX)),(True,FAULT+(WINDOWS_FAULT if windows else POSIX_FAULT)))
+    for fault,cases in profiles:
         artifact=artifacts/('qaplet-tty-faults.com' if fault else 'qaplet-tty-host.com')
         before=identity(artifact)
         if not windows:artifact.chmod(artifact.stat().st_mode|0o111)
@@ -121,6 +126,7 @@ def main():
     parser.add_argument('--producer',type=Path);parser.add_argument('--build-report',type=Path);parser.add_argument('--artifact',type=Path);parser.add_argument('--artifact-dir',type=Path);parser.add_argument('--report',type=Path)
     parser.add_argument('--loader-dir',type=Path);parser.add_argument('--loader-manifest',type=Path);parser.add_argument('--expected-os');parser.add_argument('--expected-arch');parser.add_argument('--runner-label',default='local');parser.add_argument('--controlled-probe',action='store_true')
     parser.add_argument('--mode');parser.add_argument('--directory',type=Path);parser.add_argument('--native-report',type=Path);parser.add_argument('--timeout',type=int,default=30)
+    parser.add_argument('--node-faults',action='store_true',help='Replay the separate controlled Node TTY profile')
     args=parser.parse_args()
     if args.operation=='console-child':return console_child(args)
     import sdk
@@ -128,7 +134,7 @@ def main():
     directory=args.report.resolve().parent/'evidence'/str(uuid.uuid4())
     guard_evidence_outputs([args.report,directory],[args.producer,args.build_report,args.loader_manifest],[args.artifact_dir])
     directory.mkdir(parents=True)
-    report={'schema_version':1,'report_kind':'qaplet-sdk-tty','scope':'run','status':'not_run','started_at':now(),'host':host_facts(),'cases':[],'commands':[],'sdk':producer['sdk'],'sdk_recipe':producer['sdk_recipe'],'producer_report':identity(args.producer),'sdk_build_report':identity(args.build_report),'artifacts':[],'ci':None}
+    report={'schema_version':1,'report_kind':'qaplet-sdk-tty','scope':'node-faults' if args.node_faults else 'run','status':'not_run','started_at':now(),'host':host_facts(),'cases':[],'commands':[],'sdk':producer['sdk'],'sdk_recipe':producer['sdk_recipe'],'producer_report':identity(args.producer),'sdk_build_report':identity(args.build_report),'artifacts':[],'ci':None}
     try:
         consume_identity(build,report,consumption_purpose('build',args.controlled_probe))
         if producer['status']!='pass' or producer['scope']!='tty-consume' or build['status']!='pass' or producer['sdk']!=build['sdk'] or producer['sdk_recipe']!=build['sdk_recipe'] or sdk.recipe()!=build['sdk_recipe']['files']:raise BuildError('Successful matching current SDK and TTY producers required')
@@ -137,7 +143,7 @@ def main():
             path=args.artifact_dir/Path(artifact['path']).name
             if sha256(path)!=artifact['sha256'] or path.stat().st_size!=artifact['size_bytes'] or artifact['audit']['status']!='pass':raise BuildError('Supplied TTY artifact differs from audited Ubuntu producer')
             report['artifacts'].append(identity(path))
-        measured_host(args,report,directory);loader=select_loader(args,report);run_supplied(args,report,directory,args.artifact_dir.resolve(),loader)
+        measured_host(args,report,directory);loader=select_loader(args,report);run_supplied(args,report,directory,args.artifact_dir.resolve(),loader,node_faults=args.node_faults)
         if sdk.recipe()!=build['sdk_recipe']['files']:raise BuildError('SDK recipe changed during TTY replay')
         report.update(status='pass' if all(c['status']=='pass' for c in report['cases']) else 'fail',reason='Same Ubuntu-built external public TTY consumers replayed with actual native terminal cleanup')
     except (OSError,ValueError,KeyError,BuildError) as error:report.update(status='fail',reason=str(error))

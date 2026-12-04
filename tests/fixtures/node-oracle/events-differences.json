@@ -1,0 +1,6 @@
+{
+  "cases": [
+    {"id":"05-missing-async-resource","api":"events.EventEmitterAsyncResource","option":"known unprovided export; exact unsupported difference","fixture":"../modules/node-events-missing.mjs","contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}},
+    {"id":"05-capture-rejections","api":"EventEmitter captureRejections","option":"known unprovided true option; exact unsupported difference","fixture":"../modules/node-events-capture-unsupported.mjs","contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}}
+  ]
+}

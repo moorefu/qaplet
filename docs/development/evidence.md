@@ -64,6 +64,107 @@ python3 scripts/evidence_store.py materialize --backup NEW --member relative/ori
 
 工具只变更位置字段和显式保存映射，原报告与原 provider catalog 不改写；`derivation.json` 记录源摘要和输出摘要，状态为 `prepared`、`evidence_verified=false`。先对新 `config-native.json` / `config-wsl.json` 执行原 `check_evidence.py --preflight-only`，再执行完整严格回归；派生成功不代表新的 OS 执行或严格通过。
 
+
+## M3 原生 GitHub 原件选择
+
+`python scripts/evidence_m3_native_provider.py --manifest SELECTION --source-commit REVIEWED_SHA`
+从本地 Git 读取对应提交的 `.github/workflows/m3-acceptance.yml`，验证五个原生目标的主 ZIP
+和 Oracle ZIP，以及共享 Ubuntu 供件、SDK、包外 C 供件、签名 Node 原件和 npm 原件。
+所选提交的工作流声明 TypeScript 上传时，也必须选择对应的 TypeScript ZIP。
+
+选择文件沿用 `ci_evidence.py` 的 `schema_version: 1` 和 `artifacts` 数组。每项包含
+`id`、`name` 和 `archive: {path, sha256, size_bytes}`，原件文件名为 `<id>-<name>.zip`。
+另提供 `repository`（`owner/name`）、`repository_id`、`run_id`、`attempt`、
+`ref`（完整分支 ref）、`source_commit` 和 `provider_catalog: {path, sha256, size_bytes}`。
+`provider_catalog` 指向已保存的 GitHub artifact API 响应；相对路径以选择文件为基准。
+读取器核对原目录的 run、ref、source、artifact ID、名称、采集时的 expiry 标志、SHA-256 和长度，
+并重新测量本地 ZIP 字节。逐个读取普通成员以核对 CRC 和解包长度。原件与目录必须是物理本地文件。
+
+入口只读，在 stdout 输出 `m3-native-provider-originals` 验证结果。每个 `native` 成员
+可作为 `ci_evidence.py stage-m3-native` 的选择输入。原生用例、生命周期和原始日志
+仍由对应原件读取器重放并判定。
+
+### 严格重放五个原生目标
+
+```sh
+python3 scripts/evidence_m3_native.py --manifest SELECTION --source-commit REVIEWED_SHA \
+  --toolchain-archive ORIGINAL_COSMOCC_ZIP --output-dir out/m3-native-REVIEWED_RUN
+```
+
+同一选择文件作为输入。原件只读，输出目录必须是当前 checkout 的全新 `out/` 子目录。
+入口从本地 Git 提取该产品提交，重读 Ubuntu SDK 配方、包内外文件、APE、loader、签名 Node 和 npm
+输入。源夹具及其父目录以该冻结提交为准。外部选择的原 Cosmopolitan ZIP 必须同时匹配锁、
+Ubuntu lineage 与 SDK producer。工作流声明上传 Oracle 锁时，必须从原 ZIP 读取物理文件并同时匹配
+签名采集回执及冻结 Git。此前的工作流仅在无上传声明且原 ZIP 不含 Oracle 锁时使用 Git 内相同字节。
+Oracle 缓存版本取自这份绑定的锁，读取器拒绝其语义不支持的锁。
+每平台使用该目标的两个原 ZIP，按报告记录的宿主路径映射到新解包树后重读 raw case、实际命令、
+生命周期和混合资源证据。生命周期及混合路线的原始 lane 与复核报告必须指向同次供应及实际执行原件。
+独立矩阵报告、原件身份和每目标结果保存在输出目录，作业摘要不能计分。
+归档同时回放五目标的旧 SDK，以及 Linux x64、Windows x64、Linux ARM64 的 C9 生命周期与混合原件。
+`legacy_continuity` 独立给出各目标的状态与原件，每项绑定同一作业和 Ubuntu 供件。旧模式回读失败时
+仍保留相应的原生矩阵结果。`historical_m2` 记录历史正式门禁仍欠 #24–27 的验收，历史原件在本入口中
+为 `not_evaluated`。各 M2 原报告的供件与范围见 [连续性记录](../../.scratch/qaplet-m3/validation-44-continuity.md#历史验收及独立欠项)。
+
+`native_evidence.status` 记录回读完整性，`native_acceptance.status` 记录五目标验收。
+缺原件、回读无效、必需合同待运行或未通过时返回非零。Linux x64 与 Windows x64 的
+`20-unsettled-custom` 按固定 Node v24.21.0 profile 比对。两侧实际运行的原件必须证明
+应用码同为 −1，OS 退出码分别为 255 或 4294967295，stdout 为空，退出 trace 逐字相同，
+且监督器证实未遗留进程。唯一允许的差异是 Node stderr 为空，Qaplet stderr 只有
+`qaplet: UNSETTLED_ENTRY` 一行。原差分仍记 `comparison: mismatch`、`parity: false`、
+`execution: fail`，能力仍为 `partial`。以同源执行索引所绑定的验收规则回读成功后，
+`cases.accepted_differences` 记录该已登记差异，计入对应平台的必需合同。
+旧索引（包括第 56 轮）保留该用例的非通过判定。Useful CLI 本地、正式 M3、历史 M2
+和发布门禁各有独立字段，第 44–46 票和第 48 票需要各自的验收原件。
+
+可显式选择独立的补充原件。选项的相对路径以调用目录为基准，文件内的相对路径以该选择文件
+所在目录为基准。每个原件引用包含 `{path, sha256, size_bytes}`。
+
+- `--local-useful-cli-manifest FILE` 使用 `{schema_version: 1, targets: {...}, path_mappings: [...]}`。
+  `targets` 恰好包含 `linux-x64` 和 `win-x64`，每项选择直接运行的 `commander.json` 和
+  `clack.json`，分别放在 `commander` 和 `clack` 字段。路径映射 `{source, root}` 定位
+  记录中的绝对路径，按最长匹配前缀定位原件。读取器核对同源 Ubuntu SDK、APE、Linux loader、
+  Node 签名与原 npm 包及离线树，回放两端的 Commander 管道及普通文件重定向、Linux Clack PTY、
+  Windows Clack 经典 Console。可用 `--gpgv` 指定已安装的签名验证程序。
+  可在 `file_error_observations` 另选 `windows_observer_mismatch` 与 `windows_supervisor_timeouts`，
+  分别保留原 `file-fields.json` 的 mismatch 与 timeout。逐案结果根据原命令、工作目录、退出状态和
+  捕获字节重算。历史超时原件用离线 npm 物化回执和逐案保留的目录树证明输入。
+  超时原件保留 `timeout` 状态。仅当三个原生 Job 成员字段均缺失且保留进程数为零时，
+  `cleanup_ownership` 才标为 `unverified`。部分成员字段缺失时拒绝原件，完整成员记录通过校验后标为 `verified`。
+  结果保存在 `local_useful_cli`，其 `pass` 仅覆盖这两款原 npm 应用的直接 CLI。
+  加 `--local-useful-cli-only` 可单独回读。此时 provider 清单可用完整矩阵选择或仅选择四个原件
+  `m3-ubuntu-supply`、`m3-ubuntu-sdk`、`m3-oracle-inputs`、`m3-npm-inputs`，只读取这四个 ZIP。
+  五原生验收在该模式为 `not_evaluated`，正式 M3 继续为 `incomplete`。
+- `--local-full-manifest FILE` 使用 `{schema_version: 1, runs: [...], path_mappings: [...]}`。
+  `runs` 恰好选 Linux x64 与 Windows x64 各一份本地 mixed 和单应用 OPEN（soak）报告。
+  `path_mappings` 使用 `{source, root}` 显式定位原路径，以最长前缀为准。回放对照已验 Ubuntu
+  lineage、endurance producer 和冻结 Git 中的耐久驱动器；结果写入 `linux_windows_full`。
+- `--actual-64k-manifest FILE` 使用 `{schema_version: 1, lanes: {...}}`。
+  `lanes` 恰好包含 `single-lifecycle` 与 `mixed`，每项指定同一原目录的 `manifest` 与
+  `guest_report` 引用。在可读原始 QEMU、锁定来宾缓存和 initramfs 路径的 Ubuntu 上回放。
+  回放独立核对 1,000 次单进程生命周期与 100 次混合；结果写入 `actual_64k_endurance`，
+  执行方式为 `emulated-system`。
+- `--actual-64k-cases-manifest FILE` 使用 `schema_version: 1` 和下列至少一组选择。每个 lane
+  指定同目录的 `manifest` 与 `guest_report` 引用，与耐久项一样需要原始 QEMU、锁定缓存和
+  initramfs 路径。
+  - `public: {lanes: {...}}` 选择 `public`、`checkpoint`、`mixed-c`，结果写入 `actual_64k_public`。
+  - `platform: {lanes: {...}, inputs: {...}}` 选择 `tty`、`platform-product`、`platform-oracle`。
+    `inputs` 指定 `python_report`、`npm_report`、`oracle_libraries` 引用及 `oracle_cache`、
+    `npm_cache`、`python_cache`、`oracle_library_cache`、`guest_input_cache` 目录路径。
+    结果写入 `actual_64k_platform`。
+  - `differential: {lanes: {...}, inputs: {...}}` 选择 `public`、`signed-node`。
+    `inputs` 指定 `oracle_libraries` 引用及 `oracle_cache`、`oracle_library_cache`、
+    `guest_input_cache` 目录路径。结果写入 `actual_64k_differential`。
+- `--m0-continuity-manifest FILE` 使用 `{schema_version: 1, input_manifest, provider_catalog, full_archive}`。
+  后三个字段是文件路径，依次选择 M0 Full Core 重放清单、M0 的 GitHub artifact 原目录和外层
+  `<id>-m0-full-core-<source>.zip`。重放验证源提交一致并绑定内层原 ZIP。结果写入
+  `m0_full_continuity`，仅覆盖本次 M0 Full Core。重试产生同名 Full 原件时，选择 UTC 创建时间
+  最新的原件。时间相同时采用较大的 artifact ID。
+
+各补充项在供应校验后独立回读，未选时为 `not_evaluated`。任何显式选择无效均返回非零。
+实际 64 KiB 用例组可以共用字节完全相同的来宾报告。同一 `report_id` 出现不同报告字节时，
+所有选择该 ID 的用例组均为 `invalid`。
+五原生验收缺项时仍记录补充结果。各成绩沿用所选产品 SHA，正式 M3 继续为 `incomplete`。
+
 ## BOOT-08 断网重构
 
 先在联网环境显式填齐锁定 QuickJS、原 Nightly/派生 Linux 工具视图、APE helper 源码及单独启动 helper 所用 Zig 缓存，再在 Ubuntu 执行：

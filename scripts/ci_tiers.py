@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import sys
 
+from arm64_guest import SDK_64K_RUN_TIMEOUT
 from workflow_support import git_read, identity, now, read_json, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -233,6 +234,16 @@ def check_workflow(workflow):
     if native.get("needs") != ["tier-plan", "portable-build"] or native.get("strategy", {}).get("fail-fast") is not False:
         raise ValueError("Native startup requires one distributed build and must retain every host result")
     native_steps = native.get("steps", [])
+    sdk_uploads = [step for step in native_steps
+                   if step.get("with", {}).get("name") == "m1-sdk-native-${{ matrix.runner }}-${{ github.sha }}"]
+    sdk_upload = sdk_uploads[0] if len(sdk_uploads) == 1 else {}
+    uses = sdk_upload.get("uses")
+    upload_prefix = "actions/upload-artifact@"
+    require(isinstance(uses, str) and uses.startswith(upload_prefix) and uses[len(upload_prefix):].strip() and
+            sdk_upload.get("if") == "${{ always() }}" and
+            sdk_upload["with"].get("path") == "out/sdk-native/${{ matrix.runner }}/" and
+            sdk_upload["with"].get("include-hidden-files") is True,
+            "Native SDK failures, raw logs and hidden fixtures must be uploaded")
     if not any(step.get("uses", "").startswith("actions/download-artifact@") and step.get("with", {}).get("name") == "m0-build-${{ github.sha }}" for step in native_steps):
         raise ValueError("Native startup must download the same producer artifact")
     if not any("scripts/startup.py run" in step.get("run", "") and "--expected-arch" in step["run"] and "--expected-os" in step["run"] for step in native_steps):
@@ -452,6 +463,13 @@ def check_tier_transport(workflow):
     require(len(offline) == 1 and "if" not in offline[0] and
             offline[0]["run"].startswith("mkdir -p out/full-offline/offline\nsudo ") and
             '--cache-root "$PWD/.cache"' in offline[0]["run"] and '--uid "$(id -u)"' in offline[0]["run"], "Full requires runner-owned report directory before actual disconnected nonroot rebuild/refusals")
+    extraction = [step for step in full_steps if step.get("run") ==
+                  "make quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/full-offline/inputs"]
+    native_preparation = [step for step in full_steps if "scripts/build_ape.py prepare-toolchain" in step.get("run", "")]
+    require(len(extraction) == 1 and len(native_preparation) == 1 and "if" not in native_preparation[0] and
+            native_preparation[0]["run"] == "python scripts/build_ape.py prepare-toolchain --report out/full-offline/inputs/native-toolchain.json" and
+            full_steps.index(extraction[0]) < full_steps.index(native_preparation[0]) < full_steps.index(offline[0]),
+            "Full must prepare the verified native compiler view after locked extraction and before the disconnected rebuild")
     sealing = [step for step in full_steps if "scripts/ci_tiers.py seal-offline" in step.get("run", "")]
     require(len(sealing) == 1 and "if" not in sealing[0] and
             sealing[0]["run"] == "python scripts/ci_tiers.py seal-offline --offline-report out/full-offline/offline/offline-integrity.json --report out/full-offline/offline/transport-receipt.json", "Full must retain actual offline helper bytes and recipe receipt")
@@ -469,25 +487,30 @@ def check_tier_transport(workflow):
     require(len(uploads) == 1 and uploads[0].get("if") == "${{ always() }}" and
             uploads[0]["with"].get("path") == "out/sdk/" and uploads[0]["with"].get("include-hidden-files") is True and
             uploads[0]["with"].get("if-no-files-found") == "error", "SDK upload must preserve hidden ARM64 archive and all failure evidence")
-    native = jobs["native-startup"]["steps"]
+    native_job = jobs["native-startup"]
+    require(native_job.get("timeout-minutes") == "${{ matrix.runner == 'macos-15-intel' && 25 || 10 }}",
+            "Only Intel macOS native startup requires the longer SDK job allowance")
+    native = native_job["steps"]
     require(any(step.get("with", {}) == {"name": "m1-sdk-build-${{ github.sha }}", "path": "out/sdk"} for step in native),
             "Native jobs must download the same SDK producer bytes")
     sdk_native = [step for step in native if "scripts/sdk.py" in step.get("run", "")]
     require(len(sdk_native) == 1 and sdk_native[0].get("if") == "${{ !cancelled() }}" and sdk_native[0]["run"] ==
             "python scripts/sdk.py run --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} --report out/sdk-native/${{ matrix.runner }}/run.json",
             "Five existing native jobs must execute supplied SDK contracts on their measured host")
-    require(any(step.get("if") == "${{ always() }}" and step.get("with", {}).get("name") == "m1-sdk-native-${{ matrix.runner }}-${{ github.sha }}"
-                for step in native), "Native SDK failures/raw logs must be uploaded")
     check_cli_transport(workflow)
     sdk_matrix = [step for step in jobs["startup-matrix"]["steps"] if "scripts/sdk.py matrix" in step.get("run", "")]
     require(len(sdk_matrix) == 1 and sdk_matrix[0].get("if") == "${{ !cancelled() }}" and sdk_matrix[0]["run"] ==
             "python scripts/sdk.py matrix --profile cross --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --input-dir out/sdk-native --report out/sdk-matrix/matrix.json --target-plan out/tier/plan.json",
             "Cross must retain missing/failed SDK targets through the shared native matrix CLI")
-    sdk_guest = [step for step in jobs["arm64-page-gaps"]["steps"] if "scripts/sdk_guest.py" in step.get("run", "") or
+    page_gaps = jobs["arm64-page-gaps"]
+    require(page_gaps.get("timeout-minutes") == "${{ matrix.page_size == 65536 && 60 || 35 }}",
+            "Only the 64 KiB page-gap job requires the longer SDK suite allowance")
+    sdk_guest = [step for step in page_gaps["steps"] if "scripts/sdk_guest.py" in step.get("run", "") or
                  "/sdk/payload.json --timeout" in step.get("run", "")]
     require([step["run"] for step in sdk_guest] == [
         "python scripts/sdk_guest.py export --build-report out/sdk/build.json --distribution out/sdk/artifacts --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --report out/page-gaps/${{ matrix.page_size }}/sdk/export.json",
-        "python scripts/arm64_guest.py run --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --timeout 900 --command-timeout 60 --report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json",
+        "python scripts/arm64_guest.py run --sdk-64k --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json"
+        f" --timeout {SDK_64K_RUN_TIMEOUT} --command-timeout 60 --report out/page-gaps/${{{{ matrix.page_size }}}}/sdk/guest.json",
         "python scripts/sdk_guest.py import --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --guest-report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json --report out/page-gaps/${{ matrix.page_size }}/sdk/import.json"],
         "Full must execute and independently import the actual changed SDK on the missing locked 64K kernel")
     require(all(step.get("if") == "${{ !cancelled() && matrix.page_size == 65536 }}" for step in sdk_guest),
@@ -521,21 +544,28 @@ def check_tier_transport(workflow):
 def check_cli_transport(workflow):
     jobs = workflow['jobs']
     producer = [step for step in jobs['portable-build']['steps'] if 'scripts/sdk.py cli-consume' in step.get('run', '')]
-    consumer = [step for step in jobs['native-startup']['steps'] if 'scripts/sdk_cli.py ' in step.get('run', '')]
+    steps = jobs['native-startup']['steps']
+    consumers = [step for step in steps if 'scripts/sdk_cli.py ' in step.get('run', '')]
     require(len(producer) == 1 and producer[0].get('if') == "${{ needs.tier-plan.outputs.run_cli == 'true' }}" and
             not producer[0].get('continue-on-error'), 'CLI-selected Cross/Full requires Ubuntu CLI consumer production')
-    expected = ('python scripts/sdk_cli.py --producer out/sdk/build.json --consumer out/sdk/cli/consumer.json '
+    inputs = ('--producer out/sdk/build.json --consumer out/sdk/cli/consumer.json '
                 '--supplied-host out/sdk/artifacts/qaplet-host.com --artifact-dir out/sdk/cli/artifacts '
-                '--expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} '
-                '--report out/sdk-cli-native/${{ matrix.runner }}/run.json')
-    require(len(consumer) == 1 and consumer[0].get('run') == expected and
-            consumer[0].get('if') == "${{ !cancelled() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}" and
-            not consumer[0].get('continue-on-error'), 'Windows must consume the same Ubuntu CLI artifacts without compilation')
-    uploads = [step for step in jobs['native-startup']['steps'] if step.get('with', {}).get('name') == 'm2-cli-native-${{ matrix.runner }}-${{ github.sha }}']
-    require(len(uploads) == 1 and uploads[0].get('if') == "${{ always() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}" and
-            not uploads[0].get('continue-on-error') and uploads[0].get('uses', '').startswith('actions/upload-artifact@') and
-            uploads[0]['with'].get('path') == 'out/sdk-cli-native/${{ matrix.runner }}/' and
-            uploads[0]['with'].get('if-no-files-found') == 'error', 'Windows CLI failures and controlled raw traces must be retained')
+                '--expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }}')
+    routes = (('', 'sdk-cli-native', 'm2-cli-native'),
+              ('run --m3-windows-diagnostics ', 'sdk-cli-windows-diagnostics', 'm3-cli-windows-diagnostics'))
+    require(len(consumers) == len(routes), 'Windows requires both supplied CLI execution scopes')
+    for consumer, (options, directory, artifact) in zip(consumers, routes):
+        output = f'out/{directory}/' + '${{ matrix.runner }}/'
+        require(consumer.get('run') == f'python scripts/sdk_cli.py {options}{inputs} --report {output}run.json' and
+                consumer.get('if') == "${{ !cancelled() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}" and
+                not consumer.get('continue-on-error'), 'Windows must consume the same Ubuntu CLI artifacts without compilation')
+        artifact_name = artifact + '-${{ matrix.runner }}-${{ github.sha }}'
+        uploads = [step for step in steps if step.get('with', {}).get('name') == artifact_name]
+        require(len(uploads) == 1 and steps.index(consumer) < steps.index(uploads[0]) and
+                uploads[0].get('if') == "${{ always() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}" and
+                not uploads[0].get('continue-on-error') and uploads[0].get('uses', '').startswith('actions/upload-artifact@') and
+                uploads[0]['with'].get('path') == output and
+                uploads[0]['with'].get('if-no-files-found') == 'error', 'Windows CLI failures and controlled raw traces must be retained')
 
 
 def required_gate(args):

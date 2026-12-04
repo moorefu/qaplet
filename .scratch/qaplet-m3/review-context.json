@@ -1,0 +1,750 @@
+{
+  "schema_version": 1,
+  "contexts": [
+    {
+      "path": "AGENTS.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "GLOSSARY.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/adr/0005-m1-runtime-lifetime-boundary.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/adr/0006-m1-frozen-module-identity.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/adr/0007-m1-cooperative-resource-failure.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/adr/0008-node-mode-and-host-process-boundary.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/adr/0009-node-module-cache-boundaries.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/adr/0010-node-application-and-active-execution.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/adr/0011-node-exit-and-managed-resources.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/adr/0012-node-capability-source-and-api-shape.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/development.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/development/environment.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/development/sdk.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/agents/issue-tracker.md",
+      "audience": "standards",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/agents/triage-labels.md",
+      "audience": "standards",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/agents/domain.md",
+      "audience": "standards",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/agents/review.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": ".gitattributes",
+      "audience": "standards",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/spec.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/coverage.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/01-node-oracle-differential.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/02-npm-offline-input-closure.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/03-node-mode-file-entry.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/implementation.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/initial-review.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/initial-review-fixes.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-03.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-04.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/04-builtin-capability-discovery.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/05-event-emitter.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/06-event-target-abort.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/09-buffer-text-backing.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/11-cjs-cache-cycles.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-01.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/npm-input-validation.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-04.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/04-query-retirement-validation.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/04-help-contract-validation.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-05-resources.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-05-resources.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-11.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-06.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-05.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-05.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-05-review-fix.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11-final.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/11-implementation-audit.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11-review-fixes.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": "docs/development/node-oracle.md",
+      "audience": "standards",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11-proc-observation.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-11-merge.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-06.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/07-process-instance-view.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-06-review-fix.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-06-observer-fix.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-06-merge.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-09.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-09.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/09-input-promotion.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": "docs/development/input-lock.md",
+      "audience": "standards",
+      "kind": "reference"
+    },
+    {
+      "path": "tests/native/engine_storage_observer.c",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-09-review-fix.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-09-bigint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-09-fill-defaults.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-09-encoding-argument.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-09-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-07.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/07-process-view-implementation.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-07.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-07.json",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-07-tmpdir.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-10.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-10.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-10-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-07-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-08.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-08.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-08-review-fix.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-08-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/08-path-whatwg-url.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/12-node-format-esm-identity.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/26-logical-fd-sync-files.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-26.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-26-fix.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-26-platform.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/design.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-12.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-26-windows-flags.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-12-fix.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-input-promotion.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-input-promotion-v3.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-review-fixes.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-deferred-admission-fixes.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-26-admission.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-26-implementation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-26-review-fix.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-26-platform-fix.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-26-windows-flags.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-26-admission-fix.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-26-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-12-combined.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-combined-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/12-windows-errors-fixes.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-12-windows-errors.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-12-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-16.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/16-nexttick-checkpoints.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/16-validation.md",
+      "audience": "aggregate"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-16-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-13.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-19.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-19-repair.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/19-checkpoint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/19-composition.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/19-core-publication.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/19-input-promotion.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/19-poll-input.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/19-review-fix-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/19-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-19-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/19-strong-process-exit.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/18-active-budget-performance.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/18-progress.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/18-capability-evidence.json",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-18-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-combined-checkpoint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-fixed-sdk-checkpoint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-implementation-checkpoint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-public-c-plan.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-second-checkpoint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-source-progress.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-terminal-root-checkpoint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/17-third-checkpoint.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-17.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-17-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/issues/17-node-timers-phases.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-22-final-order.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-22-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-14-require-cache.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/14-input-promotion.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/14-ordinary-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/14-review-repair-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/14-require-cache-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-14-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-21-rejection-batches.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/review-21-23-27-continuation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/21-capability-evidence.json",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/21-rejection-repair-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/21-review-followup-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/21-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/27-capability-evidence.json",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-23-readable.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-27-implementation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": ".scratch/qaplet-m3/validation-21-23-27-merge.md",
+      "audience": "aggregate",
+      "kind": "report"
+    }
+  ]
+}

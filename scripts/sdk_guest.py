@@ -9,6 +9,7 @@ import sys
 import uuid
 import zipfile
 
+from arm64_guest import SDK_64K_CJS_CASE, SDK_64K_CJS_TIMEOUT, command_timeout, init_script
 from build_ape import BuildError, headers, identity
 from core_gate import Evidence, interval, require, same, unique, verify_guest_transport
 from evidence import read_json
@@ -38,18 +39,18 @@ def catalog(page):
                 "expected_exit_code": code, "expected_stdout": stdout,
                 **({"stderr_contains": stderr} if stderr else {"expected_stderr": ""})})
     for suffix in sdk_m2_example.CASES:
-        argv = sdk_m2_example.arguments(suffix, '/payload/qaplet-m2-example.com', loader, Path('/payload/sdk'))
+        argv = sdk_m2_example.arguments(suffix, '/payload/qaplet-m2-example.com', loader, PurePosixPath('/payload/sdk'))
         if suffix not in ('metadata', 'arguments', 'file-error'):
             argv[-1] = '/payload/sdk/m2-example-input.bin'
         result.append({'case_id': 'qaplet-m2-example.' + suffix,
             'argv': [loader, '/payload/qaplet-m2-example.com', *argv],
             'expected_exit_code': sdk_m2_example.expected(suffix)['exit_code'],
             **({'stderr_contains': 'usage: application-m2 MODE SELF LAUNCHER FILE\n'} if suffix == 'arguments' else {'expected_stderr': ''})})
-    # These 1100 actual process/Runtime cycles are lifecycle validation, not a
-    # 60-second TCG throughput promise. Keep all cycles and a finite watchdog.
+    # Actual process/Runtime cycles have finite outer watchdogs under TCG.
     for command in result:
         if command['case_id'] in sdk.HOST_TIMEOUTS:
-            command['timeout_seconds'] = sdk.HOST_TIMEOUTS[command['case_id']]
+            case = command['case_id']
+            command['timeout_seconds'] = SDK_64K_CJS_TIMEOUT if page == 65536 and case == SDK_64K_CJS_CASE else sdk.HOST_TIMEOUTS[case]
     return result
 
 
@@ -60,8 +61,24 @@ def verify_deadline(case, expected):
     if declared is not None:
         require(timeout == declared, 'SDK guest explicit timeout differs from authoritative catalog')
     start, end = interval(case)
-    require((end - start).total_seconds() <= timeout, 'SDK guest command exceeded deadline: ' + case['case_id'])
-    return start, end
+    elapsed = (end - start).total_seconds()
+    if 'elapsed_centiseconds' in case:
+        ticks = case['elapsed_centiseconds']
+        require(type(ticks) is int and ticks >= 0, 'SDK guest command elapsed time is malformed')
+        require(ticks <= timeout * 100, 'SDK guest command exceeded deadline: ' + case['case_id'])
+        return ticks / 100
+    require(elapsed <= timeout, 'SDK guest command exceeded deadline: ' + case['case_id'])
+    return elapsed
+
+
+def verify_64k_init(original, manifest, token):
+    expected = init_script(manifest, token, 60, sdk_64k=True)
+    # The runner seeds the guest clock when constructing the initramfs.
+    clock_seed = re.compile(rb"(?m)^(/bin/busybox date -u -s ')\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(' >/dev/null)$")
+    timestamp = rb"\g<1><timestamp>\g<2>"
+    normalized, seed_count = clock_seed.subn(timestamp, original, count=1)
+    require(seed_count == 1 and normalized == clock_seed.sub(timestamp, expected, count=1),
+            "SDK guest init differs from the selected 64 KiB command watchdogs")
 
 
 def producer(evidence, reference, distribution, report, expected_commit=None):
@@ -165,7 +182,7 @@ def consume(manifest, base, report, expected_commit=None, evidence=None, verifie
         guest = evidence.report(manifest["guest_report"], "arm64-guest")
         check_ci_commit(item, guest)
         require(same(guest["source"]["runner"], identity(ROOT / "scripts/arm64_guest.py")), "SDK guest runner source differs from current protocol")
-        files, cases = verify_guest_transport(evidence, guest, report)
+        files, cases = verify_guest_transport(evidence, guest, report, sdk_64k=page == 65536)
         require(guest["guest"]["page_size"] == page, "SDK guest measured page differs from selected target")
         executed_payload = evidence.json(guest["manifest"])
         require(same(guest["manifest"], selected["manifest"]) or selected["manifest"] in executed_payload.get("input_manifests", []),
@@ -173,6 +190,15 @@ def consume(manifest, base, report, expected_commit=None, evidence=None, verifie
         require(executed_payload["page_size"] == page, "SDK guest executed manifest page mismatch")
         all_commands = unique(executed_payload["commands"])
         require(set(all_commands) == set(cases), "SDK guest executed manifest differs from serial case coverage")
+        if page == 65536:
+            token = "QAPLET_" + guest["report_id"].replace("-", "")
+            verify_64k_init(evidence.read(guest["qemu"]["init"]), executed_payload, token)
+            for name, command in all_commands.items():
+                case = cases[name]
+                require(case["argv"] == command["argv"], "SDK guest invocation differs from executed manifest: " + name)
+                timeout = case["timeout_seconds"]
+                require(type(timeout) is int and timeout == command_timeout(command, 60, sdk_64k=True),
+                        "SDK guest timeout differs from executed manifest watchdog: " + name)
         require(unique(executed_payload["files"], "guest_path") == files, "SDK guest executed manifest differs from reported payload")
         for name, entry in expected_files.items():
             require(name in files and same(files[name], entry), "SDK guest lacks selected SDK/loader/module bytes")
@@ -199,12 +225,15 @@ def consume(manifest, base, report, expected_commit=None, evidence=None, verifie
                 require(stdout == expected["expected_stdout"].encode("utf-8") and
                         (expected["stderr_contains"].encode("utf-8") in stderr if "stderr_contains" in expected else stderr == expected["expected_stderr"].encode("utf-8")),
                         "SDK guest raw output failed public contract: " + name)
-            start, end = verify_deadline(case, expected)
+            elapsed = verify_deadline(case, expected)
             if name in ("qaplet.eval-unsettled", "qaplet.run-unsettled"):
-                require((end - start).total_seconds() < 2, "SDK guest unsettled CLI failed immediate-exit contract")
-            selected_cases.append({"case_id": name, "status": "pass", "required": True,
+                require(elapsed < 2, "SDK guest unsettled CLI failed immediate-exit contract")
+            selected_case = {"case_id": name, "status": "pass", "required": True,
                 "artifact_sha256": expected_files[expected["argv"][1]]["sha256"], "sdk_sha256": item["sdk"]["sha256"],
-                "started_at": case["started_at"], "finished_at": case["finished_at"], "timeout_seconds": case["timeout_seconds"]})
+                "started_at": case["started_at"], "finished_at": case["finished_at"], "timeout_seconds": case["timeout_seconds"]}
+            if "elapsed_centiseconds" in case:
+                selected_case["elapsed_centiseconds"] = case["elapsed_centiseconds"]
+            selected_cases.append(selected_case)
         report.update(status="pass", reason="Actual supplied SDK public contracts verified against locked ARM64 kernel and raw serial evidence",
             selection=manifest["selection"], producer_report=selected["producer_report"], guest_report=manifest["guest_report"],
             sdk_sha256=item["sdk"]["sha256"], sdk_recipe_sha256=item["sdk_recipe"]["sha256"], qaplet_commit=item["sdk_recipe"]["git_commit"],

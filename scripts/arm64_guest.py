@@ -149,10 +149,30 @@ def prepare(args, report, directory, lock, profile, selected):
     return image, files
 
 
-def command_timeout(item, default):
+LONG_LIFECYCLE_CASE = 'm3-lifecycle-1000'
+LONG_LIFECYCLE_TIMEOUT = 3400
+SDK_64K_WATCHDOG = 'sdk-64k'
+SDK_64K_RUN_TIMEOUT = 2400
+SDK_64K_CJS_CASE = 'qaplet-host.m3-cjs'
+SDK_64K_CJS_TIMEOUT = 1800
+SDK_64K_CJS_ARGV = ['/payload/ape-aarch64.elf', '/payload/qaplet-host.com', '--m3-cjs',
+                   '/payload/sdk/modules/cjs-entry.cjs']
+
+
+def command_timeout(item, default, *, long_lifecycle=False, sdk_64k=False):
+    if long_lifecycle and sdk_64k:
+        raise BuildError('Guest watchdog profiles are mutually exclusive')
+    if sdk_64k and item['case_id'] == SDK_64K_CJS_CASE:
+        value = item.get('timeout_seconds')
+        if item['argv'] != SDK_64K_CJS_ARGV or type(value) is not int or value != SDK_64K_CJS_TIMEOUT:
+            raise BuildError(f'64 KiB SDK command timeout requires the exact CJS Host invocation and {SDK_64K_CJS_TIMEOUT} seconds')
+        return SDK_64K_CJS_TIMEOUT
+    if long_lifecycle and item['case_id'] != LONG_LIFECYCLE_CASE:
+        raise BuildError('Extended command timeout requires the M3 single lifecycle workload')
+    maximum = LONG_LIFECYCLE_TIMEOUT if long_lifecycle else 300
     value = item.get('timeout_seconds', default)
-    if type(value) is not int or not 1 <= value <= 300:
-        raise BuildError('Command timeout_seconds must be an integer in 1..300')
+    if type(value) is not int or not 1 <= value <= maximum:
+        raise BuildError(f'Command timeout_seconds must be an integer in 1..{maximum}')
     return value
 
 
@@ -174,6 +194,10 @@ def manifest(args, path=None):
         if not re.fullmatch(r"[0-9a-f]{64}", item["sha256"]) or sha256(path) != item["sha256"]:
             raise BuildError("Payload SHA-256 mismatch: " + str(path))
         item.update(path=str(path), size_bytes=path.stat().st_size)
+    long_lifecycle = getattr(args, 'long_lifecycle', False)
+    sdk_64k = getattr(args, 'sdk_64k', False)
+    if long_lifecycle and len(data['commands']) != 1:
+        raise BuildError('Extended command timeout requires exactly one lifecycle command')
     cases = set()
     for item in data["commands"]:
         case = item["case_id"]
@@ -185,10 +209,12 @@ def manifest(args, path=None):
             raise BuildError("Command requires string argv and a supplied executable")
         if type(item.get("expected_exit_code")) is not int or not 0 <= item["expected_exit_code"] <= 255:
             raise BuildError("Command expected_exit_code must be 0..255")
-        command_timeout(item, 60)
+        command_timeout(item, 60, long_lifecycle=long_lifecycle, sdk_64k=sdk_64k)
         for key in ("expected_stdout", "expected_stderr", "stderr_contains"):
             if key in item and not isinstance(item[key], str):
                 raise BuildError("Optional output assertions must be strings")
+    if sdk_64k and SDK_64K_CJS_CASE not in cases:
+        raise BuildError('64 KiB SDK watchdog requires the CJS Host command')
     return data
 
 
@@ -246,7 +272,17 @@ def cpio(files):
     return gzip.compress(bytes(archive), mtime=0)
 
 
-def init_script(data, token, timeout):
+def elapsed_guest_centiseconds(endpoints):
+    """Decode the kernel's two monotonic uptime samples without rounding."""
+    if not re.fullmatch(r'[0-9]+\.[0-9]{2} [0-9]+\.[0-9]{2}', endpoints):
+        raise ValueError("Malformed guest command uptime")
+    start, finish = (int(sample.replace(".", "")) for sample in endpoints.split())
+    if finish < start:
+        raise ValueError("Guest command uptime is reversed")
+    return finish - start
+
+
+def init_script(data, token, timeout, *, long_lifecycle=False, sdk_64k=False):
     lines = ["#!/bin/sh", "export PATH=/bin:/usr/bin:/sbin", "export TMPDIR=/tmp", "export HOME=/tmp", "export LC_ALL=C", "export TZ=UTC",
              "/bin/busybox mount -t proc proc /proc", "/bin/busybox mount -t sysfs sysfs /sys", "/bin/busybox mount -t devtmpfs devtmpfs /dev",
              "/bin/busybox mkdir -p /dev/pts", "/bin/busybox mount -t devpts -o newinstance,ptmxmode=0666,mode=0620 devpts /dev/pts",
@@ -262,6 +298,11 @@ def init_script(data, token, timeout):
              "}"]
     def emit(kind, expression):
         lines.append("qaplet_record " + shlex.quote(token + " " + kind + " ") + expression)
+    if sdk_64k:
+        lines += ["qaplet_read_uptime() {",
+                  '  read -r uptime idle </proc/uptime || { /bin/busybox poweroff -f; exit 1; }',
+                  "}"]
+        emit("INIT_SHA256", '"$(/bin/busybox sha256sum /init | /bin/busybox cut -d \' \' -f 1)"')
     for key, command in (("os", "/bin/busybox uname -s"), ("architecture", "/bin/busybox uname -m"),
                          ("kernel", "/bin/busybox uname -r"), ("page_size", "/usr/bin/getconf PAGESIZE"),
                          ("page_size_alias", "/usr/bin/getconf PAGE_SIZE"),
@@ -280,12 +321,19 @@ def init_script(data, token, timeout):
                   "export HOME=" + shlex.quote(temporary)]
         emit(prefix + " CWD", '"$(/bin/busybox pwd)"')
         emit(prefix + " START", '"$(/bin/busybox date -u +%Y-%m-%dT%H:%M:%SZ)"')
-        lines.append("/bin/busybox timeout -s KILL " + str(command_timeout(item, timeout)) + " " + shlex.join(item["argv"]) + " >/tmp/stdout 2>/tmp/stderr")
+        deadline = command_timeout(item, timeout, long_lifecycle=long_lifecycle, sdk_64k=sdk_64k)
+        if sdk_64k:
+            # Keep the live START marker outside the measured interval.
+            lines += ["qaplet_read_uptime", "started_uptime=$uptime"]
+        lines.append("/bin/busybox timeout -s KILL " + str(deadline) + " " + shlex.join(item["argv"]) + " >/tmp/stdout 2>/tmp/stderr")
         lines.append("rc=$?")
+        if sdk_64k:
+            lines += ["qaplet_read_uptime", 'finished_at=$(/bin/busybox date -u +%Y-%m-%dT%H:%M:%SZ)']
+            emit(prefix + " UPTIME", '"$started_uptime $uptime"')
         emit(prefix + " EXIT", '"$rc"')
         emit(prefix + " STDOUT", '"$(/bin/busybox base64 /tmp/stdout | /bin/busybox tr -d \'\\n\')"')
         emit(prefix + " STDERR", '"$(/bin/busybox base64 /tmp/stderr | /bin/busybox tr -d \'\\n\')"')
-        emit(prefix + " END", '"$(/bin/busybox date -u +%Y-%m-%dT%H:%M:%SZ)"')
+        emit(prefix + " END", '"$finished_at"' if sdk_64k else '"$(/bin/busybox date -u +%Y-%m-%dT%H:%M:%SZ)"')
     for item in data["files"]:
         emit("HASH_AFTER " + item["guest_path"], '"$(/bin/busybox sha256sum ' + shlex.quote(item["guest_path"]) + " | /bin/busybox cut -d ' ' -f 1)\"")
     emit("DONE", "")
@@ -300,10 +348,12 @@ def init_script(data, token, timeout):
     return ("\n".join(lines) + "\n").encode()
 
 
-def protocol_stream(qemu, token, read):
+def protocol_stream(qemu, token, read, *, sdk_64k=False):
     """Read a complete guest-created journal, or the strict legacy console."""
     protocol = qemu.get("protocol")
     if protocol is None:
+        if sdk_64k:
+            raise ValueError("64 KiB SDK guest requires a sealed journal for the booted /init")
         return read(qemu["serial_log"]).decode("utf-8", "replace")
     if (set(protocol) != {"version", "transport", "device", "name", "log"} or
             protocol["version"] != 2 or protocol["transport"] != "virtio-serial-journal" or
@@ -316,13 +366,26 @@ def protocol_stream(qemu, token, read):
     size, digest = footer.rstrip(b"\n").split(b" ")
     if len(body) != int(size) or hashlib.sha256(body).hexdigest().encode("ascii") != digest:
         raise ValueError("Guest journal SHA-256/length mismatch")
-    if not body.endswith(b"\n") or any(not line.startswith((token + " ").encode("ascii")) for line in body.splitlines()):
+    records = body.splitlines()
+    if not body.endswith(b"\n") or any(not line.startswith((token + " ").encode("ascii")) for line in records):
         raise ValueError("Malformed guest journal record")
+    if sdk_64k:
+        prefix = (token + " INIT_SHA256 ").encode("ascii")
+        expected = prefix + qemu["init"]["sha256"].encode("ascii")
+        if records[0] != expected or any(line.startswith(prefix) for line in records[1:]):
+            raise ValueError("64 KiB SDK guest journal must bind the booted /init to its sidecar exactly once")
+        body = body.partition(b"\n")[2]
     return body.decode("utf-8")
 
 
 def execute(args, report, directory):
     data = manifest(args)  # Reject changed payloads before touching guest inputs.
+    long_lifecycle = getattr(args, 'long_lifecycle', False)
+    sdk_64k = getattr(args, 'sdk_64k', False)
+    if long_lifecycle:
+        report['watchdog_scope'] = LONG_LIFECYCLE_CASE
+    if sdk_64k:
+        report['watchdog_scope'] = SDK_64K_WATCHDOG
     report["manifest"] = identity(args.manifest)
     report["files"] = data["files"]
     lock, profile, selected = verify(args, report, directory)
@@ -330,7 +393,7 @@ def execute(args, report, directory):
     token = "QAPLET_" + report["report_id"].replace("-", "")
     for item in data["files"]:
         files[item["guest_path"].lstrip("/")] = (stat.S_IFREG | 0o755, Path(item["path"]).read_bytes())
-    files["init"] = (stat.S_IFREG | 0o755, init_script(data, token, args.command_timeout))
+    files["init"] = (stat.S_IFREG | 0o755, init_script(data, token, args.command_timeout, long_lifecycle=long_lifecycle, sdk_64k=sdk_64k))
     work = args.cache / "build" / report["report_id"]
     work.mkdir(parents=True)
     initrd = work / "initramfs.cpio.gz"
@@ -356,12 +419,24 @@ def execute(args, report, directory):
             "-append", "console=ttyAMA0 rdinit=/init panic=-1",
             "-chardev", "file,id=qaplet-evidence,path=" + str(journal).replace(",", ",,"),
             "-device", "virtio-serial-device", "-device", "virtserialport,chardev=qaplet-evidence,name=org.qaplet.evidence"]
-    sampler = ResourceSampler(directory, args.qemu, args.timeout)
+    sampler = ResourceSampler(directory, args.qemu, min(args.timeout, 900))
     try:
         with sampler:
+            if sdk_64k:
+                started_ns = time.monotonic_ns()
             executed, serial, errors = run(report, directory, "qemu-serial", argv, args.timeout, expected=None)
+            if sdk_64k:
+                finished_ns = time.monotonic_ns()
+                executed["elapsed_seconds"] = (finished_ns - started_ns) / 1_000_000_000
+                clock = directory / "qemu-clock.json"
+                write_json(clock, {"report_id": report["report_id"], "started_at": executed["started_at"],
+                                   "finished_at": executed["finished_at"], "started_monotonic_ns": started_ns,
+                                   "finished_monotonic_ns": finished_ns})
+                report["qemu"]["clock"] = identity(clock)
     finally:
         report['resource_observation'] = sampler.summary()
+        if long_lifecycle or sdk_64k:
+            report['resource_observation']['scope_limit_seconds'] = 900
         report['kernel_observation'] = kernel_observation((directory / 'qemu-serial.stdout.log', directory / 'qemu-evidence.log'))
     report["cleanup"] = {"qemu_exited": executed["exit_code"] is not None, "timed_out": executed["timed_out"],
                          "process_group_cleanup": "foundation.command terminates the QEMU process group on timeout",
@@ -372,7 +447,7 @@ def execute(args, report, directory):
         report["qemu"]["protocol"]["log"] = identity(journal)
     if executed["timed_out"]:
         raise BuildError("Full-system guest deadline exceeded; QEMU process group terminated and raw serial retained")
-    serial = protocol_stream(report["qemu"], token, lambda entry: Path(entry["path"]).read_bytes())
+    serial = protocol_stream(report["qemu"], token, lambda entry: Path(entry["path"]).read_bytes(), sdk_64k=sdk_64k)
     rows = [line.rstrip("\r").split(" ", 2)[1:] for line in serial.splitlines() if line.startswith(token + " ")]
     facts, hashes, hashes_after, records = {}, {}, {}, {}
     done = 0
@@ -406,9 +481,12 @@ def execute(args, report, directory):
         raise BuildError("Guest transferred payload SHA-256 differs from original files")
     if hashes_after != hashes:
         raise BuildError("Guest payload bytes changed during execution")
+    fields = {"CWD", "START", "END", "EXIT", "STDOUT", "STDERR"}
+    if sdk_64k:
+        fields.add("UPTIME")
     for item in data["commands"]:
         raw = records.get(item["case_id"], {})
-        if set(raw) != {"CWD", "START", "END", "EXIT", "STDOUT", "STDERR"}:
+        if set(raw) != fields:
             raise BuildError("Missing complete guest execution: " + item["case_id"])
         stdout = base64.b64decode(raw["STDOUT"], validate=True)
         stderr = base64.b64decode(raw["STDERR"], validate=True)
@@ -417,23 +495,33 @@ def execute(args, report, directory):
         out.write_bytes(stdout)
         err.write_bytes(stderr)
         code = int(raw["EXIT"])
-        passed = code == item["expected_exit_code"] and code != 137
+        deadline = command_timeout(item, args.command_timeout, long_lifecycle=long_lifecycle, sdk_64k=sdk_64k)
+        timing = {}
+        if sdk_64k:
+            timing["elapsed_centiseconds"] = elapsed_guest_centiseconds(raw["UPTIME"])
+        within_deadline = timing.get("elapsed_centiseconds", 0) <= deadline * 100
+        passed = code == item["expected_exit_code"] and code != 137 and within_deadline
         text_out, text_err = stdout.decode("utf-8", "replace"), stderr.decode("utf-8", "replace")
         passed = passed and ("expected_stdout" not in item or text_out == item["expected_stdout"])
         passed = passed and ("expected_stderr" not in item or text_err == item["expected_stderr"])
         passed = passed and ("stderr_contains" not in item or item["stderr_contains"] in text_err)
         report["cases"].append({"case_id": item["case_id"], "status": "pass" if passed else "fail", "argv": item["argv"],
             "cwd": raw["CWD"],
-            "started_at": raw["START"], "finished_at": raw["END"], "timeout_seconds": command_timeout(item, args.command_timeout),
+            "started_at": raw["START"], "finished_at": raw["END"],
+            "timeout_seconds": deadline, **timing,
             "guest_temporary_directory": "/tmp/command-" + item["case_id"],
             "expected": {key: value for key, value in item.items() if key.startswith("expected_") or key == "stderr_contains"}, "exit_code": code,
             "actual": {"stdout": text_out, "stderr": text_err, "exit_code": code},
             "stdout_log": identity(out), "stderr_log": identity(err), "serial_log": report["qemu"]["serial_log"],
             "protocol_log": report["qemu"]["protocol"]["log"],
-            "reason": "Actual full-system guest command and returned raw bytes"})
+            "reason": ("Actual full-system guest command and returned raw bytes" if within_deadline
+                       else "SDK guest command exceeded deadline: " + item["case_id"])})
     # A successful shell fragment cannot turn a kernel timeout/panic into green.
     if executed["exit_code"] != 0 or executed["timed_out"] or done != 1 or set(records) != {item["case_id"] for item in data["commands"]}:
         raise BuildError("Full-system guest did not complete cleanly; see serial log")
+    for case in report["cases"]:
+        if case.get("elapsed_centiseconds", 0) > case["timeout_seconds"] * 100:
+            raise BuildError(case["reason"])
     if any(case["status"] != "pass" for case in report["cases"]):
         raise BuildError("Guest command failed expected exit contract")
     # Recheck every original byte after execution; the transport never patches APEs.
@@ -453,6 +541,9 @@ def main():
     parser.add_argument("--keyring", type=Path, default=Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg"))
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--command-timeout", type=int, default=30)
+    watchdog = parser.add_mutually_exclusive_group()
+    watchdog.add_argument('--long-lifecycle', action='store_true', help='Allow one explicit extended M3 lifecycle watchdog')
+    watchdog.add_argument('--sdk-64k', action='store_true', help='Use the fixed watchdog for the 64 KiB SDK suite')
     args = parser.parse_args()
     if args.operation == "run" and not args.manifest:
         parser.error("run requires --manifest")
@@ -460,8 +551,16 @@ def main():
         parser.error("merge-manifests requires --input-manifest and output --manifest")
     if args.manifest and args.manifest.resolve() == args.report.resolve():
         parser.error("manifest and report paths must be distinct")
-    if not 1 <= args.timeout <= 900 or not 1 <= args.command_timeout <= 60:
-        parser.error("timeout must be 1..900 and command-timeout 1..60")
+    if args.long_lifecycle and (args.operation != 'run' or args.page_size != 65536 or args.timeout <= LONG_LIFECYCLE_TIMEOUT):
+        parser.error('The extended M3 lifecycle watchdog requires a 64 KiB run and outer timeout over 3400 seconds')
+    if args.sdk_64k and (args.operation != 'run' or args.page_size != 65536 or
+                        args.timeout != SDK_64K_RUN_TIMEOUT or args.command_timeout != 60):
+        parser.error(f'The SDK watchdog requires a 64 KiB run, --timeout {SDK_64K_RUN_TIMEOUT} and --command-timeout 60')
+    outer_limit = 3600 if args.long_lifecycle else 900
+    if args.sdk_64k:
+        outer_limit = SDK_64K_RUN_TIMEOUT
+    if not 1 <= args.timeout <= outer_limit or not 1 <= args.command_timeout <= 60:
+        parser.error(f'timeout must be 1..{outer_limit} and command-timeout 1..60')
     args.cache, args.report = args.cache.resolve(), args.report.resolve()
     directory = args.report.parent / "evidence" / str(uuid.uuid4())
     directory.mkdir(parents=True)

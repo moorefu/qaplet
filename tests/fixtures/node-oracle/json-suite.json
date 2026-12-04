@@ -1,0 +1,95 @@
+{
+  "cases": [
+    {
+      "id": "15-cjs-require-json",
+      "api": "CJS require",
+      "option": "parse an exact relative JSON file and return its value",
+      "fixture": "../modules/json/require.cjs",
+      "inputs": [
+        "data.json"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "15-esm-json-attributes",
+      "api": "ESM dynamic import",
+      "option": "validate JSON attributes on new and cached requests",
+      "fixture": "../modules/json/attributes.mjs",
+      "inputs": ["data.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "stdio": "regular-files"
+    },
+    {
+      "id": "15-json-package-import",
+      "api": "Package imports with ESM and createRequire",
+      "option": "enforce attributes through a warm package alias and share the canonical unsuffixed object",
+      "fixture": "../modules/json/package-imports/entry.mjs",
+      "inputs": ["package.json", "sample.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "stdio": "regular-files"
+    },
+    {
+      "id": "15-json-cache-cjs-first",
+      "api": "CJS require and ESM dynamic import",
+      "option": "bridge unsuffixed CJS objects and preserve ESM identity after CJS replacement or deletion",
+      "fixture": "../modules/json/bridge-cjs-first.cjs",
+      "inputs": ["data.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "stdio": "regular-files"
+    },
+    {
+      "id": "15-json-cache-esm-first",
+      "api": "ESM dynamic import and CJS require",
+      "option": "publish unsuffixed ESM JSON to require.cache and keep query and hash identities independent",
+      "fixture": "../modules/json/bridge-esm-first.cjs",
+      "inputs": ["data.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "stdio": "regular-files"
+    },
+    {
+      "id": "15-esm-static-json",
+      "api": "ESM static import",
+      "option": "parse a JSON file with type json and read its default export",
+      "fixture": "../modules/json/import.mjs",
+      "inputs": [
+        "data.json"
+      ],
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      },
+      "stdio": "regular-files"
+    },
+    {
+      "id": "15-json-file-decoding",
+      "api": "CJS require and ESM dynamic import",
+      "option": "decode UTF-8 replacement, BOM boundaries and scalars, and reject invalid JSON",
+      "fixture": "../modules/json/decoding/entry.cjs",
+      "inputs": ["bom.json", "double-bom.json", "utf8-in-string.json", "utf8-outside.json", "truncated-string.json", "embedded-nul.json", "utf16le.json", "lone-surrogate.json", "scalar-null.json", "scalar-number.json", "scalar-string.json", "trailing.json"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "stdio": "regular-files"
+    },
+    {
+      "id": "15-json-load-repair",
+      "api": "CJS require and ESM dynamic import",
+      "option": "retry missing or malformed files and retain failed link and evaluation jobs",
+      "fixture": "../modules/json/failure-repair.cjs",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "stdio": "regular-files"
+    },
+    {
+      "id": "15-json-cache-before-bridge",
+      "api": "require.cache and ESM dynamic import",
+      "option": "use loaded cache replacement, and read disk after deletion or an unfinished replacement",
+      "fixture": "../modules/json/bridge-mutations.cjs",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"},
+      "stdio": "regular-files"
+    }
+  ]
+}

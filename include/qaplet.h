@@ -316,6 +316,197 @@ qaplet_code qaplet_get_timer_snapshot(qaplet_runtime *, qaplet_timer_snapshot *,
 #define QAPLET_KEEPALIVE_INIT {0, 0, 0}
 #define QAPLET_M2_LIMITS_INIT {sizeof(qaplet_m2_limits), QAPLET_ABI_VERSION, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 #define QAPLET_M2_CONFIG_INIT {sizeof(qaplet_m2_config), QAPLET_ABI_VERSION, 0, QAPLET_M2_LIMITS_INIT, {0}}
+
+/* M3 is an independent opt-in factory. Existing structures/enumerations retain
+ * their layouts and values. No Node API is implied by enabling this mode. */
+typedef enum { QAPLET_MODE_LEGACY, QAPLET_MODE_NODE } qaplet_mode;
+typedef enum { QAPLET_NODE_STDIO_UNSET, QAPLET_NODE_STDIO_IGNORE,
+  QAPLET_NODE_STDIO_ATTACH } qaplet_node_stdio;
+typedef enum { QAPLET_APP_NOT_STARTED, QAPLET_APP_RUNNING,
+  QAPLET_APP_FINISHED } qaplet_application_state;
+typedef enum { QAPLET_APP_REASON_NONE, QAPLET_APP_REASON_CLOSED,
+  QAPLET_APP_REASON_EXCEPTION, QAPLET_APP_REASON_STOP,
+  QAPLET_APP_REASON_CORE_FAILURE,
+  /* Accepted process.exit is successful application completion. It does not
+   * change the core lifecycle to FAILED or close the Runtime. */
+  QAPLET_APP_REASON_EXIT, QAPLET_APP_REASON_NATURAL,
+  /* The application is finished and the root entry remains unsettled. */
+  QAPLET_APP_REASON_UNSETTLED_ENTRY,
+  /* Default Node application termination without an exit hook. The SDK
+   * records exit_code 130 or 143 for the Host to interpret. */
+  QAPLET_APP_REASON_SIGINT, QAPLET_APP_REASON_SIGTERM } qaplet_application_reason;
+typedef enum { QAPLET_SIGNAL_SIGINT = 1, QAPLET_SIGNAL_SIGTERM = 2 } qaplet_signal;
+typedef struct {
+  uint32_t struct_size, abi_version;
+  uint64_t env_pairs, env_bytes, argv_items, argv_bytes, path_bytes;
+} qaplet_m3_limits;
+typedef struct {
+  uint32_t struct_size, abi_version;
+  uint64_t flags;
+  qaplet_config base;
+  qaplet_m2_config native;
+  qaplet_m3_limits limits;
+  qaplet_mode mode;
+  /* Each Node route requires ATTACH or IGNORE. Attach borrows the current
+   * Host route subject to the standard I/O and terminal support checks below.
+   * Ignore supplies EOF or discards output without touching a Host route. */
+  uint32_t stdio[3];
+  /* Complete replacement environment, KEY=value strings. Empty means empty.
+   * Explicit application argv is base.argv; cwd is base.cwd (NULL snapshots cwd).
+   * Host executable and a JS launcher are separate optional descriptions. */
+  const qaplet_string *env;
+  size_t env_count;
+  qaplet_string host_executable, launcher;
+  uint64_t reserved[4];
+} qaplet_m3_config;
+typedef struct {
+  uint32_t struct_size, abi_version;
+  qaplet_mode mode;
+  qaplet_application_state application;
+  qaplet_application_reason application_reason;
+  int32_t exit_code;
+  uint32_t root_settled, partial;
+  qaplet_lifecycle lifecycle;
+  qaplet_phase phase;
+  qaplet_code termination_reason, cleanup_reason;
+  qaplet_native_state native_state;
+  uint32_t stdio[3];
+  qaplet_m3_limits limits;
+  qaplet_limits base_limits;
+  qaplet_m2_limits native_limits;
+  uint64_t argc, env_count, native_current_bytes, native_handles;
+} qaplet_m3_snapshot;
+#define QAPLET_M3_LIMITS_INIT {sizeof(qaplet_m3_limits),QAPLET_ABI_VERSION,0,0,0,0,0}
+#define QAPLET_M3_CONFIG_INIT {sizeof(qaplet_m3_config),QAPLET_ABI_VERSION,0,QAPLET_CONFIG_INIT,QAPLET_M2_CONFIG_INIT,QAPLET_M3_LIMITS_INIT,QAPLET_MODE_NODE,{0},NULL,0,{NULL,0},{NULL,0},{0}}
+#define QAPLET_M3_SNAPSHOT_INIT {sizeof(qaplet_m3_snapshot),QAPLET_ABI_VERSION}
+/* Normally failure leaves *output NULL after full rollback. If native rollback
+ * cannot be proven, *output is a CLOSED handle: retain it and retry quiesce,
+ * then destroy. Its cleanup_reason/native_state report the retained duty. */
+qaplet_code qaplet_create_m3(const qaplet_m3_config *,qaplet_runtime **,qaplet_diagnostic *);
+/* Explicitly publish a selected signal to a live Node Runtime. The owner
+ * delivers it at a callback boundary. Each identity can have one pending
+ * notification, independent of the business queue. Acceptance is not a
+ * delivery guarantee. The SDK installs no process-global handlers.
+ * Thread-safe while the Runtime is alive, NOT async-signal-safe. A Host must
+ * transfer the signal to an ordinary thread before calling this function and
+ * retire its publishers before destroy. An unknown signal or legacy Runtime
+ * returns UNSUPPORTED. A stopped, finishing or closed Runtime returns
+ * BAD_STATE. HostNotify reentry returns BUSY. */
+qaplet_code qaplet_post_signal(qaplet_runtime *,qaplet_signal,qaplet_diagnostic *);
+/* Reuses the existing independent diagnostic POD without changing its layout.
+ * Includes primary native error and complete/incomplete factory rollback. */
+qaplet_code qaplet_create_m3_with_diagnostic(const qaplet_m3_config *,qaplet_runtime **,qaplet_m2_diagnostic *,qaplet_diagnostic *);
+/* Independent immutable Node hard capacities. Zero selects finite defaults.
+ * Upper bounds intersect; capacities are not reservations or guarantees that
+ * all maxima can be reached together. No feature support is implied here. */
+typedef struct {
+  uint32_t struct_size, abi_version;
+  uint64_t buffer_bytes, backing_bytes;
+  uint64_t stream_objects, stream_side_bytes, stream_side_items;
+  uint64_t stream_queued_bytes, stream_queued_items;
+  uint64_t file_descriptors, whole_file_bytes, json_bytes;
+  uint64_t directory_items, directory_name_bytes, recursive_depth, recursive_items;
+  uint64_t package_json_bytes, package_scopes, package_metadata_bytes;
+  uint64_t resolver_entries, resolver_bytes;
+  uint64_t listeners_per_object, listeners;
+  uint64_t readline_line_bytes, readline_paste_bytes, readline_history_items;
+  uint64_t readline_history_bytes, readline_escape_bytes, text_bytes;
+  uint64_t exec_stdout_bytes, exec_stderr_bytes;
+} qaplet_node_resource_limits;
+typedef struct {
+  uint32_t struct_size, abi_version;
+  uint64_t listeners_current, listeners_peak;
+  uint64_t backing_current_bytes, backing_peak_bytes;
+  uint64_t stream_objects_current, stream_objects_peak;
+  uint64_t stream_queued_current_bytes, stream_queued_peak_bytes;
+  uint64_t stream_queued_current_items, stream_queued_peak_items;
+} qaplet_node_resource_snapshot;
+#define QAPLET_NODE_RESOURCE_LIMITS_INIT {sizeof(qaplet_node_resource_limits),QAPLET_ABI_VERSION}
+#define QAPLET_NODE_RESOURCE_SNAPSHOT_INIT {sizeof(qaplet_node_resource_snapshot),QAPLET_ABI_VERSION}
+/* Separate structure preserves existing resource-snapshot ABI. Package scopes
+ * include accepted absent configuration pathnames; no fixed entry is evicted. */
+typedef struct {
+  uint32_t struct_size, abi_version;
+  uint64_t package_scopes_current,package_scopes_peak;
+  uint64_t package_metadata_current_bytes,package_metadata_peak_bytes;
+  uint64_t resolver_entries_current,resolver_entries_peak;
+  uint64_t resolver_current_bytes,resolver_peak_bytes;
+} qaplet_node_module_snapshot;
+#define QAPLET_NODE_MODULE_SNAPSHOT_INIT {sizeof(qaplet_node_module_snapshot),QAPLET_ABI_VERSION}
+qaplet_code qaplet_get_node_module_snapshot(qaplet_runtime *,qaplet_node_module_snapshot *,qaplet_diagnostic *);
+/* NULL limits selects defaults; borrowed inputs are copied before publication.
+ * Optional detail has the same rollback duties as create_m3_with_diagnostic. */
+qaplet_code qaplet_create_m3_with_resources(const qaplet_m3_config *,const qaplet_node_resource_limits *,qaplet_runtime **,qaplet_m2_diagnostic *,qaplet_diagnostic *);
+/* Additive creation configuration; existing structures and factories retain
+ * their ABI. NULL/zero leaves the optional application total deadline unset.
+ * A finite total deadline counts elapsed time from the accepted file start,
+ * including native waits and time outside a driver. base.limits supplies the
+ * configured active timeout and dispatch limits. Inputs are
+ * copied, fixed after creation, and borrowed only until the factory returns. */
+typedef struct {
+  uint32_t struct_size, abi_version;
+  uint64_t total_timeout_ms;
+  uint64_t reserved[4];
+} qaplet_node_execution_config;
+typedef struct {
+  uint32_t struct_size, abi_version;
+  uint64_t active_timeout_ms, dispatch_limit, total_timeout_ms;
+  uint32_t ledger_active, application_started;
+} qaplet_node_execution_snapshot;
+#define QAPLET_NODE_EXECUTION_CONFIG_INIT {sizeof(qaplet_node_execution_config),QAPLET_ABI_VERSION,0,{0}}
+#define QAPLET_NODE_EXECUTION_SNAPSHOT_INIT {sizeof(qaplet_node_execution_snapshot),QAPLET_ABI_VERSION}
+qaplet_code qaplet_create_m3_with_execution(const qaplet_m3_config *,const qaplet_node_resource_limits *,const qaplet_node_execution_config *,qaplet_runtime **,qaplet_m2_diagnostic *,qaplet_diagnostic *);
+/* Reports the current ledger's effective limits while ledger_active is set
+ * and the configured base limits between ledgers. Allocation-free copied POD,
+ * thread-safe through CLOSED; no JS/clock/OS query or HostNotify reentry.
+ * Legacy returns UNSUPPORTED, output untouched. */
+qaplet_code qaplet_get_node_execution_snapshot(qaplet_runtime *,qaplet_node_execution_snapshot *,qaplet_diagnostic *);
+/* Allocation-free, thread-safe copied PODs through CLOSED; no HostNotify
+ * reentry; legacy instances return UNSUPPORTED without changing output. */
+qaplet_code qaplet_get_node_resource_limits(qaplet_runtime *,qaplet_node_resource_limits *,qaplet_diagnostic *);
+qaplet_code qaplet_get_node_resource_snapshot(qaplet_runtime *,qaplet_node_resource_snapshot *,qaplet_diagnostic *);
+/* Thread-safe POD query, valid through CLOSED. partial remains true until the
+ * later Node API/application completion tickets supply their actual contracts. */
+qaplet_code qaplet_get_m3_snapshot(qaplet_runtime *,qaplet_m3_snapshot *,qaplet_diagnostic *);
+typedef enum { QAPLET_M3_ARGV, QAPLET_M3_ENV, QAPLET_M3_CWD,
+  QAPLET_M3_HOST_EXECUTABLE, QAPLET_M3_LAUNCHER,
+  QAPLET_M3_CURRENT_ENV, QAPLET_M3_CURRENT_CWD, QAPLET_M3_CURRENT_DRIVE_CWD,
+  QAPLET_M3_ACTUAL_EXECUTABLE } qaplet_m3_string_kind;
+/* Owner-only copied UTF-8 string; result buffer/short-buffer rules as get_result.
+ * Initial ENV/ARGV/CWD and host/launcher descriptions remain creation snapshots.
+ * CURRENT_ENV enumerates the current native-backed environment as KEY=value;
+ * CURRENT_CWD requires index=0; CURRENT_DRIVE_CWD uses 0=A through 25=Z.
+ * ACTUAL_EXECUTABLE index=0 is the detected Host image, independent of supplied
+ * Host/launcher descriptions. It does not imply support for launching JS.
+ * They remain readable through CLOSED, before destroy. Replacing the public JS
+ * process.env property with a plain object does not replace native OS backing.
+ * No borrowed pointer escapes and these reads never enter JS. */
+qaplet_code qaplet_get_m3_string(qaplet_runtime *,qaplet_m3_string_kind,size_t,qaplet_result *,qaplet_diagnostic *);
+/* Independent, copied JSON capability queries. Static supply requires no Runtime
+ * and describes registration, API shape, Oracle profile and evidence status.
+ * Instance process_view reports current native environment/cwd quantities and
+ * effective limits without reading user JS properties. Public env replacement
+ * does not change that backing.
+ * Instance data references the same matrix identity and reports actual mode,
+ * configured standard streams, current attachment/native route and cleanup.
+ * synchronous_files.last_raw_native_error preserves a captured Win32 error,
+ * signed NTSTATUS, or observed errno. last_native_error retains the errno view.
+ * Its signal_injection array reports identities that may be posted to this
+ * instance at the time of the query. It describes explicit Host routing.
+ * Instance stdio helper_retained remains true until physical join, including
+ * after logical completion/cancellation and CLOSED. retained_backend describes
+ * those outstanding operations independently of attached/backend ("none" when
+ * no live mapping); "multiple" means retained operations use different routes.
+ * physical_operation reports outstanding native I/O, independently of helpers.
+ * Registration is not initialization/attachment success or Node Stream support.
+ * Both queries are thread-safe through CLOSED (not HostNotify-reentrant), perform
+ * no JS/OS probing/allocation and accept qaplet_result INIT size/ABI/zero tails.
+ * Output type is STRING, length excludes a terminator; capacity may be zero.
+ * BUFFER_TOO_SMALL reports required length and copies no payload. Exactly-sized
+ * buffers work, buffer/capacity are preserved, and no borrowed data escapes.
+ * The host must keep the Runtime alive through each instance query. */
+qaplet_code qaplet_get_capabilities(qaplet_result *,qaplet_diagnostic *);
+qaplet_code qaplet_get_instance_capabilities(qaplet_runtime *,qaplet_result *,qaplet_diagnostic *);
 #define QAPLET_DRIVE_RESULT_INIT {sizeof(qaplet_drive_result), QAPLET_ABI_VERSION, 0, 0, 0, 0}
 #define QAPLET_M2_SNAPSHOT_INIT {sizeof(qaplet_m2_snapshot), QAPLET_ABI_VERSION, 0, 0, 0, 0, 0, 0, 0, QAPLET_LIMITS_INIT, QAPLET_M2_LIMITS_INIT, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
 
@@ -381,10 +572,15 @@ qaplet_code qaplet_get_m2_snapshot(qaplet_runtime *, qaplet_m2_snapshot *, qaple
  * calls wait only while a ref source (currently a Host keepalive) exists.
  * Ready work runs before any wait. max_wait is cumulative active waiting,
  * never reset by redundant wakes; it does not bound JS/native call duration.
- * An unresolvable entry Promise
- * returns reason UNSETTLED_ENTRY, code OK and phase PENDING; pump keeps its M1
- * no-progress behavior. run continues until natural idle/error/stop.
- * An idle call preserves the last completed result. No call closes the Runtime. */
+ * An unresolvable entry Promise returns reason UNSETTLED_ENTRY, code OK and
+ * phase PENDING. In Node mode only run performs natural finish, including
+ * beforeExit and synchronous exit. Query the application result separately:
+ * a finite driver can observe an unsettled entry while the app is RUNNING,
+ * whereas run can finish the app with its root entry still PENDING.
+ * A throwing final exit listener can supply an exception diagnostic alongside
+ * reason UNSETTLED_ENTRY. The signed exit code remains in the M3 snapshot.
+ * An idle call without a delivery preserves the last completed result.
+ * No call closes the Runtime. */
 qaplet_code qaplet_run_once(qaplet_runtime *, uint64_t max_wait_ms,
                            qaplet_drive_result *, qaplet_diagnostic *);
 qaplet_code qaplet_run(qaplet_runtime *, qaplet_drive_result *, qaplet_diagnostic *);

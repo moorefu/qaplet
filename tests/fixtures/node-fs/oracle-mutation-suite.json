@@ -1,0 +1,105 @@
+{
+  "cases": [
+    {
+      "id": "28-mutation-sync",
+      "api": "fs.mkdirSync, fs.accessSync, fs.existsSync, fs.renameSync, fs.unlinkSync",
+      "option": "Synchronous directory creation, rename, unlink and native error fields",
+      "fixture": "mutation-sync.mjs",
+      "stdio": "regular-files",
+      "files": [
+        "qaplet-mutation/old.txt",
+        "qaplet-mutation/new.txt"
+      ],
+      "directories": [
+        "qaplet-mutation"
+      ],
+      "retained_files": {},
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "28-mutation-async",
+      "api": "fs.mkdir, fs.access, fs.rename, fs.unlink, fs.promises.rename",
+      "option": "Callback and Promise mutations with native rename failure",
+      "fixture": "mutation-async.mjs",
+      "stdio": "regular-files",
+      "files": [
+        "mutations/a/old",
+        "mutations/a/new"
+      ],
+      "directories": [
+        "mutations",
+        "mutations/a"
+      ],
+      "retained_files": {},
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "28-recursive-mutation-sync",
+      "api": "fs.mkdirSync, fs.rmSync",
+      "option": "Recursive creation, force removal and directory and missing-path failures",
+      "fixture": "recursive-mutation-sync.mjs",
+      "stdio": "regular-files",
+      "files": [
+        "tree/one/two/leaf",
+        "tree/one/two/missing"
+      ],
+      "directories": [
+        "tree",
+        "tree/one",
+        "tree/one/two"
+      ],
+      "retained_files": {},
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "28-remove-async",
+      "api": "fs.rm, fs.promises.rm",
+      "option": "File URL, forced removal and recursive removal in an owned directory",
+      "fixture": "remove-async.mjs",
+      "stdio": "regular-files",
+      "files": [
+        "remove/a/item"
+      ],
+      "directories": [],
+      "retained_files": {},
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "28-rm-tree-sync",
+      "api": "fs.rmSync",
+      "option": "Recursive removal preserves an unrelated file",
+      "fixture": "rm-tree-sync.mjs",
+      "stdio": "regular-files",
+      "files": [
+        "rm-tree/a/b/first",
+        "rm-tree/c/second",
+        "outside"
+      ],
+      "directories": [],
+      "retained_files": {
+        "outside": "preserved"
+      },
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    }
+  ]
+}

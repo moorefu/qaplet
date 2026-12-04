@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "status": "pass",
+  "scope": "Ticket 21 original composed local validation",
+  "source": "bc2a2cec31312400204267d0def4012ec028457d",
+  "producer": {
+    "path": "out/qaplet-m3/21-repair-sdk-ordinary-bc2a2ce-fixed/sdk-build.json",
+    "size_bytes": 2641278,
+    "sha256": "62fe3d80814868180935c2bc1d38146ea792ad12e931404dce4a0556abdf1b59"
+  },
+  "sdk_recipe": "3d97f59a8de04b6a2c3252fcefc417b3df1f532694565894afd86bf4648600bb",
+  "sdk_archive": {
+    "path": "out/qaplet-m3/21-repair-sdk-ordinary-bc2a2ce-fixed/artifacts/qaplet-sdk.zip",
+    "size_bytes": 29370681,
+    "sha256": "c889cf6f48347fde3b695e63f9fc80ea6969bd62adf0faf5f7c88bcbcea4a715"
+  },
+  "cli_ape": {
+    "path": "out/qaplet-m3/21-repair-sdk-ordinary-bc2a2ce-fixed/artifacts/qaplet.com",
+    "size_bytes": 5100795,
+    "sha256": "780cf891fd84d08d929bd611df89dd8d2c7898c2e293402fd9927f37e795fb7f"
+  },
+  "node_oracle": "24.21.0",
+  "hosts": [
+    {
+      "target": "linux-x64",
+      "cli": {
+        "path": "out/qaplet-m3/21-repair-ordinary-cli-linux-fixed/repository/report.json",
+        "size_bytes": 79961,
+        "sha256": "b6031a553712d981252ac73e7fd6aa2ea51fea060eeb3ca0eee7b65b213ca209"
+      },
+      "public_c": {
+        "path": "out/qaplet-m3/21-repair-ordinary-c-linux/public/report.json",
+        "size_bytes": 46779,
+        "sha256": "d9be205e4b476642feda7f9071b1713cf5e5b5b7c922e1e2006f620e030b55d9"
+      },
+      "cases": [
+        {
+          "case_id": "21-root-handled",
+          "status": "pass"
+        },
+        {
+          "case_id": "21-exception-error-channels",
+          "status": "pass"
+        },
+        {
+          "case_id": "21-initial-rejection-batch",
+          "status": "pass"
+        },
+        {
+          "case_id": "21-listener-throw-batch",
+          "status": "pass"
+        },
+        {
+          "case_id": "21-deleted-error-stack",
+          "status": "pass"
+        },
+        {
+          "case_id": "21-late-warning-cutoff",
+          "status": "pass"
+        },
+        {
+          "case_id": "21-exception-public-c",
+          "status": "pass"
+        }
+      ]
+    },
+    {
+      "target": "win-x64",
+      "cli": {
+        "path": "out/qaplet-m3/21-repair-ordinary-cli-win-fixed/repository/report.json",
+        "size_bytes": 82946,
+        "sha256": "06480f6404883b5d214fd3db7cc05553ef0770c250184e88bdd4f7bea276491e"
+      },
+      "public_c": {
+        "path": "out/qaplet-m3/21-repair-ordinary-c-win/public/report.json",
+        "size_bytes": 47311,
+        "sha256": "8fba7cada745a3b6c2a47a66f25d4d0dd5520a4e2d8b1ff6d9923237beb51c6d"
+      },
+      "cases": [
+        {
+          "case_id": "21-root-handled",
+          "status": "pass"
+        },
+        {
+          "case_id": "21-exception-error-channels",
+          "status": "pass"
+        },
+        {
+          "case_id": "21-initial-rejection-batch",
+          "status": "pass"
+        },
+        {
+          "case_id": "21-listener-throw-batch",
+          "status": "pass"
+        },
+        {
+          "case_id": "21-deleted-error-stack",
+          "status": "pass"
+        },
+        {
+          "case_id": "21-late-warning-cutoff",
+          "status": "pass"
+        },
+        {
+          "case_id": "21-exception-public-c",
+          "status": "pass"
+        }
+      ]
+    }
+  ]
+}

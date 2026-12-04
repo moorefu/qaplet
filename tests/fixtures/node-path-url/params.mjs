@@ -1,0 +1,18 @@
+import {URL,URLSearchParams} from 'node:url';
+const eq=(a,b)=>{if(JSON.stringify(a)!==JSON.stringify(b))throw new Error('URLSearchParams: '+JSON.stringify([a,b]));};
+eq(new URLSearchParams(null).toString(),'null=');eq(new URLSearchParams(7).toString(),'7=');
+eq(new URLSearchParams({a:'1',b:'2'}).toString(),'a=1&b=2');
+const p=new URLSearchParams([['b','1'],['a','x'],['a','y']]);
+eq(p.size,3);eq(p.get('a'),'x');eq(p.get('missing'),null);eq(p.getAll('a'),['x','y']);
+eq(p.has('a','x'),true);eq(p.has('a','z'),false);p.sort();eq([...p],[['a','x'],['a','y'],['b','1']]);
+p.delete('a','x');eq(p.getAll('a'),['y']);p.append('a','z');p.set('a','new');eq(p.toString(),'a=new&b=1');
+eq([...p.keys()],['a','b']);eq([...p.values()],['new','1']);eq([...p.entries()],[['a','new'],['b','1']]);
+const calls=[],self={};p.forEach(function(value,key,parent){if(this!==self||parent!==p)throw new Error('forEach context');calls.push([key,value]);},self);eq(calls,[['a','new'],['b','1']]);
+eq(new URLSearchParams('?a=%FF&b=%ED%A0%80&c=%zz&d=%EF%BB%BF').getAll('a'),['\ufffd']);
+eq([...new URLSearchParams('a=%FF&b=%ED%A0%80&c=%zz&d=%EF%BB%BF')],[['a','\ufffd'],['b','\ufffd\ufffd\ufffd'],['c','%zz'],['d','\ufeff']]);
+eq(new URLSearchParams([['\ud800','😀\udc00']]).toString(),'%EF%BF%BD=%F0%9F%98%80%EF%BF%BD');
+const q=new URLSearchParams('a=1&b=2&c=3'),seen=[];for(const entry of q){seen.push(entry);q.delete('b');q.delete('c');}eq(seen,[['a','1']]);
+const u=new URL('https://a/?x=~ '),live=u.searchParams;
+u.search='?a=1\t&b=2\r\n';eq(live,u.searchParams);eq([...live],[['a','1'],['b','2']]);
+u.href='https://b/?z=3';eq(live,u.searchParams);eq([...live],[['z','3']]);live.append('x','~ ');eq(u.href,'https://b/?z=3&x=%7E+');
+const clone=new URLSearchParams(live);clone.append('n','1');eq(live.has('n'),false);

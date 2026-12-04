@@ -1,0 +1,58 @@
+{
+  "cases": [
+    {
+      "id": "28-readdir-tree",
+      "api": "fs.readdir, fs.promises.readdir, fs.readdirSync",
+      "option": "Recursive names and Dirent parent paths in an ordinary directory tree",
+      "fixture": "readdir-tree.mjs",
+      "stdio": "regular-files",
+      "files": ["walk/a/inside/note", "walk/b/two"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "28-directory-async",
+      "api": "fs.readdir, fs.promises.readdir, fs.realpath, fs.promises.realpath",
+      "option": "File URL, Dirent, Buffer encoding, canonical path and scandir rejection",
+      "fixture": "directory-async.mjs",
+      "stdio": "regular-files",
+      "files": ["async-list/é.txt"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "28-directory-sync",
+      "api": "fs.readdirSync, fs.Dirent",
+      "option": "File URL, hex and Buffer names, Dirent identity and scandir errors",
+      "fixture": "directory-sync.mjs",
+      "stdio": "regular-files",
+      "files": ["listing/é.txt"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "28-metadata-async",
+      "api": "fs.stat, fs.lstat, fs.promises.stat, fs.promises.lstat",
+      "option": "Stats, callback ordering, lookup errors and Promise validation",
+      "fixture": "metadata-async.mjs",
+      "stdio": "regular-files",
+      "files": ["metadata.txt"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "28-metadata-sync",
+      "api": "fs.statSync, fs.lstatSync, fs.Stats",
+      "option": "File URL, Stats type and date properties, missing entries and native error fields",
+      "fixture": "metadata-sync.mjs",
+      "stdio": "regular-files",
+      "files": ["metadata.txt"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "28-realpath-sync",
+      "api": "fs.realpathSync",
+      "option": "File URL, dot segments, empty path, Buffer and hex encodings, and missing path error",
+      "fixture": "realpath-sync.mjs",
+      "stdio": "regular-files",
+      "files": ["paths/é.txt"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    }
+  ]
+}

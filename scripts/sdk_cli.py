@@ -45,7 +45,8 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
     report['artifacts'].append(audit(args,report,directory,tree,'qaplet-cli-output-observer',output))
     relay=work/'relay-retirement';(relay/'tmp').mkdir(parents=True)
     env=dict(env,TMPDIR=str(relay/'tmp'),BUILDLOG=str(output/'qaplet-cli-relay-retirement.build-commands.log'))
-    symbols=('pthread_create','pthread_tryjoin_np','WaitForSingleObject','DuplicateHandle','CloseHandle')
+    symbols=('pthread_create','pthread_tryjoin_np','WaitForSingleObject','WaitForMultipleObjects',
+             'DuplicateHandle','CloseHandle','CreateEvent','SetEvent','WriteFile','free')
     report['controlled_cli_relay']={'scope':'Actual product-source CLI with native thread-return gates',
         'cli_source':identity(ROOT/'src/cli.c'),'fixture_source':identity(sdk/'cli-relay-retirement.c'),
         'wrapped_symbols':list(symbols),'controlled_system_fixture':True}
@@ -77,9 +78,10 @@ def dual_channel_source(childargs, controlled_read=False):
             "if(v[2].exitCode!==37)throw Error('child exit')});return 'ENTRY'})")
 
 
-def execute(args, report, directory, name, argv, code, expected, stderr=b"", data=b"", pipes=False, error_contains=False, output_fault=None):
+def execute(args, report, directory, name, argv, code, expected, stderr=b"", data=b"", pipes=False, error_contains=False,
+            output_fault=None, null_stdin=False):
     work=directory/name;work.mkdir()
-    (work/"stdin.bin").write_bytes(data)
+    if not null_stdin:(work/"stdin.bin").write_bytes(data)
     started=now(); timed_out=False; flags=[]; threads=[]; failure=None
     output=[bytearray(),bytearray()]
     if output_fault:
@@ -131,10 +133,13 @@ def execute(args, report, directory, name, argv, code, expected, stderr=b"", dat
         native={"before_flags":flags,"restored_flags":restored,"full_flags_restored":flags==restored,
                 "producer_and_readers_joined":all(not t.is_alive() for t in threads),"read_chunk_bytes":4096}
     elif pipes:
-        p=subprocess.Popen(list(map(str,argv)),cwd=work,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-        try:stdout,errors=p.communicate(data,timeout=args.timeout)
+        p=subprocess.Popen(list(map(str,argv)),cwd=work,stdin=subprocess.DEVNULL if null_stdin else subprocess.PIPE,
+                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                           creationflags=subprocess.CREATE_NO_WINDOW if null_stdin else 0)
+        try:stdout,errors=p.communicate(None if null_stdin else data,timeout=args.timeout)
         except subprocess.TimeoutExpired:timed_out=True;p.kill();stdout,errors=p.communicate()
         native={"route":"actual synchronous anonymous Windows pipes; SDK attachment remains unsupported"}
+        if null_stdin:native["stdin"]="Windows NUL"
     else:
         with (work/"stdin.bin").open("rb") as fi,(work/"stdout.log").open("wb") as fo,(work/"stderr.log").open("wb") as fe:
             p=subprocess.Popen(list(map(str,argv)),cwd=work,stdin=fi,stdout=fo,stderr=fe,start_new_session=os.name!="nt")
@@ -150,8 +155,9 @@ def execute(args, report, directory, name, argv, code, expected, stderr=b"", dat
     report["commands"].append(command)
     report["cases"].append({"case_id":"qaplet-cli."+name,"required":True,"status":"pass" if passed else "fail",
         "commands":[command],"expected":{"exit_code":code,"stdout":digest(expected),"stderr":digest(stderr),"stderr_contains":error_contains},
-        "actual":{"stdout":digest(stdout),"stderr":digest(errors)},"stdin":identity(work/"stdin.bin"),"native":native,
-        "native_cleanup_complete":passed,"scope":"Actual supplied public CLI, exact raw bytes/status; timeout never proves cleanup"})
+        "actual":{"stdout":digest(stdout),"stderr":digest(errors)},"stdin":None if null_stdin else identity(work/"stdin.bin"),"native":native,
+        "native_cleanup_complete":None if null_stdin else passed,
+        "scope":"Actual supplied public CLI, exact raw bytes/status; timeout never proves cleanup"})
 
 
 def run_supplied(args, report, directory, artifacts, loader, cli, modules):
@@ -201,6 +207,11 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
         expected_error=b"qaplet: code=7 " if mode=="error" else b"qaplet: code=18 DISPATCH_LIMIT" if mode=="budget" else None
         passed=passed and (expected_error in raw if expected_error else b"qaplet: code=" not in raw)
         passed=passed and b"native cleanup incomplete" not in raw and b"standard stream restoration incomplete" not in raw
+        startup_path=work/"cli-startup-codepages.json"
+        startup_codepages=json.loads(startup_path.read_text()) if windows and startup_path.is_file() else None
+        if windows:
+            passed=passed and bool(startup_codepages and startup_codepages["input_before"]==startup_codepages["input_after"] and
+                                   startup_codepages["output_before"]==startup_codepages["output_after"])
         record=work/"cli-terminal.ndjson";rows=[json.loads(line) for line in record.read_text().splitlines()] if record.is_file() else []
         groups={stage:[{k:v for k,v in row.items() if k!="stage"} for row in rows if row["stage"]==stage] for stage in ("before","modified","restored")}
         restored=len(rows)==9 and groups["before"]==groups["restored"] and groups["before"]!=groups["modified"]
@@ -218,7 +229,8 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
             "commands":[command],"terminal_readback":identity(record) if record.is_file() else None,"rows":rows,
             "full_modes_and_flags_restored":restored,"codepage":codepage,"child_status":json.loads(status.read_text()) if status.is_file() else None,
             "startup_observations":identity(work/"cli-startup.ndjson") if (work/"cli-startup.ndjson").is_file() else None,
-            "startup_scope":"Pinned PE CRT changes WINDOW_INPUT/UTF-8 before main; explicit same-CLI help warmup freezes actual-entry baseline. Pre-CRT restoration is not claimed" if windows else None,
+            "startup_scope":"Native inherited Console readback across --version, before any SDK Runtime" if windows else None,
+            "startup_codepages":startup_codepages,
             "native_cleanup_complete":bool(passed),"scope":"Initial C prelease; first JS snapshot; released/restored old group; independent raw/VT facades; true CLI child exit; native readback; no signal claim"})
     if before!=[identity(path) for path in (host,cli)]:raise BuildError("Supplied CLI/Host bytes changed")
     if windows:
@@ -227,6 +239,30 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
         from m2_cli_relay import append_cases as relay_cases
         help_bytes=next(stdout.encode() for name,_,_,stdout,_ in sdk.CLI_CASES if name=='help')
         relay_cases(args,report,directory,artifacts/'qaplet-cli-relay-retirement.com',help_bytes)
+    record_supplied_cli(report, cli)
+
+
+def run_m3_windows_diagnostics(args, report, directory, artifacts, cli, modules):
+    import sdk
+    from m2_cli_relay import append_egress_cases
+
+    if report["host"]["os"] != "Windows":
+        raise BuildError("M3 CLI diagnostics require native Windows")
+    relay = artifacts / "qaplet-cli-relay-retirement.com"
+    before = [identity(path) for path in (cli, relay)]
+    if before[1] not in report["artifacts"]:
+        raise BuildError("Audited Ubuntu CLI relay fixture required")
+    execute(args, report, directory, "node-null-stdin-diagnostic",
+            [cli, "run", "--compat=node", modules / "node-builtin-discovery.mjs"], 1, b"",
+            b"qaplet: code=6 UNSUPPORTED\n", pipes=True, null_stdin=True)
+    help_bytes = next(stdout.encode() for name, _, _, stdout, _ in sdk.CLI_CASES if name == "help")
+    append_egress_cases(args, report, directory, relay, help_bytes)
+    if before != [identity(path) for path in (cli, relay)]:
+        raise BuildError("Supplied CLI/relay fixture bytes changed")
+    record_supplied_cli(report, cli)
+
+
+def record_supplied_cli(report, cli):
     report["cli_artifact"]=identity(cli)
     report["actual_parent_imports"]=[{"module":name,**identity(Path(module.__file__).resolve())} for name,module in sorted(sys.modules.items())
         if getattr(module,"__file__",None) and Path(module.__file__).is_file() and Path(module.__file__).resolve().parent==Path(__file__).resolve().parent]
@@ -236,6 +272,9 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
 def main():
     import sdk
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("operation", nargs="?", choices=("run",), default="run")
+    p.add_argument("--m3-windows-diagnostics", action="store_true",
+                   help="Run only the M3 Windows CLI diagnostics with their own report")
     for key in ("producer","consumer","supplied-host","artifact-dir","report"):p.add_argument("--"+key,type=Path,required=True)
     p.add_argument("--loader-dir",type=Path);p.add_argument("--loader-manifest",type=Path)
     p.add_argument("--expected-os");p.add_argument("--expected-arch");p.add_argument("--runner-label",default="local")
@@ -244,7 +283,8 @@ def main():
     guard_evidence_outputs([args.report,directory],[args.producer,args.consumer,args.loader_manifest],[args.artifact_dir,args.supplied_host.parent])
     directory.mkdir(parents=True)
     producer=json.loads(args.producer.read_text(encoding="utf-8"));consumer=json.loads(args.consumer.read_text(encoding="utf-8"))
-    report={"schema_version":1,"report_kind":"qaplet-sdk-cli","scope":"run","status":"not_run","started_at":now(),"ci":None,
+    scope = "m3-windows-diagnostics" if args.m3_windows_diagnostics else "run"
+    report={"schema_version":1,"report_kind":"qaplet-sdk-cli","scope":scope,"status":"not_run","started_at":now(),"ci":None,
         "host":host_facts(),"cases":[],"commands":[],"artifacts":[],"sdk":producer["sdk"],"sdk_recipe":producer["sdk_recipe"],
         "producer_report":identity(args.producer),"consumer_report":identity(args.consumer)}
     try:
@@ -255,8 +295,16 @@ def main():
             if sha256(path)!=artifact["sha256"] or artifact["audit"]["status"]!="pass":raise BuildError("CLI consumer differs from audited Ubuntu producer")
             report["artifacts"].append(identity(path))
         measured_host(args,report,directory);loader=select_loader(args,report)
-        run_supplied(args,report,directory,args.artifact_dir.resolve(),loader,args.supplied_host.parent.resolve()/"qaplet.com",args.supplied_host.parent.resolve()/"sdk/modules")
-        report.update(status="pass" if all(c["status"]=="pass" for c in report["cases"]) else "fail",reason="Actual supplied CLI and public SDK contrast; signal/cleanup-budget specialty deferred to ticket 22")
+        supplied = args.supplied_host.parent.resolve()
+        artifacts = args.artifact_dir.resolve()
+        cli, modules = supplied / "qaplet.com", supplied / "sdk/modules"
+        if args.m3_windows_diagnostics:
+            run_m3_windows_diagnostics(args, report, directory, artifacts, cli, modules)
+            reason = "Actual supplied Windows CLI Node stdin refusal and controlled relay egress"
+        else:
+            run_supplied(args, report, directory, artifacts, loader, cli, modules)
+            reason = "Actual supplied CLI and public SDK contrast; signal/cleanup-budget specialty deferred to ticket 22"
+        report.update(status="pass" if all(c["status"]=="pass" for c in report["cases"]) else "fail", reason=reason)
     except (BuildError,OSError,ValueError,KeyError) as error:report.update(status="fail",reason=str(error))
     report["finished_at"]=now();write_evidence_report(args.report,report)
     print(json.dumps({"status":report["status"],"report":str(args.report),"reason":report["reason"]}));return report["status"]!="pass"

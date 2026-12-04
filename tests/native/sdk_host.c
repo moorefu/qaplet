@@ -244,6 +244,10 @@ static int abi_contract(void) {
 }
 
 int main(int argc, char **argv) {
+  if(argc==2 && !strncmp(argv[1],"--m3-stdio-",11)){extern int sdk_m3_stdio(const char *);return sdk_m3_stdio(argv[1]);}
+  if(argc==3 && !strcmp(argv[1],"--m3-runtime")){extern int sdk_m3_runtime(const char *);return sdk_m3_runtime(argv[2]);}
+  if(argc==3 && !strcmp(argv[1],"--m3-capabilities")){extern int sdk_m3_capabilities(const char *);return sdk_m3_capabilities(argv[2]);}
+  if(argc==3 && !strcmp(argv[1],"--m3-cjs")){extern int sdk_m3_cjs(const char *);return sdk_m3_cjs(argv[2]);}
   if (argc > 1 && !strncmp(argv[1], "--m2-cli-", 9)) { extern int sdk_cli(int,char **); return sdk_cli(argc,argv); }
   if (argc > 1 && !strncmp(argv[1], "--m2-mixed", 10)) { extern int sdk_mixed(int,char **); return sdk_mixed(argc,argv); }
   extern int sdk_runtime(const char *), sdk_cli_contract(const char *);
@@ -264,7 +268,13 @@ int main(int argc, char **argv) {
     puts("scalar: 42; closed: true");
     return 0;
   }
-  if (argc > 1 && !strncmp(argv[1], "--m2-process", 12)) { extern int sdk_process(int,char **); return sdk_process(argc,argv); }
+  if (argc > 1 && (!strncmp(argv[1], "--m2-process", 12) ||
+                   !strcmp(argv[1], "--m3-execfile-limits") ||
+                   !strcmp(argv[1], "--m3-execfile-held") ||
+                   !strcmp(argv[1], "--m3-execfile-retirement"))) {
+    extern int sdk_process(int, char **);
+    return sdk_process(argc, argv);
+  }
   if (argc > 1 && !strncmp(argv[1], "--m2-stdio", 10)) { extern int sdk_stdio(int,char **); return sdk_stdio(argc,argv); }
   if (argc > 1 && !strncmp(argv[1], "--m2-tty", 8)) { extern int sdk_tty(int,char **); return sdk_tty(argc,argv); }
   if (argc != 2) return 2;

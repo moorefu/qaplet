@@ -1,0 +1,2 @@
+globalThis.unknownExtensionBody = true;
+throw new Error('unknown extension body');

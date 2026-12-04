@@ -1,0 +1,11 @@
+import {URL} from 'node:url';
+const eq=(a,b)=>{if(a!==b)throw new Error('URL mutator: '+JSON.stringify([a,b]));};
+const u=new URL('https://user:p@EXAMPLE.com:443/a');u.protocol='http:';u.hostname='例え.テスト';u.port='80';u.pathname='/a/../b?c#d';u.search='q=hello world~';u.hash='h space';u.username='a😀';u.password='x:y';
+eq(u.href,'http://a%F0%9F%98%80:x%3Ay@xn--r8jz45g.xn--zckzah/b%3Fc%23d?q=hello%20world~#h%20space');eq(u.origin,'http://xn--r8jz45g.xn--zckzah');
+eq(u.protocol,'http:');eq(u.username,'a%F0%9F%98%80');eq(u.password,'x%3Ay');eq(u.hostname,'xn--r8jz45g.xn--zckzah');eq(u.port,'');eq(u.pathname,'/b%3Fc%23d');eq(u.search,'?q=hello%20world~');eq(u.hash,'#h%20space');
+u.host='EXAMPLE.org:123';u.port='invalid';u.protocol='mailto:';eq(u.host,'example.org:123');eq(u.protocol,'http:');
+const p=u.searchParams;u.href='file:///C|/a/../b';eq(u.href,'file:///C:/b');eq(p,u.searchParams);eq(p.size,0);eq(u.toString(),u.toJSON());
+const opaque=new URL('data:space ?x');opaque.search='';eq(opaque.href,'data:space%20');
+const other=new URL('data:space #h');other.hash='';eq(other.href,'data:space%20');
+const inert=new URL('mailto:a@b');inert.host='other';inert.pathname='changed';inert.username='user';inert.password='pass';inert.port='80';eq(inert.href,'mailto:a@b');
+let converted=0;try{Object.getOwnPropertyDescriptor(URL.prototype,'href').set.call({},{toString(){converted++;return 'https://a/';}});}catch(e){if(!(e instanceof TypeError)||e.code!==undefined)throw e;}eq(converted,1);

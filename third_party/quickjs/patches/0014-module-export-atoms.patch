@@ -1,0 +1,93 @@
+diff --git a/quickjs.c b/quickjs.c
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -30997,39 +30997,45 @@
+     return m;
+ }
+ 
+-int JS_AddModuleExport(JSContext *ctx, JSModuleDef *m, const char *export_name)
+-{
+-    JSExportEntry *me;
+-    JSAtom name;
+-    name = JS_NewAtom(ctx, export_name);
++int JS_AddModuleExportAtom(JSContext *ctx, JSModuleDef *m, JSAtom name)
++{
+     if (name == JS_ATOM_NULL)
+         return -1;
+-    me = add_export_entry2(ctx, NULL, m, JS_ATOM_NULL, name,
+-                           JS_EXPORT_TYPE_LOCAL);
++    return add_export_entry2(ctx, NULL, m, JS_ATOM_NULL, name,
++                             JS_EXPORT_TYPE_LOCAL) ? 0 : -1;
++}
++
++int JS_AddModuleExport(JSContext *ctx, JSModuleDef *m, const char *export_name)
++{
++    JSAtom name = JS_NewAtom(ctx, export_name);
++    int ret = JS_AddModuleExportAtom(ctx, m, name);
+     JS_FreeAtom(ctx, name);
+-    if (!me)
+-        return -1;
+-    else
+-        return 0;
++    return ret;
++}
++
++int JS_SetModuleExportAtom(JSContext *ctx, JSModuleDef *m, JSAtom name,
++                          JSValue val)
++{
++    JSExportEntry *me;
++
++    if (name != JS_ATOM_NULL) {
++        me = find_export_entry(ctx, m, name);
++        if (me) {
++            set_value(ctx, me->u.local.var_ref->pvalue, val);
++            return 0;
++        }
++    }
++    JS_FreeValue(ctx, val);
++    return -1;
+ }
+ 
+ int JS_SetModuleExport(JSContext *ctx, JSModuleDef *m, const char *export_name,
+                        JSValue val)
+ {
+-    JSExportEntry *me;
+-    JSAtom name;
+-    name = JS_NewAtom(ctx, export_name);
+-    if (name == JS_ATOM_NULL)
+-        goto fail;
+-    me = find_export_entry(ctx, m, name);
++    JSAtom name = JS_NewAtom(ctx, export_name);
++    int ret = JS_SetModuleExportAtom(ctx, m, name, val);
+     JS_FreeAtom(ctx, name);
+-    if (!me)
+-        goto fail;
+-    set_value(ctx, me->u.local.var_ref->pvalue, val);
+-    return 0;
+- fail:
+-    JS_FreeValue(ctx, val);
+-    return -1;
++    return ret;
+ }
+ 
+ int JS_SetModulePrivateValue(JSContext *ctx, JSModuleDef *m, JSValue val)
+diff --git a/quickjs.h b/quickjs.h
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1312,11 +1312,16 @@
+                            JSModuleInitFunc *func);
+ /* can only be called before the module is instantiated */
+ int JS_AddModuleExport(JSContext *ctx, JSModuleDef *m, const char *name_str);
++/* Borrows name; the module retains a duplicate on success. */
++int JS_AddModuleExportAtom(JSContext *ctx, JSModuleDef *m, JSAtom name);
+ int JS_AddModuleExportList(JSContext *ctx, JSModuleDef *m,
+                            const JSCFunctionListEntry *tab, int len);
+ /* can only be called after the module is instantiated */
+ int JS_SetModuleExport(JSContext *ctx, JSModuleDef *m, const char *export_name,
+                        JSValue val);
++/* Borrows name and consumes val, including on failure. */
++int JS_SetModuleExportAtom(JSContext *ctx, JSModuleDef *m, JSAtom name,
++                          JSValue val);
+ int JS_SetModuleExportList(JSContext *ctx, JSModuleDef *m,
+                            const JSCFunctionListEntry *tab, int len);
+ /* associate a JSValue to a C module */

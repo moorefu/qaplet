@@ -64,6 +64,17 @@ a cleanup error. Recorded finite waits are cumulative active-wait budgets,
 not a hard limit on the entire close/quiesce/native-destructor call. A supervisor
 timeout is an incomplete execution, never proof of native cleanup.
 
+`scripts/sdk_node_mixed.py` builds the Node-mode C Host outside the source tree
+using a frozen Ubuntu `--supplier` report and its `--archive`. It runs a real
+child, file streams, stdio, timers, Host events and native work together.
+The cases exercise full-queue delivery, both stop/claim orders, strong exit,
+execution-budget failure, closing an unsettled entry and shared Work/I/O
+admission limits. Replay the audited Host
+on another platform with `--replay UBUNTU_OUT/report.json` and the same archive.
+Provide `--loader` on hosts that need the native APE loader and a fresh
+`--output-dir`. `--case` selects individual cases. The report separates child
+exit, Context close, physical worker join and SDK quiescence.
+
 M2 `qaplet_get_resource_snapshot` adds an independent, versioned POD alongside
 the existing snapshots. It reports the shared Work/I/O operation and data
 reservations, I/O endpoint/operation/data current values and peaks, and the
@@ -337,6 +348,14 @@ URLs. Native Windows drives are uppercase in URLs, with path case supplied by
 OS realpath rather than global lowercasing. Only regular source files are read;
 nonblocking open avoids waiting on a FIFO before rejecting it.
 
+The separate Node CJS exact-file route applies the same nonblocking regular-file
+admission. Relative require requests start with `./`, start with two dots, or
+are exactly `.`. Windows also accepts the `.\` prefix. A literal `...cjs` uses
+the parent directory lookup, and `.hidden.cjs` uses package lookup. A final
+forward slash or forward-slash-delimited dot segment selects directory lookup.
+A first-resolution `realpath` ENOMEM is an allocation refusal and
+permanently latches MEMORY_LIMIT even when JavaScript catches the thrown error.
+
 Module names reject NUL, including computed dynamic names at the engine's narrow
 module-name conversion boundary. Ordinary bridge strings retain embedded NUL.
 Query/fragment, nonempty authority, extra leading URL slashes, encoded NUL or
@@ -460,7 +479,10 @@ including NUL, and preserves the actual OS exit without normalization.
 
 Before entry execution the CLI explicitly attaches supported current standard
 routes. Regular files and verified overlapped Windows byte pipes use the SDK
-backends. Synchronous Windows pipes remain unsupported (`null` JS exports).
+backends. Node-mode CLI also supports inherited synchronous Windows byte pipes
+through cancellable native I/O helpers. Public SDK attachment accepts Windows
+byte pipes opened for overlapped I/O. Legacy eval and default run leave
+synchronous Windows pipe exports as `null` in `qaplet:stdio`.
 The CLI authorizes temporary shared `O_NONBLOCK` on POSIX pipes, saves the full
 flags, coordinates exclusive IO while running, and restores flags only after
 those native operations retire. Hosts sharing inherited open file descriptions
@@ -488,11 +510,17 @@ the Host waits for the actual completion before retiring that storage. If the
 completion cannot be confirmed, it reports incomplete Host output and retains
 the event, OVERLAPPED and copied bytes until process exit. Async regular files
 remain unsupported. This Host operation does not enlarge Runtime limits.
-The pinned PE CRT enables `WINDOW_INPUT` and selects UTF-8 before `main`.
-Console checks record that startup effect separately, then compare complete
-mode restoration with the actual CLI-entry baseline. Restoration of the mode
-that existed before this fixed CRT ran is not claimed by these local checks.
-Ticket 22 separately closes the real signal/Ctrl+C and cleanup-budget matrix.
+The standalone Windows x86-64 CLI captures the inherited Console modes and
+both code pages at the PE entry before the pinned CRT runs. It restores and
+reads back those values after CLI cleanup. The native `cli-consume` launcher
+sets distinct modes and code pages before running `--version`, then reads the
+same Console handles after the child exits. Earlier receipts cover restoration
+to the CLI-entry baseline measured after CRT startup.
+Ticket 22 covers the real signal/Ctrl+C cleanup matrix. In Node mode the CLI
+shares a cumulative five-second active native wait budget across cleanup.
+On expiry it retains outstanding native operations and reports a cleanup
+failure with OS exit status 1 independently of the application exit code.
+Ticket 30 checks that outcome using an explicitly held stdio operation.
 
 `sdk.py cli-consume` extracts the selected SDK ZIP outside both checkouts,
 compiles its public CLI contrast/launcher, and executes raw-byte CLI contracts,
@@ -533,20 +561,26 @@ python3 scripts/sdk_guest.py export --build-report out/sdk/build.json \
   --distribution out/sdk/artifacts --page-size 65536 \
   --manifest out/sdk-64k/payload.json --selection out/sdk-64k/selection.json \
   --report out/sdk-64k/export.json
-python3 scripts/arm64_guest.py run --cache /main/checkout/.cache/guests \
+python3 scripts/arm64_guest.py run --sdk-64k --cache /main/checkout/.cache/guests \
   --page-size 65536 --manifest out/sdk-64k/payload.json \
-  --timeout 900 --command-timeout 60 --report out/sdk-64k/guest.json
+  --timeout 1800 --command-timeout 60 --report out/sdk-64k/guest.json
 python3 scripts/sdk_guest.py import --selection out/sdk-64k/selection.json \
   --guest-report out/sdk-64k/guest.json --report out/sdk-64k/import.json
 ```
 
-Export verifies the current SDK product recipe, complete ZIP/distribution,
-public components, three executable slices and producer-derived ARM64 loader.
-It emits all 98 required public cases; export success has
+The explicit 64 KiB SDK profile gives the fixed `qaplet-host.m3-cjs` command
+1,200 seconds in the 1,800-second guest run. The catalog supplies each other
+command's deadline. Export verifies the current SDK product recipe, complete
+ZIP/distribution, public components, three executable slices and
+producer-derived ARM64 loader. It emits the required public case catalog with
 `evidence_verified=false`. Import and its read-only `verify` alias replay the
 locked system/TCG command, kernel/config and signed-input identities, actual
 serial CPU/page facts, original raw logs, before/after payload hashes, cleanup
-and the authoritative process catalog. Guest results remain
+and the authoritative process catalog. For the 64 KiB profile, retain
+`evidence/<report_id>/qemu-clock.json` with the guest report. Import checks the
+exact QEMU UTC endpoints and their containment in the host report, and derives
+the elapsed time subject to the 1,800-second limit from the original monotonic
+nanosecond endpoints. Guest results remain
 `execution_mode=emulated-system`. Native coverage takes priority; qemu-user and
 cross compilation supply no kernel coverage.
 
@@ -729,3 +763,86 @@ TTY consumer。`python scripts/sdk_tty.py run --producer FILE --build-report FIL
 --artifact-dir DIR --report FILE` 在 Windows 消费相同 APE 字节。报告保存完整模式原件、
 原生 Console/controller 操作、真正 join/取消/关闭事实及故障配方；真实 PTY/ConPTY
 仅是 Host 验证设施。当前本地与 deferred Cross/Full 范围见票 18 实施记录。
+
+
+### Current instance process view (M3 ticket07)
+
+Node-mode `node:process` and the global process share one real EventEmitter-backed
+object. Its env and cwd mutations belong to that Runtime. The old
+`qaplet:runtime` frozen argv/cwd and `qaplet:process` default launch environment,
+initial cwd and explicit-path interpretation remain creation snapshots. Explicit
+accepted child options are copied before later caller/view mutations.
+
+`qaplet_get_m3_string` appends CURRENT_ENV, CURRENT_CWD,
+CURRENT_DRIVE_CWD (A=0 through Z=25), and ACTUAL_EXECUTABLE queries. They copy
+native backing, enter no JS, are owner-only, reject Host callback reentry as
+BUSY, and remain readable through CLOSED before destroy. Initial enum values
+retain their snapshot meaning. Native backing is distinct from replacing the
+public `process.env` property with an ordinary JS object. Instance capability
+JSON reports native current counts and effective env/path limits without
+inspecting that public property; it is an allocation-free, any-thread copied
+query, with HostNotify reentry still BUSY.
+
+CLI node argv includes the actual launcher and canonical entry. Embedding SDK
+argv is explicitly supplied and mutable process.argv is separate from the
+frozen legacy array. execPath detects the actual Host image; a supplied Host or
+launcher description does not override it, and the image does not imply support
+for launching JS. Versions identify Qaplet and the actual pinned QuickJS commit,
+without Node/V8/addon ABI fields.
+
+Windows environment keys use ordinal Unicode case comparison. CLI capture reads
+raw Windows environment/argument strings instead of Cosmopolitan path rewriting.
+Directory overrides use the current view: homedir and POSIX tmpdir use native
+backing; Windows tmpdir reads actual public env properties, including replacement
+objects. Missing home uses the real OS profile, independent of inherited home
+variables. Missing Windows SystemRoot and windir uses GetWindowsDirectory plus
+temp; observed original Node instead returns `undefined\temp` in that exact
+case. Env pair/byte and path defaults are1024 /1MiB /32KiB, with all owned Native
+storage inside the existing16MiB total. Deterministic refusal is an ordinary
+ERR_QAPLET_LIMIT; real allocation failure retains the first core cause.
+
+### Node application finish
+
+`qaplet_run` drives a started Node application until it finishes, stops, or
+fails. `qaplet_pump` and `qaplet_run_once` can return while the application is
+still running. At genuine idle, `beforeExit` runs with a complete nextTick
+and jobs checkpoint. Referenced work can revive the application and cause
+another `beforeExit` when that work finishes. A referenced worker retains
+liveness through owner result handoff and its checkpoint.
+
+The final `exit` hook runs synchronously once. The owner seals the application
+without another jobs checkpoint and begins managed native retirement. The copied M3 snapshot
+reports application state, reason, signed Int32 exit code, and root settlement
+alongside execution phase, core lifecycle and native cleanup state. A pending
+root can finish with reason `QAPLET_APP_REASON_UNSETTLED_ENTRY` and phase
+`PENDING`. The default exit code is 13 for that reason when the prior code
+is unset or zero. An exit listener can change the code while the reason and
+unsettled root remain visible. The CLI emits `UNSETTLED_ENTRY` and returns
+the application's code through the native OS exit boundary.
+If a natural exit listener throws, an assigned code, including zero, remains
+the application code. An unset code falls back to 1. The driver can report the
+execution diagnostic alongside an unsettled entry reason and a pending root
+phase. The CLI uses the finished application code after checking the core cause
+and completing host cleanup.
+
+After finish, ordinary event posts and another top-level entry return
+`QAPLET_BAD_STATE`. The Host still calls `close`, confirms `quiesce`, then
+calls `destroy`. Start another application in a new Runtime.
+
+### Process warnings
+
+The actual default process warning printer consumes one shared and per-process
+listener registration. Default hard limits remain256 per object and4096 total;
+warning thresholds remain separate. stderr IGNORE suppresses physical output
+while actual observers still receive deferred warning events. Removing the
+printer suppresses its output. Diagnostics copy safe branded Error data without
+getters, Proxy traps or toString (B20), unlike the observed Node Proxy printer
+behavior. JS user listeners still receive the original warning argument.
+Managed warning output retains data/operation/helper ownership until the actual
+physical completion/join barrier; CLOSED alone does not prove retirement.
+
+`sdk.py node-process-consume` extracts a sealed SDK outside both source trees and
+compiles only public headers/archive. It distinguishes ordinary env/cwd/argv,
+limits, safe errors and actual child snapshots from controlled allocation and
+HostNotify reentry cases. Platform receipts and known differences are recorded
+separately; the process view does not add future exit/nextTick/stdio methods.

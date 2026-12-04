@@ -4,6 +4,7 @@
 import argparse
 from datetime import datetime
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -29,9 +30,92 @@ from nightly_toolchain import write_json
 from startup import check_ci_commit, ci_facts, measured_host, select_loader
 from workflow_support import guard_evidence_outputs, workspace, write_evidence_report
 
+PACKAGE_SCHEMA_VERSION = 1
+PACKAGE_VERSION = "0.1.0"
+
+# Operation -> (specialized consumer module, fixture arguments, writes output-dir).
+# A module of None uses package_consume's existing general/example/fault route.
+CONSUMERS = {
+    "package-consume": (None, (), True),
+    "example-consume": (None, (), True),
+    "node-example-consume": (None, (), True),
+    "fault-consume": (None, (), True),
+    "tty-consume": ("sdk_tty", (), True),
+    "mixed-consume": ("sdk_mixed", (), True),
+    "cli-consume": ("sdk_cli", ("cli", "modules"), True),
+    "capabilities-consume": ("sdk_capabilities", ("cli", "modules"), True),
+    "node-resources-consume": ("sdk_node_resources", (), True),
+    "node-abort-consume": ("sdk_node_abort", (), True),
+    "node-buffer-consume": ("sdk_node_buffer", (), True),
+    "node-events-consume": ("sdk_node_events", ("cli", "modules"), True),
+    "node-process-consume": ("sdk_node_process", ("cli", "modules"), True),
+    "node-path-url-consume": ("sdk_node_path_url", (), True),
+    "cjs-consume": ("sdk_cjs", ("modules",), True),
+    "node-format-consume": ("sdk_node_format", ("formats",), True),
+    "node-exit-consume": ("sdk_node_exit", (), True),
+    "node-finish-consume": ("sdk_node_finish", (), True),
+    "node-checkpoints-consume": ("sdk_node_checkpoints", ("checkpoints",), True),
+    "node-timers-consume": ("sdk_node_timers", ("timers",), True),
+    "node-execution-consume": ("sdk_node_execution", (), True),
+    "node-writable-consume": ("sdk_node_writable", (), True),
+    "node-readable-consume": ("sdk_node_readable", (), True),
+    "node-readline-consume": ("sdk_node_readline", ("cli",), True),
+    "node-duplex-consume": ("sdk_node_duplex", (), True),
+    "node-stdio-consume": ("sdk_node_stdio", ("cli",), True),
+    "node-tty-consume": ("sdk_node_tty", (), True),
+    "node-signals-consume": ("sdk_node_signals", (), True),
+    "node-files-consume": ("sdk_node_files", (), True),
+    "node-package-consume": ("sdk_node_package", ("packages",), True),
+}
+
 # Source, public distribution name, object, recorded compile step. host-values.c
 # is included by host-contract.c, so it is shipped/hashed but not compiled twice.
 HOST_UNITS = (
+    ("tests/native/sdk_node_package.c", "host-node-package.c", None, None),
+    ("tests/native/sdk_node_timers.c", "host-node-timers.c", None, None),
+    ("tests/native/sdk_node_execution_config.c", "host-node-execution-config.c", None, None),
+    ("tests/native/sdk_node_execution_deadline.c", "host-node-execution-deadline.c", None, None),
+    ("tests/native/sdk_node_execution_active.c", "host-node-execution-active.c", None, None),
+    ("tests/native/sdk_node_execution_probes.c", "host-node-execution-probes.c", None, None),
+    ("tests/native/sdk_node_exit.c", "host-node-exit.c", None, None),
+    ("tests/native/sdk_node_finish.c", "host-node-finish.c", None, None),
+    ("tests/native/sdk_node_checkpoints.c", "host-node-checkpoints.c", None, None),
+    ("tests/native/sdk_node_checkpoints_faults.c", "node-checkpoint-faults.c", None, None),
+    ("tests/native/sdk_node_format.c", "host-node-format.c", None, None),
+    ("tests/native/sdk_node_json.c", "host-node-json.c", None, None),
+    ("tests/native/sdk_node_format_faults.c", "node-format-faults.c", None, None),
+    ("tests/native/sdk_node_format_close_faults.c", "node-format-close-faults.c", None, None),
+    ("tests/native/sdk_node_format_open_faults.c", "node-format-open-faults.c", None, None),
+    ("tests/native/sdk_node_writable.c", "host-node-writable.c", None, None),
+    ("tests/native/sdk_node_readable.c", "host-node-readable.c", None, None),
+    ("tests/native/sdk_node_readline.c", "host-node-readline.c", None, None),
+    ("tests/native/sdk_node_duplex.c", "host-node-duplex.c", None, None),
+    ("tests/native/sdk_node_stdio.c", "host-node-stdio.c", None, None),
+    ("tests/native/sdk_node_util.c", "host-node-util.c", None, None),
+    ("tests/native/sdk_node_tty.c", "host-node-tty.c", None, None),
+    ("tests/native/sdk_node_signals.c", "host-node-signals.c", None, None),
+    ("tests/native/sdk_node_stdio_faults.c", "host-node-stdio-faults.c", None, None),
+    ("tests/native/sdk_node_cli_stdio_probe.c", "node-cli-stdio-probe.c", None, None),
+    ("tests/native/sdk_node_files.c", "host-node-files.c", None, None),
+    ("tests/native/sdk_node_files_faults.c", "host-node-files-faults.c", None, None),
+    ("tests/native/sdk_node_path_url.c", "host-node-path-url.c", None, None),
+    ("tests/native/sdk_node_path_url_gc.c", "host-node-path-url-gc.c", None, None),
+    ("tests/native/sdk_node_process.c", "host-node-process.c", None, None),
+    ("tests/native/sdk_node_abort_gc.c", "host-node-abort-gc.c", None, None),
+    ("tests/native/sdk_node_abort.c", "host-node-abort.c", None, None),
+    ("tests/native/sdk_node_buffer.c", "host-node-buffer.c", None, None),
+    ("tests/native/sdk_m3_cjs_close_faults.c", "m3-cjs-close-faults.c", None, None),
+    ("tests/native/sdk_m3_cjs_faults.c", "m3-cjs-faults.c", None, None),
+    ("tests/native/sdk_m3_cjs.c", "host-m3-cjs.c", "m3-cjs.o", "host-m3-cjs-compile"),
+    ("tests/native/sdk_node_events.c", "host-node-events.c", None, None),
+    ("tests/native/sdk_node_events_gc.c", "host-node-events-gc.c", None, None),
+    ("tests/native/sdk_node_warning_retirement.c", "node-warning-retirement.c", None, None),
+    ("tests/native/sdk_node_resources.c", "host-node-resources.c", None, None),
+    ("tests/native/sdk_m3_query_retirement.c", "m3-query-retirement.c", None, None),
+    ("tests/native/sdk_m3_capability_faults.c", "m3-capability-faults.c", None, None),
+    ("tests/native/sdk_m3_capabilities.c", "host-m3-capabilities.c", "m3-capabilities.o", "host-m3-capabilities-compile"),
+    ("tests/native/sdk_m3_faults.c", "m3-faults.c", None, None),
+    ("tests/native/sdk_m3_runtime.c", "host-m3-runtime.c", "m3-runtime.o", "host-m3-runtime-compile"),
     ("tests/native/sdk_temp.h", "sdk_temp.h", None, None),
     ("tests/native/sdk_cli_signal_arm.c", "cli-signal-arm.c", None, None),
     ("tests/native/sdk_cli_signal.c", "cli-signal.c", None, None),
@@ -85,8 +169,16 @@ RECIPE = ("include/qaplet.h", "src/runtime_internal.h", "src/io_internal.h", "sr
           "tests/fixtures/modules/entry.mjs", "tests/fixtures/modules/dependency.js")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/modules").rglob("*"))
                 if path.is_file() and path.relative_to(ROOT).as_posix() not in RECIPE)
-RECIPE += ("src/cli.c", "tests/native/sdk_process_winchild.c", "scripts/m2_process_pe.py", "scripts/sdk_matrix.py", "scripts/sdk_guest.py")
+RECIPE += ("scripts/sdk_node_abort.py", "scripts/node_abort_types.py", "types/node-abort.d.ts")
+RECIPE += ("scripts/node_timers_types.py", "types/node-timers.d.ts", "scripts/sdk_node_timers.py")
+RECIPE += ("src/node_timers.c", "src/node_timers.h", "src/node_timers.js", "src/node_timers_source.h", "scripts/embed_node_timers.py", "scripts/node_timers_acceptance.py")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-timers").rglob("*")) if path.is_file())
+RECIPE += ("src/node_abort.c", "src/node_abort.h", "src/node_abort.js", "src/node_abort_source.h", "scripts/embed_node_abort.py", "tests/fixtures/node-abort/event-target.mjs")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-abort").rglob("*"))
+                if path.is_file() and path.relative_to(ROOT).as_posix() not in RECIPE)
+RECIPE += ("src/cli.c", "src/cli_console.h", "tests/native/sdk_process_winchild.c", "scripts/m2_process_pe.py", "scripts/sdk_matrix.py", "scripts/sdk_guest.py")
 RECIPE += ("examples/application.c", "examples/application-m2.c", "examples/SDK-README.md", "scripts/sdk_m2_example.py")
+RECIPE += ("examples/application-node.c", "scripts/sdk_node_example.py")
 RECIPE += ("tests/fixtures/sdk/m2-example-input.bin",)
 RECIPE += ("scripts/sdk_tty.py", "scripts/m2_tty_terminal.py")
 RECIPE += ("scripts/sdk_mixed.py",)
@@ -94,6 +186,84 @@ RECIPE += ("scripts/sdk_cli.py",)
 RECIPE += ("scripts/m2_cli_output.py",)
 RECIPE += ("scripts/m2_cli_relay.py",)
 RECIPE += ("src/pipe_write.h",)
+RECIPE += ("src/cjs.c", "src/cjs.h", "types/cjs.d.ts", "types/cjs-types.d.ts", "src/node_module_store.c", "src/node_module_store.h", "src/node_package_resolver.c", "src/node_os_error.h")
+RECIPE += ("scripts/node_package_acceptance.py", "scripts/node_package_os_acceptance.py", "scripts/node_package_cache_mutation.py", "scripts/node_package_review_regression.py", "scripts/sdk_node_package.py")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-package").rglob("*")) if path.is_file())
+RECIPE += ("scripts/node_format_acceptance.py", "scripts/node_format_os_acceptance.py", "scripts/node_format_oracle_mutation.py", "scripts/sdk_node_format.py", "tests/native/engine_module_attributes.c")
+RECIPE += ("src/node_exit.js", "scripts/node_exit_acceptance.py", "scripts/sdk_node_exit.py", "tests/native/engine_termination.c")
+RECIPE += tuple(path.relative_to(ROOT).as_posix()
+                for path in sorted((ROOT / "tests/fixtures/node-exceptions").iterdir()) if path.is_file())
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-exit").rglob("*")) if path.is_file())
+RECIPE += ("scripts/node_finish_acceptance.py", "scripts/sdk_node_finish.py")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-finish").rglob("*")) if path.is_file())
+RECIPE += ("types/node-format.d.ts", "docs/development/node-module-formats.md")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-format").rglob("*")) if path.is_file())
+RECIPE += ("src/node_files.c", "src/node_file_metadata.inc", "src/node_file_metadata_work.inc", "src/node_file_directory.inc", "src/node_file_realpath.inc", "src/node_file_remove.inc", "src/node_file_remove_windows.inc", "src/node_files_windows.inc", "src/node_files.h", "src/node_files.js", "src/node_files_source.h", "scripts/embed_node_files.py", "scripts/node_files_types.py", "types/node-fs.d.ts", "scripts/node_files_acceptance.py", "scripts/node_files_c_acceptance.py", "scripts/sdk_node_files.py", "docs/development/node-files.md")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-fs").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
+RECIPE += ("src/node_resources.c", "src/node_resources.h", "src/node_buffer.c", "src/node_buffer.h", "src/node_buffer.js", "src/node_buffer_js.h", "scripts/node_buffer_source.py")
+RECIPE += ("src/cjs_lexer_js.h", "scripts/embed_cjs_lexer.py",
+           "third_party/cjs-module-lexer/lexer.js", "third_party/cjs-module-lexer/LICENSE",
+           "third_party/cjs-module-lexer/source.lock.json")
+RECIPE += ("scripts/sdk_node_buffer.py", "scripts/node_buffer_acceptance.py", "scripts/node_buffer_types.py", "scripts/node_buffer_oracle_cases.mjs", "scripts/node_buffer_numeric_cases.mjs", "types/node-buffer.d.ts")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-buffer").rglob("*")) if path.is_file())
+RECIPE += ("scripts/sdk_node_resources.py",)
+RECIPE += ("src/node_stream.c", "src/node_stream.h", "src/node_stream.js", "src/node_stream_source.h",
+           "scripts/embed_node_stream.py", "scripts/node_stream_types.py", "scripts/sdk_node_writable.py",
+           "types/node-stream.d.ts", "types/node-tty.d.ts", "scripts/node_tty_pty.py",
+           "tests/fixtures/node-oracle/tty-raw.mjs", "tests/fixtures/node-oracle/tty-resize.mjs",
+           "tests/fixtures/node-oracle/tty-unicode.mjs", "tests/fixtures/node-oracle/tty-sdk.mjs",
+           "tests/fixtures/node-oracle/tty-stream-close.mjs",
+           "scripts/sdk_node_tty.py", "scripts/node_tty_console.py", "scripts/node_tty_evidence.py",
+           "docs/development/node-tty.md")
+RECIPE += ("scripts/sdk_node_signals.py", "scripts/node_signals_console.py",
+           "tests/fixtures/node-oracle/process-signals.mjs")
+RECIPE += ("src/node_readline.c", "src/node_readline.h", "src/node_readline.js", "src/node_readline_source.h",
+           "scripts/embed_node_readline.py", "scripts/node_readline_types.py", "scripts/sdk_node_readline.py",
+           "types/node-readline.d.ts")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readline").rglob("*")) if path.is_file())
+RECIPE += ("src/node_util.c", "src/node_util.h", "src/node_util.js", "src/node_util_source.h",
+           "scripts/embed_node_util.py", "scripts/node_util_types.py", "types/node-util.d.ts",
+           "tests/fixtures/node-oracle/util-console-suite.json", "tests/fixtures/node-oracle/util-console-routes.cjs",
+           "tests/fixtures/node-oracle/util-core.mjs", "tests/fixtures/node-oracle/util-json.cjs",
+           "tests/fixtures/node-oracle/console-pipe.cjs", "tests/fixtures/node-oracle/console-pipe-pressure.cjs")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-util").glob("*.mjs")))
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-writable").rglob("*")) if path.is_file())
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-readable").rglob("*")) if path.is_file())
+RECIPE += ("scripts/sdk_node_duplex.py",)
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-duplex").rglob("*")) if path.is_file())
+RECIPE += ("scripts/sdk_node_readable.py", "scripts/node_readable_acceptance.py")
+RECIPE += ("tests/fixtures/node-oracle/fs-stream-promise-hooks-suite.json",
+           "tests/fixtures/node-oracle/fs-stream-promise-hooks.cjs")
+RECIPE += ("scripts/sdk_node_stdio.py", "scripts/node_oracle.py", "tests/fixtures/node-oracle/stdio-suite.json",
+           "tests/fixtures/node-oracle/stdio-redirected.mjs", "tests/fixtures/node-oracle/stdio-tail.cjs",
+           "tests/fixtures/node-oracle/stdio-broken.cjs", "tests/fixtures/node-oracle/stdio-input.mjs")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-stdio").rglob("*")) if path.is_file())
+RECIPE += ("tests/fixtures/node-oracle/writable-default-hard-limits.mjs", "tests/fixtures/node-oracle/writable-types.ts",
+           "scripts/node_writable_acceptance.py")
+RECIPE += ("src/node_events.c", "src/node_events.h", "src/node_events.js", "src/node_events_source.h", "scripts/embed_node_events.py", "types/node-events.d.ts")
+RECIPE += ("src/node_execution.c", "src/node_execution.h", "scripts/node_execution_acceptance.py", "scripts/sdk_node_execution.py", "types/node-performance.d.ts", "docs/development/node-execution.md")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-execution").rglob("*")) if path.is_file())
+RECIPE += ("src/node_warnings.c", "src/node_warnings.h", "src/node_checkpoints.c", "src/node_checkpoints.h", "scripts/node_checkpoints_acceptance.py", "scripts/sdk_node_checkpoints.py", "types/node-checkpoints.d.ts", "docs/development/node-checkpoints.md")
+RECIPE += ("scripts/m3_checkpoint_cli.py",)
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-checkpoints").rglob("*")) if path.is_file())
+RECIPE += ("src/node_process.c", "src/node_process_view.c", "src/node_process.h", "src/node_process.js", "src/node_process_source.h", "scripts/embed_node_process.py", "types/node-process.d.ts", "types/node-os.d.ts")
+RECIPE += ("src/node_child_process.js", "src/node_child_process_source.h", "types/node-child_process.d.ts",
+           "tests/fixtures/node-oracle/child-process-flood.mjs", "tests/fixtures/node-oracle/child-process-context.mjs",
+           "tests/fixtures/node-oracle/child-process-stdio.mjs", "tests/fixtures/node-oracle/child-process-suite.json",
+           "scripts/node_child_process_acceptance.py")
+RECIPE += ("tests/fixtures/node-oracle/child-process-signal.mjs", "tests/fixtures/node-oracle/child-process-edges.mjs")
+RECIPE += ("tests/fixtures/node-oracle/child-process-inherit-pipe.mjs",)
+RECIPE += ("tests/fixtures/node-oracle/child-process-execfile.mjs", "tests/fixtures/node-oracle/child-process-execfile-types.ts")
+RECIPE += ("scripts/sdk_node_events.py", "scripts/sdk_node_process.py")
+RECIPE += ("scripts/sdk_cjs.py", "scripts/sdk_node_path_url.py")
+RECIPE += ("src/node_path_url.c", "src/node_path_url.h", "src/node_path_prelude.js", "src/node_path_source.h", "scripts/embed_node_path_url.py", "scripts/node_path_url_types.py", "scripts/node_path_url_matrix.py", "scripts/node_path_url_acceptance.py", "scripts/node_path_acquire.py", "types/node-path.d.ts", "third_party/node-path/path.js", "third_party/node-path/LICENSE", "third_party/node-path/source.lock.json", "docs/development/node-path-url.md")
+RECIPE += ("src/node_url_intrinsics.js", "src/node_url_facade.js", "src/node_url_bundle.js", "src/node_url_source.h", "scripts/node_url_bundle.py", "scripts/node_url_transform.cjs", "scripts/node_url_inputs.py", "types/node-url.d.ts")
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "third_party/node-url").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
+RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-path-url").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
+RECIPE += ("src/capabilities.c", "src/capabilities_generated.h", "src/version_generated.h", "compat/matrix.json",
+           "compat/matrix.schema.json", "scripts/capabilities.py", "scripts/sdk_capabilities.py", "types/node-module.d.ts",
+           "types/node-errors.d.ts")
+RECIPE += ("scripts/m3_product_cli.py", "tests/fixtures/node-oracle/fs-stream-unsupported.mjs")
 RECIPE += ("scripts/guest_observation.py",)
 RECIPE += ("scripts/sdk_signal.py", "scripts/m2_cli_signal.py", "scripts/m2_cli_signal_windows.py",
            "scripts/m2_cli_signal_budget.py", "scripts/m2_cli_signal_mixed.py", "scripts/m2_cli_signal_strong.py")
@@ -119,9 +289,20 @@ M2_RUNTIME_METADATA = {"abi_version": RUNTIME_METADATA["abi_version"],
     "capabilities": RUNTIME_METADATA["capabilities"], "instance_capabilities": RUNTIME_METADATA["capabilities"],
     "defaults": RUNTIME_METADATA["defaults"], "m2_defaults": sdk_m2_example.M2_DEFAULTS}
 M2_EXAMPLE_CASES = sdk_m2_example.CASES
-# The full 1100 process cycles have a bounded validation budget, shared with
-# the guest catalog. Ordinary cases retain the caller's usual short timeout.
-HOST_TIMEOUTS = {"qaplet-host.m2-process-js-cycles": 300}
+# The 1100 process cycles and 1024 CJS cycles have bounded validation budgets.
+# Ordinary cases retain the caller's usual short timeout.
+HOST_TIMEOUTS = {
+    "qaplet-host.m2-process-js-cycles": 300,
+    "qaplet-host.m3-cjs": 180,
+}
+
+
+def explicit_native_timeout(case_id, host):
+    target = (host.get("os"), host.get("cpu"), host.get("execution_arch"), host.get("execution_mode"))
+    if case_id == "qaplet-host.m3-cjs" and target == ("Darwin", "x86_64", "x86_64", "native"):
+        return 360
+    return HOST_TIMEOUTS.get(case_id)
+
 
 HOST_CASES = (
     ("m2-process-cli-child", ["--m2-process-cli-child", "{cli}", "{launcher}"], "M2 process CLI child: factory environment snapshot; explicit path/argv; stdio whitelist; nested M2 creation, copied READY/EOF; actual exit/reap and quiescent cleanup: pass\n"),
@@ -149,6 +330,12 @@ HOST_CASES = (
     ("m2-process-js-finish-after", ["--m2-process-js-finish-after", "{self}", "{launcher}"], "M2 process JS bytes: default three pipes; copied binary write; concurrent stdout/stderr pull; BUSY; EOF; separate exit and close; automatic result retirement: pass\n"),
     ("m2-process-js-bytes", ["--m2-process-js-bytes", "{self}", "{launcher}"], "M2 process JS bytes: default three pipes; copied binary write; concurrent stdout/stderr pull; BUSY; EOF; separate exit and close; automatic result retirement: pass\n"),
     ("m2-process-js-basic", ["--m2-process-js-basic", "{self}", "{launcher}"], "M2 process JS basic: explicit spawn; owner exit/reap Promise; managed closure; result and cleanup: pass\n"),
+    ("m2-process-node-retirement", ["--m2-process-node-retirement", "{self}", "{launcher}"], "M3 child retirement: one held unref slot; natural, explicit exit, stop and FAILED reap before close; direct close reaps separately: pass\n"),
+    ("m2-process-node-limits", ["--m2-process-node-limits", "{self}", "{launcher}"], "M3 child limits: encoded argv/env and direct path refuse synchronously before submission; ordinary missing file still emits ENOENT: pass\n"),
+    ("m2-process-node-admission", ["--m2-process-node-admission", "{self}", "{launcher}"], "M3 child admission: full public listener budget; reachable managed child; stream close order and exact resource retirement: pass\n"),
+    ("m3-execfile-limits", ["--m3-execfile-limits", "{self}", "{launcher}"], "M3 execFile limits: atomic timer and listener admission, separate capture ceilings, retained output accounting and final retirement: pass\n"),
+    ("m3-execfile-held", ["--m3-execfile-held", "{self}", "{launcher}"], "M3 execFile held: Abort callback kept partial output and a live owned child; quota refused until native reap: pass\n"),
+    ("m3-execfile-retirement", ["--m3-execfile-retirement", "{self}", "{launcher}"], "M3 execFile retirement: natural, exit, stop, FAILED and close suppress callbacks and reap owned children: pass\n"),
     ("m2-stdio-c-close-js", ["--m2-stdio-c-close-js"], "M2 stdio C-close JS observation: no IO task; bounded completion/ref through full jobs; unref explicit pump; Runtime close suppresses pending user jobs; original handles and cleanup preserved: pass\n"),
     ("m2-stdio-js-errors", ["--m2-stdio-js-errors"], "M2 stdio ordinary JS error: callback code7 preserves OPEN and attached streams; later JS consumes EOF and returns42; terminal cleanup remains explicit: pass\n"),
     ("m2-stdio-classify", ["--m2-stdio-classify"], "M2 stdio inspect: default untouched; real stdin pipe/file/invalid classification; separate attach support: pass\n"),
@@ -239,6 +426,9 @@ HOST_CASES = (
     ("m2-creation", ["--m2-creation"], "M2 creation: 256 public heap/native budgets; allocation versus metadata precheck; null failures and complete rollback; fresh cleanup: pass\n"),
     ("m2-diagnostics", ["--m2-diagnostics"], "M2 diagnostics: independent versioned POD; factory rollback; sizes/tails; bounded caller buffers; CLOSED cross-thread query: pass\n"),
     ("m2-runtime", ["--m2-runtime"], "M2 runtime: explicit empty instance; idle drive; CLOSED/native quiescent; destroy: pass\n"),
+    ("m3-runtime", ["--m3-runtime", "{modules}/node-minimal.mjs"], "M3 explicit mode, one start, same-application drive, eval rejection and close: pass\n"),
+    ("m3-capabilities", ["--m3-capabilities", "{modules}/node-builtin-discovery.mjs"], "M3 copied static/instance capabilities and truthful Node module discovery: pass\n"),
+    ("m3-cjs", ["--m3-cjs", "{modules}/cjs-entry.cjs"], "M3 CJS: wrapper, real repair/retry, cache ownership, finite limits, stop/deadline and close: pass\n"),
     ("close-states", ["--close-states"], "close states: normal/error/PENDING/STOP_REQUESTED/STOPPED/FAILED; reentry; raw cleanup; retained handle: pass\n"),
     ("close-concurrent", ["--close-concurrent"], "close concurrent: producer overlap observed; post/snapshot/stop stable; CLOSED calls drained before destroy: pass\n"),
     ("close-competition", ["--close-competition"], "close competition: actual allocation refusal and worker stop in both recorded orders; first cause survives close: pass\n"),
@@ -291,6 +481,9 @@ HOST_CASES = (
 
 
 CLI_CASES = (
+    ("node-file", ["run", "--compat=node", "{modules}/node-minimal.mjs"], 0, "", ""),
+    ("node-eval-refused", ["eval", "--compat=node", "--source", "42"], 2, "", "qaplet: INVALID_ARGUMENT"),
+    ("node-mode-invalid", ["run", "--compat=unknown", "{modules}/node-minimal.mjs"], 2, "", "qaplet: INVALID_ARGUMENT"),
     ("eval-background-error", ["eval", "--source", "import('qaplet:timers').then(t=>{t.setImmediate(()=>{Promise.resolve().then(()=>{});throw Error('background')});return 'ENTRY'})"], 1, "", "qaplet: code=7 "),
     ("eval-background-budget", ["--max-dispatches", "600", "eval", "--source", "import('qaplet:timers').then(t=>{t.setImmediate(()=>{function again(){Promise.resolve().then(again)}again()});return 'ENTRY'})"], 1, "", "qaplet: code=18 DISPATCH_LIMIT"),
     ("eval-unref-done", ["eval", "--source", "import('qaplet:timers').then(t=>{t.setTimeout(()=>{throw Error('unref ran')},60000).unref();return 42})"], 0, "42\n", ""),
@@ -302,7 +495,7 @@ CLI_CASES = (
     ("eval-timer-result", ["eval", "--source", "import('qaplet:timers').then(({setTimeout})=>{setTimeout(()=>{},0);return 42})"], 0, "42\n", ""),
     ("eval-timer-unref", ["eval", "--source", "import('qaplet:timers').then(({setTimeout})=>new Promise(resolve=>setTimeout(()=>resolve(42),0).unref()))"], 1, "", "qaplet: UNSETTLED_ENTRY"),
     ("run-timer-tla", ["run", "{modules}/timer-tla.mjs"], 0, "", ""),
-    ("help", ["--help"], 0, "Usage: qaplet [--timeout-ms N] [--max-dispatches N] run <file> [-- args...]\n       qaplet [--timeout-ms N] [--max-dispatches N] eval --source <text>\n       qaplet --help | --version\nrun uses ESM; argv contains only args after --. eval uses Script.\neval prints scalar values, raw UTF-8 strings, or 0x-prefixed hex bytes, then a newline.\nZero budgets use finite SDK defaults. Exit: 0 success, 1 execution, 2 arguments.\n", ""),
+    ("help", ["--help"], 0, "Usage: qaplet [--timeout-ms N] [--max-dispatches N] run [--compat=node] <file> [-- args...]\n       qaplet [--timeout-ms N] [--max-dispatches N] eval --source <text>\n       qaplet capabilities --json\n       qaplet --help | --version\nrun uses ESM; argv contains only args after --. eval uses Script.\neval prints scalar values, raw UTF-8 strings, or 0x-prefixed hex bytes, then a newline.\nZero budgets use finite SDK defaults. Exit: 0 success, 1 execution, 2 arguments.\n", ""),
     ("version", ["--version"], 0, "qaplet 0.1.0 (Embed SDK ABI 1)\n", ""),
     ("eval-number", ["eval", "--source", "6 * 7"], 0, "42\n", ""),
     ("eval-undefined", ["eval", "--source", "undefined"], 0, "undefined\n", ""),
@@ -348,6 +541,15 @@ CLI_CASES = (
 
 
 def recipe():
+    from capabilities import generate
+    generate(check=True)
+    from embed_cjs_lexer import generate as cjs_lexer_source
+    cjs_lexer_source(check=True)
+    from embed_node_path_url import generate as path_url_source
+    from embed_node_util import generate as util_source
+    from node_url_inputs import check as url_inputs
+    path_url_source(check=True);url_inputs()
+    util_source(check=True)
     return [{"path": name, "sha256": sha256(ROOT / name), "size_bytes": (ROOT / name).stat().st_size}
             for name in RECIPE]
 
@@ -419,9 +621,10 @@ def package_consume(args, report, directory):
     external = Path(tempfile.mkdtemp(prefix="qaplet-sdk-consumer-"))
     if external.is_relative_to(ROOT) or external.is_relative_to(Path(workspace(ROOT)["main_checkout"])):
         raise BuildError("Package consumer must be outside the source tree")
+    source = "application-node.c" if args.operation == "node-example-consume" else "application.c"
     report["external_consumer"] = {"directory": str(external), "package": identity(supplied / producer["package"]["file"]),
         "include_directories": [str(external / "sdk/include")], "private_headers": False,
-        "archive": str(external / "sdk/lib/libqaplet.a"), "source": str(external / "sdk/application.c")}
+        "archive": str(external / "sdk/lib/libqaplet.a"), "source": str(external / "sdk" / source)}
     with zipfile.ZipFile(supplied / producer["package"]["file"]) as archive:
         archive.extractall(external)
     check_package(producer, external, check_archive=False)
@@ -446,9 +649,28 @@ def package_consume(args, report, directory):
     helpers = prepare_portable_helpers(args, report, directory, tree)
     report.update(sdk=producer["sdk"], sdk_recipe=producer["sdk_recipe"], producer_report=identity(args.build_report),
                   package=producer["package"])
+    if args.operation == 'node-example-consume':
+        from sdk_node_example import run_cases, selected_inputs
+        try:
+            compile_example(args, report, directory, tree, helpers, external / 'sdk', external / 'node-example-build', output,
+                            application='application-node')
+            measured_host(args, report, directory)
+            loader = select_loader(args, report)
+            inputs = selected_inputs(producer['package'], report['artifacts'][-1], report['loader'] if loader else None)
+            run_cases(report, directory, external, output / 'qaplet-node-example.com', loader, args.timeout, inputs)
+            check_package(producer, external, check_archive=False)
+            check_package(producer, supplied)
+            verify_inputs(args, report, directory, stage='after')
+            recheck(report['native_toolchain'], original, component('cosmocc', purpose=consumption_purpose('build', args.controlled_probe)))
+            report.update(status='pass' if all(case['status'] == 'pass' for case in report['cases']) else 'fail',
+                          reason='Sealed Node-mode C example compiled and run outside the source checkout')
+        finally:
+            shutil.rmtree(external)
+            report['external_consumer']['directory_removed'] = not external.exists()
+        return
     if args.operation == 'example-consume':
         compile_example(args, report, directory, tree, helpers, external / 'sdk', external / 'm1-example-build', output)
-        compile_example(args, report, directory, tree, helpers, external / 'sdk', external / 'm2-example-build', output, m2=True)
+        compile_example(args, report, directory, tree, helpers, external / 'sdk', external / 'm2-example-build', output, application='application-m2')
         measured_host(args, report, directory)
         loader = select_loader(args, report)
         example_cases(args, report, directory, output / 'qaplet-example.com', external / 'sdk/modules', loader)
@@ -459,19 +681,14 @@ def package_consume(args, report, directory):
         report.update(status='pass' if all(case['status'] == 'pass' for case in report['cases']) else 'fail',
                       reason='Both sealed SDK C creation examples compiled outside the checkout and executed; full package/native catalogs remain separate')
         return
-    if args.operation in ("tty-consume", "mixed-consume", "cli-consume"):
-        if args.operation == "cli-consume":
-            from sdk_cli import compile_consumers, run_supplied
-        elif args.operation == "mixed-consume":
-            from sdk_mixed import compile_consumers, run_supplied
-        else:
-            from sdk_tty import compile_consumers, run_supplied
-        compile_consumers(args,report,directory,tree,helpers,external / "sdk",external / args.operation,output)
+    consumer = CONSUMERS.get(args.operation)
+    if consumer and consumer[0]:
+        module = importlib.import_module(consumer[0])
+        module.compile_consumers(args,report,directory,tree,helpers,external / "sdk",external / args.operation,output)
         measured_host(args,report,directory)
         loader=select_loader(args,report)
-        if args.operation == "cli-consume":
-            run_supplied(args,report,directory,output,loader,supplied / "qaplet.com",external / "sdk/modules")
-        else:run_supplied(args,report,directory,output,loader)
+        fixture_arguments = {"cli": supplied / "qaplet.com", "modules": external / "sdk/modules", "formats": external / "sdk/node-format", "checkpoints": external / "sdk/node-checkpoints", "packages": external / "sdk/node-package", "timers": external / "sdk/node-timers"}
+        module.run_supplied(args,report,directory,output,loader,*(fixture_arguments[key] for key in consumer[1]))
         check_package(producer,external,check_archive=False)
         verify_inputs(args,report,directory,stage="after")
         recheck(report["native_toolchain"],original,component("cosmocc",purpose=consumption_purpose("build",args.controlled_probe)))
@@ -487,7 +704,7 @@ def package_consume(args, report, directory):
         compile_aggregate_consumer(args, report, directory, tree, helpers, external / "sdk", external / "aggregate-build", output, faults=True)
     else:
         compile_example(args, report, directory, tree, helpers, external / "sdk", external / "build", output)
-        compile_example(args, report, directory, tree, helpers, external / "sdk", external / "m2-example-build", output, m2=True)
+        compile_example(args, report, directory, tree, helpers, external / "sdk", external / "m2-example-build", output, application="application-m2")
         compile_work_host(args, report, directory, tree, helpers, external / "sdk", external / "work-build", output)
         compile_timer_host(args, report, directory, tree, helpers, external / "sdk", external / "timer-build", output)
         compile_process_consumer(args, report, directory, tree, helpers, external / "sdk", external / "process-build", output)
@@ -556,8 +773,10 @@ def package_consume(args, report, directory):
                  for mode, expected, platforms in PROCESS_FAULT_CASES if ("Windows" if os.name == "nt" else "POSIX") in platforms]
     else:
         artifact = output / "qaplet-process-host.com"
-        cases = [(suffix, [value.replace("{self}", str(artifact)).replace("{cli}", str(supplied / "qaplet.com")).replace("{launcher}", str(loader[0]) if loader else "-") for value in arguments], expected, ["Windows", "POSIX"])
-                 for suffix, arguments, expected in HOST_CASES if suffix.startswith("m2-process-")]
+        cases = [(suffix, [value.replace("{self}", str(artifact)).replace("{cli}", str(supplied / "qaplet.com")).replace("{launcher}", str(loader[0]) if loader else "-") for value in arguments], expected,
+                  ["POSIX"] if suffix == "m3-execfile-held" else ["Windows", "POSIX"])
+                 for suffix, arguments, expected in HOST_CASES if suffix.startswith(("m2-process-", "m3-execfile-")) and
+                 (suffix != "m3-execfile-held" or os.name != "nt")]
     for suffix, arguments, expected, platforms in cases:
         executed, stdout, stderr = run(report, directory, artifact.stem + "." + suffix,
             [*loader, artifact, *arguments], args.timeout, expected=None)
@@ -621,9 +840,28 @@ def relative_identity(path, root):
     return {"file": path.relative_to(root).as_posix(), "sha256": sha256(path), "size_bytes": path.stat().st_size}
 
 
+def type_reference_closure(directory):
+    """Verify the declaration files that an SDK consumer actually receives."""
+    import re
+    directory = directory.resolve()
+    declarations = sorted(directory.rglob("*.d.ts"))
+    references = []
+    for source in declarations:
+        text = source.read_text(encoding="utf-8")
+        for name in re.findall(r'///\s*<reference\s+path=[\x22\x27]([^\x22\x27]+)', text):
+            target = (source.parent / name).resolve()
+            if not target.is_relative_to(directory) or not target.is_file():
+                raise BuildError("SDK declaration reference is missing or outside types: " + source.name + " -> " + name)
+            references.append({"from": source.relative_to(directory).as_posix(),
+                               "to": target.relative_to(directory).as_posix()})
+    return {"declarations": len(declarations), "references": references}
+
+
 def seal_package(report, output):
     distribution = output / "sdk"
-    manifest = {"schema_version": 1, "name": "qaplet-embed-sdk", "version": "0.1.0", **M2_RUNTIME_METADATA,
+    report["type_reference_closure"] = type_reference_closure(distribution / "types")
+    manifest = {"schema_version": PACKAGE_SCHEMA_VERSION, "name": "qaplet-embed-sdk",
+        "version": PACKAGE_VERSION, **M2_RUNTIME_METADATA,
         "capability_names": ["lifecycle", "sync-script", "scalar-result", "owner-thread", "pod-snapshot", "resource-base",
             "copied-values", "promise-jobs", "file-modules", "execution-budgets", "module-policy", "host-modules",
             "pod-events", "resource-limits", "cooperative-stop", "runtime-snapshot", "m2-runtime", "m2-wait", "m2-timers", "host-notify", "process", "m2-work", "process-io", "stdio", "tty"],
@@ -649,6 +887,9 @@ def seal_package(report, output):
 
 
 def check_package(producer, supplied, check_archive=True):
+    closure = type_reference_closure(supplied / "sdk/types")
+    if producer.get("type_reference_closure", closure) != closure:
+        raise BuildError("SDK declaration reference closure differs from producer")
     package = producer["package"]
     members = package["members"]
     expected = {item["file"]: item for item in members}
@@ -682,7 +923,16 @@ def check_package(producer, supplied, check_archive=True):
         if relative_identity(supplied / name, supplied) != item:
             raise BuildError("Extracted SDK package member differs from producer: " + name)
     manifest = read_json(supplied / "sdk/manifest.json")
-    if {key: manifest[key] for key in RUNTIME_METADATA} != RUNTIME_METADATA or manifest["sdk_recipe_id"] != producer["sdk_recipe"]["sha256"]:
+    if not isinstance(manifest, dict):
+        raise BuildError("SDK package manifest must be a JSON object")
+    schema = manifest.get("schema_version")
+    if type(schema) is not int or schema != PACKAGE_SCHEMA_VERSION:
+        raise BuildError("SDK package has an unsupported schema version")
+    if manifest.get("version") != PACKAGE_VERSION:
+        raise BuildError("SDK package has an unsupported SDK version")
+    if (type(manifest.get("abi_version")) is not int or
+            {key: manifest[key] for key in RUNTIME_METADATA} != RUNTIME_METADATA or
+            manifest["sdk_recipe_id"] != producer["sdk_recipe"]["sha256"]):
         raise BuildError("SDK manifest ABI/capabilities/defaults/recipe mismatch")
     if {key: manifest[key] for key in M2_RUNTIME_METADATA} != M2_RUNTIME_METADATA:
         raise BuildError("SDK manifest M2 instance capabilities/effective finite defaults mismatch")
@@ -844,9 +1094,10 @@ def compile_process_consumer(args, report, directory, tree, helpers, sdk, work, 
     report["process_child"] = identity(output / "sdk/process-child.exe")
 
 
-def compile_example(args, report, directory, tree, helpers, sdk, work, output, m2=False):
-    name = "qaplet-m2-example" if m2 else "qaplet-example"
-    source = "application-m2.c" if m2 else "application.c"
+def compile_example(args, report, directory, tree, helpers, sdk, work, output, application="application"):
+    suffix = application.removeprefix("application")
+    name = "qaplet" + suffix + "-example"
+    source = application + ".c"
     (work / "tmp").mkdir(parents=True)
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / (name + ".build-commands.log")))
@@ -973,14 +1224,63 @@ def build(args, report, directory):
     (distribution / "include").mkdir(parents=True)
     (distribution / "lib/.aarch64").mkdir(parents=True)
     shutil.copyfile(ROOT / "include/qaplet.h", distribution / "include/qaplet.h")
+    (distribution / "compat").mkdir()
+    for name in ("matrix.json", "matrix.schema.json"):
+        shutil.copyfile(ROOT / "compat" / name, distribution / "compat" / name)
+    (distribution / "types").mkdir()
+    shutil.copyfile(ROOT / "types/node-module.d.ts", distribution / "types/node-module.d.ts")
+    shutil.copyfile(ROOT / "types/node-abort.d.ts", distribution / "types/node-abort.d.ts")
+    shutil.copyfile(ROOT / "types/node-buffer.d.ts", distribution / "types/node-buffer.d.ts")
+    shutil.copyfile(ROOT / "types/node-events.d.ts", distribution / "types/node-events.d.ts")
+    for name in ("node-process.d.ts","node-os.d.ts","node-path.d.ts","node-url.d.ts","node-format.d.ts","node-checkpoints.d.ts","node-timers.d.ts","node-performance.d.ts","node-child_process.d.ts","node-util.d.ts","node-errors.d.ts"):
+        shutil.copyfile(ROOT / "types" / name,distribution / "types" / name)
+    for name in ("cjs.d.ts", "cjs-types.d.ts"):
+        shutil.copyfile(ROOT / "types" / name, distribution / "types" / name)
     shutil.copyfile(ROOT / "examples/embed.c", distribution / "embed.c")
     shutil.copyfile(ROOT / "examples/application.c", distribution / "application.c")
     shutil.copyfile(ROOT / "examples/application-m2.c", distribution / "application-m2.c")
+    shutil.copyfile(ROOT / "examples/application-node.c", distribution / "application-node.c")
     shutil.copyfile(ROOT / "tests/fixtures/sdk/m2-example-input.bin", distribution / "m2-example-input.bin")
     shutil.copyfile(ROOT / "examples/SDK-README.md", distribution / "README.md")
     for source_name, delivered, _, _ in HOST_UNITS:
         shutil.copyfile(ROOT / source_name, distribution / delivered)
     shutil.copytree(ROOT / "tests/fixtures/modules", distribution / "modules")
+    shutil.copytree(ROOT / "tests/fixtures/node-abort", distribution / "node-abort")
+    shutil.copytree(ROOT / "tests/fixtures/node-buffer", distribution / "node-buffer")
+    shutil.copytree(ROOT / "tests/fixtures/node-fs", distribution / "node-fs")
+    shutil.copytree(ROOT / "tests/fixtures/node-writable", distribution / "node-writable")
+    shutil.copytree(ROOT / "tests/fixtures/node-readable", distribution / "node-readable")
+    shutil.copytree(ROOT / "tests/fixtures/node-readline", distribution / "node-readline")
+    shutil.copytree(ROOT / "tests/fixtures/node-duplex", distribution / "node-duplex")
+    shutil.copytree(ROOT / "tests/fixtures/node-stdio", distribution / "node-stdio")
+    shutil.copytree(ROOT / "tests/fixtures/node-util", distribution / "node-util")
+    shutil.copyfile(ROOT / "tests/fixtures/node-oracle/writable-default-hard-limits.mjs",
+                    distribution / "node-writable/default-hard-limits.mjs")
+    shutil.copyfile(ROOT / "types/node-fs.d.ts",distribution / "types/node-fs.d.ts")
+    shutil.copyfile(ROOT / "types/node-stream.d.ts",distribution / "types/node-stream.d.ts")
+    shutil.copyfile(ROOT / "types/node-tty.d.ts",distribution / "types/node-tty.d.ts")
+    shutil.copyfile(ROOT / "docs/development/node-tty.md",distribution / "TTY-README.md")
+    (distribution / "node-tty").mkdir()
+    shutil.copyfile(ROOT / "tests/fixtures/node-oracle/tty-sdk.mjs", distribution / "node-tty/tty-sdk.mjs")
+    shutil.copyfile(ROOT / "types/node-readline.d.ts",distribution / "types/node-readline.d.ts")
+    shutil.copyfile(ROOT / "docs/development/node-files.md",distribution / "FILES-README.md")
+    shutil.copytree(ROOT / "tests/fixtures/node-path-url", distribution / "node-path-url")
+    shutil.copytree(ROOT / "tests/fixtures/node-format", distribution / "node-format")
+    shutil.copytree(ROOT / "tests/fixtures/node-package", distribution / "node-package")
+    shutil.copytree(ROOT / "tests/fixtures/node-exit", distribution / "node-exit")
+    shutil.copytree(ROOT / "tests/fixtures/node-checkpoints", distribution / "node-checkpoints")
+    shutil.copytree(ROOT / "tests/fixtures/node-timers", distribution / "node-timers")
+    shutil.copytree(ROOT / "tests/fixtures/node-execution", distribution / "node-execution")
+    shutil.copyfile(ROOT / "docs/development/node-execution.md",distribution / "EXECUTION-README.md")
+    shutil.copyfile(ROOT / "docs/development/node-checkpoints.md",distribution / "CHECKPOINTS-README.md")
+    shutil.copyfile(ROOT / "third_party/node-path/LICENSE", distribution / "NODE-PATH-LICENSE")
+    shutil.copyfile(ROOT / "third_party/cjs-module-lexer/LICENSE", distribution / "CJS-MODULE-LEXER-LICENSE")
+    shutil.copyfile(ROOT / "third_party/cjs-module-lexer/source.lock.json", distribution / "compat/cjs-module-lexer-inputs.json")
+    shutil.copyfile(ROOT / "third_party/node-path/source.lock.json", distribution / "compat/node-path-inputs.json")
+    shutil.copyfile(ROOT / "docs/development/node-path-url.md", distribution / "PATH-URL-README.md")
+    shutil.copyfile(ROOT / "third_party/node-url/AUDITED-NOTICES.txt", distribution / "NODE-URL-NOTICES.txt")
+    shutil.copyfile(ROOT / "third_party/node-url/derived-graph.json", distribution / "compat/node-url-derived-graph.json")
+    shutil.copyfile(ROOT / "third_party/node-url/source.lock.json", distribution / "compat/node-url-inputs.json")
     shutil.copyfile(ROOT / "third_party/quickjs/LICENSE", distribution / "QUICKJS-LICENSE")
     shutil.copyfile(ROOT / "tests/native/sdk_process_winchild.c", distribution / "process-child.c")
     shutil.copyfile(ROOT / "LICENSE", distribution / "LICENSE")
@@ -1003,7 +1303,19 @@ def build(args, report, directory):
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / "qaplet-host.build-commands.log"))
     objects = []
-    for index, path in enumerate([ROOT / "src/runtime.c", ROOT / "src/loop.c", ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c", ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c", ROOT / "src/values.c", ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c", *(source / name for name in SOURCES)]):
+    for index, path in enumerate([
+        ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c",
+        ROOT / "src/node_timers.c", ROOT / "src/node_buffer.c", ROOT / "src/node_files.c",
+        ROOT / "src/node_stream.c", ROOT / "src/node_readline.c", ROOT / "src/node_util.c",
+        ROOT / "src/node_events.c", ROOT / "src/node_process.c", ROOT / "src/node_process_view.c",
+        ROOT / "src/node_warnings.c", ROOT / "src/node_path_url.c", ROOT / "src/loop.c",
+        ROOT / "src/process.c", ROOT / "src/io.c", ROOT / "src/stdio.c", ROOT / "src/js_io.c",
+        ROOT / "src/js_async.c", ROOT / "src/work.c", ROOT / "src/execution.c",
+        ROOT / "src/node_checkpoints.c", ROOT / "src/node_execution.c", ROOT / "src/values.c",
+        ROOT / "src/modules.c", ROOT / "src/host_module.c", ROOT / "src/events.c", ROOT / "src/timers.c",
+        ROOT / "src/capabilities.c", ROOT / "src/cjs.c", ROOT / "src/node_module_store.c",
+        ROOT / "src/node_package_resolver.c", *(source / name for name in SOURCES),
+    ]):
         obj = work / (path.stem + ".o")
         run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
             args.compile_timeout, work, environment)
@@ -1035,17 +1347,17 @@ def build(args, report, directory):
     cli_work = work / "cli"
     (cli_work / "tmp").mkdir(parents=True)
     cli_environment = dict(environment, TMPDIR=str(cli_work / "tmp"), BUILDLOG=str(output / "qaplet.build-commands.log"))
-    run(report, directory, "cli-compile", [tree / "bin/cosmocc", "-Os", "-I" + str(distribution / "include"),
+    run(report, directory, "cli-compile", [tree / "bin/cosmocc", "-Os", "-DQAPLET_CLI_CONSOLE_BOOTSTRAP", "-I" + str(distribution / "include"),
         "-c", ROOT / "src/cli.c", "-o", cli_work / "cli.o"], args.compile_timeout, cli_work, cli_environment)
     link_portable(args, report, directory, tree, helpers, "qaplet", [cli_work / "cli.o", archive],
-                  cli_work / "qaplet.com", cli_work, cli_environment)
+                  cli_work / "qaplet.com", cli_work, cli_environment, libraries=("-Wl,--wrap=WinMain", "-lm", "-lpthread"))
     publish_ape(cli_work, output, "qaplet", helpers, ape_helpers.source_cache(args.helper_source_cache.resolve(),
                 consumption_purpose("build", args.controlled_probe)))
     cli_artifact = audit(args, report, directory, tree, "qaplet", output)
     cli_artifact["build_commands"] = identity(output / "qaplet.build-commands.log")
     report["artifacts"].append(cli_artifact)
     compile_example(args, report, directory, tree, helpers, distribution, work / "example", output)
-    compile_example(args, report, directory, tree, helpers, distribution, work / "m2-example", output, m2=True)
+    compile_example(args, report, directory, tree, helpers, distribution, work / "m2-example", output, application="application-m2")
     seal_package(report, output)
     report["sdk"] = {"abi_version": 1, "recipe_id": report["sdk_recipe"]["sha256"],
         "components": [{"file": path.relative_to(output).as_posix(), **identity(path)}
@@ -1137,8 +1449,10 @@ def consume(args, report, directory):
         cli_path.chmod(cli_path.stat().st_mode | 0o111)
         m2_example_path.chmod(m2_example_path.stat().st_mode | 0o111)
     for suffix, arguments, expected in HOST_CASES:
+        if suffix == "m3-execfile-held" and os.name == "nt":
+            continue
         case_id = "qaplet-host." + suffix
-        timeout = HOST_TIMEOUTS.get(case_id, args.timeout)
+        timeout = explicit_native_timeout(case_id, report["host"]) or args.timeout
         mixed = suffix in ("m2-mixed-stop", "m2-mixed-races", "m2-mixed-nonreturning")
         cwd = directory / case_id if mixed else ROOT
         child_evidence = None
@@ -1233,7 +1547,7 @@ def consume(args, report, directory):
 def main():
     cache = Path(workspace(ROOT)["cache_root"])
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("build", "run", "package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume", "matrix"))
+    parser.add_argument("operation", choices=("build", "run", *CONSUMERS, "matrix"))
     parser.add_argument("--profile", choices=("fast", "cross"), default="cross")
     parser.add_argument("--target-plan", type=Path, help="Explicit CI native target plan; never narrows Full")
     parser.add_argument("--input-report", type=Path, action="append", default=[])
@@ -1263,7 +1577,7 @@ def main():
     directory = args.report.resolve().parent / "evidence" / str(uuid.uuid4())
     if args.operation != "build":
         try:
-            guard_evidence_outputs([args.report, directory, *([args.output_dir] if args.operation in ("package-consume", "example-consume", "fault-consume", "tty-consume", "mixed-consume", "cli-consume") else [])],
+            guard_evidence_outputs([args.report, directory, *([args.output_dir] if CONSUMERS.get(args.operation, (None, (), False))[2] else [])],
                 [args.build_report, args.loader_manifest, *args.input_report],
                 [*([args.artifact.resolve().parent] if args.artifact else []),
                  *([args.loader_dir] if args.loader_dir else []), *args.input_dir],
@@ -1281,7 +1595,7 @@ def main():
             from sdk_matrix import matrix
             matrix(args, report, directory)
         else:
-            {"build": build, "run": consume, "package-consume": package_consume, "example-consume": package_consume, "fault-consume": package_consume,"tty-consume":package_consume,"mixed-consume":package_consume,"cli-consume":package_consume}[args.operation](args, report, directory)
+            {"build": build, "run": consume, **dict.fromkeys(CONSUMERS, package_consume)}[args.operation](args, report, directory)
     except BuildError as error:
         report.update(status=error.status, reason=str(error))
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:

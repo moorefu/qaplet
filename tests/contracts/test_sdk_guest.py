@@ -199,6 +199,12 @@ class ActualSDKGuestImport(unittest.TestCase):
             return process.returncode, json.loads((directory / "verify.json").read_text(encoding="utf-8"))
 
     def test_actual_locked_64k_execution_binds_the_supplied_sdk(self):
+        inputs_path = Path(os.environ["QAPLET_SDK_GUEST_INPUTS"]).resolve()
+        inputs = json.loads(inputs_path.read_text(encoding="utf-8"))
+        selection = json.loads(selected_path(inputs_path, inputs, inputs["selection"]).read_text(encoding="utf-8"))
+        payload = json.loads(selected_path(inputs_path, inputs, selection["manifest"]).read_text(encoding="utf-8"))
+        selected_cases = [command["case_id"] for command in payload["commands"]]
+        self.assertLessEqual(REQUIRED_EXPORTED_CASES, set(selected_cases))
         with fixture() as temporary:
             report = Path(temporary) / "import.json"
             process = subprocess.run([sys.executable, str(ROOT / "scripts/sdk_guest.py"), "import",
@@ -209,7 +215,8 @@ class ActualSDKGuestImport(unittest.TestCase):
             self.assertTrue(actual["evidence_verified"])
             self.assertEqual(actual["page_size"], 65536)
             self.assertEqual(actual["execution_mode"], "emulated-system")
-            self.assertEqual(len(actual["cases"]), 105)
+            self.assertCountEqual([case["case_id"] for case in actual["cases"]], selected_cases)
+            self.assertCountEqual(actual["required_cases"], selected_cases)
             self.assertFalse(actual["release_ready"])
 
     def test_user_mode_emulator_cannot_claim_system_kernel_coverage(self):

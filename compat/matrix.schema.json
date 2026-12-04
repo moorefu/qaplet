@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Qaplet capability source",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "qaplet.capabilities.v1"
+    },
+    "identity": {
+      "type": "object",
+      "properties": {
+        "runtime": {
+          "const": "qaplet"
+        },
+        "version": {
+          "type": "string"
+        },
+        "engine": {
+          "const": "QuickJS"
+        },
+        "engine_commit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "runtime",
+        "version",
+        "engine",
+        "engine_commit"
+      ],
+      "additionalProperties": false
+    },
+    "oracle": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "profile": {
+          "type": "object",
+          "properties": {
+            "module-sync": {
+              "type": "boolean"
+            },
+            "node-addons": {
+              "type": "boolean"
+            },
+            "unhandled-rejections": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "module-sync",
+            "node-addons",
+            "unhandled-rejections"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "version",
+        "flags",
+        "profile"
+      ],
+      "additionalProperties": false
+    },
+    "profile": {
+      "type": "string"
+    },
+    "builtins": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "bare": {
+            "type": "boolean"
+          },
+          "registered": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "bare",
+          "registered",
+          "provider"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "cases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "seam": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "seam"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string",
+            "description": "Canonical node: builtin identity, or global for an explicitly implemented Node-mode global constructor."
+          },
+          "dimension": {
+            "type": "string",
+            "enum": [
+              "module",
+              "export",
+              "method",
+              "property",
+              "option",
+              "profile",
+              "platform"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "modes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "linux-x64",
+                "linux-arm64",
+                "win-x64",
+                "darwin-x64",
+                "darwin-arm64",
+                "freebsd-x64",
+                "openbsd-x64",
+                "netbsd-x64",
+                "all"
+              ]
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "partial",
+              "experimental",
+              "unsupported"
+            ]
+          },
+          "execution": {
+            "type": "string",
+            "enum": [
+              "not_run",
+              "pass",
+              "fail",
+              "blocked"
+            ]
+          },
+          "shape": {
+            "type": "string",
+            "enum": [
+              "module",
+              "array",
+              "function",
+              "absent",
+              "profile",
+              "object",
+              "string",
+              "symbol",
+              "number",
+              "boolean"
+            ]
+          },
+          "callable": {
+            "type": "boolean"
+          },
+          "declaration": {
+            "type": "string"
+          },
+          "setter_declaration": {
+            "type": "string",
+            "description": "Write type of a declared accessor. The declaration field supplies its read type."
+          },
+          "cases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "difference": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "id",
+          "module",
+          "dimension",
+          "path",
+          "modes",
+          "profiles",
+          "platforms",
+          "status",
+          "execution",
+          "shape",
+          "callable",
+          "declaration",
+          "cases",
+          "difference",
+          "evidence"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "catalog_evidence": {
+      "type": "object",
+      "required": [
+        "scope",
+        "target",
+        "receipt",
+        "receipt_sha256",
+        "stdout_sha256",
+        "binary_sha256",
+        "fixture_sha256",
+        "product_support_claimed"
+      ],
+      "properties": {
+        "scope": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "receipt": {
+          "type": "string"
+        },
+        "receipt_sha256": {
+          "type": "string"
+        },
+        "stdout_sha256": {
+          "type": "string"
+        },
+        "binary_sha256": {
+          "type": "string"
+        },
+        "fixture_sha256": {
+          "type": "string"
+        },
+        "product_support_claimed": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema",
+    "identity",
+    "oracle",
+    "profile",
+    "builtins",
+    "cases",
+    "entries",
+    "catalog_evidence"
+  ],
+  "additionalProperties": false
+}

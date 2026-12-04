@@ -88,6 +88,113 @@ Actions 提供的只读 token 与可读缓存，不依赖第三方 secret；固�
 也上传。完整 Core 的 manifest、原 ZIP transport、日志和 producer/consumer 身份仍由既有只读
 consumer 判定；startup Cross aggregate 不等于完整 Core。
 
+## M3 分支验收
+
+`m3-acceptance.yml` 在 `codex/m3-acceptance` 分支推送时运行。Ubuntu x64 为同一提交构建一份
+SDK、M0 探针、原生加载器和包外 Node 耐久 Host。供应拆为三个独立归档。
+`m3-ubuntu-sdk` 包含 `sdk/` 内的文件。`m3-ubuntu-c-supply` 包含 `execution-c/`、`exit-finish-c/`、
+`process-diagnostics/` 和 `util-console-c/`。`m3-ubuntu-supply` 包含其余供应文件。原生目标与扩展耐久
+以当前 run 输出的三个 artifact ID 下载，在 `out/m3-ci/supply/` 恢复原路径。脚本复核提交、
+recipe、SDK ZIP、APE 和所选加载器，恢复需要的执行权限，并按
+实际宿主 OS、CPU、执行架构和页大小签发每条路线的收据。
+
+| 路线 | 运行范围 |
+| --- | --- |
+| 公开兼容与历史 SDK | 五个目标实际执行 M0 startup 和旧模式 SDK 用例 |
+| 历史公开 C9 循环 | Ubuntu 用同次密封 SDK 构建独立公开夹具。原生 Linux x64／ARM64 和 Windows x64 各执行 1,000 次生命周期和 100 次混合，逐项回读原始计数、资源基线和清理屏障 |
+| 包外公开 C 检查点 | Ubuntu 用同次密封 SDK 编译两个消费镜像。五个原生目标消费相同镜像和 JS 夹具，逐项回读实际命令、退出和三个标准流 |
+| 包外公开 Path/URL C | Ubuntu 从本次密封 SDK 生成一个无故障注入的消费镜像。五个原生目标重放五项公开所有权、预算和退役合同 |
+| Node 原生循环 | 五个目标分别执行 1,000 次生命周期与 100 次混合资源，再只读复核实际屏障与资源退休 |
+| 固定 Node 差分 | 五个目标执行现有公共 CLI 差分套件并重读实际原件，原版档案由 Ubuntu 用固定 release key 验签 |
+| Qaplet 公开 CLI | 五个原生目标验证专属 API 形状、额度与选项拒绝，按当前供件绑定真实命令和原始文件 |
+| 原版 Commander CLI | 五个目标以同次密封 CLI 运行 12 项固定场景。Ubuntu 核验原版 npm 归档与 registry 元数据，原生目标离线物化、执行并重读原始证据 |
+| 额外耐久 | 手动选择 `native-and-soak` 后，Linux／Windows x64 各执行 10,000 次混合及单 OPEN 应用至少一小时 |
+
+五个原生目标的 `--current-ci` 默认运行 `stream-contracts`，覆盖 Stream 标识、两种模块格式的 Writable 和 Readable 生命周期。
+独立回读核对每个用例的有界标准流、过程清理和逻辑结果文件。已封存的 `3b80bd4` 和 `2ee7df9e`
+供件按各自固定配方保留原套件清单。使用新供件的当前 CI 收据须包括 Stream 套件。
+五个目标均运行同步文件固定 Node 差分。两个 Darwin 目标从密封的数字 flags 夹具衍生同一份应用，
+仅替换 XNU 的四个 flags 数值。回读从原夹具重建并核对解析后的套件及实际应用字节。两种 macOS
+的执行结果以各自的原生收据为准。当前 CI 的目录元数据套件保留真实链接及取消原件，Linux 另保留
+非特权 DAC 观测。封存的 `9127de4` 不含同步文件套件，`1905201` 的清单仅在 Windows 和两个
+Linux 目标包含该套件。
+
+Ubuntu 从同次密封 SDK 构建同步文件和执行控制的包外 C 消费镜像。五个原生目标运行这些镜像，
+分别以选择中的 `sync_files_c` 和 `execution_c` 回读原始 `lane.json`。
+
+当前 CI 执行 process 套件中的 21 项现行合同，并以独立的当前 process identity 夹具核对已声明的 exit 和 stdio。
+Promise constructor 套件按能力目录的适用平台执行，目前为 Linux x64。
+差分按用例保留旧 process、CJS NUL、Promise constructor 和 Windows 慢管道 Console 的
+差异及原始状态。慢管道夹具要求两端各以 0 退出，stdout 均为 131,073 个固定字节。
+Windows 原版 Node 的回调轨迹为 `ready,return,callback`。Qaplet 和 POSIX 原版 Node 的轨迹为
+`backpressure,return,drain,callback`。读取器按实测平台和原始 stderr 字节逐侧核对，并在
+Windows 收据中保留两条轨迹。旧用例的结果由其原 fixture 和时序要求重放。
+定时器和长等待的原件记录监督器同一单调时钟上最后一次观察到子进程仍在运行和首次观察到退出的时间。
+长等待要求超过 30 秒时仍观察到子进程。定时器按监督上限核对仍在运行的观测，退出采样与日志归档各自有独立时间边界。
+异常事件套件覆盖六个公开 CLI 场景。读取器从两端各自的原始事件文件复核事件顺序、错误字段、
+对象身份判断和退出结果。错误通道夹具同时核验故意缺失的输入，公开 C 与受控探针另行留证。
+
+包外退出与自然完成 C 通过 `exit_finish_c` 回读。Ubuntu 用同次密封 SDK 构建普通退出、分配故障和
+自然完成三个 Host，原生目标使用同一镜像。强终止合同要求固定 Node CLI 差分和包外 C 的纯 JS
+保留存储观察均通过。退出资源合同逐项核验实际执行者释放、stop、引擎额度、分配拒绝、
+close 和第二个 Runtime。同步门禁与受控分配留有独立原件。自然完成的 held 与未结算入口
+钩子异常各由其对应 Host 原始记录和固定生成夹具独立计分。
+
+Qaplet 专属用例用同一次 Ubuntu 供应的 CLI 单独执行，结果由 `product_cli` 原件读取。
+每项核对夹具、进程监督、实际退出和三个标准流，读取 Readable 额度确认文件并检查拒绝的文件流选项未创建目标。
+
+实际 Node 可执行文件和差分原件一起上传。真实终端、其他应用和专用 SDK 路线继续
+由第 43、44 票追踪。作业失败仍上传已落盘的报告和原始流。GitHub 的耗时或作业成功仅作为该
+路线的执行记录。原始 ZIP／provider 和适用目标齐全时，由正式验收读取器统一判定。
+历史 C9 原件通过同一供应上传，包含编译输入、两个架构的 SDK 归档、原始打包输出和 APE 审计。
+Linux 逐字节核对标准输出与进度文件。Windows 直接执行 PE 生命周期，混合循环通过 ConPTY
+控制器执行并核对原始参数文件、子进程进度和退出清理。独立的终端流必须有指向所选 APE
+绝对路径的窗口标题和末尾的显示光标序列。读取端以匿名管道的 `ERROR_BROKEN_PIPE` 确认 EOF，
+其它读取错误进入原命令的 error 和 stderr。Windows 原生观察器的进程与线程标识在各次采样间
+一致，句柄与线程数以预热后的实测值为基线。混合进度和最终记录按夹具轮换顺序核对三种结果，
+100 次应分别为正常 34、取消 33、错误 33。任一循环失败时保留两次执行各自的原始记录。
+收据覆盖所选 C9 运行，历史 M2 矩阵仍有独立正式门槛。
+
+包外 C 检查点供件保存密封 ZIP 中实际使用的两个 CPU 静态库、公开头文件、C 源码与 JS 夹具，
+以及编译、重打包和 APE 审计原件。原生作业使用固定加载器或 Windows 直接 PE 路径。
+平台矩阵通过每个目标选择中的 `checkpoint_c` 读取原始 `lane.json`，严格核对普通 17 项独立结果。
+两个受控实际执行者门禁和两个分配失败探针各保存独立运行结果，普通 17 项的通过数按公开用例统计。
+
+Path/URL C 的原始记录通过选择中的 `path_url_c` 读取。每个目标选用本次供件中相同的
+C 镜像、公开头／库和五份 JS 夹具，逐项核对直接执行的参数、标准流、公开预算快照和退役标记。
+普通项覆盖配置路径额度、紧原生额度下的实例路径查询、cwd 隔离、pending URL 图保留至关闭，
+以及构造参数转换期间的 stop 首因。受控有限堆预检、实际引擎堆拒绝和 GC 独立留证。
+真实 Windows 按盘符和 UNC 访问继续使用各自的原生夹具。
+Windows Path/URL 的独立 `oracle --suite tests/fixtures/node-path-url/oracle-suite.json`
+保留普通差分结果。缺少与 SystemRoot 不同的实际盘符或同目录 localhost UNC 共享时，
+`08-windows-current` 独立记录为 `not_run`。当前 CI 仍要求两个后端的实际原件。
+
+Abort／EventTarget C 通过选择中的 `abort_c` 回读八个独立用例的原始执行记录。Ubuntu 从密封
+SDK 的公开头、静态库和 C 源码链接一份消费 APE，五个目标使用同一镜像及八份 JS 夹具。
+普通项确认监听／timer 额度、owner 交付、实例隔离、停止、关闭和自然结束后的资源退役。
+受控引擎探针通过独立的 `abort_engine_c` 选择。Ubuntu 分别构建无包装的公开 C Host 和仅包装
+`JS_ExecutePendingJob` 的 GC Host，五个目标使用相同供件及各自的原生启动路径。
+有限堆用例核对真实内存拒绝、首因、用户回调抑制与资源退役。GC 用例核对 WeakRef 保留和
+释放及公开计数。受控 GC 证据只说明指定引擎条件下的生命周期。
+
+包解析 C 通过 `package_c` 回读 16 项普通用例。Ubuntu 从同次密封 SDK 构建无故障注入的 C Host。
+五个原生目标使用相同镜像与 JS 夹具。逐项核验完整命令、常规文件标准流、进程回收、写入历史和最终文件图。
+缓存额度用例在普通缺失后逐步增加原生压力，验证长路径命中报告额度错误、短路径命中仍可用，
+以及释放压力后恢复原对象标识。真实 OS 包路径有专用的原生验收记录。
+
+包解析受控分配用例 `13-c-fault` 通过 `package_controlled_c` 单独计分。Ubuntu 从同一密封 SDK
+链接带 `calloc` 包装的 Host，并保留双架构符号审计。五个原生目标执行同一镜像。
+回读核对常规文件标准流、完整夹具和写入历史、宿主进程回收及公开 C 断言的结果标记。
+指名故障必须实际返回 NULL，且 `QAPLET_MEMORY_LIMIT` 在尝试停止后仍为首因。
+Host 同时验证用户回调抑制和 Runtime 关闭、静止及销毁。
+
+`m2_tty_terminal.py` 纳入 SDK 和 M2 TTY 配方。此读取器变化将改变新构建的配方身份，
+并影响使用该读取器的消费者源身份。旧 Ubuntu SDK 与夹具的本地复验保留其原供件提交和配方。
+GitHub 同运行复验须使用新提交的 Ubuntu 供件和对应的原生作业。
+
+独立分支推送执行原生矩阵。`native-and-soak` 的 GitHub 手动输入在工作流进入默认分支后可用。
+[GitHub 手动运行条件](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+
 Full 的 `seal-offline` 在实际 pair 成功后重新核对 recipe 与 helper 原字节，保留四个 helper 比较
 原件并生成 identical recipe receipt；这一步只准备 transport。`collect-actions` 只读取当前 run 的
 相同 commit 制品，下载原 ZIP 并核对 provider SHA-256，再复用 `ci_evidence.py fetch` 检查 CRC、
@@ -102,12 +209,37 @@ PR API head 与实际 merge commit 分别保留，消费者仍绑定实际测试
 与 transport，避免对仓库/缓存做递归 chown/chmod。可用 `QAPLET_CI_POSIX_UID` / `_GID` 在 Ubuntu
 root controller 显式运行对应 CLI 合同：实际 namespace preflight 与 `setpriv` 非 root receipt writer。
 
+### 分区原件的本地回读
+
+按原 provider catalog 选择同一 run ID、目标、提交和 attempt 的
+`m3-native-<target>-<sha>-<attempt>` 与 `m3-native-oracle-<target>-<sha>-<attempt>`。
+在上述本地归档 manifest 中填写两个原 artifact ID、全名、本地原 ZIP 路径和 provider 摘要及长度。
+先保留对应的 provider catalog 和原 ZIP，再建立单个原生物理回读目录。
+
+```sh
+python scripts/ci_evidence.py stage-m3-native --manifest out/native-archives.json \
+  --output-dir out/native-replay --report out/native-staging.json \
+  --max-unpacked-bytes 1073741824
+```
+
+主 ZIP 按原相对路径展开。补充 ZIP 的 `package-cache-files/oracle/` 与
+`module-format-os/oracle/` 归入同一物理目录的 `out/m3-ci/results/`。工具逐件核对原 ZIP
+摘要、长度和成员 CRC，拒绝目录别名、重叠和已有回读目标，保留输入 ZIP 和原始收据路径。
+运行 `m3_native_matrix.py evaluate` 时，将原生收据的 `out/m3-ci/results` 和本地 Node
+可执行缓存路径映射到此目录的对应子目录。目录归属检查需要回读树里的物理子目录。
+
+独立的 `m3-oracle-inputs-<sha>-<attempt>` 提供签名获取收据、校验原件、原版 Node 归档和
+生产者 checkout 中的 `toolchains/node-oracle.lock.json`。选择中的 `oracle_acquisition`
+指向独立签名收据，并将该收据的原 producer 路径映射到此归档中的对应成员，包含锁文件。
+两个分区路线各自的 acquisition 副本随原生分区恢复。Buffer NaN 路线同样复核独立签名原件。老归档缺少新成员时保留原 ZIP，
+按原收据摘要复核对应冻结源码提交中的锁文件。暂存收据只记录归档传输。
+
 ## 显式固定 guest 输入供给
 
 实际 guest 在既有期限内每秒记录有界宿主 load/memory/cgroup 和直接子 QEMU 进程样本，
 保留 `host-resources.ndjson` 及摘要。观察器缺权限/字段或输出失败只记录 limitations，
-不改变产品结论或 900 秒期限。尾部 kernel soft lockup 和最后开始的用例只作诊断；
-根因 Unknown，后续调查见[独立票 07](../../.scratch/qaplet-ci-retro/issues/07-kernel-soft-lockup.md)。
+产品结论及各 profile 的期限均沿用自身判定。尾部 kernel soft lockup 和最后开始的用例
+用于诊断，根因仍待证。[独立票 07](../../.scratch/qaplet-ci-retro/issues/07-kernel-soft-lockup.md)
 
 实际 64K page job 可显式消费同仓库固定输入供给。`guests/ci-inputs.json` 绑定原
 `guests/arm64.lock.json` 的完整长度/SHA 与独立 data-only 提交；`guest_inputs.py plan`
@@ -157,12 +289,26 @@ bootstrap 编译矩阵仅含 Ubuntu runner，compiler 使用 PATH 中的 `cc`。
 未启动且无 steps 的新 job 若由 API 给出反向起止时间，其观察时长记 null 并附
 timing_limitation，不计入 workflow span；原始 API 保留。实际执行/步骤的反向时间仍拒绝。
 
-guest 通用 `--command-timeout` 仍为 1–60 秒，整个 QEMU 最多 900 秒。显式命令 manifest
-可用整数 `timeout_seconds` 声明 1–300 秒的有界看门狗；实际 shell 和报告使用该值。
-SDK 权威 catalog 仅为 `qaplet-host.m2-process-js-cycles` 的真实 1000+100 周期声明
-300 秒，原生和 guest 共用该声明；其他命令保持原限时。消费者核对声明与实际 budget，并拒绝报告自行扩大预算、
-超时、强杀、错误输出或未完成周期；Runtime 自身执行/清理期限不变。这是长循环的
-验证执行预算，不增加产品吞吐承诺。首次 60 秒失败原件保留，不追改为通过。
+guest 通用 `--command-timeout` 为 1–60 秒。普通 QEMU 路线最多 900 秒，命令 manifest
+可用整数 `timeout_seconds` 声明 1–300 秒的有界看门狗，实际 shell 和报告使用该值。
+SDK 权威 catalog 为 `qaplet-host.m2-process-js-cycles` 的真实 1000+100 周期声明 300 秒。
+Fast Linux 和 Cross 原生 SDK 为 `qaplet-host.m3-cjs` 的 1024 个 Runtime 创建、CJS 执行、
+关闭及销毁周期声明 180 秒。实测 Darwin x86_64 原生执行对此命令使用 360 秒。
+M0 `native-startup` 的 `macos-15-intel` 作业允许 25 分钟，其它四个 runner 允许 10 分钟。
+Intel 作业在 25 分钟内运行完整 SDK 目录，241 项中的 240 项通过，CJS 命令在原 180 秒期限
+触发强杀。历史报告由相应提交的验证器按原期限读取。
+[GitHub 作业](https://github.com/moorefu/qaplet/actions/runs/46448581035/job/141958129974)
+
+实际 64 KiB SDK 路线使用 `--sdk-64k`，整个 QEMU 的期限为 2,400 秒。该 profile 对锁定的
+`qaplet-host.m3-cjs` 命令使用 1,800 秒。`sdk_guest.py export` 将时限写入 manifest，
+`sdk_guest.py import` 回读实际限时、退出码、输出和完整执行记录。消费者拒绝报告自行
+扩大预算、超时、强杀、错误输出或未完成周期。这些数字度量验收用进程的外部看门狗，
+Runtime 自身执行与清理按公开配额验收。托管 64 KiB SDK 的其它 240 项通过，CJS 在
+原 1,200 秒时限触发强杀。[GitHub 作业](https://github.com/moorefu/qaplet/actions/runs/46437511197/job/141929438863)
+原始 transport 读取器只对精确的历史 runner 摘要和长度使用原 1,200／1,800 秒时限。
+历史 SDK 完整验收使用对应提交的工具和供件。早期超时原件按各自输入保留。
+来宾在密封 journal 中记录实际启动的 `/init` 摘要，消费者将其与保留的脚本字节核对。
+主机资源诊断仍只采样约前 900 秒。
 
 1. 先按待验证的提交 SHA 找到对应 run，读取 status/conclusion。run 已 completed/success 即完成成功核验；将 SHA、run 链接和结果写回任务证据。
 2. run 失败时读取 job 摘要，定位失败步骤，再读该 job 的日志。日志只有 blocked/摘要时，从已上传的 artifact 读取具体 reason 和原始命令日志。
@@ -181,3 +327,17 @@ CI Fast 在任何输入获取之前执行同一 CLI 的 `--reuse-only --reuse-ac
 独立 `ci_evidence.py reuse --input-report FILE --commit SHA --profile engine --expected-os Linux --expected-arch x86_64 --report out/reuse.json` 仍可作只读复验；生产入口已经调用同一验证函数。远端实际调度尚未运行，本地 loopback/API 合同与实际 Linux/Windows 原件复用分别记录。
 
 `ci_evidence.py efficiency --input-response RUN_JSON --jobs-response JOBS_JSON --tier fast --report out/efficiency.json` 离线观测原始API。m0收尾用`efficiency-actions`只读当前run的元数据并保存原件/快照；报告job和最终conclusion可能未完成时保持可见。runner0/空steps的等待不算产品执行，继承attempt排除新增Runner成本，cache/平台/归因缺信息保留null/Unknown。步骤名分类的build含验证，不能直接从关键路径减去阶段合计。失败分类包含Product、ABI、Toolchain、Runner、Missing Resource、Evidence、Cancelled、Unknown。基准和样本限制见[审计](../reviews/qaplet-development-efficiency-review.md)。
+
+## 封存 SDK 声明与公开能力
+
+M3 原生工作流单独保留 TypeScript 6.0.3 供应。`m3_ci.py typescript-inputs` 按官方 npm 发布的
+SHA-512 integrity 及固定 SHA-256、长度核对原 tarball。仅将该工具用于验证。原生宿主用同平台的
+已验签 Node v24.21.0 执行版本检查，再对六个消费夹具分别执行 strict 全量库检查与
+`skipLibCheck`。编译器文件取自该 tarball。输入的 21 份声明逐件对照 SDK ZIP、Ubuntu
+配方和用封存矩阵生成的字节。
+
+`39-typed-capabilities` 离线评分要求选择原生 `typed_capabilities` 与 `builtin_capabilities`
+两份 lane 收据。另在选择文件根指定 `oracle_acquisition`、`typescript_acquisition` 和
+`typescript_archive` 原件，与该工作流分别上传的签名、源码与供应材料一同保留。评分重放各次
+命令的独立 capture 和实际 TypeScript 文件列表，并使用既有 CLI 静态/搬迁/注册和公开 SDK
+实例查询结果。两份原生收据属于同一目标及同一工作流执行轮次。缺少选定证据时无法晋级通过。

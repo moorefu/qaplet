@@ -1,0 +1,1 @@
+for(const split of [false,true]){const d=new TextDecoder('utf-16le');let text=split?d.decode(new Uint8Array([0,216]),{stream:true})+d.decode(new Uint8Array([0])):d.decode(new Uint8Array([0,216,0]));if(text!=='\ufffd')throw new Error('truncated UTF16 replacement count');}

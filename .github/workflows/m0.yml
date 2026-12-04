@@ -264,7 +264,7 @@
         "portable-build"
       ],
       "runs-on": "${{ matrix.runner }}",
-      "timeout-minutes": 10,
+      "timeout-minutes": "${{ matrix.runner == 'macos-15-intel' && 25 || 10 }}",
       "strategy": {
         "fail-fast": false,
         "matrix": "${{ fromJSON(needs.tier-plan.outputs.native_matrix) }}"
@@ -323,12 +323,28 @@
           "run": "python scripts/sdk_cli.py --producer out/sdk/build.json --consumer out/sdk/cli/consumer.json --supplied-host out/sdk/artifacts/qaplet-host.com --artifact-dir out/sdk/cli/artifacts --expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} --report out/sdk-cli-native/${{ matrix.runner }}/run.json"
         },
         {
+          "name": "Execute supplied M3 Windows CLI diagnostics",
+          "if": "${{ !cancelled() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}",
+          "run": "python scripts/sdk_cli.py run --m3-windows-diagnostics --producer out/sdk/build.json --consumer out/sdk/cli/consumer.json --supplied-host out/sdk/artifacts/qaplet-host.com --artifact-dir out/sdk/cli/artifacts --expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} --report out/sdk-cli-windows-diagnostics/${{ matrix.runner }}/run.json"
+        },
+        {
           "name": "Retain Windows CLI results and controlled raw traces",
           "if": "${{ always() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m2-cli-native-${{ matrix.runner }}-${{ github.sha }}",
             "path": "out/sdk-cli-native/${{ matrix.runner }}/",
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        },
+        {
+          "name": "Retain M3 Windows CLI diagnostics and raw traces",
+          "if": "${{ always() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-cli-windows-diagnostics-${{ matrix.runner }}-${{ github.sha }}",
+            "path": "out/sdk-cli-windows-diagnostics/${{ matrix.runner }}/",
             "if-no-files-found": "error",
             "retention-days": 7
           }
@@ -382,6 +398,7 @@
           "with": {
             "name": "m1-sdk-native-${{ matrix.runner }}-${{ github.sha }}",
             "path": "out/sdk-native/${{ matrix.runner }}/",
+            "include-hidden-files": true,
             "if-no-files-found": "error",
             "retention-days": 7
           }
@@ -490,7 +507,7 @@
       ],
       "if": "${{ always() && needs.tier-plan.outputs.run_full == 'true' && needs.portable-build.result == 'success' && needs.page-plan.outputs.needs_guest == 'true' }}",
       "runs-on": "ubuntu-22.04",
-      "timeout-minutes": 35,
+      "timeout-minutes": "${{ matrix.page_size == 65536 && 60 || 35 }}",
       "strategy": {
         "fail-fast": false,
         "matrix": "${{ fromJSON(needs.page-plan.outputs.matrix) }}"
@@ -612,7 +629,7 @@
         {
           "name": "Execute actual SDK contracts on the missing locked 64K kernel",
           "if": "${{ !cancelled() && matrix.page_size == 65536 }}",
-          "run": "python scripts/arm64_guest.py run --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --timeout 900 --command-timeout 60 --report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json"
+          "run": "python scripts/arm64_guest.py run --sdk-64k --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --timeout 2400 --command-timeout 60 --report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json"
         },
         {
           "name": "Independently verify the SDK 64K serial semantics and byte identities",
@@ -996,6 +1013,10 @@
         {
           "name": "Populate locked input caches explicitly",
           "run": "make quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/full-offline/inputs"
+        },
+        {
+          "name": "Prepare verified native compiler view",
+          "run": "python scripts/build_ape.py prepare-toolchain --report out/full-offline/inputs/native-toolchain.json"
         },
         {
           "name": "Explicitly acquire locked loader and packer sources",

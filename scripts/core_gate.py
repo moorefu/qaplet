@@ -13,8 +13,10 @@ import sys
 import uuid
 import zipfile
 
-from build_ape import BuildError, FORBIDDEN, headers
-from arm64_guest import protocol_stream
+from build_ape import BuildError, FORBIDDEN, headers, identity
+from arm64_guest import (LONG_LIFECYCLE_CASE, LONG_LIFECYCLE_TIMEOUT, SDK_64K_CJS_ARGV, SDK_64K_CJS_CASE,
+                         SDK_64K_CJS_TIMEOUT, SDK_64K_RUN_TIMEOUT, SDK_64K_WATCHDOG,
+                         elapsed_guest_centiseconds, protocol_stream)
 from ci_identity import validate_ci_identity
 from input_lock import component, attach, consume_identity, check_loader_bundle, check_portable_helper
 from evidence import read_json
@@ -22,7 +24,8 @@ from foundation import ROOT, decode, now
 from native_io import REQUIRED as IO_REQUIRED, matches_contract
 from pages64k import REQUIRED as DEEP_REQUIRED
 from startup import CASES as STARTUP_CASES, evaluate_case, target_key, check_ci_commit
-from workflow_support import EvidencePaths, guard_evidence_outputs, normalized_evidence_path as normalized, write_evidence_report
+from workflow_support import (EvidencePaths, guard_evidence_outputs, normalized_evidence_path as normalized,
+                              parse_evidence_json, write_evidence_report)
 
 
 def require(condition, reason):
@@ -178,10 +181,11 @@ class Evidence(EvidencePaths):
                                                    **measured, "transport": transport}
         return data
 
+    def reference(self, path):
+        return identity(path)
+
     def json(self, reference):
-        self.read(reference)
-        path = self.resolve(reference["path"] if isinstance(reference, dict) else reference)
-        return read_json(path)
+        return parse_evidence_json(self.read(reference))
 
     def report(self, reference, kind, scope=None):
         item = self.json(reference)
@@ -208,10 +212,45 @@ class Evidence(EvidencePaths):
         return tuple(decode(self.read(record[key])) for key in ("stdout_log", "stderr_log"))
 
 
-def verify_guest_transport(evidence, item, output):
+# The previous SDK runner recorded the same sealed journal and clock formats.
+PREVIOUS_SDK_64K_RUNNER = ("29fd9b99dd210f0f9f2b452907875ffe98ac114cc53a6d7479b0692d138e7f7c", 34420)
+PRE_UPTIME_SDK_64K_RUNNER = ("98161792e82022f7afdb36b3cf3c98efb65f15e9aef7bff0f8a96083ce99b449", 34438)
+
+
+def verify_sdk_64k_qemu_clock(evidence, item, command, reference, *, suite_timeout=SDK_64K_RUN_TIMEOUT):
+    """Bind UTC command endpoints and elapsed time to the SDK runner's clock original."""
+    start, end = interval(command)
+    # The supervisor starts the watchdog after spawn and retains raw logs after exit.
+    require((end - start).total_seconds() <= suite_timeout + 1,
+            '64 KiB SDK guest QEMU interval exceeded suite watchdog')
+    host_start, host_end = interval(item)
+    require(host_start <= start <= end <= host_end, '64 KiB SDK guest QEMU interval is outside the host report')
+    require(isinstance(reference, dict) and isinstance(reference.get('path'), str) and reference['path'] and
+            isinstance(reference.get('sha256'), str) and re.fullmatch(r'[0-9a-f]{64}', reference['sha256']) and
+            type(reference.get('size_bytes')) is int and reference['size_bytes'] > 0,
+            '64 KiB SDK guest requires the QEMU clock original identity')
+    clock = json.loads(evidence.read(reference))
+    require(isinstance(clock, dict) and clock.get('report_id') == item['report_id'],
+            '64 KiB SDK guest QEMU clock original differs from host report identity')
+    require(clock.get('started_at') == command['started_at'] and clock.get('finished_at') == command['finished_at'],
+            '64 KiB SDK guest QEMU UTC endpoints differ from clock original')
+    start_ns, end_ns = clock.get('started_monotonic_ns'), clock.get('finished_monotonic_ns')
+    require(type(start_ns) is int and type(end_ns) is int and
+            0 <= start_ns < end_ns <= start_ns + suite_timeout * 1_000_000_000,
+            '64 KiB SDK guest QEMU monotonic interval missing or outside suite watchdog')
+    elapsed = command.get('elapsed_seconds')
+    require(type(elapsed) in (int, float) and elapsed == (end_ns - start_ns) / 1_000_000_000,
+            '64 KiB SDK guest QEMU monotonic elapsed time differs from clock original')
+
+
+def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None, long_lifecycle=False, sdk_64k=False,
+                           product_source=ROOT):
     """Replay the locked system, raw serial, payload hashes and cleanup contract."""
-    lock = read_json(ROOT / "guests/arm64.lock.json")
-    require(item["guest_lock"]["sha256"] == digest((ROOT / "guests/arm64.lock.json").read_bytes()), "Guest lock identity mismatch")
+    require(not (long_lifecycle and sdk_64k), "Guest watchdog profiles are mutually exclusive")
+    lock_bytes = (product_source / "guests/arm64.lock.json").read_bytes()
+    lock_digest = digest(lock_bytes)
+    require(item["guest_lock"]["sha256"] == lock_digest, "Guest lock identity mismatch")
+    lock = parse_evidence_json(lock_bytes)
     facts, qemu = item["guest"], item["qemu"]
     page = facts["page_size"]
     require(page in (4096, 65536), "Wrong guest page configuration")
@@ -224,15 +263,15 @@ def verify_guest_transport(evidence, item, output):
     require(qemu["image_page_code"] == {4096: 1, 65536: 3}[page], "Guest Image page flag contradicts actual page configuration")
     expected_profile = profile
     if not {"image", "config"} <= set(profile):
-        supplemental_path = ROOT / "guests/arm64-derived.lock.json"
-        supplemental = read_json(supplemental_path)
+        supplemental_bytes = (product_source / "guests/arm64-derived.lock.json").read_bytes()
+        supplemental = parse_evidence_json(supplemental_bytes)
         require(supplemental["schema_version"] == 1 and supplemental["kind"] == "arm64-package-derived-identities" and
-                supplemental["guest_lock_sha256"] == digest((ROOT / "guests/arm64.lock.json").read_bytes()), "Derived guest identities are not bound to canonical package lock")
+                supplemental["guest_lock_sha256"] == lock_digest, "Derived guest identities are not bound to canonical package lock")
         expected_profile = supplemental["profiles"][str(page)]
         expected_packages = {name: {key: lock["packages"][name][key] for key in ("sha256", "size_bytes")} for name in profile["packages"]}
         require(expected_profile["packages"] == expected_packages and expected_profile["kernel_release"] == profile["kernel_release"], "Derived guest identities use different pinned packages")
         require(same(qemu["compressed_kernel"], expected_profile["compressed_kernel"]), "Guest compressed kernel identity mismatch")
-        output.setdefault("guest_derivations", {})[str(page)] = {"supplement_sha256": digest(supplemental_path.read_bytes()),
+        output.setdefault("guest_derivations", {})[str(page)] = {"supplement_sha256": digest(supplemental_bytes),
             "source_lock_sha256": supplemental["guest_lock_sha256"], "derivation": supplemental["derivation"], "identities": expected_profile}
     for field, locked in (("kernel", "image"), ("config", "config")):
         require(same(qemu[field], expected_profile[locked]), "Guest kernel/config identity mismatch")
@@ -241,7 +280,7 @@ def verify_guest_transport(evidence, item, output):
     evidence.read(qemu["init"])
     evidence.read(qemu["serial_log"])
     token = "QAPLET_" + item["report_id"].replace("-", "")
-    serial = protocol_stream(qemu, token, evidence.read)
+    serial = protocol_stream(qemu, token, evidence.read, sdk_64k=sdk_64k)
     evidence.read(qemu["stderr_log"])
     require(item["cleanup"]["qemu_exited"] is True and item["cleanup"]["timed_out"] is False and item["cleanup"]["ram_only"] is True and
             item["cleanup"]["disks"] == [] and item["cleanup"]["network"] == "none" and item["cleanup"]["host_global_changes"] is False, "Guest transport cleanup/invocation failed")
@@ -253,13 +292,44 @@ def verify_guest_transport(evidence, item, output):
     require(PurePosixPath(normalized(argv[0])).name == PurePosixPath(normalized(qemu["executable"]["path"])).name == "qemu-system-aarch64",
             "Actual locked full-system QEMU executable required; qemu-user cannot provide kernel coverage")
     protocol_argv = []
+    previous_sdk_64k = False
+    timed_sdk_64k = False
     if qemu.get("protocol") is not None:
-        runner = (ROOT / "scripts/arm64_guest.py").read_bytes()
-        require(same(item["source"]["runner"], {"sha256": digest(runner), "size_bytes": len(runner)}),
+        runner = (product_source / "scripts/arm64_guest.py").read_bytes()
+        # Exact historical runners for the ordinary and standalone lifecycle profiles.
+        historical_runners = {
+            PREVIOUS_SDK_64K_RUNNER,
+            PRE_UPTIME_SDK_64K_RUNNER,
+            ("da6e505c92f8ac08ce138cd1ddf5262108c310277b184561d67ecc4cc3c7286f", 31441),
+            ("a5b68cac3da51a77317e5539d6d15548c6ca6f42fc7f7ebd09798d00d61f6716", 32998),
+            ("3981d7f43e34a4b294fc58467834d4242ed311f2dc6e90f49f8ce237ba957c20", 33916),
+        }
+        if not long_lifecycle:
+            historical_runners.update({
+                ("5d0fbc88018db57aacfd35f8c056df61fa2784d15527acf223958ef4eda3cbb1", 30035),
+                ("34011510fde58b8ab0eb1d8bf802491231fa05cca6ee3319e658c522b37de87f", 31332),
+            })
+        observed_runner = item["source"]["runner"]
+        runner_id = (observed_runner["sha256"], observed_runner["size_bytes"])
+        previous_sdk_64k = sdk_64k and runner_id == PREVIOUS_SDK_64K_RUNNER
+        current_runner = same(observed_runner, {"sha256": digest(runner), "size_bytes": len(runner)})
+        timed_sdk_64k = sdk_64k and current_runner
+        require(current_runner or previous_sdk_64k or
+                (sdk_64k and runner_id == PRE_UPTIME_SDK_64K_RUNNER) or
+                (not sdk_64k and runner_id in historical_runners),
                 "Guest journal runner source differs from current protocol")
         log = qemu["protocol"]["log"]["path"]
         protocol_argv = ["-chardev", "file,id=qaplet-evidence,path=" + log.replace(",", ",,"),
             "-device", "virtio-serial-device", "-device", "virtserialport,chardev=qaplet-evidence,name=org.qaplet.evidence"]
+    if sdk_64k:
+        suite_timeout, cjs_timeout = (1800, 1200) if previous_sdk_64k else (SDK_64K_RUN_TIMEOUT, SDK_64K_CJS_TIMEOUT)
+        require(page == 65536 and item.get('watchdog_scope') == SDK_64K_WATCHDOG and
+                type(command['timeout_seconds']) is int and command['timeout_seconds'] == suite_timeout,
+                '64 KiB SDK guest must execute with the exact suite watchdog')
+        verify_sdk_64k_qemu_clock(evidence, item, command, qemu.get("clock"), suite_timeout=suite_timeout)
+    elif not long_lifecycle:
+        require(item.get('watchdog_scope') is None and command['timeout_seconds'] <= 900,
+                'Ordinary guest must execute within the ordinary watchdog')
     require(argv == [argv[0], "-machine", qemu["machine"], "-cpu", qemu["cpu"], "-accel", "tcg,thread=single",
                     "-smp", "1", "-m", "512M", "-display", "none", "-serial", "stdio", "-monitor", "none",
                     "-nic", "none", "-no-reboot", "-kernel", qemu["kernel"]["path"], "-initrd", qemu["rootfs"]["path"],
@@ -273,6 +343,7 @@ def verify_guest_transport(evidence, item, output):
     require(item["signature_chain"]["status"] == "pass" and item["signature_chain"]["signer_fingerprint"] == lock["signer_fingerprint"], "Guest signature provenance mismatch")
     token = "QAPLET_" + item["report_id"].replace("-", "")
     observed_facts, hashes, after, records, done = {}, {}, {}, {}, 0
+    case_fields = []
     for line in serial.splitlines():
         if not line.startswith(token + " "):
             continue
@@ -290,6 +361,8 @@ def verify_guest_transport(evidence, item, output):
             name, field, content = value.split(" ", 2)
             require(field not in records.setdefault(name, {}), "Duplicate serial case field")
             records[name][field] = content
+            if timed_sdk_64k:
+                case_fields.append((name, field))
         elif kind == "DONE":
             done += 1
         else:
@@ -301,28 +374,66 @@ def verify_guest_transport(evidence, item, output):
     require(hashes == after == expected_hashes == facts["file_sha256"] == facts["file_sha256_after"], "Guest payload before/after transport mismatch")
     cases = unique(item["cases"])
     require(set(cases) == set(records), "Guest serial/raw case coverage mismatch")
+    if long_lifecycle:
+        require(item.get('watchdog_scope') == LONG_LIFECYCLE_CASE and set(cases) == {LONG_LIFECYCLE_CASE} and
+                LONG_LIFECYCLE_TIMEOUT < command['timeout_seconds'] <= 3600, 'Extended watchdog must apply to one M3 lifecycle command')
+    if sdk_64k:
+        cjs = cases.get(SDK_64K_CJS_CASE)
+        require(cjs is not None and cjs["argv"] == SDK_64K_CJS_ARGV and
+                type(cjs["timeout_seconds"]) is int and cjs["timeout_seconds"] == cjs_timeout,
+                '64 KiB SDK guest requires the exact CJS Host deadline and invocation')
+    failed_exits = observed_failed_exits or {}
+    require(set(failed_exits) <= set(cases), "Selected failed guest case is missing")
+    fields = {"CWD", "START", "END", "EXIT", "STDOUT", "STDERR"}
+    previous_finish = None
+    if timed_sdk_64k:
+        fields.add("UPTIME")
+        executed = unique(evidence.json(item["manifest"])["commands"])
+        require(list(cases) == list(executed), "SDK guest case order differs from executed manifest")
     for name, case in cases.items():
         if qemu.get("protocol") is not None:
             require(case.get("protocol_log") == qemu["protocol"]["log"], "Guest case refers to different protocol evidence")
         raw = records[name]
-        require(set(raw) == {"CWD", "START", "END", "EXIT", "STDOUT", "STDERR"}, "Incomplete actual guest command")
-        require(case["status"] == "pass" and int(raw["EXIT"]) == case["exit_code"] == case["actual"]["exit_code"] and
+        require(set(raw) == fields, "Incomplete actual guest command")
+        expected_status = "fail" if name in failed_exits else "pass"
+        require(case["status"] == expected_status and case["exit_code"] == failed_exits.get(name, case["exit_code"]) and
+                int(raw["EXIT"]) == case["exit_code"] == case["actual"]["exit_code"] and
                 case["cwd"] == raw["CWD"] and case["started_at"] == raw["START"] and case["finished_at"] == raw["END"], "Guest case contradicts serial command")
         interval(case)
-        require(0 < case["timeout_seconds"] <= 300, "Guest case deadline missing")
+        max_case_timeout = LONG_LIFECYCLE_TIMEOUT if long_lifecycle else 300
+        if sdk_64k and name == SDK_64K_CJS_CASE:
+            max_case_timeout = cjs_timeout
+        require(0 < case["timeout_seconds"] <= max_case_timeout, "Guest case deadline missing")
+        if timed_sdk_64k:
+            actual = elapsed_guest_centiseconds(raw["UPTIME"])
+            require(type(case.get("elapsed_centiseconds")) is int and case["elapsed_centiseconds"] == actual,
+                    "SDK guest command elapsed time differs from sealed journal: " + name)
+            require(type(case["timeout_seconds"]) is int and actual <= case["timeout_seconds"] * 100,
+                    "SDK guest command exceeded deadline: " + name)
+            start = int(raw["UPTIME"].split()[0].replace(".", ""))
+            require(previous_finish is None or start >= previous_finish,
+                    "SDK guest command uptime overlaps its predecessor: " + name)
+            previous_finish = start + actual
+        else:
+            require("elapsed_centiseconds" not in case, "Unexpected guest elapsed time without uptime evidence")
         for field in ("stdout", "stderr"):
             actual = base64.b64decode(raw[field.upper()], validate=True)
             require(actual == evidence.read(case[field + "_log"]) and actual.decode("utf-8", "replace") == case["actual"][field], "Guest raw payload differs from serial")
+    if timed_sdk_64k:
+        field_order = ("CWD", "START", "UPTIME", "EXIT", "STDOUT", "STDERR", "END")
+        require(case_fields == [(name, field) for name in executed for field in field_order],
+                "SDK guest journal command order differs from executed manifest")
     return files, cases
 
 
 class Gate:
-    def __init__(self, manifest, base, report):
+    def __init__(self, manifest, base, report, *, product_source=ROOT):
         require(isinstance(manifest, dict), "Evidence manifest must be an object")
         required = {"schema_version", "profile", "producers", "startup_reports", "io_reports", "pages64k_reports", "offline_report", "offline_recipe_comparison"}
         require(required <= set(manifest) <= required | {"transports", "path_mappings", "svc_reports"}, "Manifest has missing/unknown evidence selections")
         require(manifest.get("schema_version") == 1 and manifest.get("profile") == "full", "Full versioned evidence profile required")
         self.manifest, self.output = manifest, report
+        self.product_source = product_source
         self.evidence = Evidence(manifest, base)
         self.producers, self.artifacts, self.guests = {}, {}, {}
         self.coverage = {key: {"target": key, "startup": [], "io": []} for key in
@@ -605,7 +716,7 @@ class Gate:
             return self.guests[key]
         item = self.evidence.report(reference, "arm64-guest")
         self.ci(item, item["host"])
-        files, cases = verify_guest_transport(self.evidence, item, self.output)
+        files, cases = verify_guest_transport(self.evidence, item, self.output, product_source=self.product_source)
         facts = item["guest"]
         page = facts["page_size"]
         for family in guest_requirements(page)["families"]:
@@ -859,7 +970,7 @@ class Gate:
                      "Independent CI helper identities remain distinct."}
 
 
-def evaluate(input_manifest, guest_report=None):
+def evaluate(input_manifest, guest_report=None, *, product_source=ROOT):
     report = {"schema_version": 1, "report_kind": "m0-core-gate", "report_id": str(uuid.uuid4()), "scope": "full",
               "started_at": now(), "finished_at": None,
               "core": {"status": "fail", "errors": []}, "svc": {"status": "not_run", "reports": []}}
@@ -873,7 +984,7 @@ def evaluate(input_manifest, guest_report=None):
     try:
         manifest = read_json(Path(input_manifest))
         report["selected_inputs"] = manifest
-        gate = Gate(manifest, Path(input_manifest).resolve().parent, verdict)
+        gate = Gate(manifest, Path(input_manifest).resolve().parent, verdict, product_source=product_source)
         if guest_report is None:
             gate.run()
         else:

@@ -1,0 +1,1 @@
+let seen=0;process.on('beforeExit',()=>{throw Error('beforeExit')});process.on('exit',c=>{if(c!==31||++seen!==1)throw Error('exit')});try{process.exit(31)}catch{throw Error('catch')}finally{throw Error('finally')}throw Error('tail');

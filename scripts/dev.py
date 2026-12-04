@@ -38,6 +38,49 @@ def preflight(repo, receipt=None):
     for source in scripts:
         ast.parse(source.read_bytes(), filename=str(source))
     result = {"tracked_generated_files": 0, "python_files_parsed": len(scripts)}
+    if (repo / 'compat/matrix.json').is_file():
+        from capabilities import generate
+        generate(check=True, root=repo)
+        result['capability_source_consistency'] = 'pass'
+    if (repo / 'src/node_timers.js').is_file():
+        from embed_node_timers import generate as generate_timers
+        generate_timers(check=True,root=repo)
+        result['node_timers_source_consistency']='pass'
+    if (repo / 'src/node_abort.js').is_file():
+        from embed_node_abort import generate as generate_abort
+        generate_abort(check=True, root=repo)
+        result['node_abort_source_consistency'] = 'pass'
+    if (repo / 'src/node_events.js').is_file():
+        from embed_node_events import generate as events_source
+        events_source(root=repo,check=True)
+        result['embedded_events_source_consistency'] = 'pass'
+    if (repo / 'src/node_process.js').is_file():
+        from embed_node_process import generate as process_source
+        process_source(root=repo,check=True)
+        result['embedded_process_source_consistency'] = 'pass'
+    if (repo / 'src/node_path_prelude.js').is_file():
+        from embed_node_path_url import generate as path_url_source
+        path_url_source(root=repo,check=True)
+        result['embedded_path_url_source_consistency'] = 'pass'
+        from node_url_inputs import check as url_inputs
+        result['url_input_closure']=url_inputs(repo)
+    if (repo / "src/node_files.js").is_file():
+        from embed_node_files import generate as files_source
+        files_source(check=True,root=repo)
+    if (repo / "src/cjs_lexer_js.h").exists() or (repo / "third_party/cjs-module-lexer").exists():
+        from embed_cjs_lexer import generate as cjs_lexer_source
+        cjs_lexer_source(check=True, root=repo)
+        result["embedded_cjs_lexer_source_consistency"] = "pass"
+    if (repo / "src/node_stream.js").is_file():
+        from embed_node_stream import generate as stream_source
+        stream_source(check=True,root=repo)
+    if (repo / "src/node_readline.js").is_file():
+        from embed_node_readline import generate as readline_source
+        readline_source(check=True, root=repo)
+    if (repo / "src/node_util.js").is_file():
+        from embed_node_util import generate as util_source
+        util_source(check=True, root=repo)
+        result["embedded_util_source_consistency"] = "pass"
     from text_encoding import check
     result["text_encoding"] = check(repo)
     if (repo / "toolchains/qaplet.lock.json").is_file():

@@ -1,14 +1,104 @@
-"""Actual supplied CLI must tolerate atomic read admission refusal in its consumer."""
+"""Supplied CLI subprocess and reporting contracts."""
+import json
 import os
 from pathlib import Path
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
+import m2_cli_relay
+import m2_tty_terminal
+import sdk
 import sdk_cli
+
+
+class WindowsCLIReportContract(unittest.TestCase):
+    def test_windows_diagnostics_have_a_separate_inventory_and_fail_with_their_cases(self):
+        legacy = [
+            'sdk-results', *(row[0] for row in sdk.CLI_CASES), 'file-entry-copy', 'file-binary-background',
+            'synchronous-pipes-unsupported', 'large-result-restored', 'final-output-broken', 'final-output-invalid',
+            'process-dual-channel', 'process-read-backpressure', 'ordinary-process-error', 'background-allocation',
+            'terminal-normal', 'terminal-error', 'terminal-budget', 'terminal-unicode', 'overlapped-normal-value',
+            'overlapped-normal-diagnostic', 'overlapped-observer-value', 'overlapped-observer-diagnostic',
+            'overlapped-unknown-completion', 'relay-retirement-released', 'relay-retirement-held',
+        ]
+        egress = [
+            'relay-egress-ready-held-distinct', 'relay-egress-ready-held-aliased',
+            'relay-egress-relay-released-after-cutoff', 'relay-egress-multichunk-deadline', 'relay-egress-writer-return-held',
+        ]
+        diagnostics = ['node-null-stdin-diagnostic', *egress]
+        host = {'os': 'Windows', 'cpu': 'x86_64', 'execution_arch': 'x86_64', 'execution_mode': 'native',
+                'kernel': 'fixture', 'page_size': 4096}
+        execute = sdk_cli.execute
+
+        def record(report, names):
+            report['cases'].extend({'case_id': 'qaplet-cli.' + name, 'status': 'fail' if name == failure else 'pass'}
+                                   for name in names)
+
+        def record_process(args, report, directory, name, *argv, **options):
+            if name == 'node-null-stdin-diagnostic':
+                with patch.object(sdk_cli.subprocess, 'Popen') as popen, \
+                        patch.object(sdk_cli.subprocess, 'CREATE_NO_WINDOW', 0x08000000, create=True):
+                    popen.return_value.returncode = 1
+                    popen.return_value.communicate.return_value = (b'', b'qaplet: code=6 UNSUPPORTED\n')
+                    execute(args, report, directory, name, *argv, **options)
+                return
+            record(report, [name])
+
+        def record_output(_args, report, _directory, _cli, _observer):
+            record(report, ['overlapped-normal-value', 'overlapped-normal-diagnostic', 'overlapped-observer-value',
+                            'overlapped-observer-diagnostic', 'overlapped-unknown-completion'])
+
+        def record_relay(_args, report, _directory, _relay, _help):
+            record(report, ['relay-retirement-released', 'relay-retirement-held'])
+
+        def record_egress(_args, report, _directory, _relay, _help):
+            record(report, egress)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package, controlled = root / 'package', root / 'controlled'
+            package.mkdir()
+            controlled.mkdir()
+            for path in (package / 'qaplet.com', package / 'qaplet-host.com', controlled / 'qaplet-cli-host.com',
+                         controlled / 'qaplet-cli-relay-retirement.com'):
+                path.write_bytes(b'distributed fixture')
+            producer, consumer = root / 'producer.json', root / 'consumer.json'
+            producer.write_text(json.dumps({'status': 'pass', 'sdk': {}, 'sdk_recipe': {}}), encoding='utf-8')
+            artifact = sdk_cli.identity(controlled / 'qaplet-cli-relay-retirement.com')
+            consumer.write_text(json.dumps({'status': 'pass', 'artifacts': [dict(artifact, audit={'status': 'pass'})]}),
+                                encoding='utf-8')
+            inputs = ['--producer', str(producer), '--consumer', str(consumer), '--artifact-dir', str(controlled),
+                      '--supplied-host', str(package / 'qaplet-host.com'), '--expected-os', 'Windows']
+            output_driver = SimpleNamespace(append_cases=record_output)
+            conpty = ({'exit_code': 0, 'timed_out': False, 'error': None, 'cleanup': {}}, b'')
+            with patch.object(sdk_cli, 'os', SimpleNamespace(name='nt')), patch.object(sdk_cli, 'host_facts', return_value=host), \
+                    patch.object(sdk, 'check_package'), patch.object(sdk_cli, 'execute', side_effect=record_process), \
+                    patch.object(m2_tty_terminal, 'conpty', return_value=conpty), \
+                    patch.dict(sys.modules, {'m2_cli_output': output_driver}), \
+                    patch.object(m2_cli_relay, 'append_cases', side_effect=record_relay), \
+                    patch.object(m2_cli_relay, 'append_egress_cases', side_effect=record_egress):
+                for scope, options, cases, failure in (
+                        ('run', [], legacy, None),
+                        ('m3-windows-diagnostics', ['run', '--m3-windows-diagnostics'], diagnostics, None),
+                        ('m3-windows-diagnostics', ['run', '--m3-windows-diagnostics'], diagnostics, egress[0])):
+                    with self.subTest(scope=scope, failure=failure):
+                        output = root / (failure or scope) / 'run.json'
+                        with patch.object(sys, 'argv', ['sdk_cli.py', *options, *inputs, '--report', str(output)]):
+                            status = sdk_cli.main()
+                        report = json.loads(output.read_bytes())
+                        self.assertEqual(report['scope'], scope)
+                        self.assertEqual([row['case_id'] for row in report['cases']], ['qaplet-cli.' + name for name in cases])
+                        if options:
+                            refusal = report['cases'][0]
+                            self.assertEqual(refusal['status'], 'pass')
+                            self.assertIsNone(refusal['native_cleanup_complete'])
+                            self.assertEqual(status, bool(failure))
+                            self.assertEqual(report['status'], 'fail' if failure else 'pass')
 
 
 @unittest.skipUnless(os.environ.get('QAPLET_CLI_COPY_PRODUCT') and os.environ.get('QAPLET_CLI_COPY_HOST'),

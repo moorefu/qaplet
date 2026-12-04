@@ -12,6 +12,84 @@
       "sha256": "5c559b810cd1e280ec3426ad18f64f6ea49068a9edfd8712ed1e9b1ba1317b66",
       "origin": "Qaplet M1 approved module-name no-NUL contract; project-owned boundary overlay",
       "reason": "Reject embedded NUL at static and computed dynamic module-name conversions before length is lost to C-string-only host callbacks; preserve ordinary JavaScript strings and property atoms."
+    },
+    {
+      "path": "patches/0003-array-buffer-storage-observer.patch",
+      "sha256": "62b60a0fa687d8a15dda56c2ad504bdb5d6a36c3271476c172feda8619ced613",
+      "origin": "Qaplet M3 Buffer actual backing lifetime; project-owned storage boundary overlay",
+      "reason": "Expose precise engine-owned ArrayBuffer storage capacity and observer ownership through resize/transfer/detach/final free; internal arena suballocations cannot be adopted through the outer allocator alone. Existing public APIs and upstream Commit/Tree remain unchanged."
+    },
+    {
+      "path": "patches/0004-module-compile-boundaries.patch",
+      "sha256": "be1621ad785934af8fa55fc10da91ecd7bd065674dd49d3d87e72ebd266ef7af",
+      "origin": "Qaplet M3 exact Node file-format selection and ESM failure boundary; project-owned compiler overlay",
+      "reason": "Compile original FunctionBody grammar with explicit bindings and exact EOF; syntax-only unregistered ESM with typed compiler/resource provenance; opt-in Node load retry and sticky link failure policy. No user source execution or private product field inspection. Mark only the evaluator-owned synchronous bytecode runner Promise handled after consuming its rejection; public module jobs and ordinary user Promises remain observable."
+    },
+    {
+      "path": "patches/0005-node-rejection-candidates.patch",
+      "sha256": "39038a86658cd4803f75db6cd1c10531b774247858aadb3708965a138b0b42cf",
+      "origin": "Qaplet M3 Node recoverable native quota and default unhandled rejection boundary; project-owned engine storage overlay",
+      "reason": "Opt-in Node Promise extension owns intrusive FIFO rejection candidates in engine heap before Promise publication. Reject/handle/drain allocate no native records; handled internal module runners also retire their candidate root. Real pending candidates survive GC until handled/cleared, Runtime close releases roots without JavaScript. Non-opt-in Promise storage and tracker path retain their original policy."
+    },
+    {
+      "path": "patches/0006-runtime-termination.patch",
+      "sha256": "51ddcf6ac6ec771942ccefa86444cadcb3eaad1715152719b26600dbb7f0dc4b",
+      "origin": "Qaplet M3 explicit application termination and nonrecoverable core cause; project-owned engine lifetime overlay",
+      "reason": "Owner-only irreversible typed Runtime termination is distinct from exception values and Promise rejection. Native/class-call return and job boundaries reassert the lifetime signal; synchronous unwind skips catch/finally. An optional non-JS handler publishes independent core failures before continuation. Existing non-opt-in Runtime behavior is unchanged."
+    },
+    {
+      "path": "patches/0007-termination-poll-hot-path.patch",
+      "sha256": "feb8a8ee617f2df6f741a7f6dfb1ffb8a7d746a1091a7e217a21eec9c1083532",
+      "origin": "Qaplet M3 actual public 50ms pending-root budget regression and forward-only physical clock A/B; project-owned termination hot-path overlay",
+      "reason": "Read the already-published owner lifetime latch at every bytecode poll without invoking the host clock on every poll. Preserve the existing interrupt cadence for deadline/stop detection and full host checks at native/class-call returns, job and exception boundaries; typed application/core propagation and ordinary exception policy remain unchanged."
+    },
+    {
+      "path": "patches/0008-termination-interrupt-return.patch",
+      "sha256": "dca4018bea420392b4926a6ccaa73f3f924b76cb42736083c648ba1a45192374",
+      "origin": "Qaplet M3 actual controlled sync interrupt early-return permits pure-JS reentry before Core lifetime publication; project-owned termination boundary overlay",
+      "reason": "After the existing interrupt counter actually polls the host, publish the full host termination reason before returning to any caller, including synchronous entry early returns. Keep the per-bytecode hot path as a cheap lifetime-latch read; do not change interrupt frequency, clocks, deadline limits, layout or public ABI."
+    },
+    {
+      "path": "patches/0009-module-normalize-attributes.patch",
+      "sha256": "f69af3a0bef40caf9c58fc299cda76de2cb15d5f37de93ac2f3bf5011bca20db",
+      "origin": "Qaplet M3 ticket 15 fixed Node import-attribute observations and QuickJS cached-module request boundary",
+      "reason": "Expose an opt-in attribute-aware normalizer before any engine module-cache lookup. Validated requests still use their canonical URL; legacy loaders retain the original normalizer."
+    },
+    {
+      "path": "patches/0010-guarded-sync-module.patch",
+      "sha256": "ee46a4230d3465bae0e2068763a56511f546b43da23fdda35b659b633b82bb46",
+      "origin": "Qaplet M3 synchronous require(ESM) pre-body static graph boundary; project-owned engine overlay",
+      "reason": "Resolve and inspect the entire static closure before evaluating any body; reject syntactic TLA and reentry through evaluating ESM ancestors, without draining jobs. Meter the temporary graph in engine heap, poll host termination during graph and recursive preparation, and preserve consumed ordinary evaluator rejection identity separately from the irreversible Runtime latch."
+    },
+    {
+      "path": "patches/0011-node-require-namespace.patch",
+      "sha256": "2ab34f442038e9e3480bbda8bf7c52892ecdf4c720c773d5391b255da58630c1",
+      "origin": "Qaplet M3 actual public default-export require facade red against fixed Node; project-owned namespace overlay",
+      "reason": "Preserve separate cached require namespace with a sorted synthetic __esModule true slot and shared live ESM var refs. Normal import namespace and explicit __esModule exports remain intact; all additional values and var refs are engine heap and module-GC owned."
+    },
+    {
+      "path": "patches/0010-node-rejection-events.patch",
+      "sha256": "4e6b3632d7f30f2086c45356b926feaebd0ab639a08534281aaef6532d16e5de",
+      "origin": "Qaplet M3 ticket 21 public initial and late Promise rejection events",
+      "reason": "Extend engine-owned FIFO candidates to transfer the original Promise and reason, track late handlers without rooting reported Promises, and preserve checkpoint batches without additional allocation."
+    },
+    {
+      "path": "patches/0012-node-rejection-batches.patch",
+      "sha256": "cb2859c9445a6f325b1efbcb950a89298192b7a04172d1c5b9ce7a8759b89b4c",
+      "origin": "Qaplet M3 ticket 21 rejection batch review repair",
+      "reason": "Keep the detached initial membership and discard only its remainder after a listener throw. Inspect Error stack deletion safely."
+    },
+    {
+      "path": "patches/0013-node-error-stack-capture.patch",
+      "sha256": "fbeaecf2e75eb91a3e83db8464dc33f20d7988bd39736eb4d649d49931af7202",
+      "origin": "Qaplet M3 ticket 40 original CommanderError construction and fixed Node public stack-capture observations",
+      "reason": "Install opt-in Node-mode stack capture using the current QuickJS frames and function identity. Existing Error formatting and non-Node contexts keep their original behavior; stack storage uses the existing engine heap budget."
+    },
+    {
+      "path": "patches/0014-module-export-atoms.patch",
+      "sha256": "2004b0be83b836a629a2097f79b3232c3069a63ed7ec9e5f306f491ac8cab52d",
+      "origin": "Qaplet M3 ticket 43 fixed Node CommonJS named export observation",
+      "reason": "Register and initialize native module export slots directly by atom so CommonJS property names keep their full JavaScript string identity, including embedded U+0000."
     }
   ]
 }

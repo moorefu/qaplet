@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "node_checkpoints.h"
 #include "runtime_internal.h"
 #include <string.h>
 
@@ -98,6 +99,7 @@ qaplet_code qaplet_events_deliver(qaplet_runtime *runtime, unsigned *claimed) {
   --runtime->snapshot.queue_depth;
   if (runtime->snapshot.events_consumed != UINT64_MAX) ++runtime->snapshot.events_consumed;
   *claimed = 1;
+  qaplet_node_checkpoint_delivery(runtime);
   pthread_mutex_unlock(&runtime->mutex);
 
   JSContext *context = runtime->context;
@@ -127,11 +129,9 @@ qaplet_code qaplet_events_deliver(qaplet_runtime *runtime, unsigned *claimed) {
   }
   if (JS_IsException(returned)) {
     JSValue error = JS_GetException(context);
+    qaplet_execution_capture_callback_exception(runtime, error);
     code = qaplet_execution_check(runtime);
-    if (!code) {
-      qaplet_capture_exception(runtime, error);
-      code = qaplet_module_exception_code(runtime, error);
-    }
+    if (!code) code = runtime->execution_code;
     JS_FreeValue(context, error);
   }
   JS_FreeValue(context, returned);

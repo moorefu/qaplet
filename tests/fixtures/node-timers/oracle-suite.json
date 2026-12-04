@@ -1,0 +1,44 @@
+{
+  "cases": [
+    {
+      "id": "17-timer-identity",
+      "api": "node:timers",
+      "option": "Callback timer identity, arguments, receiver, referencing and cancellation",
+      "fixture": "identity.cjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "17-timer-conversion",
+      "api": "setTimeout/setInterval/setImmediate",
+      "option": "Parameter conversion, validation and warning objects",
+      "fixture": "conversion.cjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "17-promise-contract",
+      "api": "node:timers/promises",
+      "option": "Values, getter order, referencing, rejection and AbortSignal",
+      "fixture": "promises.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "17-timer-clear-families",
+      "api": "clearTimeout/clearInterval/clearImmediate",
+      "option": "Callback cancellation and interval recurrence across handle families",
+      "fixture": "clear-families.mjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "17-timer-unref-exit",
+      "api": "node:timers and node:timers/promises",
+      "option": "Natural process exit with only unreferenced handles and promises",
+      "fixture": "unref-exit.cjs",
+      "stdio": "regular-files",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    }
+  ]
+}

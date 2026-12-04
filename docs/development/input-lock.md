@@ -32,7 +32,55 @@ engine compatibility 为 `ca0f112ee82774eaa48aa1d2e646f6fb13d7862119e4797d819009
 pinned 的流程形成新 input_id；精确引擎/patch/toolchain 保持原值。新身份、晋级原字节与旧报告的
 历史范围见[审查修正验收](../../.scratch/qaplet-v15-alignment/review-fixes-validation.md)。
 
+## M3 存储观察 overlay
+
+M3 09 保留上述 Bellard Commit/Tree、VERSION、许可和两项旧 overlay，增加第三项具体
+ArrayBuffer 存储观察 patch。开发输入的新 patchset 为
+`b41422f0a5e074c7a4d0bb08afe5f8bc2ac239bc8565514f04a531a1ae20043b`，物理缓存后缀
+`b41422f0a5e074c7`，engine compatibility 为
+`5ca3f7ea484238e8fa07babcfb28979c384ea64d86676cd932ca6a63c607258f`，新 input_id 为
+`1fb84fe2700ecd0c97403a71bde8d0a7ce20e30458975b28963652deab1ead3a`。
+旧缓存与历史锁保持原身份。候选、实际受控引擎探针、Windows 未通过 profile 的具体边界与
+晋级依据见 [09 输入记录](../../.scratch/qaplet-m3/09-input-promotion.md)；新普通供应仍须单独
+构建验收，不能沿用受控或旧输入成绩。
+
 ## 字段与独立身份
+
+M3 12 增加精确 FunctionBody／syntax-only 编译与 opt-in Node job 策略的第四项 overlay。
+patchset `9642bed4d1e04835fcfa59aa620b25915da299f1ab104b63f32628d8d826605a` 使用新缓存，
+旧三项 overlay 与 Bellard Commit 保持原值。v1 rejection 红与 v2 exact 输入回归、候选晋级
+和普通供应的范围见 [12 输入记录](../../.scratch/qaplet-m3/12-input-promotion.md)。
+
+12 后续新增第五项 Node Promise candidate storage overlay，另立 selected 输入与独立
+`282cdbfd305c8112` 缓存；v2 缓存、固定 Git 供应和原件保持原值。候选 probe 不自动晋级为
+普通供应，其 first-cause 配额修正与晋级范围另见 [12 v3 输入记录](../../.scratch/qaplet-m3/12-input-promotion-v3.md)。
+
+M3 15 增加第九项 opt-in 模块规范化 overlay。QuickJS 将每次请求的 import attributes 交给
+Node 规范化入口，包括已存在的 module job。已验 selected 使用原 Commit/Tree 和前八项补丁，
+patchset 为 `c49ad44a9654531134de98ee15d7a45494caa03345078309c65c03c4e778ae0c`。旧 v3 lock、
+source lock 和补丁清单在 history 中保留原字节，受控输入、引擎探针及新普通供应见
+[票 15](../../.scratch/qaplet-m3/issues/15-json-module-cache.md)。
+
+M3 21 复审修复沿用第 14 票的十一项 overlay，再应用原 Promise 拒绝事件 patch 和本次批次修复。
+初次批次固定成员，迟加处理队列保持实时，已通知但仍无人处理的 Promise 只保留自身标记。
+新的 patchset 为 `92acba7e3bab5e69bfbf39e9335a4ba8a8fdc5f3a2d33808943a0a99fe4c4075`，继续使用原
+Bellard Commit、Tree、VERSION 和许可。两条原组合及未修复的组合基线保留各自锁记录。
+受控供应、普通供应和回归范围见 [21 复审修复](../../.scratch/qaplet-m3/21-rejection-repair-validation.md)。
+
+### M3 43 CommonJS 命名导出
+
+新增 Atom 接口，保留 CommonJS 静态导出属性名中的 U+0000。从已核验的本地 Git 对象重建原
+Bellard Commit 和 Tree，核对原始 inventory 后应用有序补丁。旧锁、补丁清单和缓存保留原身份。
+新 patchset 为 `95573f1db7fcdafac709b8c3e8ecc4e556adfc0d46bd2eb5bbc4ce12a2902b2f`，
+input ID 为 `a8e91c45d818d294b96cabfd852ea43814a233de9606a6ecb4bb33ab8566f8ef`。
+
+[候选原件](../../toolchains/m3-43-cjs-nul-export-candidate.lock.json) 来自冻结提交
+`6b25cce5087c95ba4ae7b87196c517bc6042f17e`。Ubuntu 受控供应报告摘要为
+`24ffd95ceb216039261fc6d353ed6d3ea25dd59e0b3332bb66b708c986c82585`。Ubuntu WSL x64 和 Windows x64 消费
+同一 CLI，各通过固定 Node v24.21.0 的命名导出、19 项互操作、5 项 CJS 和 9 项 JSON 差分。
+两宿主各通过包外纯 C 的四个额度与退役用例，并确认静态与动态模块说明符中的 NUL 被拒绝。
+原件索引 `selected-handoff.json` 的 SHA-256 为
+`92bf36f4d1fbad53a1170a3a71ea928deb741cdab9fc71aeb9b7ebe7220c493e`。此次晋级只更改 canonical lock 的状态字段。
 
 | 字段 | 合同 |
 | --- | --- |

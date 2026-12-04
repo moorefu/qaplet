@@ -24,12 +24,13 @@ from workflow_support import (guard_evidence_outputs, identity, now, read_json,
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES = ('engine', 'loop', 'work', 'process', 'tty', 'all', 'ci')
 CORE = {'facts', 'abi', 'lifetime', 'promises', 'modules', 'module-async',
-        'resources', 'close-states'}
+        'resources', 'close-states', 'm3-runtime', 'm3-capabilities'}
 ENGINE = {'scalar', 'state', 'owner', 'creation', 'integers', 'strings', 'bytes',
           'diagnostics', 'value-limits', 'promise-values', 'module-limits',
           'module-pending', 'module-budgets', 'module-nul', 'module-cache',
           'module-policy', 'budgets', 'resource-refusals'}
 CLI_CORE = {'help', 'eval-number', 'eval-promise', 'eval-rejection',
+            'node-file', 'node-eval-refused', 'node-mode-invalid',
             'eval-unsettled', 'eval-unknown-builtin', 'run-argv',
             'run-cache-namespace', 'run-rejection', 'eval-dispatch-budget',
             'eval-deadline'}

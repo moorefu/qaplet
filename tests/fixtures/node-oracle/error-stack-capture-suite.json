@@ -1,0 +1,11 @@
+{
+  "cases": [
+    {
+      "id": "40-error-stack-capture",
+      "api": "Error.captureStackTrace",
+      "option": "Own stack on objects and Error subclasses; caller selection by function identity; invalid targets",
+      "fixture": "error-stack-capture.mjs",
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    }
+  ]
+}

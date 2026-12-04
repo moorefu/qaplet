@@ -1,0 +1,184 @@
+{
+  "cases": [
+    {
+      "id": "08-file-conversion",
+      "api": "fileURLToPath, pathToFileURL",
+      "option": "POSIX and Windows file URLs, escaping, UNC syntax and host root conversion",
+      "fixture": "file-conversion.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "08-file-errors",
+      "api": "fileURLToPath, pathToFileURL",
+      "option": "Invalid arguments, schemes, hosts, escapes and getter order across current directory changes",
+      "fixture": "file-errors.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "08-file-getters",
+      "api": "fileURLToPath, pathToFileURL",
+      "option": "URL-like arguments, getter order, and Windows option coercion",
+      "fixture": "file-getters.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "08-identity-cjs",
+      "api": "node:path, node:url",
+      "option": "CommonJS builtin aliases and identity across dynamic imports",
+      "fixture": "identity-cjs.cjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "08-identity",
+      "api": "node:path, node:url, URL, URLSearchParams",
+      "option": "ES module exports, aliases, global identity and selected API shape",
+      "fixture": "identity.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "08-params",
+      "api": "URLSearchParams",
+      "option": "Query encoding, mutation, stable sort and live iteration",
+      "fixture": "params.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "08-path-budgets",
+      "api": "node:path, fileURLToPath, pathToFileURL",
+      "option": "Exact UTF-8 path boundary and independent query size, with product-specific refusal assertions",
+      "fixture": "path-budgets.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "08-path-errors",
+      "api": "node:path",
+      "option": "Argument error fields, format coercion and getter order for both path styles",
+      "fixture": "path-errors.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "08-path-lexical",
+      "api": "node:path/posix, node:path/win32",
+      "option": "Lexical operations, drive and UNC syntax, separators and delimiters",
+      "fixture": "path-lexical.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "08-path-normalize",
+      "api": "path.normalize",
+      "option": "Module export identity and normalization for both path styles",
+      "fixture": "path-normalize.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "08-path-resolution",
+      "api": "path.resolve",
+      "option": "Current working directory and explicit style resolution after chdir",
+      "fixture": "path-resolution.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "08-url-construction",
+      "api": "URL, URLSearchParams",
+      "option": "Relative construction, IDNA, IP addresses and live query ownership",
+      "fixture": "url-construction.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "08-url-errors",
+      "api": "URL, URLSearchParams",
+      "option": "Error names and codes, conversion order, receiver checks and iterator closing",
+      "fixture": "url-errors.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "08-url-mutators",
+      "api": "URL.prototype",
+      "option": "Getters, setters, opaque paths and live search parameter identity",
+      "fixture": "url-mutators.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "08-url-representative",
+      "api": "URL, URLSearchParams",
+      "option": "Representative parsing, URL setters, query decoding and iteration",
+      "fixture": "url-representative.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    }
+  ]
+}

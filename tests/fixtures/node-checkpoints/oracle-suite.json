@@ -1,0 +1,186 @@
+{
+  "cases": [
+    {
+      "id": "16-root-order-cjs",
+      "api": "process.nextTick, queueMicrotask, Promise",
+      "option": "CommonJS root checkpoint preserves the tick and job FIFO order",
+      "fixture": "root-order.cjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "16-root-order-mjs",
+      "api": "process.nextTick, queueMicrotask, Promise",
+      "option": "ES module root checkpoint begins with jobs and drains the tick queue",
+      "fixture": "root-order.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "16-manual-abort-cjs",
+      "api": "AbortController and process.nextTick",
+      "option": "Synchronous CommonJS abort leaves callbacks in the current checkpoint",
+      "fixture": "manual-abort.cjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "16-manual-abort-mjs",
+      "api": "AbortController and process.nextTick",
+      "option": "Synchronous ES module abort leaves callbacks in the current checkpoint",
+      "fixture": "manual-abort.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "16-abort-callback-mjs",
+      "api": "AbortSignal.timeout and process.nextTick",
+      "option": "Native abort delivery takes the external callback checkpoint order",
+      "fixture": "abort-callback.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "16-cjs-promise-export",
+      "api": "module.exports and Promise",
+      "option": "Arbitrary pending CommonJS export does not keep the root pending",
+      "fixture": "cjs-promise-export.cjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "16-cjs-handled-export",
+      "api": "module.exports, Promise.catch, process.nextTick",
+      "option": "Same-checkpoint handler handles a rejected CommonJS export",
+      "fixture": "cjs-handled-export.cjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    },
+    {
+      "id": "16-callback-error-mjs",
+      "api": "process.nextTick",
+      "option": "Uncaught ordinary nextTick callback reports the original error",
+      "fixture": "callback-error.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 1,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "diagnostic": {
+        "name": "TypeError",
+        "message": "ordinary tick failure"
+      }
+    },
+    {
+      "id": "16-cjs-rejected-export",
+      "api": "module.exports and Promise",
+      "option": "Rejected CommonJS export reports its unhandled rejection",
+      "fixture": "cjs-rejected-export.cjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 1,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "diagnostic": {
+        "name": "TypeError",
+        "message": "exported rejection"
+      }
+    },
+    {
+      "id": "16-microtask-error-mjs",
+      "api": "queueMicrotask",
+      "option": "Uncaught ordinary microtask reports the original error",
+      "fixture": "microtask-error.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 1,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "diagnostic": {
+        "name": "TypeError",
+        "message": "ordinary microtask failure"
+      }
+    },
+    {
+      "id": "16-uncaught-microtask-mjs",
+      "api": "queueMicrotask, process.nextTick, Promise",
+      "option": "Uncaught microtask stops later jobs and ticks before a file write",
+      "fixture": "uncaught-microtask.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 1,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "diagnostic": {
+        "name": "TypeError",
+        "message": "uncaught checkpoint callback"
+      },
+      "files": [
+        "checkpoint-forbidden"
+      ]
+    },
+    {
+      "id": "16-uncaught-tick-mjs",
+      "api": "process.nextTick, queueMicrotask, Promise",
+      "option": "Uncaught nextTick stops later jobs and ticks before a file write",
+      "fixture": "uncaught-tick.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 1,
+        "stdout": "empty",
+        "stderr": "present"
+      },
+      "diagnostic": {
+        "name": "TypeError",
+        "message": "uncaught checkpoint callback"
+      },
+      "files": [
+        "checkpoint-forbidden"
+      ]
+    },
+    {
+      "id": "16-validation-mjs",
+      "api": "node:process, process.nextTick, queueMicrotask",
+      "option": "Callback validation, argument and receiver semantics, and Node environment filtering",
+      "fixture": "validation.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    }
+  ]
+}

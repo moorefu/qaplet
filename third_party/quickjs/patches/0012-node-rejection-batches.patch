@@ -1,0 +1,100 @@
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -554,6 +554,7 @@
+     JSValue user_values[JS_CONTEXT_VALUE_COUNT];
+ 
+     BOOL node_module_policy;
++    uint64_t node_rejection_batch_cutoff;
+     JSValue global_obj; /* global object */
+     JSValue global_var_obj; /* contains the global let/const definitions */
+ 
+@@ -1033,6 +1034,7 @@
+     uint8_t has_immutable_prototype : 1; /* cannot modify the prototype */
+     uint8_t tmp_mark : 1; /* used in JS_WriteObjectRec() */
+     uint8_t is_HTMLDDA : 1; /* specific annex B IsHtmlDDA behavior */
++    uint8_t node_error_stack_deleted : 1;
+     uint16_t class_id; /* see JS_CLASS_x */
+     /* count the number of weak references to this object. The object
+        structure is freed only if header.ref_count = 0 and
+@@ -5779,6 +5781,7 @@
+     p->has_immutable_prototype = 0;
+     p->tmp_mark = 0;
+     p->is_HTMLDDA = 0;
++    p->node_error_stack_deleted = 0;
+     p->weakref_count = 0;
+     p->u.opaque = NULL;
+     p->shape = sh;
+@@ -11245,6 +11248,11 @@
+         return -1;
+     p = JS_VALUE_GET_OBJ(obj1);
+     res = delete_property(ctx, p, prop);
++    /* QuickJS stores its lazy Error stack behind a prototype accessor.
++       Remember an explicit deletion for Node rejection classification. */
++    if (res == TRUE && prop == JS_ATOM_stack && p->class_id == JS_CLASS_ERROR &&
++        ctx->node_module_policy)
++        p->node_error_stack_deleted = TRUE;
+     JS_FreeValue(ctx, obj1);
+     if (res != FALSE)
+         return res;
+@@ -57196,9 +57204,22 @@
+     return node != NULL;
+ }
+ 
+-uint64_t JS_NodeRejectionSequence(JSContext *ctx)
+-{
+-    return ctx->rt->node_rejection_sequence;
++uint64_t JS_BeginNodeRejectionBatch(JSContext *ctx)
++{
++    ctx->node_rejection_batch_cutoff = ctx->rt->node_rejection_sequence;
++    return ctx->node_rejection_batch_cutoff;
++}
++
++void JS_DiscardNodeRejectionBatch(JSContext *ctx)
++{
++    JSRuntime *rt = ctx->rt;
++    JSNodePromiseData *node, *next;
++    for (node = rt->node_rejections_head[0];
++         node && node->rejection_sequence <= ctx->node_rejection_batch_cutoff; node = next) {
++        next = node->next;
++        if (node->owner == ctx)
++            js_node_rejection_remove(rt, node);
++    }
+ }
+ 
+ int JS_NodeRejectionReady(JSContext *ctx, BOOL late, uint64_t cutoff)
+@@ -57235,8 +57256,10 @@
+     JSObject *object = JS_VALUE_GET_OBJ(reason);
+     JSProperty *property;
+     /* Direct shape inspection cannot run an exotic or accessor callback. */
+-    return object->class_id != JS_CLASS_PROXY &&
+-        find_own_property(&property, object, JS_ATOM_stack) != NULL;
++    if (object->class_id == JS_CLASS_PROXY)
++        return FALSE;
++    return find_own_property(&property, object, JS_ATOM_stack) != NULL ||
++        (object->class_id == JS_CLASS_ERROR && !object->node_error_stack_deleted);
+ }
+ 
+ void JS_ClearNodeUnhandledRejections(JSContext *ctx)
+@@ -58469,7 +58492,7 @@
+                 JSNodePromiseData *node = (JSNodePromiseData *)s;
+                 if (node->reported)
+                     js_node_rejection_add(ctx, promise, s, TRUE);
+-                else
++                else if (node->rejection_sequence > node->owner->node_rejection_batch_cutoff)
+                     js_node_rejection_remove(rt, node);
+             }
+             if (rt->host_promise_rejection_tracker) {
+--- a/quickjs.h
++++ b/quickjs.h
+@@ -1116,7 +1116,10 @@
+  * Take transfers two owned values and remembers only a bit on the Promise;
+  * there is no external root from the first report to a possible late handle.
+  * Ignore is for an evaluator-owned root Promise reported by the host itself. */
+-uint64_t JS_NodeRejectionSequence(JSContext *ctx);
++/* Begin seals initial membership until the owner reports or discards it.
++ * Discard releases the remaining sealed initial roots only. */
++uint64_t JS_BeginNodeRejectionBatch(JSContext *ctx);
++void JS_DiscardNodeRejectionBatch(JSContext *ctx);
+ int JS_NodeRejectionReady(JSContext *ctx, JS_BOOL late, uint64_t cutoff);
+ void JS_TakeNodeRejection(JSContext *ctx, JS_BOOL late, uint64_t cutoff,
+                           JSValue *promise, JSValue *reason, uint64_t *sequence);

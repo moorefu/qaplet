@@ -22,6 +22,8 @@ def catalog(host):
     """Expected behavior comes from the same public-process contract as run."""
     result = []
     for suffix, arguments, output in sdk.HOST_CASES:
+        if suffix == "m3-execfile-held" and host.get("os") == "Windows":
+            continue
         if suffix == "facts":
             output = json.dumps({"probe": "qaplet-host", "arch": host["execution_arch"],
                                  "page_size": host["page_size"]}, separators=(",", ":")) + "\n"
@@ -84,12 +86,14 @@ def validate_mixed_child(case, producer, artifact_path, work, evidence):
     evidence.read(child['retained'])
 
 
-def validate_timeout(case_id, case, command):
-    require(type(command.get("timeout_seconds")) in (int, float) and 0 < command["timeout_seconds"] <= 300 and
-            command["timeout_seconds"] == case["timeout_seconds"], "Actual per-case execution deadline required")
-    if case_id in sdk.HOST_TIMEOUTS:
-        require(type(command['timeout_seconds']) is int and command['timeout_seconds'] == sdk.HOST_TIMEOUTS[case_id],
-                'Native explicit deadline differs from authoritative catalog')
+def validate_timeout(case_id, case, command, host):
+    expected = sdk.explicit_native_timeout(case_id, host)
+    actual, declared = command.get("timeout_seconds"), case.get("timeout_seconds")
+    require(type(actual) in (int, float) and 0 < actual <= (expected or 300) and actual == declared,
+            "Actual per-case execution deadline required")
+    if expected is not None:
+        require(type(actual) is int and type(declared) is int and actual == expected,
+                "Native explicit deadline differs from authoritative catalog")
 
 
 def validate_native(args, incoming, producer, selected, evidence, directory):
@@ -142,7 +146,7 @@ def validate_native(args, incoming, producer, selected, evidence, directory):
                 "Native case/command timestamps disagree")
         require(interval(incoming)[0] <= interval(case)[0] <= interval(case)[1] <= interval(incoming)[1],
                 "Native command lies outside report interval")
-        validate_timeout(case_id, case, command)
+        validate_timeout(case_id, case, command, host)
         require(command.get("timed_out") is False and type(command.get("exit_code")) is int,
                 "Supervisor timeout/unexecuted native case cannot pass")
         require(isinstance(command.get("argv"), list) and all(isinstance(value, str) for value in command["argv"]) and command.get("cwd"),

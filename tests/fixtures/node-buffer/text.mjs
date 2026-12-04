@@ -1,0 +1,17 @@
+const assert=(ok,message)=>{if(!ok)throw new Error(message);};
+for(const encoding of ['utf8','utf-8','UTF8'])assert(Buffer.from('Aé😀\ud800',encoding).toString('hex')==='41c3a9f09f9880efbfbd','UTF8');
+assert(Buffer.from('A😀','ucs-2').toString('hex')==='41003dd800de','UTF16');
+assert(Buffer.from([255,128,65]).toString('ascii')==='\x7f\0A','ASCII');
+assert(Buffer.from('éÿ','binary').toString('latin1')==='éÿ','latin1');
+assert(Buffer.from('1a7','hex').toString('hex')==='1a','odd hex');
+assert(Buffer.from('1ag123','hex').toString('hex')==='1a','invalid hex');
+assert(Buffer.from(' YW-J_\n?','base64').toString('hex')==='616f89','base64 tolerant');
+assert(Buffer.from([251,255]).toString('base64url')==='-_8','base64url');
+assert(Buffer.byteLength('é😀')===6 && Buffer.byteLength('fxx','hex')===1,'byte lengths');
+assert(Buffer.isEncoding('UCS2') && !Buffer.isEncoding('nope'),'encoding names');
+assert(Buffer.from([0xe2,0x82,0x41,0xff]).toString()==='�A�','invalid UTF8');
+const b=Buffer.alloc(6);assert(b.write('é😀',0,5)===2 && b.toString('hex')==='c3a900000000','no split UTF8 write');
+assert(b.fill('ab',1,5).toString('hex')==='c36162616200','pattern fill');
+const same=Buffer.from([1,2,3,4]);assert(same.copy(same,1,0,3)===3 && same.join(',')==='1,1,2,3','overlap copy');
+assert(Buffer.from([1]).equals(Buffer.from([1])) && Buffer.from([2]).compare(Buffer.from([1]))===1,'compare');
+let error;try{Buffer.from('x','wrong');}catch(e){error=e;}assert(error instanceof TypeError && error.code==='ERR_UNKNOWN_ENCODING','encoding error');

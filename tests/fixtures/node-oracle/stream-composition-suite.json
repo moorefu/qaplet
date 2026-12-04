@@ -1,0 +1,7 @@
+{
+  "cases": [
+    {"id":"25-stream-composition-success","api":"stream.pipeline, stream.finished, stream/promises","option":"callback and Promise completion, cleanup, end option and alias identity","fixture":"stream-composition-success.cjs","stdio":"regular-files","files":["result.json"],"contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}},
+    {"id":"25-stream-composition-cancellation","api":"stream.pipeline, stream.finished, stream/promises","option":"Abort ownership, error cause, observable destruction and continued file writes","fixture":"stream-composition-cancellation.mjs","stdio":"regular-files","files":["result.json","bytes.txt"],"contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}},
+    {"id":"25-stream-composition-failures","api":"stream.pipeline, stream.finished, stream/promises","option":"read/transform/write errors, premature close, post-close listener cleanup and error channels","fixture":"stream-composition-failures.cjs","stdio":"regular-files","files":["result.json"],"contract":{"exit_code":0,"stdout":"empty","stderr":"empty"}}
+  ]
+}

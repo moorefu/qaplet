@@ -1,0 +1,21 @@
+{
+  "cases": [
+    {
+      "id": "29-guest-promise-constructor-and-file-close",
+      "api": "FileHandle.close",
+      "option": "Close with an attached ReadStream and a guest Promise constructor getter",
+      "fixture": "fs-stream-promise-hooks.cjs",
+      "stdio": "regular-files",
+      "files": ["result.json"],
+      "expected_difference": {
+        "capability": "29-filehandle-close-promise-hooks",
+        "target": "linux-x64",
+        "file": "result.json",
+        "fixture": {"sha256": "166107b9bfaf3ab5961dfe523f0175018e28d77c96503232478f399c1818027e", "size_bytes": 1106},
+        "oracle": {"sha256": "3f432f1a7857229a0c94e46ce502a7113ad3edda54b6b9ae249aeca5a34edee5", "size_bytes": 105},
+        "product": {"sha256": "70e27bb7724818dfbda2fcad093df93086b1e02293242615088c47e07414073e", "size_bytes": 57}
+      },
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    }
+  ]
+}

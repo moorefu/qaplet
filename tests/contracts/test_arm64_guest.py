@@ -1,4 +1,6 @@
 """Full-system guest CLI contracts; no mocked kernel or page measurements."""
+from copy import deepcopy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -6,12 +8,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from input_fixtures import current_input_identity
-import hashlib
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/arm64_guest.py"
+sys.path.insert(0, str(ROOT / "scripts"))
+from build_ape import identity
+import sdk_guest
 
 
 class ARM64GuestContract(unittest.TestCase):
@@ -116,26 +121,115 @@ class ARM64GuestContract(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "linux" and os.environ.get("QAPLET_GUEST_CACHE"),
                      "Explicit locked guest cache required for controlled QEMU boundary fixture")
 class GuestTransportContract(unittest.TestCase):
-    def run_fixture(self, mode):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        work = Path(temporary.name)
-        payload = work / "probe"
-        payload.write_bytes(b"controlled boundary fixture")
-        manifest = work / "manifest.json"
-        manifest.write_text(json.dumps({"schema_version": 1, "page_size": 65536,
-            "files": [{"path": str(payload), "guest_path": "/payload/probe",
-                       "sha256": hashlib.sha256(payload.read_bytes()).hexdigest()}],
-            "commands": [{"case_id": "probe", "argv": ["/payload/probe"],
-                "expected_exit_code": 7, "expected_stdout": "fixture\n", "expected_stderr": ""}]}), encoding="utf-8")
-        executable = work / "qemu-boundary-fixture"
+    def run_fixture(self, mode, manifest=None):
+        work = manifest.parent if manifest is not None else self.temporary_directory()
+        options = ["--sdk-64k", "--timeout", "2400", "--command-timeout", "60"] if mode.startswith("sdk-") else []
+        if manifest is None:
+            payload = work / "probe"
+            payload.write_bytes(b"controlled boundary fixture")
+            files = [{"guest_path": "/payload/probe", **identity(payload)}]
+            commands = [{"case_id": "probe", "argv": ["/payload/probe"], "expected_exit_code": 7,
+                         "expected_stdout": "fixture\n", "expected_stderr": ""}]
+            if mode == "sdk-late-success":
+                commands[0]["timeout_seconds"] = 1
+                files.append({**files[0], "guest_path": "/payload/ape-aarch64.elf"})
+                commands.append({"case_id": "qaplet-host.m3-cjs",
+                                 "argv": ["/payload/ape-aarch64.elf", "/payload/qaplet-host.com", "--m3-cjs",
+                                          "/payload/sdk/modules/cjs-entry.cjs"],
+                                 "timeout_seconds": 1800, "expected_exit_code": 0})
+            manifest = work / "manifest.json"
+            manifest.write_text(json.dumps({"schema_version": 1, "page_size": 65536,
+                                           "files": files, "commands": commands}), encoding="utf-8")
+        executable = work / "qemu-system-aarch64"
         executable.write_bytes((ROOT / "tests/contracts/guest_transport_fixture.py").read_bytes())
         executable.chmod(0o755)
         process = subprocess.run([sys.executable, str(CLI), "run", "--manifest", str(manifest),
             "--qemu", str(executable), "--cache", os.environ["QAPLET_GUEST_CACHE"],
-            "--report", str(work / "report.json")], capture_output=True, text=True, timeout=60,
+            "--report", str(work / "report.json"), *options], capture_output=True, text=True, timeout=60,
             env={**os.environ, "QAPLET_TRANSPORT_FIXTURE": mode})
         return process, json.loads((work / "report.json").read_text(encoding="utf-8"))
+
+    def temporary_directory(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        return Path(temporary.name)
+
+    def test_sdk_64k_consume_binds_combined_report_to_executed_command(self):
+        work = self.temporary_directory()
+        distribution = work / "distribution"
+        commands = [
+            {"case_id": "qaplet-host.facts", "argv": ["/payload/ape-aarch64.elf", "/payload/qaplet-host.com", "--facts"],
+             "expected_exit_code": 0, "expected_stdout": "", "expected_stderr": ""},
+            {"case_id": "qaplet-host.m3-cjs",
+             "argv": ["/payload/ape-aarch64.elf", "/payload/qaplet-host.com", "--m3-cjs", "/payload/sdk/modules/cjs-entry.cjs"],
+             "timeout_seconds": 1800, "expected_exit_code": 0, "expected_stdout": "", "expected_stderr": ""},
+        ]
+        item = {"input_lock": {"fixture": True}, "sdk": {"components": [], "sha256": "fixture-sdk"},
+                "sdk_recipe": {"git_commit": "fixture-source", "sha256": "fixture-recipe"}, "package": {},
+                "distribution": []}
+        for name in ("ape-aarch64.elf", "qaplet-host.com", "qaplet.com", "qaplet-example.com",
+                     "qaplet-m2-example.com", "sdk/m2-example-input.bin"):
+            path = distribution / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name, encoding="utf-8")
+            item["distribution"].append({"file": name, **identity(path)})
+        probe = work / "extra"
+        probe.write_bytes(b"controlled extra command")
+
+        def write_document(path, data):
+            path.write_text(json.dumps(data), encoding="utf-8")
+            return identity(path)
+
+        producer = write_document(work / "producer.json", item)
+        with patch.object(sdk_guest, "catalog", return_value=commands):
+            selected = sdk_guest.payload(item, distribution, 65536)
+            exported = write_document(work / "exported.json", selected)
+            combined = {**selected, "input_manifests": [exported],
+                "files": [*selected["files"], {"guest_path": "/payload/probe", **identity(probe)}],
+                "commands": [*commands, {"case_id": "probe", "argv": ["/payload/probe"], "timeout_seconds": 1,
+                    "expected_exit_code": 7, "expected_stdout": "fixture\n", "expected_stderr": ""}]}
+            manifest = work / "combined.json"
+            write_document(manifest, combined)
+            selection = write_document(work / "selection.json", {
+                "schema_version": 1, "report_kind": "qaplet-sdk-guest-selection", "page_size": 65536,
+                "producer_report": producer, "distribution_root": str(distribution),
+                "input_lock": item["input_lock"], "sdk_sha256": item["sdk"]["sha256"],
+                "sdk_recipe_sha256": item["sdk_recipe"]["sha256"], "qaplet_commit": item["sdk_recipe"]["git_commit"],
+                "package": item["package"], "manifest": exported})
+
+            def consume(guest):
+                report = {}
+                sdk_guest.consume({"schema_version": 1, "profile": "sdk-guest", "selection": selection,
+                    "guest_report": write_document(work / "replay-guest.json", guest)}, work, report,
+                    item["sdk_recipe"]["git_commit"], verified_producer=(item, producer["path"], distribution))
+                return report
+
+            process, guest = self.run_fixture("sdk-valid", manifest)
+            self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+            facts, cjs, extra = guest["cases"]
+            self.assertEqual([case["timeout_seconds"] for case in (facts, cjs, extra)], [60, 1800, 1])
+            self.assertTrue(consume(guest)["evidence_verified"])
+            for index, claim, reason in (
+                (0, {"timeout_seconds": 1}, "timeout.*qaplet-host.facts"),
+                (2, {"argv": ["/payload/probe", "--extra"]}, "invocation.*probe"),
+            ):
+                with self.subTest(claim=claim):
+                    forged = deepcopy(guest)
+                    forged["cases"][index].update(claim)
+                    with self.assertRaisesRegex(ValueError, reason):
+                        consume(forged)
+
+            process, late = self.run_fixture("sdk-late-success", manifest)
+            self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
+            self.assertEqual(late["reason"], "SDK guest command exceeded deadline: probe")
+            probe_case = late["cases"][2]
+            self.assertEqual(probe_case["elapsed_centiseconds"], 101)
+            late["status"] = probe_case["status"] = "pass"
+            with self.assertRaisesRegex(ValueError, "exceeded deadline: probe"):
+                consume(late)
+            probe_case["timeout_seconds"] = 2
+            with self.assertRaisesRegex(ValueError, "timeout.*probe"):
+                consume(late)
 
     def test_complete_guest_journal_survives_a_missing_console_start_record(self):
         # The QEMU process is a controlled system fixture. This tests transport
@@ -148,6 +242,15 @@ class GuestTransportContract(unittest.TestCase):
         journal = Path(report["qemu"]["protocol"]["log"]["path"]).read_bytes()
         self.assertNotIn(b" CASE probe START ", console)
         self.assertIn(b" CASE probe START 2026-11-03T10:55:26Z\n", journal)
+
+    def test_late_sdk_command_cannot_pass_with_expected_exit_and_output(self):
+        process, report = self.run_fixture("sdk-late-success")
+        self.assertEqual(process.returncode, 1, process.stdout + process.stderr)
+        self.assertEqual(report["reason"], "SDK guest command exceeded deadline: probe")
+        probe, cjs = report["cases"]
+        self.assertEqual((probe["status"], probe["exit_code"], probe["elapsed_centiseconds"]), ("fail", 7, 101))
+        self.assertEqual(probe["actual"]["stdout"], "fixture\n")
+        self.assertEqual(cjs["status"], "pass")
 
     def test_invalid_guest_journal_or_qemu_exit_cannot_claim_success(self):
         for mode, reason in (("missing-start", "Missing complete guest execution"),

@@ -1,0 +1,408 @@
+{
+  "scope": "private derived WHATWG UTF-8 parser; no application npm resolver",
+  "modules": {
+    "whatwg-url/lib/URL-impl.js": {
+      "kind": "upstream",
+      "input_sha256": "91378285100dcd2491f950c9fc35c3785d8ccdb4d00d7cdc8d9056fde25039b3",
+      "input_bytes": 5116
+    },
+    "whatwg-url/lib/url-state-machine.js": {
+      "kind": "upstream",
+      "input_sha256": "0a85861cfe6024c80b9a1e33771dba0d1715fe4c59a8c286aac5f77ea0fe2961",
+      "input_bytes": 32592
+    },
+    "@exodus/bytes/encoding.js": {
+      "kind": "explicit-adapter",
+      "input_sha256": "189518baba0dfc849db9d67c6f6fc6a2865868fe870439104803170b4dd161b4",
+      "input_bytes": 75
+    },
+    "@exodus/bytes/whatwg.js": {
+      "kind": "explicit-adapter",
+      "input_sha256": "984820a49ad0a9decc025aae88711397616780d93c8bae7e4b22035220c3d10d",
+      "input_bytes": 616
+    },
+    "whatwg-url/lib/percent-encoding.js": {
+      "kind": "upstream",
+      "input_sha256": "cd983d2133298de256b1b02b4d9c7acbb17319d7da4b31cedd139cc86569b1d0",
+      "input_bytes": 5300
+    },
+    "whatwg-url/lib/infra.js": {
+      "kind": "upstream",
+      "input_sha256": "67ce9bca9c0826b3c3c2096028e0197a21f5050db2e8c08cc41c36c5dac26b07",
+      "input_bytes": 731
+    },
+    "whatwg-url/lib/encoding.js": {
+      "kind": "upstream",
+      "input_sha256": "a63171ed7efc4bf570f07d06aab52ffcda1f0ee965a0bb0fca35e8be5ec3624d",
+      "input_bytes": 328
+    },
+    "whatwg-url/lib/url-miscellaneous.js": {
+      "kind": "upstream",
+      "input_sha256": "55135d8bec25a0135925db3ad678645974eaed55229340e6dc5cf56bd48fe71b",
+      "input_bytes": 5637
+    },
+    "tr46/index.js": {
+      "kind": "upstream",
+      "input_sha256": "dd2eae4174a287b5a081feba8c41dd85d713d8b5185b5e98313c7ffe83834646",
+      "input_bytes": 8590
+    },
+    "punycode/punycode.js": {
+      "kind": "upstream",
+      "input_sha256": "6052a80eac47e46bd4de17ae0095e0192c336d3d7c387d292ad2176ebfc53d04",
+      "input_bytes": 12711
+    },
+    "tr46/lib/regexes.js": {
+      "kind": "upstream",
+      "input_sha256": "3f43551d5109e5a300b29d5a9c261adf2bfd1621ffc086909f8ebf40835fc70f",
+      "input_bytes": 72462
+    },
+    "tr46/lib/mappingTable.json": {
+      "kind": "upstream",
+      "input_sha256": "c45bd284e01f0845bc3c3b1d7594cd7b9ee8b955ddc850882b8e1dc5d0cba95d",
+      "input_bytes": 142911
+    },
+    "tr46/lib/statusMapping.js": {
+      "kind": "upstream",
+      "input_sha256": "ab7f706a1e3e74f4efd276560bb50e15f71dd0b20f85e87e21d1c18259420064",
+      "input_bytes": 123
+    },
+    "whatwg-url/lib/urlencoded.js": {
+      "kind": "upstream",
+      "input_sha256": "6d050ce6399b0fef3771a1395efb3d3d7e6429e4c9ac36ef4e64ebf3e70238a4",
+      "input_bytes": 2280
+    },
+    "whatwg-url/lib/URLSearchParams.js": {
+      "kind": "explicit-adapter",
+      "input_sha256": "c6c9449b179bc4add9663be7762da38cdabe99f6ad32e5255d9a0ede14338bc7",
+      "input_bytes": 118
+    },
+    "whatwg-url/lib/URLSearchParams-impl.js": {
+      "kind": "upstream",
+      "input_sha256": "27e7cc0a8142d148529b7865ec10db1ce5e0a39d42004fc080ff42245cd6799c",
+      "input_bytes": 2970
+    },
+    "whatwg-url/lib/URL.js": {
+      "kind": "explicit-adapter",
+      "input_sha256": "1204f5688d52f6b2234cc68e967f56cb163137a5b04b4bd1bc1036c4b1c409e3",
+      "input_bytes": 90
+    }
+  },
+  "edges": {
+    "whatwg-url/lib/URL-impl.js": {
+      "./url-state-machine": "whatwg-url/lib/url-state-machine.js",
+      "./urlencoded": "whatwg-url/lib/urlencoded.js",
+      "./URLSearchParams": "whatwg-url/lib/URLSearchParams.js",
+      "./URL": "whatwg-url/lib/URL.js"
+    },
+    "whatwg-url/lib/url-state-machine.js": {
+      "@exodus/bytes/encoding.js": "@exodus/bytes/encoding.js",
+      "@exodus/bytes/whatwg.js": "@exodus/bytes/whatwg.js",
+      "./infra": "whatwg-url/lib/infra.js",
+      "./encoding": "whatwg-url/lib/encoding.js",
+      "./url-miscellaneous": "whatwg-url/lib/url-miscellaneous.js",
+      "./percent-encoding": "whatwg-url/lib/percent-encoding.js"
+    },
+    "@exodus/bytes/encoding.js": {},
+    "@exodus/bytes/whatwg.js": {
+      "whatwg-url/lib/percent-encoding.js": "whatwg-url/lib/percent-encoding.js"
+    },
+    "whatwg-url/lib/percent-encoding.js": {
+      "./infra": "whatwg-url/lib/infra.js",
+      "./encoding": "whatwg-url/lib/encoding.js"
+    },
+    "whatwg-url/lib/infra.js": {},
+    "whatwg-url/lib/encoding.js": {},
+    "whatwg-url/lib/url-miscellaneous.js": {
+      "tr46": "tr46/index.js",
+      "./infra": "whatwg-url/lib/infra.js"
+    },
+    "tr46/index.js": {
+      "punycode/": "punycode/punycode.js",
+      "./lib/regexes.js": "tr46/lib/regexes.js",
+      "./lib/mappingTable.json": "tr46/lib/mappingTable.json",
+      "./lib/statusMapping.js": "tr46/lib/statusMapping.js"
+    },
+    "punycode/punycode.js": {},
+    "tr46/lib/regexes.js": {},
+    "tr46/lib/mappingTable.json": {},
+    "tr46/lib/statusMapping.js": {},
+    "whatwg-url/lib/urlencoded.js": {
+      "./encoding": "whatwg-url/lib/encoding.js",
+      "./percent-encoding": "whatwg-url/lib/percent-encoding.js"
+    },
+    "whatwg-url/lib/URLSearchParams.js": {
+      "./URLSearchParams-impl": "whatwg-url/lib/URLSearchParams-impl.js"
+    },
+    "whatwg-url/lib/URLSearchParams-impl.js": {
+      "./urlencoded": "whatwg-url/lib/urlencoded.js"
+    },
+    "whatwg-url/lib/URL.js": {
+      "./URL-impl": "whatwg-url/lib/URL-impl.js"
+    }
+  },
+  "transformations": {
+    "whatwg-url/lib/URL-impl.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 35,
+        "reads": 67,
+        "arrays": 4,
+        "objects": 10,
+        "forOf": 0,
+        "spread": 0,
+        "regex": 0,
+        "views": 0
+      },
+      "input_sha256": "c75614bc74bfc84c8ee848e766082ced064ce382a48a70ed115180ca5dabfaa7",
+      "output_sha256": "7143e15835480e947987a6993d07ba8dd896a7b5358ecc598256ad18c9018ebf"
+    },
+    "whatwg-url/lib/url-state-machine.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 103,
+        "reads": 436,
+        "arrays": 7,
+        "objects": 9,
+        "forOf": 4,
+        "spread": 1,
+        "regex": 1,
+        "views": 0
+      },
+      "input_sha256": "e294c61baf2477a8f68c2e4d871c7315aa81d11a19d2505c53fc77c7d5dfa494",
+      "output_sha256": "bf862faef61124e9d18c2274c46ea7b9997aa4b2e3da318ebbd80871fe6936f9"
+    },
+    "@exodus/bytes/encoding.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 0,
+        "reads": 0,
+        "arrays": 0,
+        "objects": 0,
+        "forOf": 0,
+        "spread": 0,
+        "regex": 0,
+        "views": 0
+      },
+      "input_sha256": "189518baba0dfc849db9d67c6f6fc6a2865868fe870439104803170b4dd161b4",
+      "output_sha256": "189518baba0dfc849db9d67c6f6fc6a2865868fe870439104803170b4dd161b4"
+    },
+    "@exodus/bytes/whatwg.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 5,
+        "reads": 0,
+        "arrays": 0,
+        "objects": 0,
+        "forOf": 1,
+        "spread": 0,
+        "regex": 1,
+        "views": 0
+      },
+      "input_sha256": "984820a49ad0a9decc025aae88711397616780d93c8bae7e4b22035220c3d10d",
+      "output_sha256": "6c83ef57bb8f7e7bfa66918bed0a42ab8670f531f9d550bf2b7a534be03e3e07"
+    },
+    "whatwg-url/lib/percent-encoding.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 18,
+        "reads": 8,
+        "arrays": 9,
+        "objects": 1,
+        "forOf": 2,
+        "spread": 5,
+        "regex": 0,
+        "views": 1
+      },
+      "input_sha256": "cd983d2133298de256b1b02b4d9c7acbb17319d7da4b31cedd139cc86569b1d0",
+      "output_sha256": "4bc39e6ffacd726c68bca117b8874358f69d420afe29c92dff659cd7b6b54b63"
+    },
+    "whatwg-url/lib/infra.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 1,
+        "reads": 0,
+        "arrays": 0,
+        "objects": 1,
+        "forOf": 0,
+        "spread": 0,
+        "regex": 1,
+        "views": 0
+      },
+      "input_sha256": "67ce9bca9c0826b3c3c2096028e0197a21f5050db2e8c08cc41c36c5dac26b07",
+      "output_sha256": "29f68b3bc4c21f11d84a41b3bfdf17a215843a32fc5c8cb09bd682abae6ee615"
+    },
+    "whatwg-url/lib/encoding.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 4,
+        "reads": 1,
+        "arrays": 0,
+        "objects": 2,
+        "forOf": 0,
+        "spread": 0,
+        "regex": 0,
+        "views": 1
+      },
+      "input_sha256": "3cc847cc289be11811af75ebdf91285a35bb25bca801c9d36b9dc8f2e283c99a",
+      "output_sha256": "8c0785a6490f48f25e7f30484fed350bd9d2d95d369be4b24114096cba40f73b"
+    },
+    "whatwg-url/lib/url-miscellaneous.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 41,
+        "reads": 14,
+        "arrays": 11,
+        "objects": 2,
+        "forOf": 0,
+        "spread": 2,
+        "regex": 5,
+        "views": 0
+      },
+      "input_sha256": "55135d8bec25a0135925db3ad678645974eaed55229340e6dc5cf56bd48fe71b",
+      "output_sha256": "1de7f67c05da92c764c012fa38b7165c16aad6272422c1b46139724f2fcf6f69"
+    },
+    "tr46/index.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 48,
+        "reads": 49,
+        "arrays": 0,
+        "objects": 8,
+        "forOf": 4,
+        "spread": 1,
+        "regex": 2,
+        "views": 0
+      },
+      "input_sha256": "dd2eae4174a287b5a081feba8c41dd85d713d8b5185b5e98313c7ffe83834646",
+      "output_sha256": "e00c9aca0e687dc22a2e9b4f9a9785b44309842691d6ea7bee81e74971c52928"
+    },
+    "punycode/punycode.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 26,
+        "reads": 13,
+        "arrays": 4,
+        "objects": 3,
+        "forOf": 3,
+        "spread": 2,
+        "regex": 3,
+        "views": 0
+      },
+      "input_sha256": "6052a80eac47e46bd4de17ae0095e0192c336d3d7c387d292ad2176ebfc53d04",
+      "output_sha256": "887fb9b269ae515a8755b098483840feeaaac3e9434d6624c9edaff77ddff37a"
+    },
+    "tr46/lib/regexes.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 0,
+        "reads": 0,
+        "arrays": 0,
+        "objects": 1,
+        "forOf": 0,
+        "spread": 0,
+        "regex": 12,
+        "views": 0
+      },
+      "input_sha256": "3f43551d5109e5a300b29d5a9c261adf2bfd1621ffc086909f8ebf40835fc70f",
+      "output_sha256": "552e078513b605c388278edd8c5901b17cba271300d68eeba97b1d2d3e9631e3"
+    },
+    "tr46/lib/mappingTable.json": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 0,
+        "reads": 0,
+        "arrays": 11216,
+        "objects": 0,
+        "forOf": 0,
+        "spread": 0,
+        "regex": 0,
+        "views": 0
+      },
+      "input_sha256": "93bb76219b19a26f594ee469c55263962605a443b2dfd838d2a5bc95b79188f0",
+      "output_sha256": "232943ab9995191db672b79cc7b2ebe7740c0126240cc003419c376caf300c6a"
+    },
+    "tr46/lib/statusMapping.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 0,
+        "reads": 1,
+        "arrays": 0,
+        "objects": 1,
+        "forOf": 0,
+        "spread": 0,
+        "regex": 0,
+        "views": 0
+      },
+      "input_sha256": "ab7f706a1e3e74f4efd276560bb50e15f71dd0b20f85e87e21d1c18259420064",
+      "output_sha256": "a357a9e62aa339aee03fef779b941d84e819c9089f4bd5dded28d73bbafd14d4"
+    },
+    "whatwg-url/lib/urlencoded.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 16,
+        "reads": 4,
+        "arrays": 3,
+        "objects": 1,
+        "forOf": 2,
+        "spread": 0,
+        "regex": 0,
+        "views": 1
+      },
+      "input_sha256": "5499d2877b37a4aed46a6bef7da5c54c0bfe640857be6e90ee80dd94b44ce96e",
+      "output_sha256": "44c4e54b299596a4360cf33a516cb90910fcb0df96b1d7f4656897c1a95a21a7"
+    },
+    "whatwg-url/lib/URLSearchParams.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 0,
+        "reads": 1,
+        "arrays": 0,
+        "objects": 0,
+        "forOf": 0,
+        "spread": 0,
+        "regex": 0,
+        "views": 0
+      },
+      "input_sha256": "c6c9449b179bc4add9663be7762da38cdabe99f6ad32e5255d9a0ede14338bc7",
+      "output_sha256": "45db04368053c5fc67c153d3044bd40fb39a83f53bb877f16cccb4c24973ed8c"
+    },
+    "whatwg-url/lib/URLSearchParams-impl.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 20,
+        "reads": 50,
+        "arrays": 6,
+        "objects": 0,
+        "forOf": 5,
+        "spread": 0,
+        "regex": 0,
+        "views": 0
+      },
+      "input_sha256": "27e7cc0a8142d148529b7865ec10db1ce5e0a39d42004fc080ff42245cd6799c",
+      "output_sha256": "44dc15be9839c240a7056e1af3e8e3fb75fe6435072e1b13e050d5e7d98153d3"
+    },
+    "whatwg-url/lib/URL.js": {
+      "parser_sha256": "8d2da0e1fe4258b4b990ef3f4691c2ab67fc19a92c37f933e1600e97d8ec20e1",
+      "counts": {
+        "calls": 0,
+        "reads": 1,
+        "arrays": 0,
+        "objects": 0,
+        "forOf": 0,
+        "spread": 0,
+        "regex": 0,
+        "views": 0
+      },
+      "input_sha256": "1204f5688d52f6b2234cc68e967f56cb163137a5b04b4bd1bc1036c4b1c409e3",
+      "output_sha256": "a3eb199d1fe283ef320f53cb00a6af82d8f771640c3024df27dd7ca42e3e14a4"
+    }
+  },
+  "transformer_sha256": "93db5a0638c9831abb4a28661ab7ddf8f68e608d1d9ca91e7854e388056a9836",
+  "adapter_sources": {
+    "src/node_url_intrinsics.js": "166b22960bb1e0b7d3bd7a4f432ccf2f10fa0ccda41e34d7cfcc194f0be406fc",
+    "src/node_url_facade.js": "f579f35ccfa05006b0bfeadb23d74248a6713ff9db8afff1553f11544d291b45",
+    "scripts/node_url_bundle.py": "51d9ba48096b4672ec3b847b5c66e042865696796cf9b732f5c4bea809658b8f"
+  },
+  "bundle_sha256": "c1194c4540d195a119c162bffcd7206a15b8dceab279ca9e08cd58b95f1aa5bd",
+  "bundle_bytes": 441487
+}

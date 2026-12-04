@@ -1,4 +1,6 @@
 """Public CLI contracts for M1 retrospective tooling; no product build required."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
 import gzip
 import hashlib
 import http.server
@@ -13,9 +15,13 @@ import tarfile
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import ci_evidence
 
 
 def write(path, value):
@@ -29,6 +35,17 @@ def cli(script, *args, **kwargs):
 
 
 class EncodingPreflight(unittest.TestCase):
+    def test_preflight_rejects_embedded_commonjs_lexer_without_source_lock(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            header = repo / "src/cjs_lexer_js.h"
+            header.parent.mkdir()
+            shutil.copyfile(ROOT / "src/cjs_lexer_js.h", header)
+            result = cli("dev.py", "preflight", "--repo", repo, "--report", repo / "out/preflight.json")
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("source.lock.json", result.stdout)
+
     def test_preflight_rejects_implicit_fixture_encoding_and_accepts_binary_and_explicit(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -277,6 +294,174 @@ class EvidenceSelection(unittest.TestCase):
             result = cli("evidence_selection.py", *args, "--output-dir", root / "invalid")
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((root / "invalid").exists())
+
+
+class NativeArchiveStaging(unittest.TestCase):
+    def make_selection(self, repo):
+        manifest = repo / "selection.json"
+        lane = "out/m3-ci/results/package-cache-files"
+        artifacts = []
+        for number, name, member, data in (
+            (151, "m3-native", lane + "/lane.json", b"original receipt"),
+            (152, "m3-native-oracle", "package-cache-files/oracle/observe.json", b"original observation"),
+        ):
+            archive = repo / (name + ".zip")
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr(member, data)
+            artifacts.append({"id": number, "name": name + "-linux-x64-" + "a" * 40 + "-1",
+                              "archive": {"path": archive.name,
+                                          "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+                                          "size_bytes": archive.stat().st_size}})
+        write(manifest, {"schema_version": 1, "artifacts": artifacts})
+        return manifest, lane
+
+    def test_native_staging_rejects_windows_output_and_report_path_aliases(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp).resolve()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            manifest, lane = self.make_selection(repo)
+            for suffix, label in ((".", "dot"), (" ", "space")):
+                for kind in ("report", "reservation", "report-parent", "report-leaf"):
+                    with self.subTest(suffix=suffix, kind=kind):
+                        parent = repo / "out" / (kind + "-" + label)
+                        report = parent / "receipt.json"
+                        destination = parent / "replay"
+                        if kind == "report":
+                            destination = parent / (report.name + suffix) / "replay"
+                        elif kind == "reservation":
+                            destination = parent / (".receipt.json.m3-native" + suffix) / "replay"
+                        elif kind == "report-parent":
+                            report = parent / ("replay" + suffix) / report.name
+                        else:
+                            report = report.with_name(report.name + suffix)
+                        result = cli("ci_evidence.py", "stage-m3-native", "--repo", repo, "--manifest", manifest,
+                                     "--output-dir", destination, "--report", report)
+                        if os.name == "nt":
+                            # The report, reservation and replay must all stay absent.
+                            self.assertFalse(parent.exists(), result.stdout + result.stderr)
+                            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                            terminal = json.loads(result.stdout)
+                            self.assertEqual(terminal["status"], "fail")
+                            self.assertIsNone(terminal["report"])
+                            self.assertIn("path alias", terminal["reason"])
+                            self.assertNotIn("Traceback", result.stderr)
+                        else:
+                            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                            self.assertEqual(json.loads(report.read_bytes())["status"], "pass")
+                            self.assertEqual((destination / lane / "lane.json").read_bytes(), b"original receipt")
+                            self.assertEqual((destination / lane / "oracle/observe.json").read_bytes(),
+                                             b"original observation")
+
+    def test_concurrent_native_staging_preserves_the_successful_report(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp).resolve()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            manifest, lane = self.make_selection(repo)
+            destination = repo / "out/replay"
+            report = destination.with_suffix(".json")
+            argv = ["ci_evidence.py", "stage-m3-native", "--repo", str(repo), "--manifest", str(manifest),
+                    "--output-dir", str(destination), "--report", str(report)]
+
+            guarded, complete = threading.Event(), threading.Event()
+            guard = ci_evidence.guard_report_target
+            first_thread = threading.current_thread()
+
+            def wait_after_guard(args):
+                guard(args)
+                if threading.current_thread() is not first_thread:
+                    guarded.set()
+                    if not complete.wait(20):
+                        raise TimeoutError("Concurrent staging did not finish")
+
+            with (patch.object(sys, "argv", argv), patch.object(ci_evidence, "guard_report_target", wait_after_guard),
+                  redirect_stdout(io.StringIO()), ThreadPoolExecutor(max_workers=1) as pool):
+                contender = pool.submit(ci_evidence.main)
+                try:
+                    self.assertTrue(guarded.wait(10), "Second invocation did not reach the validated target")
+                    self.assertEqual(ci_evidence.main(), 0)
+                    successful_report = report.read_bytes()
+                finally:
+                    complete.set()
+                self.assertEqual(contender.result(timeout=10), 1)
+
+            self.assertEqual(json.loads(successful_report)["status"], "pass")
+            self.assertEqual(report.read_bytes(), successful_report)
+            self.assertEqual((destination / lane / "lane.json").read_bytes(), b"original receipt")
+            self.assertEqual((destination / lane / "oracle/observe.json").read_bytes(), b"original observation")
+
+    def test_stages_original_native_partitions_without_overwriting_or_accepting_changed_zip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp).resolve()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            native, oracle = (repo / name for name in ("native.zip", "native-oracle.zip"))
+            manifest = repo / "selection.json"
+            original_path = "out/m3-ci/results/package-cache-files"
+            with zipfile.ZipFile(native, "w") as bundle:
+                bundle.writestr(original_path + "/lane.json", b"original receipt")
+                bundle.writestr(".cache/node-oracle/v24.21.0/executables/linux-x64/node", b"original node")
+            with zipfile.ZipFile(oracle, "w") as bundle:
+                bundle.writestr("package-cache-files/oracle/observe.json", b"original observation")
+            suffix = "-linux-x64-" + "a" * 40 + "-2"
+
+            def select():
+                write(manifest, {"schema_version": 1, "artifacts": [
+                    {"id": number, "name": name + suffix, "archive": {
+                        "path": archive.name, "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+                        "size_bytes": archive.stat().st_size,
+                    }}
+                    for number, name, archive in ((151, "m3-native", native), (152, "m3-native-oracle", oracle))
+                ]})
+
+            def stage(label):
+                destination = repo / "out" / label
+                report = destination.with_suffix(".json")
+                process = cli("ci_evidence.py", "stage-m3-native", "--repo", repo, "--manifest", manifest,
+                              "--output-dir", destination, "--report", report)
+                return process, destination, report
+
+            select()
+            out = repo / "out"
+            report = out / "receipt.json"
+            reserved_report = out / "reserved.json"
+            claim = out / ".reserved.json.m3-native"
+            for destination, receipt, reservation in (
+                (report / "replay", report, out / ".receipt.json.m3-native"),
+                (claim / "replay", reserved_report, claim),
+                (out / "nested", out / "nested/receipt.json", out / "nested/.receipt.json.m3-native"),
+            ):
+                with self.subTest(destination=destination):
+                    invalid = cli("ci_evidence.py", "stage-m3-native", "--repo", repo, "--manifest", manifest,
+                                  "--output-dir", destination, "--report", receipt)
+                    self.assertEqual(invalid.returncode, 1, invalid.stdout + invalid.stderr)
+                    self.assertFalse(destination.exists())
+                    self.assertFalse(receipt.exists())
+                    self.assertFalse(reservation.exists())
+                    self.assertEqual(json.loads(invalid.stdout)["status"], "fail")
+                    self.assertNotIn("Traceback", invalid.stderr)
+            self.assertFalse(out.exists())
+
+            result, destination, report = stage("replay")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((destination / original_path / "lane.json").read_bytes(), b"original receipt")
+            self.assertEqual((destination / original_path / "oracle/observe.json").read_bytes(), b"original observation")
+            self.assertEqual([row["id"] for row in json.loads(report.read_bytes())["artifacts"]], [151, 152])
+
+            result, _, _ = stage("replay")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual((destination / original_path / "oracle/observe.json").read_bytes(), b"original observation")
+
+            with zipfile.ZipFile(native, "a") as bundle:
+                bundle.writestr(original_path + "/ORACLE/observe.json", b"duplicate")
+            result, destination, report = stage("changed")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("identity mismatch", json.loads(report.read_bytes())["reason"])
+            self.assertFalse(destination.exists())
+
+            select()
+            result, destination, report = stage("overlap")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("overlap", json.loads(report.read_bytes())["reason"])
+            self.assertFalse(destination.exists())
 
 
 class FreshDownloads(unittest.TestCase):

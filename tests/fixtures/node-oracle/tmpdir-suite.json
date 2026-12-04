@@ -1,0 +1,16 @@
+{
+  "cases": [
+    {
+      "id": "07-tmpdir",
+      "api": "os.tmpdir override precedence and normalization",
+      "option": "ordinary fixed Node behavior; no Qaplet resource limit",
+      "fixture": "../modules/node-os-tmpdir.mjs",
+      "stdio": "regular-files",
+      "contract": {
+        "exit_code": 0,
+        "stdout": "empty",
+        "stderr": "empty"
+      }
+    }
+  ]
+}

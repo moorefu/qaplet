@@ -10,6 +10,22 @@ import uuid
 from evidence import read_json
 
 
+def parse_evidence_json(raw):
+    def unique_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON key: " + key)
+            result[key] = value
+        return result
+
+    def reject_constant(value):
+        raise ValueError("Invalid JSON constant: " + value)
+
+    return json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw,
+                      object_pairs_hook=unique_keys, parse_constant=reject_constant)
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -23,13 +39,16 @@ def identity(path):
     return {"path": str(path.resolve()), "sha256": value.hexdigest(), "size_bytes": path.stat().st_size}
 
 
-def write_json(path, value):
+def write_json(path, value, *, exclusive=False):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".tmp")
     try:
         temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        temporary.replace(path)
+        if exclusive:
+            path.hardlink_to(temporary)
+        else:
+            temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
 

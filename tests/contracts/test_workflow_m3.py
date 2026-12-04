@@ -1,0 +1,867 @@
+# SPDX-License-Identifier: MIT
+"""Guard the M3 workflow's same-run artifact exchange and execution boundaries."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[2]
+NATIVE_ARTIFACT_SUFFIX = '-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}'
+sys.path.insert(0, str(ROOT / 'scripts'))
+
+import m3_ci
+from ci_tiers import NATIVE
+from m3_native_matrix import PROMISE_HOOKS, evaluate
+
+
+class M3WorkflowContract(unittest.TestCase):
+
+    def test_package_file_cache_runs_with_same_target_signed_node(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        native = jobs['native']['steps']
+        run, = [step for step in native if '--lane package-cache-files ' in step.get('run', '')]
+        oracle = next(step for step in native if step.get('id') == 'download-oracle')
+        self.assertLess(native.index(oracle), native.index(run))
+        self.assertNotIn('continue-on-error', run)
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' "
+                                    "&& steps.download-oracle.outcome == 'success' }}")
+        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane package-cache-files '
+                                    '--supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} '
+                                    '--runner ${{ matrix.runner }} --output out/m3-ci/results/package-cache-files '
+                                    '--oracle-cache .cache/node-oracle/v24.21.0 '
+                                    '--oracle-receipt out/m3-ci/oracle/acquisition.json')
+        case = m3_ci.catalog()['cases']['13-cache-files']
+        self.assertEqual(case['native_route'], {'lane': 'package_cache_files', 'targets': list(m3_ci.TARGETS)})
+
+    def test_package_alias_and_permission_contract_has_the_same_signed_native_lane(self):
+        case = m3_ci.catalog()['cases']['13-os-packages']
+        self.assertIsNone(case['route'])
+        self.assertEqual(case['native_route'], {'lane': 'package_cache_files', 'targets': list(m3_ci.TARGETS)})
+
+    def test_tty_c_consumes_signed_oracle_and_audited_ubuntu_supply_on_all_native_targets(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']
+        build, = [step for step in supply['steps'] if 'build-tty-c ' in step.get('run', '')]
+        seal = next(step for step in supply['steps'] if step.get('id') == 'seal')
+        upload = next(step for step in supply['steps'] if step.get('id') == 'upload-supply')
+        self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
+        self.assertLess(supply['steps'].index(seal), supply['steps'].index(build))
+        self.assertLess(supply['steps'].index(build), supply['steps'].index(upload))
+        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+        self.assertEqual(build['run'], 'python scripts/m3_ci.py build-tty-c --supply out/m3-ci/supply '
+                                      '--commit ${{ github.sha }}')
+        native = jobs['native']
+        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
+                         {row['runner'] for row in NATIVE})
+        run, = [step for step in native['steps'] if '--lane tty-c ' in step.get('run', '')]
+        oracle = next(step for step in native['steps'] if step.get('id') == 'download-oracle')
+        self.assertLess(native['steps'].index(oracle), native['steps'].index(run))
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' "
+                                    "&& steps.download-oracle.outcome == 'success' }}")
+        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane tty-c --supply out/m3-ci/supply '
+                                    '--commit ${{ github.sha }} --target ${{ matrix.target }} '
+                                    '--runner ${{ matrix.runner }} --output out/m3-ci/results/tty-c '
+                                    '--oracle-cache .cache/node-oracle/v24.21.0 '
+                                    '--oracle-receipt out/m3-ci/oracle/acquisition.json')
+        self.assertNotIn('continue-on-error', run)
+        for case_id in m3_ci.m3_tty.CASES:
+            case = m3_ci.catalog()['cases'][case_id]
+            self.assertEqual(case['applicable'], list(m3_ci.TARGETS))
+            self.assertEqual(case['native_route'], {'lane': 'tty_c', 'targets': list(m3_ci.TARGETS)})
+
+    def test_readline_terminal_runs_on_all_native_targets(self):
+        native = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']['native']
+        run, = [step for step in native['steps'] if '--lane readline-terminal ' in step.get('run', '')]
+        oracle = next(step for step in native['steps'] if step.get('id') == 'download-oracle')
+        self.assertLess(native['steps'].index(oracle), native['steps'].index(run))
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' "
+                                    "&& steps.download-oracle.outcome == 'success' }}")
+        self.assertIn('--target ${{ matrix.target }}', run['run'])
+        self.assertNotIn('continue-on-error', run)
+
+    def test_native_terminal_steps_leave_time_to_upload_raw_evidence(self):
+        native = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']['native']
+        steps = native['steps']
+        upload, = (step for step in steps
+                   if step.get('with', {}).get('name') == 'm3-native' + NATIVE_ARTIFACT_SUFFIX)
+        self.assertEqual(upload['if'], '${{ always() }}')
+        self.assertIn('out/m3-ci/results/', upload['with']['path'].splitlines())
+        for lane in ('tty-c', 'readline-terminal'):
+            with self.subTest(lane=lane):
+                run, = (step for step in steps if f'--lane {lane} ' in step.get('run', ''))
+                self.assertLess(steps.index(run), steps.index(upload))
+                budget = run.get('timeout-minutes')
+                self.assertIs(type(budget), int)
+                self.assertGreaterEqual(budget, 3)
+                self.assertLessEqual(budget, 8)
+                self.assertLess(budget, native['timeout-minutes'])
+                self.assertNotIn('continue-on-error', run)
+
+    def test_checkpoint_c_routes_one_ubuntu_build_to_all_five_native_targets(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']['steps']
+        build, = [step for step in supply if step.get('run', '').startswith('python scripts/m3_ci.py build-checkpoint-c ')]
+        seal = next(step for step in supply if step.get('id') == 'seal')
+        upload = next(step for step in supply if step.get('id') == 'upload-supply')
+        self.assertEqual(jobs['supply']['runs-on'], 'ubuntu-24.04')
+        self.assertLess(supply.index(seal), supply.index(build))
+        self.assertLess(supply.index(build), supply.index(upload))
+        self.assertEqual(build['if'], '${{ !cancelled() && steps.seal.outcome == \'success\' }}')
+        self.assertEqual(build['run'],
+                         'python scripts/m3_ci.py build-checkpoint-c --supply out/m3-ci/supply --commit ${{ github.sha }}')
+        native = jobs['native']['steps']
+        run, = [step for step in native if '--lane checkpoint-c ' in step.get('run', '')]
+        self.assertEqual(run['if'], '${{ !cancelled() && steps.download-supply.outcome == \'success\' }}')
+        self.assertEqual(run['run'],
+                         'python scripts/m3_ci.py run --lane checkpoint-c --supply out/m3-ci/supply --commit ${{ github.sha }} '
+                         '--target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/checkpoint-c')
+
+    def test_path_url_c_build_precedes_upload_and_all_native_targets_run_it(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        steps = jobs['supply']['steps']
+        build, = [step for step in steps if step.get('run', '').startswith('python scripts/m3_ci.py build-path-url-c ')]
+        self.assertEqual(jobs['supply']['runs-on'], 'ubuntu-24.04')
+        self.assertLess(next(i for i, step in enumerate(steps) if step.get('id') == 'seal'), steps.index(build))
+        self.assertLess(steps.index(build), next(i for i, step in enumerate(steps) if step.get('id') == 'upload-supply'))
+        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+        self.assertEqual(build['run'],
+                         'python scripts/m3_ci.py build-path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }}')
+        native = jobs['native']
+        targets = native['strategy']['matrix']['include']
+        self.assertEqual({row['runner'] for row in targets}, {row['runner'] for row in NATIVE})
+        run, = [step for step in native['steps'] if '--lane path-url-c ' in step.get('run', '')]
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
+        self.assertEqual(run['run'],
+                         'python scripts/m3_ci.py run --lane path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }} '
+                         '--target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-c')
+
+    def test_path_url_engine_c_uses_split_ubuntu_supply_and_archives_all_native_results(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']['steps']
+        build, = [step for step in supply if 'build-path-url-engine-c ' in step.get('run', '')]
+        seal = next(step for step in supply if step.get('id') == 'seal')
+        upload = next(step for step in supply if step.get('id') == 'upload-supply')
+        self.assertEqual(jobs['supply']['runs-on'], 'ubuntu-24.04')
+        self.assertLess(supply.index(seal), supply.index(build))
+        self.assertLess(supply.index(build), supply.index(upload))
+        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+        self.assertEqual(build['run'], 'python scripts/m3_ci.py build-path-url-engine-c '
+                                       '--supply out/m3-ci/supply --commit ${{ github.sha }}')
+        self.assertNotIn('continue-on-error', build)
+
+        native = jobs['native']['steps']
+        run, = [step for step in native if '--lane path-url-engine-c ' in step.get('run', '')]
+        results, = (step for step in native
+                    if step.get('with', {}).get('name') == 'm3-native' + NATIVE_ARTIFACT_SUFFIX)
+        self.assertLess(native.index(run), native.index(results))
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
+        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane path-url-engine-c '
+                                     '--supply out/m3-ci/supply --commit ${{ github.sha }} '
+                                     '--target ${{ matrix.target }} --runner ${{ matrix.runner }} '
+                                     '--output out/m3-ci/results/path-url-engine-c')
+        self.assertNotIn('continue-on-error', run)
+        self.assertTrue(results['uses'].startswith('actions/upload-artifact@'))
+        self.assertEqual(results['if'], '${{ always() }}')
+        self.assertIn('out/m3-ci/results/', results['with']['path'].splitlines())
+        self.assertIs(results['with']['include-hidden-files'], True)
+
+        targets = {row['target'] for row in jobs['native']['strategy']['matrix']['include']}
+        self.assertEqual(targets, set(m3_ci.TARGETS))
+        cases = m3_ci.catalog()['cases']
+        for case_id in ('08-c-precheck-heap', '08-c-heap', '08-c-gc'):
+            with self.subTest(case=case_id):
+                self.assertEqual(set(cases[case_id]['applicable']), targets)
+                self.assertEqual(cases[case_id]['c_route']['lane'], 'path_url_engine_c')
+
+    def test_path_url_intrinsics_are_archived_as_a_product_only_native_lane(self):
+        workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
+        native = workflow['jobs']['native']['steps']
+        run, = [step for step in native if '--lane path-url-intrinsics ' in step.get('run', '')]
+        results, = (step for step in native
+                    if step.get('with', {}).get('name') == 'm3-native' + NATIVE_ARTIFACT_SUFFIX)
+        self.assertLess(native.index(run), native.index(results))
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
+        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane path-url-intrinsics '
+                                     '--supply out/m3-ci/supply --commit ${{ github.sha }} '
+                                     '--target ${{ matrix.target }} --runner ${{ matrix.runner }} '
+                                     '--output out/m3-ci/results/path-url-intrinsics')
+        self.assertNotIn('continue-on-error', run)
+        self.assertIn('out/m3-ci/results/', results['with']['path'].splitlines())
+
+    def test_stream_c_routes_an_ubuntu_link_to_all_five_native_targets(self):
+        for lane in ('stream-c', 'stream-budget-c'):
+            with self.subTest(lane=lane):
+                self.check_stream_c_route(lane)
+
+    def check_stream_c_route(self, lane):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']
+        self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
+        steps = supply['steps']
+        build, = [step for step in steps if f'build-{lane} ' in step.get('run', '')]
+        seal = next(step for step in steps if step.get('id') == 'seal')
+        upload = next(step for step in steps if step.get('id') == 'upload-supply')
+        self.assertLess(steps.index(seal), steps.index(build))
+        self.assertLess(steps.index(build), steps.index(upload))
+        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+        self.assertEqual(build['run'], f'python scripts/m3_ci.py build-{lane} --supply out/m3-ci/supply '
+                                      '--commit ${{ github.sha }}')
+        native = jobs['native']
+        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
+                         {row['runner'] for row in NATIVE})
+        run, = [step for step in native['steps'] if f'--lane {lane} ' in step.get('run', '')]
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
+        self.assertEqual(run['run'], f'python scripts/m3_ci.py run --lane {lane} --supply out/m3-ci/supply '
+                                    '--commit ${{ github.sha }} --target ${{ matrix.target }} '
+                                    '--runner ${{ matrix.runner }} --output out/m3-ci/results/' + lane)
+
+    def test_public_c_lanes_are_supplied_and_run_on_all_native_targets(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']
+        native = jobs['native']
+        self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
+        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
+                         {row['runner'] for row in NATIVE})
+        steps = supply['steps']
+        seal = next(i for i, step in enumerate(steps) if step.get('id') == 'seal')
+        upload = next(i for i, step in enumerate(steps) if step.get('id') == 'upload-supply')
+        for lane in ('sync-files-c', 'execution-c', 'builtin-capabilities', 'signals-c', 'relocated', 'stdio-c',
+                     'event-listeners-c', 'event-warning-retirement', 'cjs-interop-c', 'cjs-controlled-c',
+                     'exception-c', 'resource-termination-c', 'package-controlled-c'):
+            with self.subTest(lane=lane):
+                build, = [step for step in steps if f'build-{lane} ' in step.get('run', '')]
+                self.assertLess(seal, steps.index(build))
+                self.assertLess(steps.index(build), upload)
+                self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+                self.assertEqual(build['run'],
+                                 f'python scripts/m3_ci.py build-{lane} --supply out/m3-ci/supply '
+                                 '--commit ${{ github.sha }}')
+                run, = [step for step in native['steps'] if f'--lane {lane} ' in step.get('run', '')]
+                self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
+                self.assertEqual(run['run'],
+                                 f'python scripts/m3_ci.py run --lane {lane} --supply out/m3-ci/supply '
+                                 '--commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} '
+                                 f'--output out/m3-ci/results/{lane}')
+
+    def test_system_signals_run_only_with_the_declared_native_backends_and_signed_oracle(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        run, = [step for step in jobs['native']['steps'] if '--lane signals-cli ' in step.get('run', '')]
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' "
+                                    "&& steps.download-oracle.outcome == 'success' "
+                                    "&& (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}")
+        self.assertIn('--oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json',
+                      run['run'])
+
+    def test_child_sdk_c_uses_one_ubuntu_supply_on_applicable_native_routes(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']['steps']
+        seal = next(i for i, step in enumerate(supply) if step.get('id') == 'seal')
+        upload = next(i for i, step in enumerate(supply) if step.get('id') == 'upload-supply')
+        build, = [step for step in supply if 'build-child-sdk-c ' in step.get('run', '')]
+        self.assertEqual(jobs['supply']['runs-on'], 'ubuntu-24.04')
+        self.assertLess(seal, supply.index(build))
+        self.assertLess(supply.index(build), upload)
+        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+        run, = [step for step in jobs['native']['steps'] if '--lane child-sdk-c ' in step.get('run', '')]
+        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
+        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane child-sdk-c --supply out/m3-ci/supply '
+                                     '--commit ${{ github.sha }} --target ${{ matrix.target }} '
+                                     '--runner ${{ matrix.runner }} --output out/m3-ci/results/child-sdk-c')
+
+    def test_historical_c9_replays_direct_and_windows_console_cleanup(self):
+        timestamp = '2026-01-01T00:00:00+00:00'
+        dates = {'started_at': timestamp, 'finished_at': timestamp}
+        lifecycle_counts = ('created', 'runtime_instances', 'closed', 'quiescent', 'destroyed')
+        mixed_counts = ('work', 'events', 'timer', 'stdio', 'tty', 'child_reaped', 'child_eof', 'producer_joined')
+        producer = {'sdk': {}, 'sdk_recipe': {}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            loader = root / 'ape.elf'
+            artifact = root / 'cycles.com'
+            for path in (loader, artifact):
+                path.write_bytes(b'contract fixture')
+            loader_id = dict(m3_ci.identity(loader), os='Linux', arch='x86_64')
+            artifact_id = m3_ci.identity(artifact)
+            producer_id = {'path': '/producer/sdk/build.json'}
+            fixture = root / 'fixture.json'
+            source = m3_ci.identity(ROOT / 'tests/native/sdk_m2_cycles.c')
+            m3_ci.write_json(fixture, dict(producer, status='pass', report_kind='qaplet-m2-cycles', scope='build',
+                artifacts=[dict(artifact_id, audit={'status': 'pass'})], packing=[],
+                compiler_inputs=[{'original': dict(source, path='/external/sdk/cycles.c'), 'retained': source}]))
+            fixture_id = m3_ci.identity(fixture)
+            linux = ((None, None), ('created', 99), ('runtime_instances', 99), ('closed', 99),
+                     ('quiescent', 99), ('destroyed', 99), ('completed', 99),
+                     ('native_cleanup_complete', False), ('failed', 1), ('fixture_protocol_version', 8),
+                     ('missing_progress', 'all'), ('missing_progress', 'interior'), ('missing_progress', 'final'),
+                     ('stdout', 'different direct stream'))
+            windows = ((None, None), ('route', 'different supervisor'), ('argv', 'different artifact'),
+                       ('native_argv', 'different artifact'), ('raw_native', 'different command'),
+                       ('console_bytes', 'changed'), ('console_path', 'unbound'), ('native_stderr', 'failed'),
+                       ('console_semantics', 'empty'), ('console_semantics', 'plain-text'),
+                       ('console_semantics', 'wrong-title'), ('console_semantics', 'missing-cursor'),
+                       ('mixed_outcomes', 'progress'), ('mixed_outcomes', 'final'), ('normal', 34.0), ('tty', 100.0),
+                       ('stdout', 'different supervisor stream'), ('cleanup', 'pseudoconsole_closed'),
+                       ('cleanup', 'process_reaped'), ('cleanup', 'reader_finished'), ('cleanup', 'missing'),
+                       ('native_exit', 1), ('native_timeout', True), ('observer_identity_verified', False),
+                       ('owner_thread_id', 87), ('observer_resolutions', 2), ('os_threads_before', 3),
+                       ('quiescent_keepalive_tokens', 1), ('child_eof', 0), ('producer_joined', 0))
+            scenarios = [('Linux', *mutation) for mutation in linux] + [('Windows', *mutation) for mutation in windows]
+            for system, field, value in scenarios:
+                with self.subTest(system=system, field=field, value=value):
+                    output = root / (f'{system}-{field}-{value}')
+                    native_loader = [str(loader)] if system == 'Linux' else []
+                    host = {'os': system, 'execution_arch': 'x86_64'}
+                    selected_loader = loader_id if native_loader else {'status': 'not_applicable', 'route': 'Windows PE CreateProcess'}
+                    report = {'host': host, 'loader': selected_loader}
+                    args = SimpleNamespace(runner='windows-2022' if system == 'Windows' else 'ubuntu-24.04')
+                    tested_mode = 'mixed' if system == 'Windows' else 'lifecycle'
+
+                    def retain_child(argv, _):
+                        self.assertEqual(argv[argv.index('--expected-os') + 1], system)
+                        mode = argv[argv.index('--mode') + 1]
+                        count = int(argv[argv.index('--requested') + 1])
+                        report_id = ('11111111-1111-4111-8111-111111111111' if mode == 'lifecycle'
+                                     else '22222222-2222-4222-8222-222222222222')
+                        raw = output / 'evidence' / report_id
+                        work = raw / mode
+                        work.mkdir(parents=True)
+                        launch = [*native_loader, str(artifact), '--' + mode, str(count)]
+                        if mode == 'mixed':
+                            launch += [str(artifact), str(loader) if native_loader else '-', str(work / 'input.bin')]
+                        console = system == 'Windows' and mode == 'mixed'
+                        label = 'console-supervisor' if console else mode
+                        stdout, stderr = (raw / (label + suffix + '.log') for suffix in ('.stdout', '.stderr'))
+                        command = dict(dates, argv=launch, cwd=str(work), exit_code=0, timed_out=False,
+                                       timeout_seconds=300, stdout_log=str(stdout), stderr_log=str(stderr))
+                        final = dict.fromkeys(lifecycle_counts, count)
+                        final.update(type='final', mode=mode, requested=count, completed=count, failed=0,
+                                     elapsed_ms=count + 1001, process_id=42, owner_thread_id=42, native_cleanup_complete=True,
+                                     baseline_checks=count, helper_limit=4, os_resource_source='/proc',
+                                     os_handles_before=3, os_handles_after=3, os_threads_before=1, os_threads_after=1,
+                                     fixture_protocol_version=9, observer_identity_verified=True, observer_resolutions=0,
+                                     baseline_keepalive_tokens=0, quiescent_helpers=0, quiescent_workers=0,
+                                     quiescent_keepalive_tokens=0, normal=98, cancelled=1, errors=1)
+                        final.update(dict.fromkeys(mixed_counts, count))
+                        if system == 'Windows':
+                            final.update(owner_thread_id=72, os_resource_source='GetProcessHandleCount+Toolhelp32Threads',
+                                         observer_resolutions=1, warmup_instances=3, os_initial_handles=2, os_initial_threads=1)
+                        if console:
+                            final.update(normal=34, cancelled=33, errors=33)
+                        ready = dict(final, type='ready', elapsed_ms=0, completed=0)
+                        ready.update(dict.fromkeys(lifecycle_counts, 0))
+                        samples = list(range(100, count + 1, 100))
+                        if mode == 'lifecycle' or console:
+                            samples.insert(0, 37)
+                        rows = [ready]
+                        if system == 'Windows':
+                            ready.update(os_handles_before=2, warmup_instances=0)
+                            rows.append(dict(ready, type='os-baseline', os_handles_before=3, warmup_instances=3))
+                        for completed in samples:
+                            progress = dict(final, type='progress', elapsed_ms=1000 + completed, completed=completed)
+                            progress.update(dict.fromkeys(lifecycle_counts, completed))
+                            if console and completed == 37:
+                                progress.update(dict.fromkeys(mixed_counts, completed))
+                                progress.update(normal=13, cancelled=12, errors=12)
+                                if field == 'mixed_outcomes' and value == 'progress':
+                                    progress.update(normal=12, cancelled=13)
+                            if mode == 'lifecycle' and field == 'missing_progress':
+                                if value == 'all' or (value == 'interior' and completed == 500):
+                                    continue
+                                if value == 'final' and completed == 1000:
+                                    progress['type'] = 'measurement'
+                            elif mode == tested_mode and field in progress and completed == 100:
+                                progress[field] = value
+                            rows.append(progress)
+                        if console and field == 'mixed_outcomes' and value == 'final':
+                            final.update(normal=33, cancelled=34)
+                        data = b''.join(json.dumps(row).encode() + b'\n' for row in (*rows, final))
+                        progress_path = work / 'cycles-progress.ndjson'
+                        progress_path.write_bytes(data)
+                        stdout.write_bytes(data if field != 'stdout' or mode != tested_mode else value.encode())
+                        stderr.write_bytes(b'')
+                        case = {'case_id': 'm2-' + mode, 'command': command, 'status': 'pass', 'required': True,
+                                'artifact': artifact_id, 'progress': m3_ci.identity(progress_path),
+                                'observations': final}
+                        child = dict(dates, **producer, schema_version=1, report_kind='qaplet-m2-cycles',
+                                     scope='run', status='pass', report_id=report_id, ci=None, controlled_probe=False,
+                                     host=host, producer_report=producer_id, fixture_producer=fixture_id,
+                                     loader=selected_loader, cases=[case], commands=[command])
+                        if console:
+                            argv_file, native_file = work / 'console-argv.json', work / 'console-command.json'
+                            native_stdout, native_stderr = work / 'conpty.stdout.log', work / 'conpty.stderr.log'
+                            vt_start = b'\x1b[2J\x1b[m\x1b[H\x1b]0;'
+                            title = str(artifact).encode('utf-8')
+                            cursor = b'\x1b[?25h'
+                            framing = vt_start + title + b'\x07' + cursor
+                            if field == 'console_semantics':
+                                framing = {'empty': b'', 'plain-text': title,
+                                           'wrong-title': vt_start + b'other.com\x07' + cursor,
+                                           'missing-cursor': vt_start + title + b'\x07'}[value]
+                            native_stdout.write_bytes(framing)
+                            native_stderr.write_bytes(b'failed' if field == 'native_stderr' else b'')
+                            input_file = work / 'input.bin'
+                            input_file.write_bytes(b'I\0\xffN\n')
+                            native = dict(command, argv=list(launch), stdout_log=str(native_stdout), stderr_log=str(native_stderr),
+                                          actions=[], resize_order_fixture=False, error=None,
+                                          api='CreatePseudoConsole + CreateProcessW + ResizePseudoConsole (private fixture, no shell)',
+                                          cleanup=dict.fromkeys(('process_reaped', 'pseudoconsole_closed', 'handles_closed',
+                                                                 'reader_finished'), True))
+                            command.update(timeout_seconds=315, argv=[sys.executable, str(ROOT / 'scripts/sdk_m2_cycles.py'),
+                                           'console-child', '--argv-file', str(argv_file), '--work', str(work),
+                                           '--native-report', str(native_file), '--timeout', '300'])
+                            m3_ci.write_json(argv_file, [*launch[:-1], value] if field == 'argv' else launch)
+                            if field == 'route':
+                                command['argv'][1] = value
+                            elif field == 'native_argv':
+                                native['argv'][0] = value
+                            elif field == 'cleanup':
+                                if value == 'missing':
+                                    native['cleanup'].pop('handles_closed')
+                                else:
+                                    native['cleanup'][value] = False
+                            elif field in ('native_exit', 'native_timeout'):
+                                native['exit_code' if field == 'native_exit' else 'timed_out'] = value
+                            m3_ci.write_json(native_file, dict(native, error=value) if field == 'raw_native' else native)
+                            child['native_command'] = native
+                            child['console_originals'] = {path.name: m3_ci.identity(path) for path in
+                                (argv_file, native_file, native_stdout, native_stderr, stdout, stderr, input_file)}
+                            if field == 'console_bytes':
+                                native_stdout.write_bytes(value.encode())
+                            elif field == 'console_path':
+                                child['console_originals'].pop(native_stdout.name)
+                        m3_ci.write_json(Path(argv[argv.index('--report') + 1]), child)
+                        return 0
+
+                    with patch.object(m3_ci, 'verify_cycle_supply',
+                                      return_value=(producer_id, producer, fixture_id, artifact_id)), \
+                            patch.object(m3_ci, 'invoke', side_effect=retain_child):
+                        if field is None:
+                            m3_ci.run_legacy_cycles(args, report, output, root, {'supplier': producer_id}, native_loader)
+                            self.assertEqual(report['status'], 'pass')
+                        else:
+                            with self.assertRaisesRegex(ValueError, 'raw evidence failed'):
+                                m3_ci.run_legacy_cycles(args, report, output, root, {'supplier': producer_id}, native_loader)
+                            self.assertEqual(report['cycles'][tested_mode]['status'], 'fail')
+                            if system == 'Linux':
+                                reason = {'stdout': 'C9 authoritative progress', 'missing_progress': 'C9 progress milestones'}.get(
+                                    field, 'C9 progress cleanup')
+                                self.assertIn(reason, report['cycles'][tested_mode]['reason'])
+                            elif field == 'console_semantics':
+                                self.assertIn('selected APE terminal framing', report['cycles']['mixed']['reason'])
+                            elif field in ('mixed_outcomes', 'normal'):
+                                self.assertIn('mixed outcome counts differ', report['cycles']['mixed']['reason'])
+                            elif field == 'tty':
+                                self.assertIn('mixed physical resource barriers', report['cycles']['mixed']['reason'])
+                        self.assertEqual(report['cycles']['lifecycle' if system == 'Windows' else 'mixed']['status'], 'pass')
+
+    def test_historical_c9_refuses_native_darwin_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / 'out'
+            result = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/m3_ci.py'), 'run',
+                                     '--lane', 'm2-c9', '--supply', str(root / 'missing'), '--commit', 'a' * 40,
+                                     '--target', 'darwin-x64', '--runner', 'macos-15-intel', '--output', str(output)],
+                                    capture_output=True, check=False)
+            self.assertEqual(result.returncode, 1)
+            receipt = json.loads((output / 'lane.json').read_bytes())
+            self.assertEqual(receipt['status'], 'fail')
+            self.assertIn('native Linux x64, Linux ARM64 and Windows x64', receipt['reason'])
+            self.assertIs(receipt['formal_m3'], False)
+
+    def test_historical_c9_uses_the_same_ubuntu_supply_on_the_selected_native_targets(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']['steps']
+        cycle, = [step for step in supply if step.get('run', '').startswith('python scripts/sdk_m2_cycles.py build ')]
+        self.assertEqual(cycle['run'],
+                         'python scripts/sdk_m2_cycles.py build --producer out/m3-ci/supply/sdk/build.json '
+                         '--supplied out/m3-ci/supply/sdk/artifacts --output-dir out/m3-ci/supply/m2-cycles/artifacts '
+                         '--report out/m3-ci/supply/m2-cycles/build.json')
+        self.assertIn("steps.seal.outcome == 'success'", cycle['if'])
+        seal = next(step for step in supply if step.get('id') == 'seal')
+        upload = next(step for step in supply if step.get('id') == 'upload-supply')
+        self.assertLess(supply.index(seal), supply.index(cycle))
+        self.assertLess(supply.index(cycle), supply.index(upload))
+        self.assertTrue(upload['with']['include-hidden-files'])
+        native = jobs['native']['steps']
+        step, = [step for step in native if '--lane m2-c9 ' in step.get('run', '')]
+        self.assertEqual(step['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' && "
+                                    "(matrix.target == 'linux-x64' || matrix.target == 'linux-arm64' || matrix.target == 'win-x64') }}")
+        self.assertEqual(step['run'],
+                         'python scripts/m3_ci.py run --lane m2-c9 --supply out/m3-ci/supply --commit ${{ github.sha }} '
+                         '--target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/m2-c9')
+        self.assertFalse(any('sdk_m2_cycles.py' in step.get('run', '') for step in native))
+
+    def test_consumers_require_three_disjoint_ubuntu_supply_artifacts(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        supply = jobs['supply']
+        root = 'out/m3-ci/supply'
+        c_directories = ('execution-c', 'exit-finish-c', 'process-diagnostics', 'util-console-c')
+        main_paths = [root + '/', *(f'!{root}/{name}/**' for name in ('sdk', *c_directories))]
+        c_paths = [f'{root}/{name}/' for name in c_directories]
+        uploads = (
+            ('artifact-id', 'upload-supply', 'm3-ubuntu-supply', '\n'.join(main_paths)),
+            ('sdk-artifact-id', 'upload-sdk', 'm3-ubuntu-sdk', root + '/sdk/'),
+            ('c-artifact-id', 'upload-c-supply', 'm3-ubuntu-c-supply', '\n'.join(c_paths)),
+        )
+        for output, step_id, artifact, path in uploads:
+            with self.subTest(artifact=artifact):
+                self.assertEqual(supply['outputs'].get(output), '${{ steps.' + step_id + '.outputs.artifact-id }}')
+                upload, = (step for step in supply['steps'] if step.get('id') == step_id)
+                self.assertTrue(upload['uses'].startswith('actions/upload-artifact@'))
+                self.assertEqual(upload['if'], "${{ always() && steps.seal.outcome == 'success' }}")
+                self.assertEqual(upload['with'], {
+                    'name': artifact + '-${{ github.sha }}-${{ github.run_attempt }}',
+                    'path': path,
+                    'if-no-files-found': 'error',
+                    'retention-days': 7,
+                    'include-hidden-files': True,
+                })
+
+        for name in ('native', 'extended-endurance'):
+            with self.subTest(job=name):
+                job = jobs[name]
+                self.assertIn("needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != ''"
+                              " && needs.supply.outputs.c-artifact-id != ''", job['if'])
+                steps = job['steps']
+                sdk, = (step for step in steps if step.get('id') == 'download-sdk')
+                c_supply, = (step for step in steps if step.get('id') == 'download-c-supply')
+                rest, = (step for step in steps if step.get('id') == 'download-supply')
+                for prerequisite in (sdk, c_supply):
+                    self.assertLess(steps.index(prerequisite), steps.index(rest))
+                    self.assertNotIn('if', prerequisite)
+                self.assertEqual(rest['if'], "${{ success() && steps.download-sdk.outcome == 'success' "
+                                             "&& steps.download-c-supply.outcome == 'success' }}")
+                for step, output, path in ((sdk, 'sdk-artifact-id', root + '/sdk'),
+                                           (c_supply, 'c-artifact-id', root),
+                                           (rest, 'artifact-id', root)):
+                    self.assertTrue(step['uses'].startswith('actions/download-artifact@'))
+                    self.assertEqual(step['with'], {
+                        'artifact-ids': '${{ needs.supply.outputs.' + output + ' }}',
+                        'path': path,
+                    })
+                for step in steps:
+                    if ' --supply out/m3-ci/supply ' in step.get('run', ''):
+                        self.assertLess(steps.index(rest), steps.index(step))
+                        self.assertIn("steps.download-supply.outcome == 'success'", step['if'])
+
+    def test_native_uploads_keep_lane_node_originals_in_a_disjoint_archive(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        steps = jobs['native']['steps']
+        native, oracle = (step for step in steps
+                          if step.get('uses', '').startswith('actions/upload-artifact@'))
+        root = 'out/m3-ci/results'
+        lanes = ('package-cache-files', 'module-format-os', 'cjs-root-metadata')
+        oracle_roots = [f'{root}/{lane}/oracle/' for lane in lanes]
+        owned_root = f'{root}/cjs-root-metadata/11-root-metadata'
+        native_paths = [root + '/', '.cache/node-oracle/v24.21.0/executables/${{ matrix.target }}/',
+                        *(f'!{path}**' for path in oracle_roots),
+                        *(f'!{owned_root}/{side}/{suffix}' for side in ('product', 'oracle')
+                          for suffix in ('System/Library/dyld/**', 'usr/lib/dyld'))]
+        for upload, artifact, paths, missing in (
+            (oracle, 'm3-native-oracle', oracle_roots, 'warn'),
+            (native, 'm3-native', native_paths, 'error'),
+        ):
+            with self.subTest(artifact=artifact):
+                self.assertEqual(upload['uses'], 'actions/upload-artifact@v7')
+                self.assertEqual(upload['if'], '${{ always() }}')
+                self.assertEqual(upload['with'], {
+                    'name': artifact + NATIVE_ARTIFACT_SUFFIX,
+                    'path': '\n'.join(paths),
+                    'include-hidden-files': True,
+                    'if-no-files-found': missing,
+                    'retention-days': 7,
+                })
+        for lane in lanes:
+            route, = (step for step in steps if f' --lane {lane} ' in step.get('run', ''))
+            self.assertLess(steps.index(route), steps.index(oracle))
+            self.assertLess(steps.index(route), steps.index(native))
+            self.assertEqual(route['if'],
+                             "${{ !cancelled() && steps.download-supply.outcome == 'success' && "
+                             "steps.download-oracle.outcome == 'success' }}")
+            self.assertIn(f' --output {root}/{lane} ', route['run'])
+
+    def test_five_native_targets_consume_exact_ubuntu_supply(self):
+        workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
+        self.assertEqual(workflow['on']['push']['branches'], ['codex/m3-acceptance'])
+        self.assertEqual(workflow['permissions'], {'contents': 'read'})
+        self.assertEqual(workflow['env']['GIT_CONFIG_VALUE_0'], 'false')
+        jobs = workflow['jobs']
+        self.assertEqual(jobs['supply']['runs-on'], 'ubuntu-24.04')
+        failure_upload, = [step for step in jobs['supply']['steps']
+                            if step.get('with', {}).get('name', '').startswith('m3-ubuntu-failed-')]
+        self.assertEqual(failure_upload['if'], '${{ failure() }}')
+        native = jobs['native']
+        inventory = m3_ci.catalog()
+        self.assertIn(PROMISE_HOOKS, m3_ci.current_ci_suites('linux-x64', inventory))
+        for target in ('win-x64', 'darwin-x64', 'darwin-arm64', 'linux-arm64'):
+            self.assertNotIn(PROMISE_HOOKS, m3_ci.current_ci_suites(target, inventory))
+        matrix = native['strategy']['matrix']['include']
+        targets = {row['target']: row['runner'] for row in matrix}
+        self.assertEqual(len(matrix), len(targets))
+        self.assertEqual(set(targets), set(m3_ci.TARGETS))
+        self.assertEqual({m3_ci.TARGETS[target]: runner for target, runner in targets.items()},
+                         {(row['os'], row['arch']): row['runner'] for row in NATIVE})
+        for name in ('native', 'extended-endurance'):
+            steps = jobs[name]['steps']
+            self.assertTrue(steps[-1]['uses'].startswith('actions/upload-artifact@'))
+            self.assertEqual(steps[-1]['if'], '${{ always() }}')
+            self.assertTrue(all('continue-on-error' not in step for step in steps))
+            other = [step for step in steps if 'run' in step and not step['run'].startswith('python scripts/m3_ci.py run ')]
+            if name == 'native':
+                control, diagnostic = other
+                self.assertEqual(control['run'],
+                                 'python -B -m unittest discover -s tests/contracts -p test_node_oracle.py -k darwin_process_group')
+                self.assertIn("matrix.target == 'darwin-x64' || matrix.target == 'darwin-arm64'", control['if'])
+                lane, = [step for step in steps if '--lane cjs-root-metadata ' in step.get('run', '')]
+                primary, = [step for step in steps
+                            if step.get('with', {}).get('name', '').startswith('m3-native-${{')]
+                self.assertEqual(lane['id'], 'cjs-root-metadata')
+                self.assertLess(steps.index(lane), steps.index(diagnostic))
+                self.assertLess(steps.index(diagnostic), steps.index(primary))
+                self.assertEqual(diagnostic['if'], "${{ !cancelled() && steps.cjs-root-metadata.outcome == 'failure' "
+                                 "&& (matrix.runner == 'macos-15' || matrix.runner == 'macos-15-intel') }}")
+                self.assertEqual(diagnostic['timeout-minutes'], 18)
+                self.assertEqual(diagnostic['run'], 'python scripts/m3_darwin_cryptex_diagnostic.py '
+                                 '--target ${{ matrix.target }} --runner ${{ matrix.runner }} '
+                                 '--lane out/m3-ci/results/cjs-root-metadata '
+                                 '--output out/m3-ci/results/darwin-cryptex-diagnostic --scratch "$RUNNER_TEMP"')
+                self.assertIn('out/m3-ci/results/\n', primary['with']['path'])
+            else:
+                self.assertEqual(other, [])
+        self.assertEqual(workflow['on']['workflow_dispatch']['inputs']['workload']['default'], 'native')
+        self.assertIn("inputs.workload == 'native-and-soak'", jobs['extended-endurance']['if'])
+
+    def test_zero_child_exit_without_raw_receipt_cannot_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            area = Path(directory)
+            args = SimpleNamespace(output=area / 'result', lane='startup', target='linux-x64', runner='ubuntu-24.04',
+                                   oracle_cache=None, oracle_receipt=None)
+            with patch.object(m3_ci, 'native_supply', return_value=(area, {}, [])), \
+                    patch.object(m3_ci, 'invoke', return_value=0):
+                self.assertEqual(m3_ci.run(args), 1)
+            report = json.loads((args.output / 'lane.json').read_bytes())
+            self.assertEqual(report['status'], 'fail')
+            self.assertIs(report['formal_m3'], False)
+            self.assertIn('startup.json', report['reason'])
+
+    def test_signed_oracle_upload_preserves_the_original_checkout_lock(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        producer = jobs['oracle-inputs']
+        upload, = (step for step in producer['steps'] if step.get('id') == 'upload-oracle')
+        self.assertEqual(upload['with']['path'].splitlines(), [
+            'out/m3-ci/oracle/',
+            '.cache/node-oracle/v24.21.0/node-*.tar.xz',
+            '.cache/node-oracle/v24.21.0/node-*.zip',
+            '.cache/node-oracle/v24.21.0/SHASUMS256.txt',
+            '.cache/node-oracle/v24.21.0/SHASUMS256.txt.sig',
+            '.cache/node-oracle/v24.21.0/*.asc',
+            'toolchains/node-oracle.lock.json',
+        ])
+        self.assertEqual(upload['with']['name'], 'm3-oracle-inputs-${{ github.sha }}-${{ github.run_attempt }}')
+        self.assertIs(upload['with']['include-hidden-files'], True)
+        self.assertEqual(producer['outputs']['artifact-id'], '${{ steps.upload-oracle.outputs.artifact-id }}')
+        download, = (step for step in jobs['native']['steps'] if step.get('id') == 'download-oracle')
+        self.assertEqual(download['with'], {
+            'artifact-ids': '${{ needs.oracle-inputs.outputs.artifact-id }}',
+            'path': '.',
+        })
+
+    def test_commander_uses_the_same_original_npm_transport_on_every_native_target(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        producer = jobs['oracle-inputs']
+        self.assertEqual(producer['outputs']['npm-artifact-id'], '${{ steps.upload-npm.outputs.artifact-id }}')
+        fetch, = (step for step in producer['steps'] if step.get('id') == 'fetch-npm')
+        upload, = (step for step in producer['steps'] if step.get('id') == 'upload-npm')
+        self.assertEqual(fetch['run'], 'python scripts/npm_inputs.py fetch --cache .cache/npm-m3-02 '
+                         '--report out/m3-ci/npm/acquisition.json')
+        self.assertEqual(upload['if'], "${{ !cancelled() && steps.fetch-npm.outcome == 'success' }}")
+        self.assertEqual(upload['with']['path'], 'out/m3-ci/npm/acquisition.json\n'
+                         '.cache/npm-m3-02/*.tgz\n.cache/npm-m3-02/*.json')
+        self.assertIs(upload['with']['include-hidden-files'], True)
+        self.assertEqual(upload['with']['if-no-files-found'], 'error')
+        steps = jobs['native']['steps']
+        download, = (step for step in steps if step.get('id') == 'download-npm')
+        self.assertEqual(download['with'], {'artifact-ids': '${{ needs.oracle-inputs.outputs.npm-artifact-id }}',
+                                            'path': '.'})
+        self.assertIn("needs.oracle-inputs.outputs.npm-artifact-id != ''", download['if'])
+        route, = (step for step in steps if ' --lane commander ' in step.get('run', ''))
+        self.assertEqual(route['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' && "
+                         "steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' }}")
+        self.assertIn('--target ${{ matrix.target }}', route['run'])
+        self.assertIn('--npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json', route['run'])
+        self.assertIn('--output out/m3-ci/results/commander', route['run'])
+        self.assertEqual(steps[-1]['if'], '${{ always() }}')
+        self.assertIn('out/m3-ci/results/', steps[-1]['with']['path'])
+
+
+    def test_clack_uses_the_original_packages_on_real_supported_terminal_targets(self):
+        workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
+        steps = workflow['jobs']['native']['steps']
+        routes = [step for step in steps if ' --lane clack ' in step.get('run', '')]
+        self.assertEqual(len(routes), 1)
+        route, = routes
+        self.assertEqual(route['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' && "
+                         "steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' }}")
+        self.assertIn('--target ${{ matrix.target }}', route['run'])
+        self.assertIn('--npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json', route['run'])
+        self.assertIn('--output out/m3-ci/results/clack', route['run'])
+        self.assertEqual(steps[-1]['if'], '${{ always() }}')
+        self.assertIn('out/m3-ci/results/', steps[-1]['with']['path'])
+
+    def test_clack_rejects_a_missing_original_even_after_a_zero_child_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            output = base / 'work'
+            output.mkdir()
+            arguments = SimpleNamespace(target='linux-x64', oracle_receipt=base / 'oracle.json',
+                                        npm_cache=base / 'npm', oracle_cache=base / 'oracle')
+            report = {'status': 'fail'}
+            with patch.object(m3_ci, 'verify_application_inputs', return_value=(None, {}, {}, {}, {})), \
+                    patch.object(m3_ci, 'invoke', return_value=0):
+                with self.assertRaisesRegex(FileNotFoundError, 'clack.json'):
+                    m3_ci.run_clack(arguments, report, output, base, [])
+            self.assertEqual(report['status'], 'fail')
+
+    def test_linux_64k_endurance_uses_explicit_loader_without_darwin_bundle_flag(self):
+        with tempfile.TemporaryDirectory() as directory:
+            area = Path(directory)
+            args = SimpleNamespace(output=area / 'result', lane='lifecycle', target='linux-arm64',
+                                   runner='ubuntu-24.04-arm', commit='a' * 40, oracle_cache=None, oracle_receipt=None)
+
+            def seal_native(_, report, __):
+                report['host'].update(os='Linux', execution_arch='aarch64', page_size=65536)
+                report['lineage'] = {'sha256': 'b' * 64}
+                return area, {'supplier': {'path': '/producer/sdk/build.json'}}, ['/supplied/ape-aarch64.elf']
+
+            with patch.object(m3_ci, 'native_supply', side_effect=seal_native), \
+                    patch.object(m3_ci, 'invoke', return_value=1) as invoke:
+                self.assertEqual(m3_ci.run(args), 1)
+            argv = invoke.call_args.args[0]
+            self.assertEqual(argv[argv.index('--loader') + 1], '/supplied/ape-aarch64.elf')
+            self.assertNotIn('--loader-manifest', argv)
+
+    def test_current_ci_selects_stream_on_all_native_targets(self):
+        import m3_stream_oracle
+
+        inventory = m3_ci.catalog()
+        for target in m3_ci.TARGETS:
+            with self.subTest(target=target):
+                self.assertIn(m3_stream_oracle.SUITE, m3_ci.current_ci_suites(target, inventory))
+
+    def test_current_ci_requires_sync_files_on_all_native_targets(self):
+        from m3_sync_files import SUITE
+
+        inventory = m3_ci.catalog()
+        for target in m3_ci.TARGETS:
+            with self.subTest(target=target):
+                self.assertIn(SUITE, m3_ci.current_ci_suites(target, inventory))
+                self.assertIn(target, inventory['cases']['26-numeric-flags']['applicable'])
+
+    def test_incomplete_oracle_replay_must_cover_all_selected_cases(self):
+        from m3_exit_finish import STRONG_SUITE, SUITE, UNSETTLED_CASE, UNSETTLED_DECLARATION
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / 'oracle'
+            output.mkdir()
+            for item in (root / 'acquisition.json', root / m3_ci.LINEAGE, root / 'index.json'):
+                item.write_text('{}', encoding='utf-8')
+            args = SimpleNamespace(target='linux-x64', oracle_receipt=root / 'acquisition.json')
+            acquired = {'lock': {'path': '/producer/toolchains/node-oracle.lock.json'}}
+            lineage = {'workspace': '/producer'}
+            inventory = m3_ci.catalog()
+            selected = set(m3_ci.current_ci_suites(args.target, inventory))
+            required = sorted(case_id for case_id, case in inventory['cases'].items()
+                              if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected
+                              and not case.get('c_route') and not case.get('native_route'))
+            self.assertNotIn('04-discovery', required)
+            capability_suite = inventory['cases']['04-discovery']['route']['suite']
+            row = {'target': args.target, 'oracle': {'scope': 'current-ci', 'errors': {}, 'replayed_suites': {}},
+                   'cases': {'pass': [], 'nonpassing': {}}}
+            replay = {'status': 'incomplete', 'scope': 'ci-partial', 'native': [row]}
+
+            def write_replay(argv, _):
+                selection = Path(argv[argv.index('--selection') + 1])
+                schema_check = Path(argv[argv.index('--report') + 1]).with_name('schema-check.json')
+                self.assertEqual(evaluate(SimpleNamespace(selection=selection, report=schema_check, path_map=[],
+                                                          endurance_driver=None)), 1)
+                self.assertEqual(json.loads(schema_check.read_bytes())['status'], 'incomplete')
+                Path(argv[argv.index('--report') + 1]).write_text(json.dumps(replay), encoding='utf-8')
+                return 1
+
+            with patch.object(m3_ci, 'invoke', side_effect=write_replay):
+                with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
+                    m3_ci.verify_oracle_lane(args, output, root, lineage, acquired, root / 'index.json', {})
+                self.assertIn(UNSETTLED_CASE, required)
+                observed = {'status': 'expected_difference', 'comparison_status': 'expected_difference',
+                            'comparison': 'mismatch', 'execution': 'fail', 'parity': False,
+                            'differences': ['stderr'], 'signed_application_code': -1}
+                log = m3_ci.identity(root / 'index.json')
+                observed['raw'] = {role: {'exit_code': 255, 'trace': log, 'stdout': log, 'stderr': log}
+                                   for role in ('oracle', 'product')}
+                row['oracle']['unsettled_acceptance_policy'] = m3_ci.identity(Path(m3_ci.m3_exit_finish.__file__))
+                row['cases']['pass'] = [case for case in required if case != UNSETTLED_CASE]
+                row['cases']['accepted_differences'] = {
+                    UNSETTLED_CASE: {'status': 'accepted_difference', 'declaration': UNSETTLED_DECLARATION},
+                }
+                row['oracle']['expected_differences'] = {UNSETTLED_CASE: observed}
+                row['oracle']['replayed_suites'] = {name: {'raw': 'pass'} for name in selected}
+                row['oracle']['replayed_suites'][SUITE][UNSETTLED_CASE] = 'expected_difference'
+                builtin_raw = row['oracle']['replayed_suites'][capability_suite] = {
+                    '04-builtin-common': 'pass', '04-builtin-missing-export': 'pass',
+                }
+                row['oracle'].pop('scope')
+                for name, scope in (('old-scope', None), ('historical-scope', 'historical-current-ci')):
+                    with self.subTest(scope=scope):
+                        if scope:
+                            row['oracle']['scope'] = scope
+                        second = root / name
+                        second.mkdir()
+                        with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
+                            m3_ci.verify_oracle_lane(args, second, root, lineage, acquired, root / 'index.json', {})
+                row['oracle']['scope'] = 'current-ci'
+                complete = root / 'complete-oracle-only'
+                complete.mkdir()
+                m3_ci.verify_oracle_lane(args, complete, root, lineage, acquired, root / 'index.json', {})
+
+                builtin_raw['04-builtin-common'] = 'invalid'
+                bad_builtin = root / 'invalid-builtin-discovery'
+                bad_builtin.mkdir()
+                with self.assertRaisesRegex(ValueError, 'every suite case'):
+                    m3_ci.verify_oracle_lane(args, bad_builtin, root, lineage, acquired, root / 'index.json', {})
+                builtin_raw['04-builtin-common'] = 'pass'
+
+                unexpected = root / 'mismatched-custom-diagnostic'
+                unexpected.mkdir()
+                for field, invalid in (('status', 'fail'), ('comparison', 'match'), ('execution', 'pass'),
+                                       ('parity', True), ('differences', ['stderr', 'stdout']),
+                                       ('signed_application_code', -1.0), ('raw', {})):
+                    with self.subTest(field=field):
+                        valid = observed[field]
+                        observed[field] = invalid
+                        with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
+                            m3_ci.verify_oracle_lane(args, unexpected, root, lineage, acquired, root / 'index.json', {})
+                        observed[field] = valid
+                        (unexpected / 'schema-check.json').unlink()
+                        (unexpected / 'matrix.json').unlink()
+
+                raw_product = observed['raw'].pop('product')
+                with self.assertRaisesRegex(ValueError, 'all selected public contracts'):
+                    m3_ci.verify_oracle_lane(args, unexpected, root, lineage, acquired, root / 'index.json', {})
+                observed['raw']['product'] = raw_product
+
+                row['oracle']['replayed_suites'][STRONG_SUITE]['19-strong-sync'] = 'invalid'
+                third = root / 'invalid-unmapped-case'
+                third.mkdir()
+                with self.assertRaisesRegex(ValueError, 'every suite case'):
+                    m3_ci.verify_oracle_lane(args, third, root, lineage, acquired, root / 'index.json', {})
+
+
+
+if __name__ == '__main__':
+    unittest.main()

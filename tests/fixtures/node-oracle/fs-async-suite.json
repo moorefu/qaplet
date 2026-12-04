@@ -1,0 +1,53 @@
+{
+  "cases": [
+    {
+      "id": "27-async-open",
+      "api": "fs.open",
+      "option": "asynchronous callback and usable logical descriptor",
+      "fixture": "fs-async-open.mjs",
+      "inputs": ["input.txt"],
+      "files": ["result.txt"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "27-async-descriptor",
+      "api": "fs.read, fs.write, fs.close",
+      "option": "short count, positioned read, Buffer identity and stale descriptor",
+      "fixture": "fs-async-descriptor.mjs",
+      "files": ["transfer.txt", "result.txt"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "27-filehandle",
+      "api": "fs/promises.open and FileHandle",
+      "option": "provider identity, stats, Buffer results and close after in-flight read",
+      "fixture": "fs-filehandle.mjs",
+      "files": ["handle.txt", "result.txt"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "27-async-string-write",
+      "api": "fs.write and FileHandle.write",
+      "option": "string codecs, positioned writes and callback/Promise validation channels",
+      "fixture": "fs-async-string-write.mjs",
+      "files": ["string-write.txt"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "27-async-whole",
+      "api": "fs.readFile, fs.writeFile and fs.appendFile",
+      "option": "callback and Promise encoding, file URL, borrowed fd/handle, and Abort",
+      "fixture": "fs-async-whole.mjs",
+      "files": ["whole.txt", "result.txt"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    },
+    {
+      "id": "27-fs-interop-exports",
+      "api": "node:fs, node:fs/promises and syncBuiltinESMExports",
+      "option": "CommonJS and ESM provider identity, synchronized live bindings",
+      "fixture": "fs-interop-exports.mjs",
+      "files": ["result.txt"],
+      "contract": {"exit_code": 0, "stdout": "empty", "stderr": "empty"}
+    }
+  ]
+}

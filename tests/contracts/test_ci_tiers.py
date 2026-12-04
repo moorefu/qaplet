@@ -2,6 +2,7 @@
 import json
 import hashlib
 import os
+import shlex
 import shutil
 from pathlib import Path
 import subprocess
@@ -14,6 +15,48 @@ CLI = ROOT / "scripts/ci_tiers.py"
 
 
 class CITiersContract(unittest.TestCase):
+    def test_only_intel_native_startup_gets_the_longer_job_allowance(self):
+        original = (ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory(prefix="qaplet-native-startup-watchdog-") as temp:
+            work = Path(temp)
+            for timeout in (10, 25, "${{ matrix.os == 'Darwin' && 25 || 10 }}"):
+                with self.subTest(timeout=timeout):
+                    workflow = json.loads(original)
+                    workflow["jobs"]["native-startup"]["timeout-minutes"] = timeout
+                    path = work / "workflow.json"
+                    path.write_text(json.dumps(workflow), encoding="utf-8")
+                    checked = subprocess.run([sys.executable, str(ROOT / "scripts/build_ape.py"), "check-ci",
+                        "--workflow", str(path), "--report", str(work / "report.json")],
+                        capture_output=True, text=True, timeout=20)
+                    self.assertEqual(checked.returncode, 1, checked.stdout + checked.stderr)
+                    self.assertIn("Only Intel macOS native startup", checked.stdout + checked.stderr)
+
+    def test_sdk_64k_watchdog_and_required_import_cannot_be_weakened(self):
+        original = (ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory(prefix="qaplet-sdk-64k-watchdog-") as temp:
+            work = Path(temp)
+            for mode in ("missing-profile", "previous-run", "longer-run", "shorter-job", "optional-import"):
+                with self.subTest(mode=mode):
+                    workflow = json.loads(original)
+                    job = workflow["jobs"]["arm64-page-gaps"]
+                    run = next(step for step in job["steps"] if "/sdk/payload.json --timeout" in step.get("run", ""))
+                    if mode == "missing-profile":
+                        run["run"] = run["run"].replace(" --sdk-64k", "")
+                    elif mode in ("previous-run", "longer-run"):
+                        timeout = 1800 if mode == "previous-run" else 2401
+                        run["run"] = run["run"].replace("--timeout 2400", f"--timeout {timeout}")
+                    elif mode == "shorter-job":
+                        job["timeout-minutes"] = 35
+                    else:
+                        import_step = next(step for step in job["steps"] if "scripts/sdk_guest.py import" in step.get("run", ""))
+                        import_step["continue-on-error"] = True
+                    path = work / (mode + ".json")
+                    path.write_text(json.dumps(workflow), encoding="utf-8")
+                    checked = subprocess.run([sys.executable, str(ROOT / "scripts/build_ape.py"), "check-ci",
+                        "--workflow", str(path), "--report", str(work / (mode + "-report.json"))],
+                        capture_output=True, text=True, timeout=20)
+                    self.assertEqual(checked.returncode, 1, checked.stdout + checked.stderr)
+
     def test_fixed_guest_supply_must_precede_the_original_fetch_without_write_credentials(self):
         original = json.loads((ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8"))
         steps = original["jobs"]["arm64-page-gaps"]["steps"]
@@ -96,6 +139,33 @@ class CITiersContract(unittest.TestCase):
                 "--workflow", str(path), "--report", str(work / "result.json")], capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
 
+    def test_native_sdk_evidence_requires_an_upload_artifact_action(self):
+        workflow = json.loads((ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8"))
+        upload = next(step for step in workflow["jobs"]["native-startup"]["steps"]
+                      if step.get("with", {}).get("name") == "m1-sdk-native-${{ matrix.runner }}-${{ github.sha }}")
+        invalid_uses = {
+            "wrong-action": "actions/download-artifact@v8",
+            "null": None,
+            "number": 7,
+            "empty-ref": "actions/upload-artifact@",
+            "blank-ref": "actions/upload-artifact@ ",
+        }
+        with tempfile.TemporaryDirectory(prefix="qaplet-native-sdk-upload-") as temp:
+            work = Path(temp)
+            path = work / "workflow.json"
+            for label, uses in invalid_uses.items():
+                with self.subTest(uses=uses):
+                    upload["uses"] = uses
+                    path.write_text(json.dumps(workflow), encoding="utf-8")
+                    report = work / (label + ".json")
+                    result = subprocess.run([sys.executable, str(ROOT / "scripts/build_ape.py"), "check-ci",
+                        "--workflow", str(path), "--report", str(report)], capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertTrue(report.is_file(), result.stdout + result.stderr)
+                    checked = json.loads(report.read_text(encoding="utf-8"))
+                    self.assertEqual(checked["status"], "fail")
+                    self.assertEqual(checked["reason"], "Native SDK failures, raw logs and hidden fixtures must be uploaded")
+
     @unittest.skipUnless(sys.platform == "linux" and os.environ.get("QAPLET_CI_POSIX_UID"), "Explicit Ubuntu root controller and nonroot namespace fixture required")
     def test_runner_can_write_transport_receipt_after_privileged_offline_setup(self):
         self.assertEqual(os.geteuid(), 0, "Only the controlled namespace fixture setup needs root")
@@ -108,11 +178,12 @@ class CITiersContract(unittest.TestCase):
         try:
             workflow = json.loads((ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8"))
             command = next(step["run"] for step in workflow["jobs"]["offline-rebuild"]["steps"] if "scripts/offline_integrity.py run" in step.get("run", ""))
-            first = command.splitlines()[0]
+            first, *_, rebuild = command.splitlines()
             if first.startswith("mkdir -p "):
                 setup = subprocess.run([*runner, "sh", "-ec", first], cwd=work, capture_output=True, text=True, timeout=10)
                 self.assertEqual(setup.returncode, 0, setup.stdout + setup.stderr)
-            report = work / "out/m0/offline/offline-integrity.json"
+            arguments = shlex.split(rebuild)
+            report = work / arguments[arguments.index("--report") + 1]
             produced = subprocess.run([sys.executable, str(ROOT / "scripts/offline_integrity.py"), "preflight",
                 "--uid", str(uid), "--gid", str(gid), "--report", str(report)], cwd=ROOT, capture_output=True, text=True, timeout=90)
             self.assertEqual(produced.returncode, 0, produced.stdout + produced.stderr)
@@ -197,6 +268,32 @@ class CITiersContract(unittest.TestCase):
                 result = subprocess.run([sys.executable, str(ROOT / "scripts/build_ape.py"), "check-ci", "--workflow", str(path),
                     "--report", str(work / "check.json")], capture_output=True, text=True, timeout=20)
                 self.assertEqual(result.returncode, 1, mutation + ": " + result.stdout + result.stderr)
+
+    def test_full_requires_native_toolchain_preparation_between_extraction_and_disconnect(self):
+        original = json.loads((ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(prefix="qaplet-full-inputs-") as temp:
+            work = Path(temp)
+            for mutation in ("missing", "skipped", "before_extraction", "after_disconnect"):
+                with self.subTest(mutation=mutation):
+                    value = json.loads(json.dumps(original))
+                    steps = value["jobs"]["offline-rebuild"]["steps"]
+                    preparation = next(step for step in steps if "scripts/build_ape.py prepare-toolchain" in step.get("run", ""))
+                    if mutation == "skipped":
+                        preparation["if"] = "${{ false }}"
+                    else:
+                        steps.remove(preparation)
+                    if mutation == "before_extraction":
+                        steps.insert(next(i for i, step in enumerate(steps)
+                                          if "make quickjs-fetch toolchain-fetch" in step.get("run", "")), preparation)
+                    elif mutation == "after_disconnect":
+                        steps.insert(next(i for i, step in enumerate(steps)
+                                          if "scripts/offline_integrity.py run" in step.get("run", "")) + 1, preparation)
+                    path = work / "workflow.json"
+                    path.write_text(json.dumps(value), encoding="utf-8")
+                    result = subprocess.run([sys.executable, str(ROOT / "scripts/build_ape.py"), "check-ci", "--workflow", str(path),
+                        "--report", str(work / "check.json")], capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertIn("native compiler view", json.loads(result.stdout)["reason"])
 
     def test_native_catalog_schedules_each_required_os_and_architecture_once(self):
         with tempfile.TemporaryDirectory(prefix="qaplet-native-catalog-") as temp:

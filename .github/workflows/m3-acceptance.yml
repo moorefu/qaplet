@@ -1,0 +1,901 @@
+{
+  "name": "M3 acceptance evidence",
+  "on": {
+    "push": {
+      "branches": [
+        "codex/m3-acceptance"
+      ]
+    },
+    "workflow_dispatch": {
+      "inputs": {
+        "workload": {
+          "description": "Also run the extended Linux and Windows workloads when selected",
+          "type": "choice",
+          "default": "native",
+          "options": [
+            "native",
+            "native-and-soak"
+          ]
+        }
+      }
+    }
+  },
+  "permissions": {
+    "contents": "read"
+  },
+  "env": {
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "core.autocrlf",
+    "GIT_CONFIG_VALUE_0": "false"
+  },
+  "jobs": {
+    "supply": {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 45,
+      "outputs": {
+        "artifact-id": "${{ steps.upload-supply.outputs.artifact-id }}",
+        "sdk-artifact-id": "${{ steps.upload-sdk.outputs.artifact-id }}",
+        "c-artifact-id": "${{ steps.upload-c-supply.outputs.artifact-id }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "name": "Validate workflow and repository entry points",
+          "run": "python scripts/dev.py preflight --report out/m3-ci/preflight.json"
+        },
+        {
+          "name": "Check M3 workflow artifact and failure contracts",
+          "run": "python -B -m unittest discover -s tests/contracts -p test_workflow_m3.py"
+        },
+        {
+          "name": "Acquire the locked Nightly archive",
+          "env": {
+            "GH_TOKEN": "${{ github.token }}"
+          },
+          "run": "python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/m3-ci/inputs/toolchain-acquisition.json"
+        },
+        {
+          "name": "Verify exact QuickJS and compiler inputs",
+          "run": "make quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/m3-ci/inputs"
+        },
+        {
+          "name": "Acquire locked APE helper sources",
+          "run": "python scripts/ape_helpers.py fetch --report out/m3-ci/inputs/ape-helpers.json"
+        },
+        {
+          "name": "Build the Ubuntu probes",
+          "run": "make build-ape OUT=out/m3-ci/supply/startup"
+        },
+        {
+          "name": "Acquire the locked Ubuntu helper compiler",
+          "run": "python scripts/startup_loaders.py fetch --report out/m3-ci/inputs/zig.json"
+        },
+        {
+          "name": "Build the verified native loader bundle",
+          "run": "python scripts/startup_loaders.py build --producer-report out/m3-ci/supply/startup/build-info.json --output-dir out/m3-ci/supply/loaders --report out/m3-ci/supply/loaders/helpers.json"
+        },
+        {
+          "name": "Build the sealed SDK once",
+          "run": "python scripts/sdk.py build --output-dir out/m3-ci/supply/sdk/artifacts --report out/m3-ci/supply/sdk/build.json"
+        },
+        {
+          "name": "Bind the portable supply to the workflow commit",
+          "id": "seal",
+          "run": "python scripts/m3_ci.py seal --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the package-external endurance Host",
+          "run": "python scripts/sdk_node_endurance.py build --handoff out/m3-ci/supply/lineage.json --supplier out/m3-ci/supply/sdk/build.json --archive out/m3-ci/supply/sdk/artifacts/qaplet-sdk.zip --output-dir out/m3-ci/supply/endurance"
+        },
+        {
+          "name": "Build the historical public C9 fixture",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/sdk_m2_cycles.py build --producer out/m3-ci/supply/sdk/build.json --supplied out/m3-ci/supply/sdk/artifacts --output-dir out/m3-ci/supply/m2-cycles/artifacts --report out/m3-ci/supply/m2-cycles/build.json"
+        },
+        {
+          "name": "Build the sealed-package public C process-view consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-process-view-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package EventEmitter listener consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-event-listeners-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the controlled EventEmitter warning retirement consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-event-warning-retirement --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package process diagnostic consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-process-diagnostics --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public TTY C consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-tty-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package non-TTY Readline C consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-readline-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package Readline terminal consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-readline-terminal --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public C checkpoint consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-checkpoint-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public Path/URL C consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build sealed Path/URL heap pressure and wrapped GC Hosts",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-path-url-engine-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public C format Host",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-format-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build sealed-package controlled C format fault Hosts",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-format-faults-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build sealed exit and finish C Hosts",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-exit-finish-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public C exception contracts",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-exception-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build package-external mixed-resource Host",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-resource-termination-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public C JSON consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-json-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public Abort/EventTarget C consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-abort-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build sealed Abort engine first-cause and wrapped GC Hosts",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-abort-engine-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public C resolver consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-package-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the controlled package resolver allocation fault consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-package-controlled-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public C filesystem consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-files-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public Buffer C consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-buffer-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public C Writable and Readable consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-stream-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the public C Duplex and Stream composition budget consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-stream-budget-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public C standard-stream consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-stdio-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public C util and console consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-util-console-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the package-external synchronous filesystem C consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-sync-files-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the package-external native async file consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-async-files-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the package-external CJS and staged interop C consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-cjs-interop-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed CJS allocation and uncertain close fault consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-cjs-controlled-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the package-external Commander Host",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-commander-host --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the package-external execution control C consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-execution-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the package-external managed child C Host",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-child-sdk-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the sealed-package public builtin capability consumer",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-builtin-capabilities --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the package-external explicit signal consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-signals-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Build the package-external Node entry and relocation consumers",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py build-relocated --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "id": "upload-supply",
+          "if": "${{ always() && steps.seal.outcome == 'success' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-ubuntu-supply-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/supply/\n!out/m3-ci/supply/sdk/**\n!out/m3-ci/supply/execution-c/**\n!out/m3-ci/supply/exit-finish-c/**\n!out/m3-ci/supply/process-diagnostics/**\n!out/m3-ci/supply/util-console-c/**",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "include-hidden-files": true
+          }
+        },
+        {
+          "id": "upload-sdk",
+          "if": "${{ always() && steps.seal.outcome == 'success' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-ubuntu-sdk-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/supply/sdk/",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "include-hidden-files": true
+          }
+        },
+        {
+          "id": "upload-c-supply",
+          "if": "${{ always() && steps.seal.outcome == 'success' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-ubuntu-c-supply-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/supply/execution-c/\nout/m3-ci/supply/exit-finish-c/\nout/m3-ci/supply/process-diagnostics/\nout/m3-ci/supply/util-console-c/",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "include-hidden-files": true
+          }
+        },
+        {
+          "if": "${{ failure() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-ubuntu-failed-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/",
+            "if-no-files-found": "warn",
+            "retention-days": 7,
+            "include-hidden-files": true
+          }
+        }
+      ]
+    },
+    "oracle-inputs": {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 25,
+      "outputs": {
+        "artifact-id": "${{ steps.upload-oracle.outputs.artifact-id }}",
+        "npm-artifact-id": "${{ steps.upload-npm.outputs.artifact-id }}",
+        "typescript-artifact-id": "${{ steps.upload-typescript.outputs.artifact-id }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "name": "Verify the original fixed Node releases and their signing key",
+          "run": "python scripts/m3_ci.py oracle-inputs --cache .cache/node-oracle/v24.21.0 --output out/m3-ci/oracle --fetch"
+        },
+        {
+          "id": "upload-oracle",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-oracle-inputs-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/oracle/\n.cache/node-oracle/v24.21.0/node-*.tar.xz\n.cache/node-oracle/v24.21.0/node-*.zip\n.cache/node-oracle/v24.21.0/SHASUMS256.txt\n.cache/node-oracle/v24.21.0/SHASUMS256.txt.sig\n.cache/node-oracle/v24.21.0/*.asc\ntoolchains/node-oracle.lock.json",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "compression-level": 0,
+            "include-hidden-files": true
+          }
+        },
+        {
+          "name": "Acquire and verify the seven original npm packages and metadata",
+          "id": "fetch-npm",
+          "if": "${{ !cancelled() }}",
+          "run": "python scripts/npm_inputs.py fetch --cache .cache/npm-m3-02 --report out/m3-ci/npm/acquisition.json"
+        },
+        {
+          "id": "upload-npm",
+          "if": "${{ !cancelled() && steps.fetch-npm.outcome == 'success' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-npm-inputs-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/npm/acquisition.json\n.cache/npm-m3-02/*.tgz\n.cache/npm-m3-02/*.json",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "include-hidden-files": true
+          }
+        },
+        {
+          "name": "Verify the pinned TypeScript compiler for SDK declaration validation",
+          "id": "fetch-typescript",
+          "if": "${{ !cancelled() }}",
+          "run": "python scripts/m3_ci.py typescript-inputs --cache .cache/typescript-m3 --output out/m3-ci/typescript --fetch"
+        },
+        {
+          "id": "upload-typescript",
+          "if": "${{ !cancelled() && steps.fetch-typescript.outcome == 'success' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-typescript-inputs-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/typescript/acquisition.json\n.cache/typescript-m3/typescript-6.0.3.tgz",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "compression-level": 0,
+            "include-hidden-files": true
+          }
+        },
+        {
+          "if": "${{ failure() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-oracle-failed-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/oracle/\nout/m3-ci/npm/\nout/m3-ci/typescript/",
+            "if-no-files-found": "warn",
+            "retention-days": 7
+          }
+        }
+      ]
+    },
+    "native": {
+      "needs": [
+        "supply",
+        "oracle-inputs"
+      ],
+      "if": "${{ always() && !cancelled() && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' }}",
+      "runs-on": "${{ matrix.runner }}",
+      "timeout-minutes": 70,
+      "strategy": {
+        "fail-fast": false,
+        "matrix": {
+          "include": [
+            {
+              "target": "linux-x64",
+              "runner": "ubuntu-24.04"
+            },
+            {
+              "target": "win-x64",
+              "runner": "windows-2022"
+            },
+            {
+              "target": "darwin-x64",
+              "runner": "macos-15-intel"
+            },
+            {
+              "target": "darwin-arm64",
+              "runner": "macos-15"
+            },
+            {
+              "target": "linux-arm64",
+              "runner": "ubuntu-24.04-arm"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "id": "download-sdk",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.sdk-artifact-id }}",
+            "path": "out/m3-ci/supply/sdk"
+          }
+        },
+        {
+          "id": "download-c-supply",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.c-artifact-id }}",
+            "path": "out/m3-ci/supply"
+          }
+        },
+        {
+          "id": "download-supply",
+          "if": "${{ success() && steps.download-sdk.outcome == 'success' && steps.download-c-supply.outcome == 'success' }}",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.artifact-id }}",
+            "path": "out/m3-ci/supply"
+          }
+        },
+        {
+          "name": "Run startup",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane startup --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/startup"
+        },
+        {
+          "name": "Run legacy",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane legacy --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/legacy"
+        },
+        {
+          "name": "Verify actual Darwin inherited-writer retirement",
+          "if": "${{ !cancelled() && (matrix.target == 'darwin-x64' || matrix.target == 'darwin-arm64') }}",
+          "run": "python -B -m unittest discover -s tests/contracts -p test_node_oracle.py -k darwin_process_group"
+        },
+        {
+          "name": "Run lifecycle",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane lifecycle --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/lifecycle"
+        },
+        {
+          "name": "Run mixed",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane mixed --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/mixed"
+        },
+        {
+          "id": "download-oracle",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.oracle-inputs.outputs.artifact-id }}",
+            "path": "."
+          },
+          "if": "${{ !cancelled() && needs.oracle-inputs.outputs.artifact-id != '' }}"
+        },
+        {
+          "name": "Run the controlled Path/URL intrinsic hardening fixture",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane path-url-intrinsics --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-intrinsics"
+        },
+        {
+          "name": "Run oracle",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane oracle --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/oracle --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "name": "Record Buffer NaN representation profile",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane numeric-nan-profile --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/numeric-nan-profile --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "name": "Run package file mutations, aliases and permissions against signed Node",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane package-cache-files --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/package-cache-files --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "name": "Run native module format aliases and permissions against signed Node",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane module-format-os --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/module-format-os --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "id": "cjs-root-metadata",
+          "name": "Run CommonJS metadata at separate owned native roots",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane cjs-root-metadata --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/cjs-root-metadata --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "name": "Diagnose the Darwin owned-root bootstrap failure",
+          "if": "${{ !cancelled() && steps.cjs-root-metadata.outcome == 'failure' && (matrix.runner == 'macos-15' || matrix.runner == 'macos-15-intel') }}",
+          "timeout-minutes": 18,
+          "run": "python scripts/m3_darwin_cryptex_diagnostic.py --target ${{ matrix.target }} --runner ${{ matrix.runner }} --lane out/m3-ci/results/cjs-root-metadata --output out/m3-ci/results/darwin-cryptex-diagnostic --scratch \"$RUNNER_TEMP\""
+        },
+        {
+          "id": "download-npm",
+          "uses": "actions/download-artifact@v8",
+          "if": "${{ !cancelled() && needs.oracle-inputs.outputs.npm-artifact-id != '' }}",
+          "with": {
+            "artifact-ids": "${{ needs.oracle-inputs.outputs.npm-artifact-id }}",
+            "path": "."
+          }
+        },
+        {
+          "name": "Run the original Commander CLI against signed Node",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane commander --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/commander --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json --npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json"
+        },
+        {
+          "name": "Run the public Commander Host and stack contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-npm.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane commander-host --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/commander-host --npm-cache .cache/npm-m3-02"
+        },
+        {
+          "name": "Run the original Clack wizard on a native terminal",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane clack --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/clack --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json --npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json"
+        },
+        {
+          "name": "Run native PTY and Console signals against signed Node",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}",
+          "run": "python scripts/m3_ci.py run --lane signals-cli --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/signals-cli --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "name": "Run historical public C9 lifecycle and mixed cycles",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && (matrix.target == 'linux-x64' || matrix.target == 'linux-arm64' || matrix.target == 'win-x64') }}",
+          "run": "python scripts/m3_ci.py run --lane m2-c9 --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/m2-c9"
+        },
+        {
+          "name": "Run sealed-package public C format contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane format-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/format-c"
+        },
+        {
+          "name": "Run sealed-package controlled C format faults",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane format-faults-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/format-faults-c"
+        },
+        {
+          "name": "Run sealed-package public C process-view contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane process-view-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/process-view-c"
+        },
+        {
+          "name": "Run the sealed-package EventEmitter listener contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane event-listeners-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/event-listeners-c"
+        },
+        {
+          "name": "Run the controlled EventEmitter warning retirement contract",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane event-warning-retirement --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/event-warning-retirement"
+        },
+        {
+          "name": "Run the sealed-package process diagnostics and fixed Node warning comparison",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane process-diagnostics --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/process-diagnostics --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "name": "Run native TTY contracts with signed Node",
+          "timeout-minutes": 8,
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane tty-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/tty-c --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "name": "Run sealed-package non-TTY Readline contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane readline-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/readline-c"
+        },
+        {
+          "name": "Run native Readline terminal contracts with signed Node",
+          "timeout-minutes": 8,
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane readline-terminal --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/readline-terminal --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json"
+        },
+        {
+          "name": "Run sealed-package public C checkpoints",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane checkpoint-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/checkpoint-c"
+        },
+        {
+          "name": "Run sealed-package public Path/URL C contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-c"
+        },
+        {
+          "name": "Run sealed Path/URL heap pressure and wrapped GC contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane path-url-engine-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/path-url-engine-c"
+        },
+        {
+          "name": "Replay public C exit and finish contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane exit-finish-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/exit-finish-c"
+        },
+        {
+          "name": "Run the sealed-package public C exception contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane exception-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/exception-c"
+        },
+        {
+          "name": "Run native mixed resource termination",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane resource-termination-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/resource-termination-c"
+        },
+        {
+          "name": "Run sealed-package public C JSON contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane json-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/json-c"
+        },
+        {
+          "name": "Run sealed-package public Abort/EventTarget C contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane abort-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/abort-c"
+        },
+        {
+          "name": "Run Abort engine first-cause and wrapped GC probes",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane abort-engine-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/abort-engine-c"
+        },
+        {
+          "name": "Run sealed-package public C resolver contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane package-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/package-c"
+        },
+        {
+          "name": "Run the controlled package resolver allocation fault contract",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane package-controlled-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/package-controlled-c"
+        },
+        {
+          "name": "Run sealed-package public C filesystem contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane files-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/files-c"
+        },
+        {
+          "name": "Run sealed-package public Buffer C contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane buffer-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/buffer-c"
+        },
+        {
+          "name": "Run sealed-package public C Writable and Readable contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane stream-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/stream-c"
+        },
+        {
+          "name": "Run public C Duplex and Stream composition budget contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane stream-budget-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/stream-budget-c"
+        },
+        {
+          "name": "Run the sealed-package public C standard-stream contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane stdio-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/stdio-c"
+        },
+        {
+          "name": "Run sealed-package public util and console contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane util-console-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/util-console-c"
+        },
+        {
+          "name": "Run the package-external synchronous filesystem C contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane sync-files-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/sync-files-c"
+        },
+        {
+          "name": "Run the package-external native async file contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane async-files-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/async-files-c"
+        },
+        {
+          "name": "Run the package-external CJS and staged interop C contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane cjs-interop-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/cjs-interop-c"
+        },
+        {
+          "name": "Run the controlled CJS allocation and uncertain close contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane cjs-controlled-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/cjs-controlled-c"
+        },
+        {
+          "name": "Run the package-external execution control C contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane execution-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/execution-c"
+        },
+        {
+          "name": "Run the package-external managed child C contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane child-sdk-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/child-sdk-c"
+        },
+        {
+          "name": "Run sealed-package builtin capability and CLI rejection contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane builtin-capabilities --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/builtin-capabilities"
+        },
+        {
+          "id": "download-typescript",
+          "if": "${{ !cancelled() && needs.oracle-inputs.outputs.typescript-artifact-id != '' }}",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.oracle-inputs.outputs.typescript-artifact-id }}",
+            "path": "."
+          }
+        },
+        {
+          "name": "Type-check the sealed SDK declarations with fixed native Node and TypeScript",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && steps.download-typescript.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane typed-capabilities --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/typed-capabilities --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json --typescript-archive .cache/typescript-m3/typescript-6.0.3.tgz --typescript-receipt out/m3-ci/typescript/acquisition.json"
+        },
+        {
+          "name": "Run package-external explicit signals and controlled wake probes",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane signals-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/signals-c"
+        },
+        {
+          "name": "Run the relocated CLI and package-external Node entry contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane relocated --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/relocated"
+        },
+        {
+          "name": "Run Qaplet-only public CLI contracts",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane product-cli --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/product-cli"
+        },
+        {
+          "if": "${{ always() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-native-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/results/\n.cache/node-oracle/v24.21.0/executables/${{ matrix.target }}/\n!out/m3-ci/results/package-cache-files/oracle/**\n!out/m3-ci/results/module-format-os/oracle/**\n!out/m3-ci/results/cjs-root-metadata/oracle/**\n!out/m3-ci/results/cjs-root-metadata/11-root-metadata/product/System/Library/dyld/**\n!out/m3-ci/results/cjs-root-metadata/11-root-metadata/product/usr/lib/dyld\n!out/m3-ci/results/cjs-root-metadata/11-root-metadata/oracle/System/Library/dyld/**\n!out/m3-ci/results/cjs-root-metadata/11-root-metadata/oracle/usr/lib/dyld",
+            "include-hidden-files": true,
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        },
+        {
+          "name": "Upload native lane Node originals",
+          "if": "${{ always() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-native-oracle-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/results/package-cache-files/oracle/\nout/m3-ci/results/module-format-os/oracle/\nout/m3-ci/results/cjs-root-metadata/oracle/",
+            "include-hidden-files": true,
+            "if-no-files-found": "warn",
+            "retention-days": 7
+          }
+        }
+      ]
+    },
+    "extended-endurance": {
+      "needs": "supply",
+      "if": "${{ always() && !cancelled() && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' && github.event_name == 'workflow_dispatch' && inputs.workload == 'native-and-soak' }}",
+      "runs-on": "${{ matrix.runner }}",
+      "timeout-minutes": 145,
+      "strategy": {
+        "fail-fast": false,
+        "matrix": {
+          "include": [
+            {
+              "target": "linux-x64",
+              "runner": "ubuntu-24.04"
+            },
+            {
+              "target": "win-x64",
+              "runner": "windows-2022"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "id": "download-sdk",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.sdk-artifact-id }}",
+            "path": "out/m3-ci/supply/sdk"
+          }
+        },
+        {
+          "id": "download-c-supply",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.c-artifact-id }}",
+            "path": "out/m3-ci/supply"
+          }
+        },
+        {
+          "id": "download-supply",
+          "if": "${{ success() && steps.download-sdk.outcome == 'success' && steps.download-c-supply.outcome == 'success' }}",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.artifact-id }}",
+            "path": "out/m3-ci/supply"
+          }
+        },
+        {
+          "name": "Run full-mixed",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane full-mixed --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/full-mixed"
+        },
+        {
+          "name": "Run soak",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
+          "run": "python scripts/m3_ci.py run --lane soak --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/soak"
+        },
+        {
+          "if": "${{ always() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-soak-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/results/",
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        }
+      ]
+    }
+  }
+}

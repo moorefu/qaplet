@@ -1,0 +1,11 @@
+import process from 'node:process';
+const printer=process.listeners('warning')[0];
+if(typeof printer!=='function')throw new Error('default warning printer');
+process.removeListener('warning',printer);
+if(process.emit('warning',new Error('qaplet07 removed manual')))throw new Error('removed printer inventory');
+process.on('warning',printer);
+let calls=0;process.on('warning',function(){if(this!==process)throw new Error('manual warning receiver');++calls;});
+if(!process.emit('warning',new Error('qaplet07 manual visible')))throw new Error('manual warning listener');
+process.removeListener('warning',printer);
+process.emit('warning',new Error('qaplet07 manual removed again'));
+if(calls!==2)throw new Error('manual warning delivery');

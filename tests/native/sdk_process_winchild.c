@@ -15,6 +15,7 @@ API(int,ReadFile,(H,void *,U32,U32 *,void *));
 API(int,WriteFile,(H,const void *,U32,U32 *,void *));
 API(void,ExitProcess,(U32));
 API(int,CloseHandle,(H));
+API(void,Sleep,(U32));
 struct FileInfo { U32 attributes,times[6],volume,size_high,size_low,links,index_high,index_low; };
 API(int,GetFileInformationByHandle,(H,struct FileInfo *));
 static int equal(const U16 *a,const U16 *b) { while (*a && *a==*b) { ++a;++b; } return *a==*b; }
@@ -23,6 +24,12 @@ void entry(void) {
   U16 **argv=CommandLineToArgvW(GetCommandLineW(),&argc);
   if (!argv || argc<2) ExitProcess(98);
   U32 amount=0; unsigned char byte;
+  if(equal(argv[1],u"--exec-output")){
+    const unsigned char utf8[]={0xc3,0xa9,0xe6,0xbc,0xa2,0xf0,0x9f,0x99,0x82};
+    if(!WriteFile(GetStdHandle(-11u),"O",1,&amount,0) || amount!=1)ExitProcess(98);
+    while(ReadFile(GetStdHandle(-10u),&byte,1,&amount,0) && amount){}
+    ExitProcess(WriteFile(GetStdHandle(-12u),utf8,sizeof(utf8),&amount,0) && amount==sizeof(utf8) ? 0 : 98);
+  }
   if(equal(argv[1],u"--eof-before-exit")){CloseHandle(GetStdHandle(-11u));CloseHandle(GetStdHandle(-12u));while(ReadFile(GetStdHandle(-10u),&byte,1,&amount,0) && amount){}ExitProcess(37);}
   if(equal(argv[1],u"--cancel-output")){const unsigned char data[]={'R',0,1,255,'T','\n'};WriteFile(GetStdHandle(-11u),data,6,&amount,0);while(ReadFile(GetStdHandle(-10u),&byte,1,&amount,0) && amount){}ExitProcess(37);}
   if(equal(argv[1],u"--flood")){
@@ -32,6 +39,10 @@ void entry(void) {
     ExitProcess(WriteFile(GetStdHandle(-12u),"D",1,&amount,0) && amount==1 ? 37 : 98);
   }
   if(equal(argv[1],u"--closed-input")){int ok=CloseHandle(GetStdHandle(-10u)) && WriteFile(GetStdHandle(-11u),"R",1,&amount,0) && amount==1;ExitProcess(ok ? 37 : 98);}
+  if(equal(argv[1],u"--broken-input")){
+    if(!CloseHandle(GetStdHandle(-10u)) || !WriteFile(GetStdHandle(-11u),"R",1,&amount,0) || amount!=1)ExitProcess(98);
+    for(;;)Sleep(100);
+  }
   if(equal(argv[1],u"--partial-input")){
     unsigned char data[4096];U32 total=0,n=0;
     WriteFile(GetStdHandle(-11u),"R",1,&n,0);
@@ -72,7 +83,7 @@ void entry(void) {
       equal(argv[4],u"two words") && equal(argv[5],u"quote\"double") &&
       equal(argv[6],u"slash\\tail\\") && equal(argv[7],u"literal&|;$()<>*") && equal(argv[8],u"apostrophe'");
   U32 n=GetEnvironmentVariableW(u"QAPLET_ONLY",value,4096);
-  int env=count==2 && n && equal(value,u"完整 值");
+  int env=(count==2 || equal(argv[1],u"--node-inputs")) && n && equal(value,u"完整 值");
   U32 have=GetCurrentDirectoryW(4096,cwd),need=GetEnvironmentVariableW(u"QAPLET_CWD",wanted,4096);
   int eof=!(ReadFile(GetStdHandle(-10u),&byte,1,&amount,0) && amount);
   if (environment) FreeEnvironmentStringsW(environment);

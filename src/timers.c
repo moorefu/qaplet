@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: MIT */
+#include "node_checkpoints.h"
+#include "node_timers.h"
 #include "runtime_internal.h"
 #include <string.h>
 #include <math.h>
@@ -6,7 +8,7 @@
 
 struct qaplet_timer_slot {
   uint64_t generation, deadline, sequence, period;
-  int state, referenced, immediate;
+  int state, referenced, immediate, refresh_pending;
   qaplet_timer_callback callback;
   void *userdata;
   JSValue function;
@@ -63,6 +65,7 @@ static qaplet_code create(qaplet_runtime *runtime, uint64_t delay, uint64_t peri
       slot->immediate = immediate;
       slot->sequence = ++runtime->timer_sequence;
       slot->state = slot->referenced = 1;
+      slot->refresh_pending = 0;
       slot->callback = callback; slot->userdata = userdata;
       *output = (qaplet_timer){runtime->runtime_id, i, slot->generation};
       if (++runtime->timer_count > runtime->timer_peak) runtime->timer_peak = runtime->timer_count;
@@ -90,6 +93,21 @@ static qaplet_timer_slot *lookup(qaplet_runtime *runtime, const qaplet_timer *ti
     return NULL;
   qaplet_timer_slot *slot = &runtime->timers[timer->slot];
   return slot->state && slot->state != 3 && slot->generation == timer->generation ? slot : NULL;
+}
+void qaplet_timer_bind(qaplet_runtime *r,const qaplet_timer *token,JSValueConst function) {
+  qaplet_timer_slot *slot=lookup(r,token);if(slot)slot->function=JS_DupValue(r->context,function);
+}
+qaplet_code qaplet_timer_refresh(qaplet_runtime *r,const qaplet_timer *token,uint64_t delay) {
+  pthread_mutex_lock(&r->mutex);qaplet_timer_slot *slot=lookup(r,token);uint64_t now;
+  qaplet_code code=!slot?QAPLET_INVALID_HANDLE:!qaplet_clock_locked(r,&now)?QAPLET_CONTROL_FAILURE:QAPLET_OK;
+  if(!code){
+    slot->deadline=now+delay*1000000;
+    /* Refresh cannot turn an executing borrow into a reclaimable queued slot.
+     * Cancellation must still leave this record charged through return. */
+    if(slot->state==2)slot->refresh_pending=1;
+    else slot->state=1;
+  }
+  pthread_mutex_unlock(&r->mutex);return code;
 }
 static qaplet_code change(qaplet_runtime *runtime, const qaplet_timer *timer, int referenced, int cancel, qaplet_diagnostic *diagnostic) {
   qaplet_code code = qaplet_check_diagnostic(diagnostic);
@@ -161,11 +179,13 @@ int qaplet_timers_deadline_locked(qaplet_runtime *runtime, uint64_t *deadline) {
 int qaplet_timers_pending(qaplet_runtime *runtime, int immediate, uint64_t cutoff) {
   pthread_mutex_lock(&runtime->mutex);
   uint64_t now;
-  int pending = 0;
-  if (runtime->timer_count && runtime->snapshot.lifecycle == QAPLET_OPEN && qaplet_clock_locked(runtime, &now))
+  int pending = 0;uint64_t timer_cutoff=UINT64_MAX;
+  int measured=runtime->timer_count && runtime->snapshot.lifecycle == QAPLET_OPEN && qaplet_clock_locked(runtime,&now);
+  if(measured && runtime->node_enabled && !immediate)qaplet_node_timer_phase_bound(runtime,&now,&timer_cutoff);
+  if (measured)
     for (uint64_t i=0;i<runtime->m2_limits.timers;++i) {
       qaplet_timer_slot *slot=&runtime->timers[i];
-      if (slot->state==1 && slot->immediate==immediate && slot->deadline<=now && (!immediate || slot->sequence<=cutoff)) {pending=1;break;}
+      if (slot->state==1 && slot->immediate==immediate && slot->deadline<=now && slot->sequence<=timer_cutoff && (!immediate || slot->sequence<=cutoff)) {pending=1;break;}
     }
   pthread_mutex_unlock(&runtime->mutex);
   return pending;
@@ -177,30 +197,32 @@ qaplet_code qaplet_timers_deliver(qaplet_runtime *runtime, unsigned *claimed, in
   uint64_t index = 0, now;
   qaplet_code code = QAPLET_OK;
   if (qaplet_clock_locked(runtime, &now)) {
+    uint64_t timer_cutoff=UINT64_MAX;
+    if(runtime->node_enabled && !immediate)qaplet_node_timer_phase_bound(runtime,&now,&timer_cutoff);
     for (uint64_t i = 0; runtime->timers && i < runtime->m2_limits.timers; ++i) {
       qaplet_timer_slot *slot = &runtime->timers[i];
-      if (slot->state == 1 && slot->immediate==immediate && (!immediate || slot->sequence<=cutoff) && slot->deadline <= now && (!selected || slot->deadline < selected->deadline ||
+      if (slot->state == 1 && slot->immediate==immediate && slot->sequence<=timer_cutoff && (!immediate || slot->sequence<=cutoff) && slot->deadline <= now && (!selected || slot->deadline < selected->deadline ||
           (slot->deadline == selected->deadline && slot->sequence < selected->sequence))) { selected = slot; index = i; }
     }
     if (selected) code = qaplet_execution_dispatch_locked(runtime);
   } else code = QAPLET_CONTROL_FAILURE;
   if (!selected || code) { pthread_mutex_unlock(&runtime->mutex); return code; }
   selected->state = 2;
+  selected->refresh_pending = 0;
   qaplet_timer timer = {runtime->runtime_id, index, selected->generation};
   qaplet_timer_callback callback = selected->callback;
   void *userdata = selected->userdata;
   *claimed = 1;
+  if(!JS_IsUndefined(selected->function))qaplet_node_checkpoint_delivery(runtime);
   pthread_mutex_unlock(&runtime->mutex);
   runtime->timer_callback_active = 1;
   if (!JS_IsUndefined(selected->function)) {
     JSValue returned = JS_Call(runtime->context, selected->function, JS_UNDEFINED, 0, NULL);
     if (JS_IsException(returned)) {
       JSValue error = JS_GetException(runtime->context);
+      qaplet_execution_capture_callback_exception(runtime, error);
       code = qaplet_execution_check(runtime);
-      if (!code) {
-        qaplet_capture_exception(runtime, error);
-        code = qaplet_module_exception_code(runtime, error);
-      }
+      if (!code) code = runtime->execution_code;
       JS_FreeValue(runtime->context, error);
     }
     JS_FreeValue(runtime->context, returned);
@@ -208,7 +230,11 @@ qaplet_code qaplet_timers_deliver(qaplet_runtime *runtime, unsigned *claimed, in
   runtime->timer_callback_active = 0;
   pthread_mutex_lock(&runtime->mutex);
   JSValue released = JS_UNDEFINED;
-  if (selected->period && selected->state == 2 && qaplet_clock_locked(runtime, &now)) {
+  if(selected->state==2 && selected->refresh_pending && !runtime->node_exit_requested){
+    selected->state=1;
+    selected->refresh_pending=0;
+  }
+  if (selected->period && selected->state == 2 && !runtime->node_exit_requested && qaplet_clock_locked(runtime, &now)) {
     /* Keep the accepted origin, skipping missed periods without a catch-up
      * burst. Callback return values never participate in rearming. */
     uint64_t steps = (now - selected->deadline) / selected->period + 1;

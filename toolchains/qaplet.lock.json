@@ -4,8 +4,8 @@
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
-      "sha256": "f544d0cac9ee446210962bc38624f64653aca01ec7f6a8702592a92f4d5e6d25",
-      "size_bytes": 36842
+      "sha256": "8aeae3c89f7c314b7149da4af5d538739cd887af4f53974033156123cc43bec0",
+      "size_bytes": 44356
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
@@ -46,8 +46,8 @@
     },
     {
       "path": "third_party/quickjs/patches.json",
-      "sha256": "d418e131993e6539270055ac75c95973cc72159eb4de18d20864f33953d0c1f2",
-      "size_bytes": 1027
+      "sha256": "95573f1db7fcdafac709b8c3e8ecc4e556adfc0d46bd2eb5bbc4ce12a2902b2f",
+      "size_bytes": 8541
     },
     {
       "path": "third_party/quickjs/patches/0001-arm64-full-pointer-values.patch",
@@ -58,6 +58,71 @@
       "path": "third_party/quickjs/patches/0002-module-name-no-nul.patch",
       "sha256": "5c559b810cd1e280ec3426ad18f64f6ea49068a9edfd8712ed1e9b1ba1317b66",
       "size_bytes": 1625
+    },
+    {
+      "path": "third_party/quickjs/patches/0003-array-buffer-storage-observer.patch",
+      "sha256": "62b60a0fa687d8a15dda56c2ad504bdb5d6a36c3271476c172feda8619ced613",
+      "size_bytes": 7014
+    },
+    {
+      "path": "third_party/quickjs/patches/0004-module-compile-boundaries.patch",
+      "sha256": "be1621ad785934af8fa55fc10da91ecd7bd065674dd49d3d87e72ebd266ef7af",
+      "size_bytes": 13752
+    },
+    {
+      "path": "third_party/quickjs/patches/0005-node-rejection-candidates.patch",
+      "sha256": "39038a86658cd4803f75db6cd1c10531b774247858aadb3708965a138b0b42cf",
+      "size_bytes": 7790
+    },
+    {
+      "path": "third_party/quickjs/patches/0006-runtime-termination.patch",
+      "sha256": "51ddcf6ac6ec771942ccefa86444cadcb3eaad1715152719b26600dbb7f0dc4b",
+      "size_bytes": 6738
+    },
+    {
+      "path": "third_party/quickjs/patches/0007-termination-poll-hot-path.patch",
+      "sha256": "feb8a8ee617f2df6f741a7f6dfb1ffb8a7d746a1091a7e217a21eec9c1083532",
+      "size_bytes": 619
+    },
+    {
+      "path": "third_party/quickjs/patches/0008-termination-interrupt-return.patch",
+      "sha256": "dca4018bea420392b4926a6ccaa73f3f924b76cb42736083c648ba1a45192374",
+      "size_bytes": 581
+    },
+    {
+      "path": "third_party/quickjs/patches/0009-module-normalize-attributes.patch",
+      "sha256": "f69af3a0bef40caf9c58fc299cda76de2cb15d5f37de93ac2f3bf5011bca20db",
+      "size_bytes": 3126
+    },
+    {
+      "path": "third_party/quickjs/patches/0010-guarded-sync-module.patch",
+      "sha256": "ee46a4230d3465bae0e2068763a56511f546b43da23fdda35b659b633b82bb46",
+      "size_bytes": 6207
+    },
+    {
+      "path": "third_party/quickjs/patches/0010-node-rejection-events.patch",
+      "sha256": "4e6b3632d7f30f2086c45356b926feaebd0ab639a08534281aaef6532d16e5de",
+      "size_bytes": 7771
+    },
+    {
+      "path": "third_party/quickjs/patches/0011-node-require-namespace.patch",
+      "sha256": "2ab34f442038e9e3480bbda8bf7c52892ecdf4c720c773d5391b255da58630c1",
+      "size_bytes": 5194
+    },
+    {
+      "path": "third_party/quickjs/patches/0012-node-rejection-batches.patch",
+      "sha256": "cb2859c9445a6f325b1efbcb950a89298192b7a04172d1c5b9ce7a8759b89b4c",
+      "size_bytes": 4109
+    },
+    {
+      "path": "third_party/quickjs/patches/0013-node-error-stack-capture.patch",
+      "sha256": "fbeaecf2e75eb91a3e83db8464dc33f20d7988bd39736eb4d649d49931af7202",
+      "size_bytes": 6963
+    },
+    {
+      "path": "third_party/quickjs/patches/0014-module-export-atoms.patch",
+      "sha256": "2004b0be83b836a629a2097f79b3232c3069a63ed7ec9e5f306f491ac8cab52d",
+      "size_bytes": 3112
     },
     {
       "path": "toolchains/cosmocc.acquisition.json",
@@ -134,8 +199,8 @@
       "git_tree_oid": "b2763aa1a9395672adc131322f17d7fad7383053",
       "version_file": "2026-06-04",
       "upstream_sha256": "8afcc7e394aae1ddae380ed63a1ca329d2bbeeb5c9ffdc08b50e0c65e111ac8f",
-      "source_sha256": "e4dee17eb0a1bb1c109b96f5236cf26f8ed346f9075c91d4ce3265f6ab85b805",
-      "patchset_sha256": "d418e131993e6539270055ac75c95973cc72159eb4de18d20864f33953d0c1f2"
+      "source_sha256": "11e0d82686086530e3e878943500fad89c9ac7528490f1ce33e08bdce9660023",
+      "patchset_sha256": "95573f1db7fcdafac709b8c3e8ecc4e556adfc0d46bd2eb5bbc4ce12a2902b2f"
     },
     "cosmocc": {
       "archive": {
