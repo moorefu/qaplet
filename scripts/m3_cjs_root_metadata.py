@@ -253,7 +253,7 @@ def retain_darwin_inputs(directory, runtime, row, controls):
             physical_file(path, directory)
             retained[name] = identity(path)
             require(fingerprint(retained[name]) == fingerprint(ref), 'Darwin retained system input changed: ' + name)
-        controls[DARWIN_HASH] = capture(directory / DARWIN_HASH, darwin_hash_argv(runtime, names))
+        capture_posix_root(directory / DARWIN_HASH, darwin_hash_argv(runtime, names), controls, DARWIN_HASH, row)
 
 
 def darwin_owner_argv(root, names):
@@ -281,7 +281,7 @@ def set_darwin_cache_ownership(directory, roots, names, row, controls):
                 'Darwin cache copies must be linked within the two owned roots')
         members[name] = {'before': copies['product']}
     argv = darwin_owner_argv(roots['product'], names)
-    command = controls[DARWIN_OWNER] = capture(directory / DARWIN_OWNER, argv)
+    command = capture_posix_root(directory / DARWIN_OWNER, argv, controls, DARWIN_OWNER, row)
     output, errors = read_capture(command)
     require(not output and not errors and command['supervisor_reason'] is None
             and command['supervisor_cleanup']['complete'] is True,
@@ -318,8 +318,8 @@ def collect_darwin_native_hashes(directory, roots, detail, controls, phase, name
         require(copies == observations['before'], 'Darwin native bootstrap copy identity changed during execution')
     argv, expected = darwin_native_hash_input(detail['runtime'], names, phase)
     name = DARWIN_NATIVE_HASHES[phase]
-    command = controls[name] = capture(directory / name, argv, timeout=DARWIN_NATIVE_TIMEOUT)
     detail.setdefault('native_runtime_copies', {})[phase] = copies
+    command = capture_posix_root(directory / name, argv, controls, name, detail, timeout=DARWIN_NATIVE_TIMEOUT)
     require(clean_capture(command) and read_capture(command) == (expected, b''),
             'Darwin native bootstrap hashes differ: ' + phase)
     require(darwin_native_copies(roots, names) == copies, 'Darwin native bootstrap copies changed while hashing')
@@ -383,17 +383,26 @@ def darwin_runtime(directory, roots, target, row, controls):
         if unretained:
             collect_darwin_native_hashes(directory, roots, row, controls, 'after', unretained)
     finally:
-        for path in reversed(created):
-            path.unlink(missing_ok=True)
-        for root in roots.values():
-            for leaf in (root / CACHE_DIRECTORY.lstrip('/'), root / 'usr/lib'):
-                while leaf != root and leaf.is_dir() and not any(leaf.iterdir()):
-                    leaf.rmdir()
-                    leaf = leaf.parent
+        if 'unretired_root_command' not in row:
+            for path in reversed(created):
+                path.unlink(missing_ok=True)
+            for root in roots.values():
+                for leaf in (root / CACHE_DIRECTORY.lstrip('/'), root / 'usr/lib'):
+                    while leaf != root and leaf.is_dir() and not any(leaf.iterdir()):
+                        leaf.rmdir()
+                        leaf = leaf.parent
 
 
-def root_probe(directory, root, target, privilege, flags):
-    return capture(directory / 'root-probe', root_probe_argv(root, target, privilege, flags))
+def capture_posix_root(directory, argv, records, name, detail, *, cwd=None, timeout=TIMEOUT):
+    detail['unretired_root_command'] = str(directory)
+    command = records[name] = capture(directory, argv, cwd=cwd, timeout=timeout)
+    cleanup = command.get('supervisor_cleanup') or {}
+    live = cleanup.get('live_group_members_after')
+    require(cleanup.get('complete') is True and type(live) is int and live == 0
+            and type(command.get('exit_code')) is int,
+            'Owned-root process group retirement could not be verified: ' + directory.name)
+    del detail['unretired_root_command']
+    return command
 
 
 def root_probe_argv(root, target, privilege, flags):
@@ -450,7 +459,7 @@ def collect_darwin_warm_retry(directory, root, privilege, probe, before, command
     samples = detail['warm_node'] = {'before': before, 'root-probe': warm_node_identity(root)}
     require(samples['root-probe'] == before, 'Darwin warm retry Node identity differs')
     for name, argv in darwin_warm_argv(root, probe['argv']).items():
-        command = commands[name] = capture(directory / name, argv)
+        command = capture_posix_root(directory / name, argv, commands, name, detail)
         samples[name] = warm_node_identity(root)
         require(samples[name] == before, 'Darwin warm retry Node identity differs')
         require(darwin_warm_succeeded(name, command, capture_streams(command), privilege),
@@ -476,9 +485,9 @@ def darwin_diagnostic_argv(probe, root, target, privilege):
         ]
 
 
-def darwin_probe_diagnostics(directory, root, target, privilege, commands):
+def darwin_probe_diagnostics(directory, root, target, privilege, commands, detail):
     for name, argv in darwin_diagnostic_argv(commands['root-probe'], root, target, privilege):
-        commands[name] = capture(directory / name, argv)
+        capture_posix_root(directory / name, argv, commands, name, detail)
 
 
 def stat_identity(path):
@@ -579,27 +588,30 @@ def collect_posix(directory, target, roots, rows, flags, privilege, commands, de
     if darwin:
         require(rows['oracle']['before']['node'] == {key: before[key] for key in ('path', 'size_bytes', 'sha256')},
                 'Darwin staged Node differs from the published payload')
-    probe = commands['root-probe'] = root_probe(directory, oracle_root, target, privilege, flags)
-    if darwin and darwin_cold_sigkill(probe) and capture_streams(probe) == (b'', b''):
-        collect_darwin_warm_retry(directory, oracle_root, privilege, probe, before, commands, detail)
-    else:
-        verify_initial_root_probe(directory, oracle_root, target, privilege, commands, detail)
-    for side, root in roots.items():
-        rows[side]['command'] = capture(root, root_command(side, target, root, flags, privilege=privilege), cwd=root)
-
-
-def verify_initial_root_probe(directory, root, target, privilege, commands, detail):
+    argv = root_probe_argv(oracle_root, target, privilege, flags)
+    probe = capture_posix_root(directory / 'root-probe', argv, commands, 'root-probe', detail)
+    warm = darwin and darwin_cold_sigkill(probe) and capture_streams(probe) == (b'', b'')
     try:
-        output, errors = read_capture(commands['root-probe'])
-        require(not errors and matches_root_probe(output, privilege),
-                'Native owned-root capability probe did not establish root paths and execution identity')
+        if warm:
+            collect_darwin_warm_retry(directory, oracle_root, privilege, probe, before, commands, detail)
+        else:
+            output, errors = read_capture(probe)
+            require(probe['supervisor_reason'] is None and not errors and matches_root_probe(output, privilege),
+                    'Native owned-root capability probe did not establish root paths and execution identity')
     except (OSError, ValueError):
-        if target.startswith('darwin-'):
+        if darwin and 'unretired_root_command' not in detail:
             try:
-                darwin_probe_diagnostics(directory, root, target, privilege, commands)
+                signature = commands.get(DARWIN_SIGNATURE)
+                if not warm or (signature and darwin_warm_succeeded(
+                        DARWIN_SIGNATURE, signature, capture_streams(signature), privilege)
+                        and warm_node_identity(oracle_root) == before):
+                    darwin_probe_diagnostics(directory, oracle_root, target, privilege, commands, detail)
             except (OSError, ValueError) as error:
                 detail['diagnostic_failure'] = str(error)
         raise
+    for side, root in roots.items():
+        argv = root_command(side, target, root, flags, privilege=privilege)
+        capture_posix_root(root, argv, rows[side], 'command', detail, cwd=root)
 
 
 def probe_result(privilege):
@@ -714,7 +726,8 @@ def replay_case(originals, lane, root, target, flags, product, loader, *, fixtur
     if record['status'] != 'pass':
         return replay_nonpassing(originals, lane, root, directory, local_directory, target, flags,
                                  record, payloads, files, legacy_darwin)
-    require(rows.keys() == set(SIDES) and 'failure' not in detail, 'Both owned-root sides must have actual observations')
+    require(rows.keys() == set(SIDES) and not {'failure', 'unretired_root_command'} & detail.keys(),
+            'Both owned-root sides must have actual observations')
     require(target.startswith('darwin-') or
             (not {'warm_node', 'native_runtime_copies'} & detail.keys()
              and not any(name in controls for name in (*DARWIN_WARM_CONTROLS, *DARWIN_NATIVE_HASHES.values()))),
@@ -837,7 +850,7 @@ def replay_interrupted_darwin_cleanup(originals, command):
 
 
 def replay_nonpassing(originals, lane, root, directory, local, target, flags, record, payloads, files, legacy_darwin):
-    from m3_native_matrix import owned_directory, verify_suite_capture_uniqueness
+    from m3_native_matrix import mutation_tree_entries, owned_directory, verify_suite_capture_uniqueness
 
     detail, controls, rows = record['details'], record['commands'], record['sides']
     failure = detail['failure']
@@ -851,6 +864,14 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
     linux = target.startswith('linux-')
     windows = target == 'win-x64'
     darwin = target.startswith('darwin-')
+    unretired = detail.get('unretired_root_command')
+    if unretired is not None:
+        names = (*SIDES, 'root-probe')
+        if darwin:
+            names += (DARWIN_HASH, DARWIN_OWNER, *DARWIN_NATIVE_HASHES.values(), *DARWIN_WARM_CONTROLS,
+                      'root-node-version', 'host-node-version', 'root-probe-system-log')
+        require(not windows and unretired in {str(directory / name) for name in names},
+                'Unrecognized unretired owned-root command')
     warm = 'warm_node' in detail or any(name in controls for name in DARWIN_WARM_CONTROLS)
     require(not warm or (darwin and probe is not None), 'Unexpected Darwin warm retry observations')
     native_reached = 'native_runtime_copies' in detail or bool(controls.keys() & DARWIN_NATIVE_HASHES.values())
@@ -887,9 +908,14 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
             commands.extend(warm_captures)
             controls = {name: value for name, value in controls.items()
                         if name not in {'root-probe', *DARWIN_WARM_CONTROLS}}
-        if darwin and not warm and not asserted:
+        if darwin and not asserted and (not warm or not succeeded):
             diagnostics = dict(darwin_diagnostic_argv(probe, directory / 'oracle', target, privilege))
             observed = [name for name in diagnostics if name in controls]
+            if warm and observed:
+                signature = warm_captures[1] if len(warm_captures) > 1 else {}
+                require(signature.get('exit_code') == 0 and clean_capture(signature)
+                        and not any(ref['size_bytes'] for ref in signature['logs'].values()),
+                        'Darwin warm retry diagnostics require a successful Node signature check')
             require(observed == list(diagnostics)[:len(observed)], 'Darwin root diagnostics execution order differs')
             prior = preflight
             for name in observed:
@@ -961,6 +987,11 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
         replay_payload_files(originals, cwd, side_root, row, members, files)
         replay_linux_payload(originals, cwd, side_root, runtime, files)
         occupied = set(members) | {name.lstrip('/') for name in runtime}
+        if darwin and unretired is not None:
+            # A live group may still own the Darwin runtime on the runner. Its
+            # staged copies stay in place and are excluded from artifact upload.
+            bootstrap = {name.lstrip('/') for name in detail.get('runtime', {})}
+            occupied |= bootstrap & mutation_tree_entries(side_root).keys()
         verify_partial_copy_tree(side_root, occupied, linux_partial if side == 'oracle' else (),
                                  'Unexpected retained owned root member')
         if windows:

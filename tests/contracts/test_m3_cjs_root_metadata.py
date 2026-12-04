@@ -260,6 +260,31 @@ class NativeCjsRootMetadata(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'command or working directory differs'):
                 case.replay()
 
+    def test_darwin_failed_warm_retry_replays_later_diagnostics_in_order(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+            case.darwin_warm_setup(signature_code=1)
+            controls, detail = case.record['commands'], case.record['details']
+            root = case.directory / 'oracle'
+            probe = controls['root-probe']
+            for name, argv, second, code, stdout in (
+                    (root_metadata.DARWIN_SIGNATURE, controls[root_metadata.DARWIN_SIGNATURE]['argv'], 9, 0, b''),
+                    (root_metadata.DARWIN_WARMUP, [str(root / 'node'), '--version'], 11, 0, b'v24.21.0\n'),
+                    (root_metadata.DARWIN_RETRY, probe['argv'], 13, -9, b'')):
+                controls[name] = case.capture(name, argv, second, code=code, stdout=stdout)
+                detail['warm_node'][name] = dict(detail['warm_node']['before'])
+            argv = dict(root_metadata.darwin_diagnostic_argv(probe, root, case.target, detail['privilege']))
+            controls['root-node-version'] = case.capture('root-node-version', argv['root-node-version'], 15, code=-9)
+            controls['host-node-version'] = case.capture('host-node-version', argv['host-node-version'], 17,
+                                                         stdout=b'v24.21.0\n')
+            result = case.replay()
+            self.assertEqual(result['status'], 'not_run')
+            self.assertEqual(result['diagnostics']['root-node-version']['exit_code'], -9)
+
+            controls['root-node-version']['started_at'] = controls[root_metadata.DARWIN_RETRY]['started_at']
+            with self.assertRaisesRegex(ValueError, 'Darwin root diagnostics execution order differs'):
+                case.replay()
+
     def test_darwin_warm_node_samples_require_exact_integer_identity(self):
         for name, key, cast in (
                 ('before', 'size_bytes', float), ('root-probe', 'device', bool),
@@ -390,6 +415,17 @@ class NativeCjsRootMetadata(unittest.TestCase):
                 case.replay()
 
     def test_darwin_collector_retries_exact_identity_probe_after_clean_cold_sigkill(self):
+        self.check_darwin_collector_warm_retry(None)
+
+    def test_darwin_failed_warm_retry_still_records_inside_and_outside_version(self):
+        self.check_darwin_collector_warm_retry('root-probe-retry')
+
+    def test_darwin_unknown_retirement_blocks_new_commands(self):
+        for command in ('root-probe', 'product'):
+            with self.subTest(command=command):
+                self.check_darwin_collector_warm_retry(command)
+
+    def check_darwin_collector_warm_retry(self, failed):
         with tempfile.TemporaryDirectory() as temporary:
             owned = Path(temporary).resolve()
             product, loader, node = (owned / name for name in ('qaplet.com', 'ape', 'node'))
@@ -405,19 +441,28 @@ class NativeCjsRootMetadata(unittest.TestCase):
             copied = str(directory / 'oracle' / 'node')
             calls = []
 
-            def capture_native(work, argv, *, cwd=None):
+            def capture_native(work, argv, *, cwd=None, timeout=root_metadata.TIMEOUT):
                 calls.append(argv)
                 raw = work.with_name(work.name + '-capture')
                 raw.mkdir()
                 output = {'root-node-host-warmup': b'v24.21.0\n', 'root-probe-retry':
-                          b'{"cwd":"/","uid":501,"paths":["/entry.cjs","/cjs-root-child.cjs"]}'}
+                          b'{"cwd":"/","uid":501,"paths":["/entry.cjs","/cjs-root-child.cjs"]}',
+                          'host-node-version': b'v24.21.0\n'}
+                if failed == 'root-probe':
+                    output['root-probe'] = output['root-probe-retry']
+                elif failed == 'root-probe-retry':
+                    output.pop('root-probe-retry')
                 stdout, stderr = raw / 'stdout.log', raw / 'stderr.log'
                 stdout.write_bytes(output.get(work.name, b''))
                 stderr.write_bytes(b'')
-                return {'argv': argv, 'exit_code': -9 if work.name == 'root-probe' else 0,
+                signaled = work.name in ('root-probe', 'root-node-version', failed) and failed != 'root-probe'
+                retired = work.name != failed or failed == 'root-probe-retry'
+                return {'argv': argv, 'exit_code': -9 if signaled else 0,
                         'stderr_log': str(stderr), 'stdout_log': str(stdout), 'timed_out': False,
-                        'supervisor_reason': None, 'capture': {'truncated': False},
-                        'supervisor_cleanup': {'complete': True, 'group_sigkill_sent': False,
+                        'supervisor_reason': None if retired else 'descendant_observation_unavailable',
+                        'capture': {'truncated': False},
+                        'supervisor_cleanup': {'complete': True if retired else None, 'group_sigkill_sent': False,
+                                               'live_group_members_after': 0 if retired else None,
                                                'retained_processes_before_cleanup': 0}}
 
             with (patch.object(root_metadata, 'darwin_runtime', return_value=nullcontext()),
@@ -426,12 +471,26 @@ class NativeCjsRootMetadata(unittest.TestCase):
                 result = root_metadata.collect(directory, target, product, [str(loader)], node, flags)
 
             original = json.loads(Path(result['path']).read_bytes())
-            self.assertEqual(original['status'], 'pass')
+            warm = [argv_probe, ['/usr/bin/codesign', '--verify', '--strict', copied], [copied, '--version'], argv_probe]
+            product_command = [*prefix, str(directory / 'product'), '/ape', '/qaplet.com', 'run',
+                               '--compat=node', '/entry.cjs']
+            if failed == 'root-probe':
+                self.assertEqual(original['status'], 'not_run')
+                self.assertEqual(original['details']['unretired_root_command'], str(directory / failed))
+                self.assertEqual(calls, [argv_probe])
+                return
             self.assertEqual(original['commands']['root-probe']['exit_code'], -9)
-            self.assertEqual(calls, [argv_probe, ['/usr/bin/codesign', '--verify', '--strict', copied],
-                                     [copied, '--version'], argv_probe,
-                                     [*prefix, str(directory / 'product'), '/ape', '/qaplet.com', 'run',
-                                      '--compat=node', '/entry.cjs'], [*rooted_node, *flags, '/entry.cjs']])
+            if failed == 'root-probe-retry':
+                self.assertEqual(original['status'], 'not_run')
+                self.assertEqual(original['commands']['root-node-version']['exit_code'], -9)
+                self.assertEqual(calls, [*warm, [*rooted_node, '--version'], [copied, '--version']])
+            elif failed == 'product':
+                self.assertEqual(original['status'], 'fail')
+                self.assertEqual(original['details']['unretired_root_command'], str(directory / failed))
+                self.assertEqual(calls, [*warm, product_command])
+            else:
+                self.assertEqual(original['status'], 'pass')
+                self.assertEqual(calls, [*warm, product_command, [*rooted_node, *flags, '/entry.cjs']])
             staged_node = Path(copied).stat()
             for sample in original['details']['warm_node'].values():
                 self.assertEqual((sample['device'], sample['inode']), (staged_node.st_dev, staged_node.st_ino))
@@ -529,7 +588,10 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     selected = programs.get(work.name, 'pass')
                     if work.name == failed and code is None:
                         timeout = 0.5
-                    return supervise([sys.executable, '-c', selected], work, timeout, env, limit, stdio, cwd=cwd)
+                    captured = supervise([sys.executable, '-c', selected], work, timeout, env, limit, stdio, cwd=cwd)
+                    if os.name == 'nt' and captured['supervisor_cleanup']['complete']:
+                        captured['supervisor_cleanup']['live_group_members_after'] = 0
+                    return captured
 
                 with (patch.object(root_metadata, 'select_privilege', return_value=privilege),
                       patch.object(root_metadata, 'darwin_runtime', side_effect=setup_runtime),
@@ -741,7 +803,7 @@ class NativeCjsRootMetadata(unittest.TestCase):
             rooted_node = [*prefix, str(directory / 'oracle'), '/node']
             calls = []
 
-            def capture_native(work, argv, *, cwd=None):
+            def capture_native(work, argv, *, cwd=None, timeout=root_metadata.TIMEOUT):
                 calls.append(argv)
                 work.mkdir(exist_ok=True)
                 stderr = work / 'stderr.log'
@@ -750,6 +812,8 @@ class NativeCjsRootMetadata(unittest.TestCase):
                 stdout.write_bytes(b'v24.21.0\n' if work.name == 'host-node-version' else b'')
                 return {'argv': argv, 'exit_code': -9 if argv[:1] == prefix[:1] else 0,
                         'stderr_log': str(stderr), 'stdout_log': str(stdout), 'timed_out': False,
+                        'supervisor_reason': None, 'capture': {'truncated': False},
+                        'supervisor_cleanup': {'complete': True, 'group_sigkill_sent': True, 'live_group_members_after': 0},
                         'pid': 41043, 'started_at': '2026-12-02T07:11:20.745056+00:00',
                         'finished_at': '2026-12-02T07:11:21.291251+00:00'}
 
