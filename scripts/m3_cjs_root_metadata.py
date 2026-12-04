@@ -414,11 +414,15 @@ def owned_root_captures(record, *, darwin):
 
 
 def unretired_captures(commands, *, darwin):
-    return {name: command for name, command in commands.items()
-            if (not posix_root_retired(command)
-                and ('live_group_members_after' in (command.get('supervisor_cleanup') or {})
-                     or command.get('supervisor_reason') in ('descendant_observation_unavailable', 'incomplete_supervisor_cleanup')))
-            or (darwin and command.get('supervisor_reason') == 'descendant_observation_unavailable')}
+    unretired = {}
+    for name, command in commands.items():
+        reason = command.get('supervisor_reason')
+        retired = posix_root_retired(command)
+        observed = 'live_group_members_after' in (command.get('supervisor_cleanup') or {})
+        if (reason == 'incomplete_supervisor_cleanup' or (observed and not retired)
+                or (reason == 'descendant_observation_unavailable' and (darwin or not retired))):
+            unretired[name] = command
+    return unretired
 
 
 def capture_posix_root(directory, argv, records, name, detail, *, cwd=None, timeout=TIMEOUT):

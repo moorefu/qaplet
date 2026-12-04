@@ -370,6 +370,10 @@ class NativeCjsRootMetadata(unittest.TestCase):
         result = {'exit_code': 0, 'supervisor_reason': 'descendant_observation_unavailable',
                   'supervisor_cleanup': {'complete': True, 'live_group_members_after': 0}}
         self.assertEqual(root_metadata.unretired_captures({'dependencies': result}, darwin=False), {})
+        self.assertEqual(root_metadata.unretired_captures({'root-probe': result}, darwin=True), {'root-probe': result})
+        result['supervisor_reason'] = 'incomplete_supervisor_cleanup'
+        for darwin in (False, True):
+            self.assertEqual(root_metadata.unretired_captures({'root-probe': result}, darwin=darwin), {'root-probe': result})
 
     def test_darwin_warm_node_samples_require_exact_integer_identity(self):
         for name, key, cast in (
