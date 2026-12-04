@@ -366,6 +366,11 @@ class NativeCjsRootMetadata(unittest.TestCase):
             self.assertNotIn('runtime', details)
             self.assertEqual(list(root.iterdir()), [])
 
+    def test_linux_retirement_can_be_verified_after_an_unavailable_earlier_observation(self):
+        result = {'exit_code': 0, 'supervisor_reason': 'descendant_observation_unavailable',
+                  'supervisor_cleanup': {'complete': True, 'live_group_members_after': 0}}
+        self.assertEqual(root_metadata.unretired_captures({'dependencies': result}, darwin=False), {})
+
     def test_darwin_warm_node_samples_require_exact_integer_identity(self):
         for name, key, cast in (
                 ('before', 'size_bytes', float), ('root-probe', 'device', bool),

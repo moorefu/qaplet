@@ -405,16 +405,20 @@ def posix_root_retired(command):
 def owned_root_captures(record, *, darwin):
     controls = ('root-probe', *DARWIN_EXTRA_ROOT_CONTROLS) if darwin else ('root-probe',)
     commands = {name: command for name, command in record['commands'].items() if name in controls}
-    commands.update({side: row['command'] for side, row in record['sides'].items() if 'command' in row})
+    for side in SIDES:
+        if 'command' in (row := record['sides'].get(side, {})):
+            commands[side] = row['command']
     if not darwin and 'dependencies' in record['details']:
         commands['dependencies'] = record['details']['dependencies']
     return commands
 
 
-def unretired_captures(commands):
+def unretired_captures(commands, *, darwin):
     return {name: command for name, command in commands.items()
-            if command.get('supervisor_reason') in ('descendant_observation_unavailable', 'incomplete_supervisor_cleanup')
-            or ('live_group_members_after' in (command.get('supervisor_cleanup') or {}) and not posix_root_retired(command))}
+            if (not posix_root_retired(command)
+                and ('live_group_members_after' in (command.get('supervisor_cleanup') or {})
+                     or command.get('supervisor_reason') in ('descendant_observation_unavailable', 'incomplete_supervisor_cleanup')))
+            or (darwin and command.get('supervisor_reason') == 'descendant_observation_unavailable')}
 
 
 def capture_posix_root(directory, argv, records, name, detail, *, cwd=None, timeout=TIMEOUT):
@@ -893,7 +897,7 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
     unretired = detail.get('unretired_root_command')
     pending_capture = None
     captured_roots = owned_root_captures(record, darwin=darwin) if not windows else {}
-    observed_unretired = unretired_captures(captured_roots)
+    observed_unretired = unretired_captures(captured_roots, darwin=darwin)
     require(not observed_unretired or (len(observed_unretired) == 1
             and unretired == str(directory / next(iter(observed_unretired)))),
             'Recorded process-group retirement failure requires its owned-root marker')
