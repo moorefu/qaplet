@@ -322,6 +322,10 @@ class NativeCjsRootMetadata(unittest.TestCase):
                         del member['after']
                 self.assertEqual(case.replay()['status'], 'not_run')
 
+                marker = detail.pop('unretired_root_command')
+                with self.assertRaisesRegex(ValueError, 'requires its owned-root marker'):
+                    case.replay()
+                detail['unretired_root_command'] = marker
                 cleanup.update(complete=True, live_group_members_after=0)
                 with self.assertRaisesRegex(ValueError, 'claims completed retirement'):
                     case.replay()
@@ -332,6 +336,35 @@ class NativeCjsRootMetadata(unittest.TestCase):
                     controls['root-node-version'] = case.capture('root-node-version', args['root-node-version'], 11)
                     with self.assertRaisesRegex(ValueError, 'after an unretired process'):
                         case.replay()
+
+    def test_darwin_interrupted_diagnostic_rejects_oversized_combined_output(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            case = RootReplayFixture(Path(temporary).resolve(), 'darwin-arm64')
+            privilege = case.darwin_setup()
+            controls = case.record['commands']
+            root = case.directory / 'oracle'
+            argv = root_metadata.root_probe_argv(root, case.target, privilege, [])
+            probe = controls['root-probe'] = case.capture('root-probe', argv, 7, code=-15)
+            argv = dict(root_metadata.darwin_diagnostic_argv(probe, root, case.target, privilege))['root-node-version']
+            data = b'x' * (root_metadata.LIMIT // 2 + 1)
+            controls['root-node-version'] = case.capture('root-node-version', argv, 9, code=-9, reason='timeout',
+                                                         stdout=data, stderr=data)
+            with self.assertRaisesRegex(ValueError, 'combined output budget'):
+                case.replay()
+
+    def test_linux_unretired_ldd_does_not_stage_runtime_dependencies(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary).resolve()
+            root = directory / 'oracle'
+            root.mkdir()
+            details = {}
+            result = {'exit_code': 0, 'supervisor_cleanup': {'complete': None, 'live_group_members_after': None}}
+            with patch.object(root_metadata, 'capture', return_value=result):
+                with self.assertRaisesRegex(ValueError, 'retirement could not be verified: dependencies'):
+                    root_metadata.provision_linux(directory, root, root / 'node', details)
+            self.assertEqual(details['unretired_root_command'], str(directory / 'dependencies'))
+            self.assertNotIn('runtime', details)
+            self.assertEqual(list(root.iterdir()), [])
 
     def test_darwin_warm_node_samples_require_exact_integer_identity(self):
         for name, key, cast in (

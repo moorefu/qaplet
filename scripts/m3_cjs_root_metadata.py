@@ -55,6 +55,9 @@ DARWIN_SIGNATURE = 'root-node-signature'
 DARWIN_WARMUP = 'root-node-host-warmup'
 DARWIN_RETRY = 'root-probe-retry'
 DARWIN_WARM_CONTROLS = (DARWIN_SIGNATURE, DARWIN_WARMUP, DARWIN_RETRY)
+DARWIN_DIAGNOSTIC_CONTROLS = ('root-node-version', 'host-node-version', 'root-probe-system-log')
+DARWIN_EXTRA_ROOT_CONTROLS = (DARWIN_HASH, DARWIN_OWNER, *DARWIN_NATIVE_HASHES.values(),
+                              *DARWIN_WARM_CONTROLS, *DARWIN_DIAGNOSTIC_CONTROLS)
 DARWIN_SIGKILL = 9  # Darwin receipts are also replayed on hosts without SIGKILL.
 DARWIN_NODE_STAT = ('device', 'inode', 'mtime_ns', 'ctime_ns')
 SHASUM = '/usr/bin/shasum'
@@ -190,9 +193,9 @@ def linux_runtime(data):
 
 
 def provision_linux(directory, root, node, row):
-    command = row['dependencies'] = capture(directory / 'dependencies', [LINUX_LDD, str(node)])
+    command = capture_posix_root(directory / 'dependencies', [LINUX_LDD, str(node)], row, 'dependencies', row)
     data, errors = read_capture(command)
-    require(not errors, 'Unexpected host ldd stderr')
+    require(command['supervisor_reason'] is None and not errors, 'Host ldd supervision or stderr differs')
     runtime = {}
     for name in linux_runtime(data):
         source = Path(name)
@@ -397,6 +400,21 @@ def posix_root_retired(command):
     cleanup = command.get('supervisor_cleanup') or {}
     live = cleanup.get('live_group_members_after')
     return cleanup.get('complete') is True and type(live) is int and live == 0 and type(command.get('exit_code')) is int
+
+
+def owned_root_captures(record, *, darwin):
+    controls = ('root-probe', *DARWIN_EXTRA_ROOT_CONTROLS) if darwin else ('root-probe',)
+    commands = {name: command for name, command in record['commands'].items() if name in controls}
+    commands.update({side: row['command'] for side, row in record['sides'].items() if 'command' in row})
+    if not darwin and 'dependencies' in record['details']:
+        commands['dependencies'] = record['details']['dependencies']
+    return commands
+
+
+def unretired_captures(commands):
+    return {name: command for name, command in commands.items()
+            if command.get('supervisor_reason') in ('descendant_observation_unavailable', 'incomplete_supervisor_cleanup')
+            or ('live_group_members_after' in (command.get('supervisor_cleanup') or {}) and not posix_root_retired(command))}
 
 
 def capture_posix_root(directory, argv, records, name, detail, *, cwd=None, timeout=TIMEOUT):
@@ -874,15 +892,21 @@ def replay_nonpassing(originals, lane, root, directory, local, target, flags, re
     darwin = target.startswith('darwin-')
     unretired = detail.get('unretired_root_command')
     pending_capture = None
+    captured_roots = owned_root_captures(record, darwin=darwin) if not windows else {}
+    observed_unretired = unretired_captures(captured_roots)
+    require(not observed_unretired or (len(observed_unretired) == 1
+            and unretired == str(directory / next(iter(observed_unretired)))),
+            'Recorded process-group retirement failure requires its owned-root marker')
     if unretired is not None:
         names = (*SIDES, 'root-probe')
         if darwin:
-            names += (DARWIN_HASH, DARWIN_OWNER, *DARWIN_NATIVE_HASHES.values(), *DARWIN_WARM_CONTROLS,
-                      'root-node-version', 'host-node-version', 'root-probe-system-log')
+            names += DARWIN_EXTRA_ROOT_CONTROLS
+        if linux:
+            names += ('dependencies',)
         require(not windows and unretired in {str(directory / name) for name in names},
                 'Unrecognized unretired owned-root command')
         name = PurePosixPath(unretired).name
-        pending_capture = rows.get(name, {}).get('command') if name in SIDES else controls.get(name)
+        pending_capture = captured_roots.get(name)
         require(pending_capture is None or not posix_root_retired(pending_capture),
                 'Unretired owned-root command claims completed retirement')
         require(name != 'product' or 'command' not in rows.get('oracle', {}),
@@ -1145,8 +1169,7 @@ def reconcile_nonpassing_captures(local, target, detail, controls, rows):
         if target.startswith('linux-'):
             names += ('namespace',)
         else:
-            names += (DARWIN_HASH, DARWIN_OWNER, *DARWIN_NATIVE_HASHES.values(), *DARWIN_WARM_CONTROLS,
-                      'root-node-version', 'host-node-version', 'root-probe-system-log')
+            names += DARWIN_EXTRA_ROOT_CONTROLS
         recorded = {name: name in controls for name in names}
         if target.startswith('linux-'):
             recorded['dependencies'] = 'dependencies' in detail
@@ -1177,6 +1200,8 @@ def replay_observed_command(originals, command, root, cwd, target, argv, files, 
         check_control_cwd(originals, command, root, cwd, target, files)
     complete = command['supervisor_reason'] is None
     preflight_regular_capture(originals, root, local, cwd, command, target, LIMIT, complete=complete)
+    require(sum(ref['size_bytes'] for ref in command['logs'].values()) <= LIMIT,
+            'Owned-root capture exceeds its combined output budget')
     check_command(originals, command, passed=False)
     if complete:
         require(type(command['exit_code']) is int and command['timed_out'] is False, 'Owned-root exit observation differs')

@@ -797,7 +797,7 @@
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-native-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-ci/results/\n.cache/node-oracle/v24.21.0/executables/${{ matrix.target }}/\n!out/m3-ci/results/package-cache-files/oracle/**\n!out/m3-ci/results/module-format-os/oracle/**\n!out/m3-ci/results/cjs-root-metadata/oracle/**\n!out/m3-ci/results/cjs-root-metadata/11-root-metadata/*/System/Library/dyld/**\n!out/m3-ci/results/cjs-root-metadata/11-root-metadata/*/usr/lib/dyld",
+            "path": "out/m3-ci/results/\n.cache/node-oracle/v24.21.0/executables/${{ matrix.target }}/\n!out/m3-ci/results/package-cache-files/oracle/**\n!out/m3-ci/results/module-format-os/oracle/**\n!out/m3-ci/results/cjs-root-metadata/oracle/**\n!out/m3-ci/results/cjs-root-metadata/11-root-metadata/product/System/Library/dyld/**\n!out/m3-ci/results/cjs-root-metadata/11-root-metadata/product/usr/lib/dyld\n!out/m3-ci/results/cjs-root-metadata/11-root-metadata/oracle/System/Library/dyld/**\n!out/m3-ci/results/cjs-root-metadata/11-root-metadata/oracle/usr/lib/dyld",
             "include-hidden-files": true,
             "if-no-files-found": "error",
             "retention-days": 7
