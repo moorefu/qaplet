@@ -28,6 +28,10 @@ class RenameScenario:
     share_delete: bool
 
     @property
+    def share_mask(self):
+        return 1 | 2 | (4 if self.share_delete else 0)
+
+    @property
     def name(self):
         return "rename-" + ("source" if self.hold_source else "target") + ("-shared" if self.share_delete else "-denied")
 
@@ -39,7 +43,7 @@ def rename_probe(kernel, directory, invoke, scenario):
     target.write_bytes(b"old")
     held = source if scenario.hold_source else target
     # Keep the handle in this process, independent of the APE's descriptor table.
-    share = 1 | 2 | (4 if scenario.share_delete else 0)
+    share = scenario.share_mask
     kernel.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, W.LPVOID, W.DWORD, W.DWORD, W.HANDLE]
     kernel.CreateFileW.restype = W.HANDLE
     kernel.ReadFile.argtypes = [W.HANDLE, W.LPVOID, W.DWORD, ctypes.POINTER(W.DWORD), W.LPVOID]
@@ -63,7 +67,7 @@ def rename_probe(kernel, directory, invoke, scenario):
 
 def replacement_matches(actual, scenario):
     if (actual["held"] != ("new.tmp" if scenario.hold_source else "target.dat") or
-            actual["share_mask"] != (7 if scenario.share_delete else 3)):
+            actual["share_mask"] != scenario.share_mask):
         return False
     if actual["handle"] != ("new" if scenario.hold_source else "old"):
         return False

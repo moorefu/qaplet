@@ -33,12 +33,21 @@ class NativeIOContract(unittest.TestCase):
     def test_tls_evidence_requires_key_isolation_destructor_and_deletion(self):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             from native_io import matches_contract
-        actual = dict(thread_initial=17, thread_final=99, parent_tls=7, joined=True,
-                      key_create=0, key_store=0, isolated=True, destructors=1, key_delete=0)
+        actual = dict(pthread_create=0, pthread_join=0, thread_initial=17, thread_final=99,
+                      parent_tls=7, joined=True, key_create=0, key_store=0, isolated=True,
+                      destructors_after_join=1, worker_key_cleaned=True, destructors=1, key_delete=0)
         self.assertTrue(matches_contract(dict(case_id="pthread.tls", actual=actual), {}))
-        for key in ("key_create", "key_store", "isolated", "destructors", "key_delete"):
-            damaged = {**actual, key: not actual[key]}
-            self.assertFalse(matches_contract(dict(case_id="pthread.tls", actual=damaged), {}), key)
+        for key, value in actual.items():
+            with self.subTest(key=key, error="missing"):
+                partial = actual.copy()
+                del partial[key]
+                self.assertFalse(matches_contract(dict(case_id="pthread.tls", actual=partial), {}))
+            wrong = False if value is True else (22 if value == 0 else 0)
+            wrong_type = int(value) if type(value) is bool else float(value)
+            for invalid in (wrong, wrong_type):
+                with self.subTest(key=key, invalid=invalid):
+                    damaged = {**actual, key: invalid}
+                    self.assertFalse(matches_contract(dict(case_id="pthread.tls", actual=damaged), {}))
 
     @unittest.skipUnless(os.environ.get("QAPLET_TEST_IO_PRODUCER") and os.environ.get("QAPLET_TEST_IO_LOADER_DIR"),
                          "Explicit actual I/O producer and distributed loader directory required")

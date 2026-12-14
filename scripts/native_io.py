@@ -48,8 +48,10 @@ EXPECTED = {
                            "argv": ["--child", "参数 空格", 'quote"slash\\', "literal&|;$()"]},
     "process.missing": {"posix_spawn": "ENOENT", "live_child_remaining": False},
     "process.timeout-cleanup": {"observed_running": True, "killed": True, "reaped": True, "deadline_ms": 150},
-    "pthread.tls": {"thread_initial": 17, "thread_final": 99, "parent_tls": 7, "joined": True,
-                    "key_create": 0, "key_store": 0, "isolated": True, "destructors": 1, "key_delete": 0},
+    "pthread.tls": {"pthread_create": 0, "pthread_join": 0, "joined": True,
+                    "thread_initial": 17, "thread_final": 99, "parent_tls": 7,
+                    "key_create": 0, "key_store": 0, "isolated": True, "destructors_after_join": 1,
+                    "worker_key_cleaned": True, "key_delete": 0, "destructors": 1},
     "zipos.read-eof": {"read": 18, "eof_read": 0, "content_matches": True},
     "zipos.readonly": {"write_open": -1, "errno": "EROFS"},
     "zipos.cleanup": {"reader_closed": 1, "unexpected_writer_closed": True},
@@ -264,6 +266,9 @@ def matches_contract(record, execution):
                 continue
             if isinstance(value, str) and value in ("EBADF", "EPIPE", "ENOTTY", "ENOENT", "EROFS"):
                 value = getattr(errno, value)
+            # JSON booleans must not stand in for pthread return codes or counts.
+            if case == "pthread.tls" and type(actual.get(key)) is not type(value):
+                return False
             if actual.get(key) != value:
                 return False
     if case in ("pipe.cleanup", "tty.cleanup"):
