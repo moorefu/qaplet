@@ -2,6 +2,7 @@
 """Supplemental Windows ABI checks for the existing Ubuntu native-io APE."""
 import ctypes
 from ctypes import wintypes as W
+from dataclasses import dataclass
 import json
 import re
 import shutil
@@ -21,14 +22,24 @@ def filesystem(kernel, directory):
     return {"volume": volume.value, "filesystem": name.value}
 
 
-def rename_probe(kernel, directory, invoke, share_delete, hold_source):
+@dataclass(frozen=True)
+class RenameScenario:
+    hold_source: bool
+    share_delete: bool
+
+    @property
+    def name(self):
+        return "rename-" + ("source" if self.hold_source else "target") + ("-shared" if self.share_delete else "-denied")
+
+
+def rename_probe(kernel, directory, invoke, scenario):
     directory.mkdir()
     source, target = directory / "new.tmp", directory / "target.dat"
     source.write_bytes(b"new")
     target.write_bytes(b"old")
-    held = source if hold_source else target
+    held = source if scenario.hold_source else target
     # Keep the handle in this process, independent of the APE's descriptor table.
-    share = 1 | 2 | (4 if share_delete else 0)
+    share = 1 | 2 | (4 if scenario.share_delete else 0)
     kernel.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, W.LPVOID, W.DWORD, W.DWORD, W.HANDLE]
     kernel.CreateFileW.restype = W.HANDLE
     kernel.ReadFile.argtypes = [W.HANDLE, W.LPVOID, W.DWORD, ctypes.POINTER(W.DWORD), W.LPVOID]
@@ -50,12 +61,13 @@ def rename_probe(kernel, directory, invoke, share_delete, hold_source):
     return record
 
 
-def replacement_matches(actual, share_delete, hold_source):
-    if actual["held"] != ("new.tmp" if hold_source else "target.dat") or actual["share_mask"] != (7 if share_delete else 3):
+def replacement_matches(actual, scenario):
+    if (actual["held"] != ("new.tmp" if scenario.hold_source else "target.dat") or
+            actual["share_mask"] != (7 if scenario.share_delete else 3)):
         return False
-    if actual["handle"] != ("new" if hold_source else "old"):
+    if actual["handle"] != ("new" if scenario.hold_source else "old"):
         return False
-    if share_delete:
+    if scenario.share_delete:
         return (actual["rc"], actual["errno"], actual["source"], actual["target"]) == (0, 0, None, "new")
     # Cosmopolitan errno values, independent of Python's Windows CRT.
     return (actual["rc"] == -1 and actual["errno"] in (13, 16) and
@@ -83,17 +95,16 @@ def validate(args, report, directory, artifact):
 
     for hold_source in (False, True):
         for shared in (False, True):
-            name = "rename-" + ("source" if hold_source else "target") + ("-shared" if shared else "-denied")
-            actual = rename_probe(kernel, directory / name, invoke, shared, hold_source)
-            observe(name, actual, replacement_matches(actual, shared, hold_source))
+            scenario = RenameScenario(hold_source=hold_source, share_delete=shared)
+            actual = rename_probe(kernel, directory / scenario.name, invoke, scenario)
+            observe(scenario.name, actual, replacement_matches(actual, scenario))
     for kind in ("tcp", "udp"):
         actual, = invoke(kind, "--win-" + kind, directory)
         local, client, remote = actual["ports"]
         observe(kind, actual, actual["valid"] == 1 and actual["lengths"] == [16] * 3 and
                 0 < local <= 65535 and 0 < client == remote <= 65535)
-    thread, key = invoke("thread", "--win-thread", directory)
-    observe("thread", [thread, key], thread == {"setname": 0, "named": 1, "isolated": 1} and
-            key == {"destructors": 1, "deleted": 0, "valid": 1})
+    thread, = invoke("thread", "--win-thread", directory)
+    observe("thread", thread, thread == {"setname": 0, "named": 1})
     pipes = directory / "redirected"
     pipes.mkdir()
     command, output, _ = run(report, directory, "detached-pipe", [executable, "--win-pipe"],

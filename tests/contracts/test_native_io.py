@@ -18,16 +18,27 @@ CLI = ROOT / "scripts/native_io.py"
 class NativeIOContract(unittest.TestCase):
     def test_shared_delete_preserves_handle_and_denial_preserves_both_names(self):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
-            from native_io_windows import replacement_matches
+            from native_io_windows import RenameScenario, replacement_matches
         for source in (True, False):
             held = "new.tmp" if source else "target.dat"
             old = "new" if source else "old"
             success = dict(held=held, share_mask=7, handle=old, rc=0, errno=0, source=None, target="new")
             denied = dict(held=held, share_mask=3, handle=old, rc=-1, errno=13, source="new", target="old")
             for row, shared in ((success, True), (denied, False)):
-                self.assertTrue(replacement_matches(row, shared, source))
+                scenario = RenameScenario(hold_source=source, share_delete=shared)
+                self.assertTrue(replacement_matches(row, scenario))
                 for key in row:
-                    self.assertFalse(replacement_matches({**row, key: "invalid"}, shared, source), key)
+                    self.assertFalse(replacement_matches({**row, key: "invalid"}, scenario), key)
+
+    def test_tls_evidence_requires_key_isolation_destructor_and_deletion(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from native_io import matches_contract
+        actual = dict(thread_initial=17, thread_final=99, parent_tls=7, joined=True,
+                      key_create=0, key_store=0, isolated=True, destructors=1, key_delete=0)
+        self.assertTrue(matches_contract(dict(case_id="pthread.tls", actual=actual), {}))
+        for key in ("key_create", "key_store", "isolated", "destructors", "key_delete"):
+            damaged = {**actual, key: not actual[key]}
+            self.assertFalse(matches_contract(dict(case_id="pthread.tls", actual=damaged), {}), key)
 
     @unittest.skipUnless(os.environ.get("QAPLET_TEST_IO_PRODUCER") and os.environ.get("QAPLET_TEST_IO_LOADER_DIR"),
                          "Explicit actual I/O producer and distributed loader directory required")

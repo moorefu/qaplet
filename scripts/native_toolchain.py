@@ -12,6 +12,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import stat
 import struct
 import uuid
 
@@ -113,6 +114,7 @@ def plan_view(original, lock):
 
 
 def check_view(view, original, entries, helpers, plan):
+    modes = {}
     actual = {path.relative_to(view).as_posix() for path in view.rglob("*")}
     if actual != {item["path"] for item in plan}:
         raise ValueError("Derived native toolchain layout differs; refusing unverified cache")
@@ -134,8 +136,13 @@ def check_view(view, original, entries, helpers, plan):
         else:
             expected = helpers[name]["derived_sha256"] if kind == "native-executable" else entries[name]["sha256"]
             if (path.is_symlink() or not path.is_file() or path.stat().st_size != entries[name]["size_bytes"]
-                    or sha256(path) != expected or path.stat().st_mode & 0o222):
-                raise ValueError("Derived executable differs/is writable: " + name)
+                    or sha256(path) != expected):
+                raise ValueError("Derived executable differs: " + name)
+            mode = stat.S_IMODE(path.stat().st_mode)
+            if mode != 0o555 or not os.access(path, os.X_OK):
+                raise ValueError("Derived executable mode differs or execution is unavailable: " + name)
+            modes[name] = oct(mode)
+    return modes
 
 
 def prepare(original, cache_root, lock, report, directory, run, timeout=300):
@@ -187,11 +194,12 @@ def prepare(original, cache_root, lock, report, directory, run, timeout=300):
         if parent.exists():
             raise ValueError("Native derivation was concurrently published; candidate retained for explicit inspection")
         os.rename(candidate, parent)
-    check_view(view, original, entries, helpers, plan)
+    modes = check_view(view, original, entries, helpers, plan)
     receipt = parent / "derivation.json"
     result = {"kind": "derived-linux-elf-x86_64", "recipe": RECIPE, "tree": str(view),
               "original_tree": str(original), "source_archive_sha256": lock["archive"]["sha256"],
               "tool_links": [item for item in plan if item["kind"] == "tool-link"],
+              "executable_modes": modes,
               "helpers": list(helpers.values()), "receipt": file_identity(receipt),
               "copied_executables": [{"path": item["path"], "sha256": entries[item["path"]]["sha256"],
                                        "size_bytes": entries[item["path"]]["size_bytes"]} for item in plan
@@ -209,7 +217,8 @@ def recheck(native, original, lock):
     view = Path(native["tree"])
     if view.is_symlink() or not view.is_dir():
         raise ValueError("Derived native cache disappeared/changed during build")
-    check_view(view, original, entries, helpers, plan)
+    if check_view(view, original, entries, helpers, plan) != native["executable_modes"]:
+        raise ValueError("Derived executable modes changed during build")
     current = hashlib.sha256(json.dumps(list(helpers.values()), sort_keys=True).encode()).hexdigest()
     if current != native["helper_set_sha256"]:
         raise ValueError("Derived native input identities changed during build")

@@ -46,6 +46,18 @@ class NightlyToolchainContract(unittest.TestCase):
             plan = [{"path": "ld.bfd", "kind": "tool-link", "target": "ld"}]
             with self.assertRaisesRegex(ValueError, "safe link changed"):
                 native_toolchain.check_view(view, tree, {}, {}, plan)
+            payload = b"fixture linker"
+            (view / "ld").write_bytes(payload)
+            (view / "ld.bfd").unlink()
+            (view / "ld.bfd").symlink_to("ld")
+            plan.append({"path": "ld", "kind": "native-executable"})
+            inputs = {"ld": {"size_bytes": len(payload)}}
+            derived = {"ld": {"derived_sha256": hashlib.sha256(payload).hexdigest()}}
+            (view / "ld").chmod(0o555)
+            native_toolchain.check_view(view, tree, inputs, derived, plan)
+            (view / "ld").chmod(0o444)
+            with self.assertRaisesRegex(ValueError, "mode"):
+                native_toolchain.check_view(view, tree, inputs, derived, plan)
 
     def test_failed_freeze_or_validation_cannot_publish_a_partial_cache(self):
         with patch.object(sys, "path", [str(CLI.parent), *sys.path]):

@@ -35,59 +35,45 @@ static int socket_addresses(int type) {
   memset(&local, 0xa5, sizeof(local));
   memset(&remote, 0xa5, sizeof(remote));
   memset(&source, 0xa5, sizeof(source));
-  socklen_t n = sizeof(address), m = n, k = n;
+  socklen_t local_len = sizeof(address), remote_len = local_len, source_len = local_len;
   int server = socket(AF_INET, type, 0), client = socket(AF_INET, type, 0), peer = -1;
   short events;
-  bool ok = server >= 0 && client >= 0 && !bind(server, (void *)&address, n) &&
-            !getsockname(server, (void *)&local, &n) && loopback_address(&local, n) &&
+  bool ok = server >= 0 && client >= 0 && !bind(server, (void *)&address, local_len) &&
+            !getsockname(server, (void *)&local, &local_len) && loopback_address(&local, local_len) &&
             (type != SOCK_STREAM || !listen(server, 1)) &&
-            !connect(client, (void *)&local.address, n) &&
-            !getsockname(client, (void *)&source, &k) && loopback_address(&source, k);
+            !connect(client, (void *)&local.address, local_len) &&
+            !getsockname(client, (void *)&source, &source_len) && loopback_address(&source, source_len);
   if (ok && type == SOCK_STREAM) {
     ok = ready(server, &events, 1000) == 1 &&
-         (peer = accept4(server, (void *)&remote, &m, 0)) >= 0;
+         (peer = accept4(server, (void *)&remote, &remote_len, 0)) >= 0;
   } else if (ok) {
     char byte = 0;
     ok = send(client, "U", 1, 0) == 1 && ready(server, &events, 1000) == 1 &&
-         recvfrom(server, &byte, 1, 0, (void *)&remote, &m) == 1 && byte == 'U';
+         recvfrom(server, &byte, 1, 0, (void *)&remote, &remote_len) == 1 && byte == 'U';
   }
-  ok = ok && loopback_address(&remote, m) && remote.address.sin_port == source.address.sin_port;
+  ok = ok && loopback_address(&remote, remote_len) && remote.address.sin_port == source.address.sin_port;
   if (peer >= 0 && !closed(peer)) ok = false;
   if (client >= 0 && !closed(client)) ok = false;
   if (server >= 0 && !closed(server)) ok = false;
   printf("{\"lengths\":[%u,%u,%u],\"ports\":[%u,%u,%u],\"valid\":%d}\n",
-         n, k, m, ntohs(local.address.sin_port), ntohs(source.address.sin_port),
+         local_len, source_len, remote_len, ntohs(local.address.sin_port), ntohs(source.address.sin_port),
          ntohs(remote.address.sin_port), ok);
   return !ok;
 }
 
-static pthread_key_t probe_key;
-static int destructors;
-static void key_cleanup(void *value) {
-  if (value == &probe_key) ++destructors;
-}
 static void *named_worker(void *unused) {
   char16_t *name = 0;
   int error = pthread_setname_np(pthread_self(), "qaplet-abi");
   bool named = !error && GetThreadDescription(GetCurrentThread(), &name) >= 0 &&
                name && !strcmp16(name, u"qaplet-abi");
   if (name && LocalFree(name)) named = false;
-  bool isolated = !pthread_getspecific(probe_key) &&
-                  !pthread_setspecific(probe_key, &probe_key) &&
-                  pthread_getspecific(probe_key) == &probe_key;
-  printf("{\"setname\":%d,\"named\":%d,\"isolated\":%d}\n", error, named, isolated);
-  return named && isolated ? &probe_key : 0;
+  printf("{\"setname\":%d,\"named\":%d}\n", error, named);
+  return named ? (void *)1 : 0;
 }
-static int thread_keys(void) {
+static int thread_name(void) {
   pthread_t thread;
   void *value = 0;
-  if (pthread_key_create(&probe_key, key_cleanup)) return 1;
-  bool ok = !pthread_setspecific(probe_key, &thread) &&
-            !pthread_create(&thread, 0, named_worker, 0) && !pthread_join(thread, &value) &&
-            value == &probe_key && pthread_getspecific(probe_key) == &thread && destructors == 1;
-  int deleted = pthread_key_delete(probe_key);
-  printf("{\"destructors\":%d,\"deleted\":%d,\"valid\":%d}\n", destructors, deleted, ok);
-  return !ok || deleted;
+  return pthread_create(&thread, 0, named_worker, 0) || pthread_join(thread, &value) || !value;
 }
 
 /* Exercise detached spawn and a second generation without a new console.
@@ -163,7 +149,7 @@ static int windows_abi(char *self, char *mode) {
   }
   if (!strcmp(mode, "--win-tcp")) return socket_addresses(SOCK_STREAM);
   if (!strcmp(mode, "--win-udp")) return socket_addresses(SOCK_DGRAM);
-  if (!strcmp(mode, "--win-thread")) return thread_keys();
+  if (!strcmp(mode, "--win-thread")) return thread_name();
   if (!strcmp(mode, "--win-console")) return console_leader(self);
   if (!strcmp(mode, "--win-pipe"))
     return session_child(self, "--win-detached", POSIX_SPAWN_SETSID);

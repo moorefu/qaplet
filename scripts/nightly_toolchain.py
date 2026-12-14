@@ -292,6 +292,10 @@ def measure_tools(tree, directory, report, timeout):
     return tools
 
 
+def executable_member(item, normalized):
+    return bool(item.external_attr >> 16 & 0o111) or item.filename in normalized
+
+
 def extract(archive, tree, normalized=()):
     # Canonicalize the extraction parent too (macOS /var aliases /private/var).
     # Compare link destinations and the allowed root in the same namespace.
@@ -329,7 +333,7 @@ def extract(archive, tree, normalized=()):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with bundle.open(item) as source, target.open("xb") as output:
                     shutil.copyfileobj(source, output)
-                target.chmod(0o755 if mode & 0o111 or item.filename in normalized else 0o644)
+                target.chmod(0o755 if executable_member(item, normalized) else 0o644)
         root = tree.resolve()
         for name, value in links.items():
             path = tree / name
@@ -415,7 +419,7 @@ def filesystem_permissions(cache_root, report):
 
 def archive_executable_modes(archive, normalized=()):
     with zipfile.ZipFile(archive) as bundle:
-        return {item.filename: bool(item.external_attr >> 16 & 0o111) or item.filename in normalized for item in bundle.infolist()
+        return {item.filename: executable_member(item, normalized) for item in bundle.infolist()
                 if not item.is_dir() and not stat.S_ISLNK(item.external_attr >> 16)}
 
 

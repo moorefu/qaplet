@@ -163,13 +163,13 @@
     },
     {
       "path": "scripts/native_toolchain.py",
-      "sha256": "6de9b2134ec97eb75497db67ebcb49113a597e559ab8fa9829cd4c456b5466f2",
-      "size_bytes": 11473
+      "sha256": "0b70bed22c83f5ee7ec192ac8203c669646eda380f448a96438b7f1401ee034b",
+      "size_bytes": 11887
     },
     {
       "path": "scripts/nightly_toolchain.py",
-      "sha256": "e23d70fa73d6d39ef34ad523f5b32902ea76fcbd0f4461ca103fbb8e5784cf14",
-      "size_bytes": 46781
+      "sha256": "e37dc8584db3631e81759dec453867047471ee2cbe1d08d4478b4a360e2551d1",
+      "size_bytes": 46863
     },
     {
       "path": "scripts/quickjs_source.py",

@@ -267,9 +267,16 @@ static void processes(const char *self, const char *launcher) {
 }
 static _Thread_local int thread_local_value = 17;
 static int thread_initial;
+static pthread_key_t probe_key;
+static int destructors;
+static void key_cleanup(void *value) {
+  if (value == &probe_key) ++destructors;
+}
 static void *thread_body(void *unused) {
   thread_initial = thread_local_value;
   thread_local_value = 99;
+  if (pthread_getspecific(probe_key) || pthread_setspecific(probe_key, &probe_key) ||
+      pthread_getspecific(probe_key) != &probe_key) return 0;
   return (void *)(intptr_t)thread_local_value;
 }
 static void threads(void) {
@@ -277,10 +284,22 @@ static void threads(void) {
   pthread_t thread;
   thread_local_value = 7;
   void *value = 0;
-  int created = pthread_create(&thread, 0, thread_body, 0);
+  int key = pthread_key_create(&probe_key, key_cleanup);
+  int stored = !key ? pthread_setspecific(probe_key, &thread) : -1;
+  int created = !stored ? pthread_create(&thread, 0, thread_body, 0) : -1;
   int joined = !created ? pthread_join(thread, &value) : -1;
-  snprintf(json, sizeof(json), "{\"pthread_create\":%d,\"pthread_join\":%d,\"thread_initial\":%d,\"thread_final\":%ld,\"parent_tls\":%d,\"joined\":%s}", created, joined, thread_initial, (long)(intptr_t)value, thread_local_value, !created && !joined ? "true" : "false");
-  result("pthread.tls", !created && !joined && thread_initial == 17 && (intptr_t)value == 99 && thread_local_value == 7, json);
+  /* Observe worker writes and key destruction only after a successful join. */
+  bool isolated = !joined && pthread_getspecific(probe_key) == &thread && (intptr_t)value == 99;
+  int deleted = !key && (created || !joined) ? pthread_key_delete(probe_key) : -1;
+  snprintf(json, sizeof(json),
+           "{\"pthread_create\":%d,\"pthread_join\":%d,\"thread_initial\":%d,\"thread_final\":%ld,"
+           "\"parent_tls\":%d,\"joined\":%s,\"key_create\":%d,\"key_store\":%d,"
+           "\"isolated\":%s,\"destructors\":%d,\"key_delete\":%d}",
+           created, joined, !joined ? thread_initial : -1, (long)(intptr_t)value,
+           thread_local_value, !joined ? "true" : "false", key, stored, isolated ? "true" : "false",
+           !joined ? destructors : -1, deleted);
+  result("pthread.tls", isolated && thread_initial == 17 && thread_local_value == 7 &&
+         destructors == 1 && !deleted, json);
 }
 static void zip_resources(void) {
   static const char expected[] = "qaplet M0 I/O ZIP\n";
