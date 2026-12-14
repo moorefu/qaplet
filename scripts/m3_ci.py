@@ -144,7 +144,7 @@ def supplier(supply, commit):
 
 def official_arm_loader():
     locked = component('cosmocc')
-    return next(item for item in loader_inputs(locked).values() if item["path"] == 'bin/' + ARM_LOADER)
+    return loader_inputs(locked)['bin/' + ARM_LOADER]
 
 
 def seal(args):

@@ -26,7 +26,9 @@ B5 验收在 Ubuntu 仓库根运行。仅在本次验收进程中传入下面独
 ```sh
 python3 scripts/input_lock.py audit --purpose probe --report out/m31-audit.json
 python3 scripts/nightly_toolchain.py verify --controlled-probe --report out/m31-verify.json
-ref=$(git log -1 --diff-filter=A --format=%H -- toolchains/m31-5.1.0-b4.lock.json)
+ref=$(git rev-parse --verify HEAD)
+git diff --exit-code "$ref:toolchains/m31-5.1.0-b5.lock.json" "$ref:toolchains/qaplet.lock.json" || exit 1
+test "$(git show "$ref:toolchains/qaplet.lock.json" | sha256sum | cut -d" " -f1)" = "28773cd64c323663a459f4c718fbef5760423c632659799a842a914e193a510d" || exit 1
 python3 scripts/dev.py build-sdk --controlled-probe --source-ref "$ref" --output-dir out/m31-replay
 ```
 

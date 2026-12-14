@@ -508,7 +508,7 @@ def validate_loader(originals, target, host, handoff, loader, manifest_ref):
         if portable_arm:
             require(same(expected, portable["loader"]), "Linux ARM64 64 KiB loader differs from the selected SDK producer")
     else:
-        expected, = [entry for entry in loader_inputs(locked.component("cosmocc")).values() if entry["path"] == f"bin/ape-{arch}.elf"]
+        expected = loader_inputs(locked.component("cosmocc"))[f"bin/ape-{arch}.elf"]
     require(same(loader, expected), "Selected native loader differs from the locked target route")
     if target in handoff["replay"]:
         require(same(loader, handoff["replay"][target]["loader"]), "Loader differs from the audited #42 native replay")

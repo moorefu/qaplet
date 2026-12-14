@@ -12,7 +12,7 @@ import uuid
 
 from build_ape import BuildError, M0A_CASES, OBJECT_LIFECYCLE_EXPRESSION, headers, identity
 from ci_identity import validate_ci_identity
-from input_lock import loader_inputs, component, consume_identity, check_loader_bundle, check_portable_helper, consumption_purpose
+from input_lock import same_content, loader_inputs, component, consume_identity, check_loader_bundle, check_portable_helper, consumption_purpose
 from evidence import read_json
 from foundation import ROOT, command, host_facts, now, sha256
 from nightly_toolchain import write_json
@@ -92,6 +92,56 @@ def loader_bundle(args, report):
     return None
 
 
+def needs_portable_loader(host):
+    return (host["os"], host["execution_arch"], host.get("page_size")) == ("Linux", "aarch64", 65536)
+
+
+def probe_arm_loader(producer, page_size, controlled=False):
+    """Bind the probe to the producer's source-built loader before export, replay or launch."""
+    locked = consume_identity(producer, {}, consumption_purpose("build", controlled))
+    official = loader_inputs(locked.component("cosmocc"))["bin/ape-aarch64.elf"]
+    portable = producer.get("portable_helpers")
+    if portable is None and page_size == 4096 and producer["report_kind"] != "m2-stdio":
+        return official
+    if not isinstance(portable, dict) or not isinstance(portable.get("loader"), dict):
+        raise BuildError("Missing producer's derived portable helper")
+    check_portable_helper(portable, locked)
+    body = {key: value for key, value in portable.items() if key != "sha256"}
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if digest != portable.get("sha256") or digest != producer["build"].get("portable_helpers_sha256"):
+        raise BuildError("Portable helper differs from the producer recipe")
+    if page_size == 65536 and portable["loader"]["sha256"] == official["sha256"]:
+        raise BuildError("Official loader cannot replace the 64 KiB source-built helper")
+    return portable["loader"]
+
+
+def probe_loader(args, report, producer):
+    """Select a supplied native probe loader using measured host facts."""
+    host = report["host"]
+    controlled = getattr(args, "controlled_probe", False)
+    portable = probe_arm_loader(producer, 65536, controlled) if needs_portable_loader(host) else None
+    if not args.loader:
+        selected = select_loader(args, report)
+        if portable and not same_content(report["loader"], portable):
+            raise BuildError("64 KiB probe loader differs from the selected producer")
+        return selected
+    if host["os"] == "Windows":
+        raise BuildError("Windows probes require direct PE execution")
+    if portable:
+        expected, origin = portable, "source-built ARM64 loader"
+    else:
+        suffix = "elf" if host["os"] == "Linux" else "macho"
+        name = "bin/ape-" + host["execution_arch"] + "." + suffix
+        toolchain = component("cosmocc", purpose=consumption_purpose("build", controlled))
+        expected, origin = loader_inputs(toolchain).get(name), "official cosmocc lock"
+    observed = identity(args.loader)
+    if not expected or not same_content(observed, expected):
+        raise BuildError("Explicit loader differs from locked native helper")
+    args.loader.chmod(args.loader.stat().st_mode | 0o111)
+    report["loader"] = {**observed, "origin": origin}
+    return [str(args.loader)]
+
+
 def select_loader(args, report):
     host = report["host"]
     if host["os"] == "Windows":
@@ -113,10 +163,13 @@ def select_loader(args, report):
         suffix = "elf" if host["os"] == "Linux" else "macho"
         name = "ape-" + host["execution_arch"] + "." + suffix
         locked = component("cosmocc", purpose=consumption_purpose("build", getattr(args, "controlled_probe", False)))
-        entries = [{"file": name, **entry, "origin": "official cosmocc lock"} for entry in loader_inputs(locked).values() if entry["path"] == "bin/" + name]
+        entry = loader_inputs(locked).get("bin/" + name)
+        entries = [{"file": name, **entry, "origin": "official cosmocc lock"}] if entry else []
     if len(entries) != 1:
         raise BuildError("Exactly one native loader matching actual OS/architecture required", "blocked")
     entry = entries[0]
+    if needs_portable_loader(host) and not entry.get("source") and (helpers or not getattr(args, "controlled_probe", False)):
+        raise BuildError("64 KiB requires the source-built ARM64 loader with provenance")
     if Path(entry["file"]).name != entry["file"]:
         raise BuildError("Loader filename must be a basename")
     path = args.loader_dir.resolve() / entry["file"]

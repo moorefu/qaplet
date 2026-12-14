@@ -9,7 +9,7 @@ import posixpath
 from build_ape import BuildError, identity
 from core_gate import Evidence, interval, normalized, require, same, unique
 from input_lock import loader_inputs, component, consume_identity
-from startup import check_ci_commit, loader_bundle
+from startup import check_ci_commit, loader_bundle, needs_portable_loader
 import sdk
 import sdk_m2_example
 
@@ -45,7 +45,7 @@ def original_path(value, cwd):
     return posixpath.normpath(value)
 
 
-def validate_loader(args, incoming, evidence):
+def validate_loader(args, incoming, evidence, producer):
     """Inspect distributed loader bytes without the executor's chmod side effect."""
     host, loader = incoming["host"], incoming["loader"]
     if host["os"] == "Windows":
@@ -62,10 +62,14 @@ def validate_loader(args, incoming, evidence):
     else:
         suffix = "elf" if host["os"] == "Linux" else "macho"
         name = "ape-" + host["execution_arch"] + "." + suffix
-        entries = [{**entry, "file": name} for entry in loader_inputs(component("cosmocc")).values() if entry["path"] == "bin/" + name]
+        entry = loader_inputs(component("cosmocc")).get("bin/" + name)
+        entries = [{**entry, "file": name}] if entry else []
     require(len(entries) == 1 and Path(entries[0]["file"]).name == entries[0]["file"],
             "Exactly one safe distributed native loader required")
     entry = entries[0]
+    if needs_portable_loader(host):
+        require(entry.get("source") and same(entry, producer["portable_helpers"]["loader"]),
+                "64 KiB requires the selected SDK source-built loader")
     require(same(loader, entry) and loader.get("sha256_after", loader["sha256"]) == loader["sha256"],
             "Native loader differs from selected distributed loader")
     reference = loader if getattr(args, "loader_helpers", None) is not None else {
@@ -120,7 +124,7 @@ def validate_native(args, incoming, producer, selected, evidence, directory):
         require(host["translation"]["hw.optional.arm64"]["stdout"].strip() != "1" or host["cpu"] == "aarch64",
                 "macOS hardware/execution architecture disagrees")
     loader = incoming["loader"]
-    validate_loader(args, incoming, evidence)
+    validate_loader(args, incoming, evidence, producer)
     artifacts = unique(incoming["artifacts"], "name")
     supplied = unique(producer["artifacts"], "name")
     require(set(artifacts) == set(supplied), "All supplied SDK APE identities required")

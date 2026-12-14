@@ -18,12 +18,12 @@ from build_ape import publish_ape
 
 from build_ape import (BuildError, audit, identity, native_toolchain, run, verify_inputs,
                        prepare_portable_helpers, link_portable)
-from input_lock import loader_inputs, component, consume_identity
+from input_lock import component, consume_identity
 from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
 from native_toolchain import recheck
 from nightly_toolchain import write_json
-from startup import ci_facts, check_ci_commit
+from startup import ci_facts, check_ci_commit, measured_host, probe_loader, probe_arm_loader
 from workflow_support import guard_evidence_outputs
 
 
@@ -236,22 +236,9 @@ def collect_observations(report, records, executed, artifact, execution, timeout
 
 def consume(args, report, directory):
     producer, artifact = producer_inputs(args, report)
-    from startup import measured_host, select_loader
     measured_host(args, report, directory)
-    loader = args.loader
-    if loader:
-        suffix = "elf" if report["host"]["os"] == "Linux" else "macho"
-        expected = "bin/ape-" + report["host"]["execution_arch"] + "." + suffix
-        entries = [item for item in loader_inputs(component("cosmocc")).values() if item["path"] == expected]
-        if len(entries) != 1 or sha256(loader) != entries[0]["sha256"]:
-            raise BuildError("Explicit loader differs from locked native helper; use a supplied helpers.json bundle for derived loaders")
-        loader.chmod(loader.stat().st_mode | 0o111)
-        report["loader"] = {**identity(loader), "origin": "official cosmocc lock"}
-    else:
-        selected = select_loader(args, report)
-        loader = Path(selected[0]) if selected else None
-    if report["host"]["os"] != "Windows" and not loader:
-        raise BuildError("Linux/macOS validation requires supplied native loader", "blocked")
+    selected = probe_loader(args, report, producer)
+    loader = Path(selected[0]) if selected else None
     args.artifact.chmod(args.artifact.stat().st_mode | 0o111)
     argv = ([loader] if loader else []) + [args.artifact, "--" + args.probe_mode]
     if loader:
@@ -336,8 +323,8 @@ def import_guest(args, report):
     loader = suite["argv"][0]
     if suite["argv"] != [loader, target, "--suite", "--launcher", loader, "--fixture-root", "/tmp"] or loader not in before:
         raise BuildError("Guest process must use explicit loader/program argv with no shell")
-    expected_loader = producer.get("portable_helpers", {}).get("loader", {}).get("sha256")
-    if expected_loader and before[loader] != expected_loader:
+    expected_loader = probe_arm_loader(producer, guest["page_size"])["sha256"]
+    if before[loader] != expected_loader:
         raise BuildError("Guest loader differs from producer's derived portable helper")
     if suite["status"] != "pass" or suite["exit_code"] != 0 or suite["actual"]["exit_code"] != 0 or suite["actual"]["stderr"]:
         raise BuildError("Guest M2 process/inheritance command did not return a clean success")
@@ -369,10 +356,7 @@ def guest_manifest(args, report):
     if not args.manifest or not args.loader or not args.loader.is_file():
         raise BuildError("Guest manifest output and supplied ARM64 loader are required", "blocked")
     loader = identity(args.loader)
-    expected_loader = producer.get("portable_helpers", {}).get("loader", {}).get("sha256")
-    if not expected_loader:
-        entries = [item for item in loader_inputs(component("cosmocc")).values() if item["path"] == "bin/ape-aarch64.elf"]
-        expected_loader = entries[0]["sha256"] if len(entries) == 1 else None
+    expected_loader = probe_arm_loader(producer, args.page_size)["sha256"]
     if loader["sha256"] != expected_loader:
         raise BuildError("Guest loader SHA-256 differs from producer's supplied/locked ARM64 helper")
     arm = next(item for item in artifact["headers"]["slices"] if item["machine"] == 183)

@@ -758,7 +758,7 @@ def loader_route(receipt, supplier, resolve, *, controlled_probe=False):
     loader = receipt['loader']
     selected_file(loader, resolve)
     name = f'ape-{arch}.elf'
-    official = next(entry for entry in loader_inputs(locked.component('cosmocc')).values() if entry["path"] == 'bin/' + name)
+    official = loader_inputs(locked.component('cosmocc'))['bin/' + name]
     if arch == 'aarch64' and page == 65536:
         portable = supplier['portable_helpers']
         check_portable_helper(portable, locked)

@@ -14,6 +14,10 @@
 
 Ubuntu 锁、下载拒绝和原件保护定向测试 31 项通过。B5 原生 I/O 在 Linux x64 和 Windows x64 分别通过 20 和 21 项，在 ARM64 全系统 64 KiB 来宾通过，18 项 I/O 合同与两项特权预检合同通过。Windows ABI 的 NTFS 四项、TCP、UDP、线程及脱离后的管道通过。detached-console 仍失败，文件和后台重定向均收到子孙两代输出，保留下述平台限制判定。见 b5/targeted.log、b5/io-b5、b5/b5-native-contracts.log 和 b5/root-contracts.log。首次离线检查在派生视图生成前因缺件被拒，保留 b5/offline-b5。
 
+在 `6892e8b4` 上，Ubuntu 普通检查 844 项通过、271 项条件跳过。Fast all 实际执行 159 项及包外 C 编译。WSL 对工作区换行的判断不同，此次本地 SDK 标记为工作树有修改，仅作快速验证。断网第一轮 Hello 与 QuickJS eval 的 17 项及 CI 身份拒绝合同通过。对应原件在 b5/ordinary-check、fast、offline-b5-r2 和 b5-identity.log。后续加载器选路修复涉及 SDK 配方，须重新供应。
+
+重发包的官方 ARM64 加载器通过 4 KiB 全系统来宾 I/O 对照。对同一对 pages64k ELF 使用相同资源重打包，在 64 KiB 全系统内核上，补丁版与供应 APE 摘要一致并退出 0；未修改源码版和随包版的两段余数均为 49152，实际均因 PT_LOAD 对齐错误退出 127。保留 `0001-preserve-load-alignment.patch`。原件见 b5/official-arm64 和 b5/alignment-control-r2。首次复打漏加 ZIP 资源，在最终字节比较时中止，保留 b5/alignment-control。
+
 ## B4 候选
 
 当前[统一锁的 B4 快照](../../toolchains/m31-5.1.0-b4.lock.json)为 selected_pending_validation，SHA-256 为 `2172567c26c041a4054837ce39a29a65943e9df86d8bded740cc48a0586bec16`，input_id 为 `52d15f1d2cf3dd37ecb7f481e2e0b4e4081cf6bd9750ce96224de3a59ce26c75`。与 B3 相比，仅 scripts/input_lock.py 的配方摘要和长度变化。实际授权以 [CI 说明](../development/ci.md)为准。分支判断在共享入口按大小写复核，离线构建保留同样的授权范围。长测按实际锁状态标记加载器。五份发布材料及 M3 原生矩阵的 SDK 生产报告现在都在考虑平台差异前核对输入身份，拒绝混入探针。

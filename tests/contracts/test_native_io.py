@@ -16,6 +16,21 @@ CLI = ROOT / "scripts/native_io.py"
 
 
 class NativeIOContract(unittest.TestCase):
+    @patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path])
+    def test_arm64_loader_route_never_falls_back_to_the_official_file_on_64k(self):
+        from startup import BuildError, probe_arm_loader, probe_loader
+        from types import SimpleNamespace
+        identity, controlled, _ = current_fixture_scope()
+        producer = dict(report_kind="native-io", input_lock=identity, controlled_probe=controlled)
+        official = probe_arm_loader(producer, 4096, controlled)
+        self.assertEqual(official["size_bytes"], 9072)
+        host = dict(os="Linux", execution_arch="aarch64", page_size=65536)
+        with self.assertRaisesRegex(BuildError, "derived portable helper"):
+            probe_arm_loader(producer, 65536, controlled)
+        with self.assertRaisesRegex(BuildError, "derived portable helper"):
+            probe_loader(SimpleNamespace(loader=Path("unused"), controlled_probe=controlled),
+                         {"host": host}, producer)
+
     def test_shared_delete_preserves_handle_and_denial_preserves_both_names(self):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             from native_io_windows import RenameScenario, replacement_matches
@@ -97,6 +112,25 @@ class NativeIOContract(unittest.TestCase):
             self.assertEqual(report["scope"], "manifest")
             self.assertEqual(report["commands"], [])
             self.assertEqual(report["cases"], [])
+            for key in ("portable_helpers", "loader", "sha256"):
+                damaged = json.loads(producer.read_bytes())
+                if key == "portable_helpers":
+                    del damaged[key]
+                elif key == "loader":
+                    del damaged["portable_helpers"][key]
+                else:
+                    damaged["portable_helpers"][key] = "1" * 64
+                bad = work / (key + ".json")
+                bad.write_text(json.dumps(damaged), encoding="utf-8")
+                output = work / (key + "-manifest.json")
+                rejected = subprocess.run([sys.executable, CLI, "guest-manifest", "--build-report", bad,
+                                           "--artifact", producer.parent / "artifacts/native-io.com",
+                                           "--loader", producer.parent / "artifacts/ape-aarch64.elf",
+                                           "--page-size", "65536", "--manifest", output,
+                                           "--report", work / (key + "-result.json")],
+                                          capture_output=True, timeout=30)
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertFalse(output.exists())
 
     def changed_guest(self, mutate):
         producer = Path(os.environ["QAPLET_TEST_IO_PRODUCER"])

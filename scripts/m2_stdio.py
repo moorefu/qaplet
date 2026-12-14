@@ -16,10 +16,10 @@ from build_ape import (BuildError, audit, identity, link_portable, native_toolch
                        prepare_portable_helpers, publish_ape, run, verify_inputs)
 from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
-from input_lock import loader_inputs, component, consume_identity
+from input_lock import component, consume_identity
 from native_toolchain import recheck
 from nightly_toolchain import write_json
-from startup import check_ci_commit, ci_facts, measured_host, select_loader
+from startup import check_ci_commit, ci_facts, measured_host, probe_loader, probe_arm_loader
 
 NAME = "m2-stdio"
 # A probe pass records a measured backend choice, never a product capability.
@@ -159,19 +159,9 @@ def collect(report, records, event, required, execution):
 
 
 def consume(args, report, directory):
-    _, artifact = producer_inputs(args, report)
+    producer, artifact = producer_inputs(args, report)
     measured_host(args, report, directory)
-    if args.loader:
-        suffix = "elf" if report["host"]["os"] == "Linux" else "macho"
-        name = "bin/ape-" + report["host"]["execution_arch"] + "." + suffix
-        entries = [f for f in loader_inputs(component("cosmocc")).values() if f["path"] == name]
-        if len(entries) != 1 or sha256(args.loader) != entries[0]["sha256"]:
-            raise BuildError("Explicit native loader differs from locked official helper")
-        args.loader.chmod(args.loader.stat().st_mode | 0o111)
-        report["loader"] = identity(args.loader)
-        loader = [str(args.loader)]
-    else:
-        loader = select_loader(args, report)
+    loader = probe_loader(args, report, producer)
     executable = directory / (NAME + (".exe" if os.name == "nt" else ".com"))
     shutil.copyfile(args.artifact, executable)
     executable.chmod(executable.stat().st_mode | 0o111)
@@ -208,7 +198,7 @@ def guest_manifest(args, report):
     if not args.manifest or not args.loader or not args.loader.is_file():
         raise BuildError("Guest manifest and supplied ARM64 loader required", "blocked")
     loader = identity(args.loader)
-    expected = producer.get("portable_helpers", {}).get("loader", {}).get("sha256")
+    expected = probe_arm_loader(producer, args.page_size)["sha256"]
     if loader["sha256"] != expected:
         raise BuildError("Guest loader differs from supplied portable helper")
     arm = next(s for s in artifact["headers"]["slices"] if s["machine"] == 183)
@@ -251,7 +241,7 @@ def import_guest(args, report):
     before = {f["guest_path"]: f["sha256"] for f in guest["files"]}
     if len(before) != len(guest["files"]) or before != facts["file_sha256"] or before != facts["file_sha256_after"]:
         raise BuildError("Guest payload before/after identities conflict")
-    if before.get("/payload/m2-stdio.com") != artifact["sha256"] or before.get("/payload/m2-stdio-loader.elf") != producer["portable_helpers"]["loader"]["sha256"]:
+    if before.get("/payload/m2-stdio.com") != artifact["sha256"] or before.get("/payload/m2-stdio-loader.elf") != probe_arm_loader(producer, facts["page_size"])["sha256"]:
         raise BuildError("Guest probe/loader differs from Ubuntu supply")
     suites = [c for c in guest["cases"] if c["argv"] == ["/payload/m2-stdio-loader.elf", "/payload/m2-stdio.com", "--suite"]]
     if len(suites) != 1 or suites[0]["status"] != "pass":
