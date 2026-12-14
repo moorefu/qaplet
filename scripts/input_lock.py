@@ -50,15 +50,17 @@ def exact_hash(value, width=64):
 
 def selected_inputs(components, tree, version):
     q, n, h, s = (components[key] for key in MANIFESTS)
+    release = n["source"]["provider"] == "github-release"
     return {
         "quickjs": {"repository": q["repository"], "commit": q["commit"], "git_tree_oid": tree,
                     "version_file": version, "upstream_sha256": q["upstream"]["sha256"],
                     "source_sha256": q["source"]["sha256"], "patchset_sha256": q["patch_manifest_sha256"]},
         "cosmocc": {"archive": n["archive"], "component_manifest_sha256": sha(canonical(n["files"])),
-                    "run": n["source"]["github"], "libc_source": n["libc_source"], "signed_attestation": False},
+                    ("release" if release else "run"): n["source"]["github"],
+                    "libc_source": n["libc_source"], "signed_attestation": False},
         "ape_helpers": {"commit": h["commit"], "git_tree_oid": h["git_tree"],
                         "component_manifest_sha256": sha(canonical(h["files"])),
-                        "nightly_archive_sha256": h["toolchain_archive_sha256"]},
+                        ("toolchain_archive_sha256" if release else "nightly_archive_sha256"): h["toolchain_archive_sha256"]},
         "startup_loaders": {"zig": s["zig"], "source": s["source"], "recipe": s["recipe"]},
         "native_toolchain_recipe": "official-assimilate-linux-x86_64-v1"}
 
@@ -122,14 +124,25 @@ class InputLock:
 
     def validate_selection(self):
         from quickjs_source import SourceError, validate_lock as validate_source
-        from nightly_toolchain import validate_lock as validate_nightly
+        from nightly_toolchain import release_source, validate_lock as validate_toolchain
         value, components = self.value, self.components
         q, n, h, s = (components[key] for key in MANIFESTS)
         try:
             validate_source(q)
         except SourceError as error:
             raise ValueError("Invalid bound QuickJS manifest: " + str(error)) from error
-        validate_nightly(n)
+        validate_toolchain(n)
+        receipt = self.root / "toolchains/cosmocc.acquisition.json"
+        if n["source"].get("provider") == "github-release":
+            if release_source(receipt, n["archive"]) != n["source"]:
+                raise ValueError("Release receipt differs from component source")
+            provider_key = "toolchain_archive_sha256"
+        elif n["source"].get("provider") == "github-actions":
+            if sha(receipt.read_bytes()) != n["source"]["acquisition_report_sha256"]:
+                raise ValueError("Nightly receipt differs from component source")
+            provider_key = "nightly_archive_sha256"
+        else:
+            raise ValueError("Unified inputs require a fixed GitHub artifact or release")
         selection = value["selection"]
         quickjs = selection["quickjs"]
         exact_hash(quickjs["git_tree_oid"], 40)
@@ -145,8 +158,11 @@ class InputLock:
             raise ValueError("QuickJS VERSION conflicts with source manifest")
         exact_hash(h["commit"], 40)
         exact_hash(h["git_tree"], 40)
-        if h["toolchain_archive_sha256"] != n["archive"]["sha256"] or s["source"]["nightly_archive_sha256"] != n["archive"]["sha256"]:
+        if h["toolchain_archive_sha256"] != n["archive"]["sha256"] or s["source"][provider_key] != n["archive"]["sha256"]:
             raise ValueError("Helper provider archive conflict")
+        loader = next(item for item in n["files"] if item["path"] == "bin/ape-m1.c")
+        if s["source"]["path"] != loader["path"] or s["source"]["sha256"] != loader["sha256"]:
+            raise ValueError("Mac loader source differs from toolchain manifest")
         required = set()
         for key, parent in (("quickjs", "third_party/quickjs"), ("ape_helpers", "third_party/ape-helpers")):
             patches = read_json(self.root / parent / "patches.json")
@@ -245,13 +261,16 @@ def check_loader_bundle(bundle, locked, selected_loader=None):
     keys = [(entry["os"], entry["arch"]) for entry in entries]
     if len(keys) != len(targets) or set(keys) != set(targets):
         raise ValueError("Distributed helper target inventory is incomplete or conflicting")
-    nightly = {entry["path"]: entry for entry in locked.component("cosmocc")["files"]}
+    toolchain = locked.component("cosmocc")
+    release = toolchain["kind"] == "cosmocc-release"
+    origin = "unchanged official cosmocc loader" if release else "unchanged official Nightly loader"
+    nightly = {entry["path"]: entry for entry in toolchain["files"]}
     for entry, target in zip(entries, keys):
         filename = targets[target]
         if entry["file"] != filename:
             raise ValueError("Distributed helper filename differs from its locked target")
         official = nightly.get("bin/" + filename)
-        if (official and same_content(entry, official) and entry.get("origin") == "unchanged official Nightly loader"
+        if (official and same_content(entry, official) and entry.get("origin") == origin
                 and "source" not in entry):
             continue
         if target == ("Linux", "aarch64"):
@@ -265,7 +284,7 @@ def check_loader_bundle(bundle, locked, selected_loader=None):
         elif target == ("Darwin", "aarch64"):
             startup = locked.component("startup_loaders")
             if (entry.get("origin") != "Ubuntu Zig cross-build of unchanged locked ape-m1.c" or
-                    not same_content(bundle["source"]["nightly_lock"], locked.value["manifests"]["cosmocc"]) or
+                    not same_content(bundle["source"]["cosmocc_lock" if release else "nightly_lock"], locked.value["manifests"]["cosmocc"]) or
                     not same_content(bundle["source"]["helper_lock"], locked.value["manifests"]["startup_loaders"]) or
                     not same_content(bundle["toolchain"]["archive"], startup["zig"]) or
                     bundle["toolchain"]["zig"]["sha256"] != startup["zig"]["compiler_sha256"] or

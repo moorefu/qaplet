@@ -166,7 +166,8 @@ def refusal_cases(args, report, directory):
                 lock["tools"][0]["sha256"] = "0" * 64
                 expectation = (1, "placeholder")
             elif name == "conflicting-provenance":
-                lock["source"]["github"]["artifact_sha256"] = "b" * 64
+                field = "asset_sha256" if lock["kind"] == "cosmocc-release" else "artifact_sha256"
+                lock["source"]["github"][field] = "b" * 64
                 expectation = (1, "digest/length differs")
             elif name == "missing-archive":
                 expectation = (2, "cache is missing")

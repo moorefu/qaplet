@@ -158,19 +158,20 @@ def build(args, report, directory, lock):
     if platform.system() != "Linux" or platform.freedesktop_os_release().get("ID") != "ubuntu" or report["host"]["execution_arch"] != "x86_64":
         raise BuildError("Loader builds require Ubuntu x86_64; other hosts only validate supplied bytes", "blocked")
     tree = verify_tree(args, lock, archive)
-    nightly = component("cosmocc")
-    if nightly["archive"]["sha256"] != lock["source"]["nightly_archive_sha256"]:
-        raise BuildError("Loader source Nightly archive differs from lock")
+    nightly = component("cosmocc", purpose=args.purpose)
+    provider = "toolchain_archive_sha256" if nightly["kind"] == "cosmocc-release" else "nightly_archive_sha256"
+    if nightly["archive"]["sha256"] != lock["source"][provider]:
+        raise BuildError("Loader source archive differs from lock")
     original = args.toolchain_cache.resolve() / nightly["archive"]["sha256"] / "tree"
     files = {entry["path"]: entry for entry in nightly["files"]}
     inputs = []
     for name in ("ape-x86_64.elf", "ape-aarch64.elf", "ape-x86_64.macho", "ape-m1.c"):
         path = original / "bin" / name
         if not path.is_file():
-            raise BuildError("Locked Nightly loader input missing: " + name, "blocked")
+            raise BuildError("Locked loader input missing: " + name, "blocked")
         observed = identity(path)
         if observed["sha256"] != files["bin/" + name]["sha256"] or observed["size_bytes"] != files["bin/" + name]["size_bytes"]:
-            raise BuildError("Nightly loader input identity mismatch: " + name)
+            raise BuildError("Loader input identity mismatch: " + name)
         inputs.append(observed)
     source = original / lock["source"]["path"]
     if sha256(source) != lock["source"]["sha256"]:
@@ -194,7 +195,8 @@ def build(args, report, directory, lock):
         path = output / name
         shutil.copyfile(original / "bin" / name, path)
         path.chmod(0o555)
-        report["helpers"].append({"os": system, "arch": arch, "file": name, **identity(path), "origin": "unchanged official Nightly loader"})
+        origin = "unchanged official cosmocc loader" if nightly["kind"] == "cosmocc-release" else "unchanged official Nightly loader"
+        report["helpers"].append({"os": system, "arch": arch, "file": name, **identity(path), "origin": origin})
     if args.producer_report:
         producer = args.portable_producer
         supplied = producer["portable_helpers"]["loader"]
@@ -213,20 +215,22 @@ def build(args, report, directory, lock):
     helper.chmod(0o555)
     report["helpers"].append({"os": "Darwin", "arch": "aarch64", "file": helper.name, **identity(helper),
                               "origin": "Ubuntu Zig cross-build of unchanged locked ape-m1.c", "inspection": macho_facts(helper)})
-    report["source"] = {"inputs": inputs, "nightly_lock": identity(ROOT / "toolchains/cosmocc.lock.json"), "helper_lock": identity(args.lock)}
+    key = "cosmocc_lock" if nightly["kind"] == "cosmocc-release" else "nightly_lock"
+    report["source"] = {"inputs": inputs, key: identity(ROOT / "toolchains/cosmocc.lock.json"), "helper_lock": identity(args.lock)}
     report["toolchain"] = {"zig": identity(compiler), "archive": identity(archive), "version": lock["zig"]["version"],
                            "tree_verification": "every file/type/path against pinned original archive"}
     report["build"] = {"argv": list(map(str, argv)), "cwd": str(work), "host": report["host"], "recipe": lock["recipe"]}
     # Source and compiler inputs are independently rechecked after compilation.
     verify_tree(args, lock, archive)
     if any(sha256(entry["path"]) != entry["sha256"] for entry in inputs):
-        raise BuildError("Nightly loader input changed during helper build")
+        raise BuildError("Loader input changed during helper build")
     report.update(status="pass", reason="Separate loaders distributed; Mac ARM64 native acceptance still requires host run")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("fetch", "verify", "build"))
+    parser.add_argument("--controlled-probe", action="store_true")
     parser.add_argument("--lock", type=Path, default=ROOT / "toolchains/startup-loaders.lock.json")
     parser.add_argument("--zig-cache", type=Path, default=ROOT / ".cache/tools/zig/0.15.2")
     parser.add_argument("--toolchain-cache", type=Path, default=ROOT / ".cache/toolchains/cosmocc")
@@ -242,10 +246,12 @@ def main():
               "status": "not_run", "reason": "", "started_at": now(), "finished_at": None,
               "host": host_facts(), "ci": ci_facts(), "helpers": [], "commands": [], "source": None, "toolchain": None, "build": None}
     try:
-        lock = attach(report, "fetch" if args.operation == "fetch" else "build").component("startup_loaders", args.lock)
+        args.purpose = "fetch" if args.operation == "fetch" else "probe" if args.controlled_probe else "build"
+        report["controlled_probe"] = args.controlled_probe
+        lock = attach(report, args.purpose).component("startup_loaders", args.lock)
         if args.operation == "build" and args.producer_report:
             producer = read_json(args.producer_report)
-            locked = consume_identity(producer, report)
+            locked = consume_identity(producer, report, args.purpose)
             if producer.get("status") != "pass" or producer.get("report_kind") != "ape-build":
                 raise BuildError("A passing portable producer report is required for the ARM64 loader override")
             check_portable_helper(producer["portable_helpers"], locked)

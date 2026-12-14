@@ -109,11 +109,11 @@ def select_loader(args, report):
         check_portable_helper(portable, locked)
         entries = [{**portable["loader"], "file": "ape-aarch64.elf", "origin": "controlled source-built ARM64 loader"}]
     else:
-        # Exact official loader identities are already in the committed Nightly lock.
+        # Exact official loader identities are already in the committed cosmocc lock.
         suffix = "elf" if host["os"] == "Linux" else "macho"
         name = "ape-" + host["execution_arch"] + "." + suffix
         locked = component("cosmocc", purpose=consumption_purpose("build", getattr(args, "controlled_probe", False)))
-        entries = [{"file": name, **entry, "origin": "official Nightly lock"} for entry in locked["files"] if entry["path"] == "bin/" + name]
+        entries = [{"file": name, **entry, "origin": "official cosmocc lock"} for entry in locked["files"] if entry["path"] == "bin/" + name]
     if len(entries) != 1:
         raise BuildError("Exactly one native loader matching actual OS/architecture required", "blocked")
     entry = entries[0]

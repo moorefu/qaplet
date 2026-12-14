@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Explicitly acquire the exact GitHub Nightly ZIP named by the existing lock.
+"""Explicitly acquire the exact GitHub Release or Actions ZIP named by the lock.
 
 This bootstrap is separate from the offline build. An expired/unavailable
 upstream artifact fails without choosing a rolling channel or rewriting a lock.
@@ -16,9 +16,23 @@ import sys
 import uuid
 
 from input_lock import attach
-from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
-from nightly_toolchain import validate_lock, write_json
+from nightly_toolchain import RELEASE_API, validate_lock, write_json
+
+
+def download_request(source):
+    if source["provider"] == "github-release":
+        # Public, immutable-by-digest input. Never forward CI credentials.
+        return (f"{RELEASE_API}/releases/assets/{source['github']['asset_id']}",
+                b"Accept: application/octet-stream\n", None)
+    if source["provider"] != "github-actions":
+        raise ValueError("Expected a fixed GitHub Release or Actions artifact")
+    token = os.environ.get("GH_TOKEN")
+    if not token:
+        raise PermissionError("Explicit GitHub artifact acquisition requires GH_TOKEN in the environment")
+    if "\r" in token or "\n" in token:
+        raise ValueError("Invalid authentication token format")
+    return source["url"], ("Authorization: Bearer " + token + "\nAccept: application/vnd.github+json\n").encode(), token
 
 
 def main():
@@ -47,16 +61,15 @@ def main():
         lock = attach(report, "fetch").component("cosmocc", args.lock)
         validate_lock(lock)
         report["lock_sha256"] = sha256(args.lock)
-        if lock["source"].get("provider") != "github-actions":
-            raise ValueError("This explicit bootstrap requires a locked official GitHub Nightly artifact")
+        if lock["source"]["provider"] == "github-release":
+            report["report_kind"] = "locked-release-download"
         report["source"] = lock["source"]
         if not args.archive.exists():
-            token = os.environ.get("GH_TOKEN")
-            if not token:
+            try:
+                url, headers, token = download_request(lock["source"])
+            except PermissionError:
                 report["status"] = "blocked"
-                raise ValueError("Explicit GitHub artifact acquisition requires GH_TOKEN in the environment")
-            if "\r" in token or "\n" in token:
-                raise ValueError("Invalid authentication token format")
+                raise
             curl = shutil.which("curl")
             if not curl:
                 report["status"] = "blocked"
@@ -64,18 +77,21 @@ def main():
             args.archive.parent.mkdir(parents=True, exist_ok=True)
             argv = [curl, "--disable", "--proto", "=https", "--proto-redir", "=https",
                     "--location", "--fail", "--silent", "--show-error", "--max-time", str(args.timeout),
-                    "--header", "@-", "--output", str(partial), lock["source"]["url"]]
+                    "--header", "@-", "--output", str(partial), url]
             record = {"argv": argv, "cwd": str(ROOT), "started_at": now(), "exit_code": None,
                       "timeout_seconds": args.timeout + 10, "timed_out": False,
                       "stdout_log": str(directory / "download.stdout.log"),
                       "stderr_log": str(directory / "download.stderr.log")}
             report["commands"].append(record)
             try:
-                result = subprocess.run(argv, input=("Authorization: Bearer " + token + "\nAccept: application/vnd.github+json\n").encode(),
+                result = subprocess.run(argv, input=headers,
                                         capture_output=True, timeout=args.timeout + 10, cwd=ROOT)
                 record["exit_code"] = result.returncode
                 # Sanitize even exceptional curl diagnostics before persisting bytes.
-                output, errors = result.stdout.replace(token.encode(), b"[redacted]"), result.stderr.replace(token.encode(), b"[redacted]")
+                output, errors = result.stdout, result.stderr
+                if token:
+                    output = output.replace(token.encode(), b"[redacted]")
+                    errors = errors.replace(token.encode(), b"[redacted]")
             except subprocess.TimeoutExpired:
                 record["timed_out"] = True
                 output, errors = b"", b"Bounded archive acquisition timed out\n"
@@ -87,7 +103,7 @@ def main():
             measured = {"sha256": sha256(partial), "size_bytes": partial.stat().st_size}
             if measured != lock["archive"]:
                 raise ValueError("Downloaded original ZIP SHA-256/length differs from lock")
-            os.replace(partial, args.archive)
+            os.link(partial, args.archive)
         if {"sha256": sha256(args.archive), "size_bytes": args.archive.stat().st_size} != lock["archive"]:
             raise ValueError("Existing archive SHA-256/length differs from lock; refusing overwrite")
         report.update(status="pass", reason="Exact locked original ZIP verified; cache extraction/compiler checks remain separate",

@@ -1,6 +1,6 @@
 {
   "schema": "qaplet.toolchain-lock.v3",
-  "lock_state": "pinned",
+  "lock_state": "selected_pending_validation",
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
@@ -9,18 +9,18 @@
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
-      "sha256": "0617d6536f4dcf027889c1bd8c191bf34944c89fb3dd227aee07e9bb3c3f8469",
-      "size_bytes": 706612
+      "sha256": "74f146e6fe374079c7d6546a9456249eb861e3d3b578fcd9c21bf28f583c9fdc",
+      "size_bytes": 715782
     },
     "ape_helpers": {
       "path": "third_party/ape-helpers/source.lock.json",
-      "sha256": "5a1ebbd33f0620256d725b07099c23666222f9985fa0017033efdba9d97ec731",
-      "size_bytes": 16140
+      "sha256": "6a784eccb164e2c66a985db6d64cf6fb0ed2304b55a2652d0ab3a66238aa554d",
+      "size_bytes": 16132
     },
     "startup_loaders": {
       "path": "toolchains/startup-loaders.lock.json",
-      "sha256": "f11705c9860d06f997f6af7e411a52de1bc10df54bcd094bad715aec12524658",
-      "size_bytes": 1283
+      "sha256": "f3fd83c0c3185e0278d59273458b29abc7f0a896bf69c6577fb3a7729452cc5f",
+      "size_bytes": 1285
     }
   },
   "metadata": [
@@ -126,8 +126,8 @@
     },
     {
       "path": "toolchains/cosmocc.acquisition.json",
-      "sha256": "6bf1a137ffb96afca109aa7cd3c62fde3e87256d8083350189fa7242c0ae2a7d",
-      "size_bytes": 20171
+      "sha256": "8ae879d043ddd519ca5821cb7d39f6e987d259e00a63742c8c2b951bf0b95db7",
+      "size_bytes": 13159
     }
   ],
   "recipes": [
@@ -138,12 +138,12 @@
     },
     {
       "path": "scripts/ape_helpers.py",
-      "sha256": "465b22aeb3de7ab13ec864db5c57f40979a4dca6e081031305d23c8f416edd82",
+      "sha256": "9efe7c203a535842e2ca2e4590b7ab6e12df84bdf5aaa19b49f4b91a3f741409",
       "size_bytes": 13883
     },
     {
       "path": "scripts/build_ape.py",
-      "sha256": "e30b71d77dab83b8f11aa48337401a554d87da6bceeb2ab8116d13c1be06ca5a",
+      "sha256": "973a83e3749147dba493eabe823c0177166e5a77cea0d6ce3aeb6bccff710c19",
       "size_bytes": 29509
     },
     {
@@ -153,23 +153,23 @@
     },
     {
       "path": "scripts/foundation.py",
-      "sha256": "e86e5eaabf356860a03a93e790548a7f6b91f38a2146f84c965dafcbe9a108ed",
+      "sha256": "f01b3ebe81dabae26018a55fb7d8c40d1293f199218c0a7cb28c630c7b6b37d7",
       "size_bytes": 22208
     },
     {
       "path": "scripts/input_lock.py",
-      "sha256": "07675578edcb1fa04d81a64ec8aec4ab43cedf9d08c47fb4abc3ba5fa643cfb8",
-      "size_bytes": 23333
+      "sha256": "b83da79211c5e49aa0db50e685a947fe4d22d3d4e6445a03678ffc0a7763f27d",
+      "size_bytes": 24655
     },
     {
       "path": "scripts/native_toolchain.py",
-      "sha256": "6d4c943b2c5c82bed925658f44dbf7886b9ef0ad6b053a5add508c401eb3658f",
+      "sha256": "ebc6a32de983df1c37cadb1a71ba524ee4857cb733e5eb0a309a3cbc2dd31960",
       "size_bytes": 10283
     },
     {
       "path": "scripts/nightly_toolchain.py",
-      "sha256": "d8c9ee2ebf5b94d865d85484f42404ab6cc8fae4da895d954de6b2a0cdb0377e",
-      "size_bytes": 37356
+      "sha256": "d657fb26d876dd1dca8f1e97bbdaac4da4f0db91223d9ad00f7d8d2d2c8271a8",
+      "size_bytes": 42716
     },
     {
       "path": "scripts/quickjs_source.py",
@@ -178,8 +178,8 @@
     },
     {
       "path": "scripts/startup_loaders.py",
-      "sha256": "b8a04f5577a3ffca4b05caef98bf2c23b0961b48804baa0e4c6a95d3ce3c8bdc",
-      "size_bytes": 15679
+      "sha256": "30b343c9010200c72d71932dfff6be2929791d4b84ad33a8bc461f5dc9718875",
+      "size_bytes": 16158
     },
     {
       "path": "tests/native/ape_hello.c",
@@ -204,30 +204,23 @@
     },
     "cosmocc": {
       "archive": {
-        "sha256": "f2f984d3a9790674fc0da11c1c00a32d4fe3f8dafde99af74b0c6dc24a2a16cf",
-        "size_bytes": 419652152
+        "sha256": "a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0",
+        "size_bytes": 440852161
       },
-      "component_manifest_sha256": "7fb33fe4d27fdfe0297ec3ea2bc798e08e453649e889eaa355f60191e1481195",
-      "run": {
-        "artifact_expired": false,
-        "artifact_head_sha": "aefad27c09ffda64c6ac64bd69f758e9f9c7b91d",
-        "artifact_id": 13031425078,
-        "artifact_metadata_sha256": "dcaf6335590ea3f316359769ec79740913e99ad857d92000c1f1a06e0bd121db",
-        "artifact_name": "cosmocc",
-        "artifact_sha256": "f2f984d3a9790674fc0da11c1c00a32d4fe3f8dafde99af74b0c6dc24a2a16cf",
-        "artifact_size_bytes": 419652152,
-        "artifact_workflow_run_id": 41169443573,
-        "head_sha": "aefad27c09ffda64c6ac64bd69f758e9f9c7b91d",
+      "component_manifest_sha256": "b210e61f1d723f7a319618e8847f4216a4c8dcc3137f7d5cb5eca91e01b0049c",
+      "release": {
+        "asset_id": 862763877,
+        "asset_name": "cosmocc-5.0.0.zip",
+        "asset_sha256": "a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0",
+        "asset_size_bytes": 440852161,
+        "release_id": 477384805,
         "repository": "jart/cosmopolitan",
-        "run_conclusion": "success",
-        "run_id": 41169443573,
-        "run_metadata_sha256": "6b59b5902477d11fdd4ed124e57918f85582babd19be54c3f0e47305064836ea",
-        "run_status": "completed",
-        "workflow_path": ".github/workflows/nightly-cosmocc.yml"
+        "tag": "5.0.0",
+        "tag_commit": "a520dc7b7eab5cda8fbd7eb6245d66cf59005b13"
       },
       "libc_source": {
         "commit": null,
-        "reason": "No verified mapping from this Nightly archive to a Cosmopolitan source commit",
+        "reason": "Release metadata does not independently prove the bundled libc source",
         "status": "unproven"
       },
       "signed_attestation": false
@@ -236,7 +229,7 @@
       "commit": "aefad27c09ffda64c6ac64bd69f758e9f9c7b91d",
       "git_tree_oid": "39b98a5a1aca0ce501d3c8b5cc80c630468b3b63",
       "component_manifest_sha256": "ff8ef45fbca33b1abca0cc126cdee072904c198a990905227e1c4ca78287417b",
-      "nightly_archive_sha256": "f2f984d3a9790674fc0da11c1c00a32d4fe3f8dafde99af74b0c6dc24a2a16cf"
+      "toolchain_archive_sha256": "a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0"
     },
     "startup_loaders": {
       "zig": {
@@ -250,7 +243,7 @@
         "license": "MIT; bundled components retain their own licenses in the original archive"
       },
       "source": {
-        "nightly_archive_sha256": "f2f984d3a9790674fc0da11c1c00a32d4fe3f8dafde99af74b0c6dc24a2a16cf",
+        "toolchain_archive_sha256": "a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0",
         "path": "bin/ape-m1.c",
         "sha256": "78af79e20abbb3f99a97355959b59bd58949564064adb754f0302ebabb4bf7a3",
         "upstream_file_commit": "aefad27c09ffda64c6ac64bd69f758e9f9c7b91d",

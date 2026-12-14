@@ -214,7 +214,7 @@ def native_supply(args, report, output):
     if system == 'Linux' and arch == 'aarch64' and report['host']['page_size'] != 65536:
         path = supply / 'official-arm64' / ARM_LOADER
         report['loader'] = {**require_identity(path, official_arm_loader()), 'os': system, 'arch': arch,
-                            'origin': 'unchanged official Nightly loader'}
+                            'origin': 'unchanged official cosmocc loader'}
         path.chmod(path.stat().st_mode | 0o111)
         loader = [str(path)]
     report.update(lineage=identity(supply / LINEAGE), source=args.commit, recipe=lineage['recipe'], sdk=lineage['sdk'])

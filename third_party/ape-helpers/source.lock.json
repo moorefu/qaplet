@@ -8,8 +8,8 @@
   "acquisition": "Connected GitHub contents API with exact commit ref; UTF-8 bytes staged without transformation; local Git blob hashes cross-checked against official directory/tree metadata for seven compile inputs, BUILD.mk and LICENSE",
   "license": "per-file ISC or MIT",
   "cache_root": ".cache/sources/ape-loader/aefad27c09ffda64c6ac64bd69f758e9f9c7b91d",
-  "source_identity_scope": "Independently pinned sources for newly derived helpers. No source mapping asserted for shipped loader, shipped apelink, or bundled Nightly libc.",
-  "toolchain_archive_sha256": "f2f984d3a9790674fc0da11c1c00a32d4fe3f8dafde99af74b0c6dc24a2a16cf",
+  "source_identity_scope": "Independently pinned sources for newly derived helpers. No source mapping asserted for shipped loader, shipped apelink, or bundled libc.",
+  "toolchain_archive_sha256": "a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0",
   "files": [
     {
       "path": "LICENSE",

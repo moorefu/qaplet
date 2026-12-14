@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Pinned source-built Linux ARM64 loader and alignment-preserving APE packer.
 
-These are independently derived helpers, not provenance claims about Nightly's
+These are independently derived helpers, not provenance claims about cosmocc's
 bundled libc or tools. Original supplier caches are never modified.
 """
 import argparse

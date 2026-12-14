@@ -246,7 +246,7 @@ def consume(args, report, directory):
         if len(entries) != 1 or sha256(loader) != entries[0]["sha256"]:
             raise BuildError("Explicit loader differs from locked native helper; use a supplied helpers.json bundle for derived loaders")
         loader.chmod(loader.stat().st_mode | 0o111)
-        report["loader"] = {**identity(loader), "origin": "official Nightly lock"}
+        report["loader"] = {**identity(loader), "origin": "official cosmocc lock"}
     else:
         selected = select_loader(args, report)
         loader = Path(selected[0]) if selected else None

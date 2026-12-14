@@ -167,9 +167,9 @@ def consume(args, report, directory):
             expected_path = "bin/ape-" + report["host"]["execution_arch"] + "." + suffix
             locked = [f for f in component("cosmocc")["files"] if f["path"] == expected_path]
             if len(locked) != 1 or sha256(loader) != locked[0]["sha256"]:
-                raise BuildError("Explicit loader differs from the official Nightly identity; use a supplied helpers.json bundle for derived loaders")
+                raise BuildError("Explicit loader differs from the official cosmocc identity; use a supplied helpers.json bundle for derived loaders")
             loader.chmod(loader.stat().st_mode | 0o111)
-            report["loader"] = {**identity(loader), "origin": "official Nightly lock"}
+            report["loader"] = {**identity(loader), "origin": "official cosmocc lock"}
     fixture = directory / "进程 空格 fixture"
     fixture.mkdir()
     executable = fixture / ("native io.exe" if os.name == "nt" else "native io.com")

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""An independently checked Linux ELF derivation of verified Nightly tools.
+"""An independently checked Linux ELF derivation of verified cosmocc tools.
 
 The official archive/tree remain authoritative and untouched. Receipts are
 provenance, never a cache integrity authority: expected derived bytes are

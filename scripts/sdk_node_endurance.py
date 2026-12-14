@@ -699,7 +699,7 @@ def loader_route(receipt, supplier, resolve):
         check_portable_helper(portable, locked)
         expected, origin = portable['loader'], 'pinned SDK 64 KiB compatible loader'
     else:
-        expected, origin = official, 'pinned official Nightly loader'
+        expected, origin = official, 'pinned official cosmocc loader'
     require(values(loader, ('sha256', 'size_bytes')) == values(expected, ('sha256', 'size_bytes')),
             'Native loader differs from its lock')
     return [loader['path']], origin
