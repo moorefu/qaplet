@@ -19,6 +19,34 @@ CLI = ROOT / "scripts/nightly_toolchain.py"
 
 
 class NightlyToolchainContract(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Executable modes and derived tool links are checked on Ubuntu")
+    def test_posix_and_drvfs_agree_on_repaired_tools_and_reject_a_redirected_linker(self):
+        with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+            import native_toolchain
+            import nightly_toolchain as toolchain
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive, tree = root / "fixture.zip", root / "tree"
+            tree.mkdir()
+            linker = "libexec/gcc/aarch64-linux-cosmo/16.2.0/ld"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                for name in (linker, "bin/ape-m1.c"):
+                    info = zipfile.ZipInfo(name)
+                    info.external_attr = 0o100644 << 16
+                    bundle.writestr(info, name.encode())
+            toolchain.extract(archive, tree, [linker])
+            self.assertTrue(os.access(tree / linker, os.X_OK))
+            self.assertFalse(os.access(tree / "bin/ape-m1.c", os.X_OK))
+            modes = toolchain.archive_executable_modes(archive, [linker])
+            self.assertEqual(toolchain.manifest(tree), toolchain.manifest(tree, modes))
+            self.assertFalse(toolchain.archive_executable_modes(archive)[linker])
+            view = root / "view"
+            view.mkdir()
+            (view / "ld.bfd").symlink_to("other")
+            plan = [{"path": "ld.bfd", "kind": "tool-link", "target": "ld"}]
+            with self.assertRaisesRegex(ValueError, "safe link changed"):
+                native_toolchain.check_view(view, tree, {}, {}, plan)
+
     def test_failed_freeze_or_validation_cannot_publish_a_partial_cache(self):
         with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
             import nightly_toolchain as toolchain
