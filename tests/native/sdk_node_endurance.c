@@ -737,7 +737,7 @@ static int retire_child(application *a) {
   return 0;
 }
 
-static int batch_helpers_pending(application *a) {
+static int batch_retirement_pending(application *a, const resources *baseline) {
   qaplet_process_snapshot child = QAPLET_PROCESS_SNAPSHOT_INIT;
   qaplet_io_snapshot io = QAPLET_IO_SNAPSHOT_INIT;
   if (qaplet_get_process_snapshot(a->runtime, &child, NULL) ||
@@ -746,11 +746,14 @@ static int batch_helpers_pending(application *a) {
   if (child.processes != child.helper_threads || child.referenced || child.retained_results ||
       io.pending_handoffs || io.operations != io.retained_results || io.operations > io.helper_threads)
     return 0;
-  return child.helper_threads || io.operations;
+  /* A child close callback can detach its pipes after this drive's I/O
+   * collection. Let the owner collect those endpoints before we compare
+   * the OPEN snapshot. The deadline and all resource checks stay fixed. */
+  return child.helper_threads || io.operations || (baseline && io.endpoints > baseline->endpoints);
 }
 
-static int drive_batch_retirement(application *a, uint64_t deadline) {
-  int pending = batch_helpers_pending(a);
+static int drive_batch_retirement(application *a, uint64_t deadline, const resources *baseline) {
+  int pending = batch_retirement_pending(a, baseline);
   if (pending <= 0) return pending < 0;
 
   /* A released child or a completed I/O handoff can still own an OS helper.
@@ -766,10 +769,10 @@ static int drive_batch_retirement(application *a, uint64_t deadline) {
       pending = -1;
       break;
     }
-    pending = batch_helpers_pending(a);
+    pending = batch_retirement_pending(a, baseline);
   }
   CYCLE(!qaplet_keepalive_release(a->runtime, &token, NULL));
-  /* The unchanged OPEN gate below rejects helpers retained at the deadline. */
+  /* The OPEN gate rejects any helpers or extra endpoints still retained. */
   return pending < 0;
 }
 
@@ -868,7 +871,7 @@ static int batch(application *a, unsigned outcome, unsigned tokens, const resour
   ++stdout_writes;
   ++a->batches;
   observation o;
-  CYCLE(!drive_batch_retirement(a, deadline));
+  CYCLE(!drive_batch_retirement(a, deadline, baseline));
   CYCLE(!stable_open(a, &o, tokens, baseline) && o.core.events_consumed == next + slots);
   barrier("batch", outcome == cancelled ? "cancel" : outcome == file_error ? "error" : "load", a, &o);
   fprintf(barriers, ",\"batch\":%u,\"previous_events\":%u,\"elapsed_ms\":%" PRIu64

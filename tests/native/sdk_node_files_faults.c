@@ -117,7 +117,10 @@ int main(int argc,char **argv){CHECK(argc==3);qaplet_m3_config c=QAPLET_M3_CONFI
  if(!strcmp(argv[1],"deadline")||!strcmp(argv[1],"windows-deadline"))c.base.limits.execution_timeout_ms=100;
  if(!strcmp(argv[1],"heap"))c.base.limits.engine_heap_bytes=12*1024*1024;
  qaplet_runtime *r=NULL;CHECK(!qaplet_create_m3(&c,&r,NULL));CHECK(!fault_host(r));observed o={0};CHECK(!register_host(r,&o,0));qaplet_progress p=QAPLET_PROGRESS_INIT;active_test_runtime=r;
- qaplet_code result=entry(r,argv[2],&p);armed=0;qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&s,NULL));
+ qaplet_code expected=QAPLET_OK;
+ if(!strcmp(argv[1],"deadline")||!strcmp(argv[1],"windows-deadline"))expected=QAPLET_DEADLINE_EXCEEDED;
+ if(!strcmp(argv[1],"heap")||!strcmp(argv[1],"native-allocation"))expected=QAPLET_MEMORY_LIMIT;
+ qaplet_code result=entry_expecting(r,argv[2],&p,expected);armed=0;qaplet_snapshot s=QAPLET_SNAPSHOT_INIT;CHECK(!qaplet_get_snapshot(r,&s,NULL));
  if(!strcmp(argv[1],"windows-deadline")){CHECK(IsWindows()&&delayed&&result==QAPLET_DEADLINE_EXCEEDED&&s.lifecycle==QAPLET_FAILED&&s.termination_reason==QAPLET_DEADLINE_EXCEEDED);CHECK(!finish(r));puts("mapped native owner remains BUSY until return; deadline and retirement: pass");return 0;}
  if(!strncmp(argv[1],"windows-",8)){
   CHECK(IsWindows()&&!result&&p.phase==QAPLET_PHASE_DONE&&s.lifecycle==QAPLET_OPEN&&!s.termination_reason);

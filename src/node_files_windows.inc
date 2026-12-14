@@ -25,6 +25,7 @@ extern bool32 SetFileTime(int64_t,const struct NtFileTime *,const struct NtFileT
 #include "libc/nt/enum/pageflags.h"
 extern int __mkntpathat(int,const char *,char16_t *);
 extern int __winerr(void);
+extern int64_t __fix_enotdir(int64_t,char16_t *);
 
 static int windows_close_handle(int64_t handle){return CloseHandle(handle);}
 static file_error_origin windows_error_source(int error,file_error_origin origin){
@@ -119,6 +120,12 @@ static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsign
   if(f->handle==-1){
     if(GetLastError()==80 && (bits&NODE_CREAT) && !(bits&NODE_EXCL)){
       *native=(file_error_origin){.windows_error=80,.observed=1};errno=EISDIR;
+    }else if(bits==NODE_EXISTING_READ){
+      /* Preserve openat's parent classification and capture both errors
+       * at the same boundary as the descriptor path. */
+      __winerr();
+      __fix_enotdir(-1,wide);
+      *native=windows_open_error(errno,FILE_ERROR_NATIVE);
     }else windows_error(native);
     return -1;
   }
@@ -147,6 +154,7 @@ static int windows_unmap(qaplet_runtime *r,file_record *f,file_error_origin *nat
  * external; the actual rounded mapped address range consumes native storage. */
 static ssize_t windows_io(qaplet_runtime *r,file_record *f,void *data,size_t length,int64_t position,int writing,file_error_origin *native){
   uint32_t bits=f->windows_flags;
+  if(writing && bits==NODE_EXISTING_READ){*native=FILE_ERROR_ADAPTER;errno=EBADF;return -1;}
   if(f->directory){*native=FILE_ERROR_ADAPTER;errno=EISDIR;return -1;}
   if(bits&NODE_FILEMAP){
     if((writing && (bits&NODE_ACCESS)==NODE_RDONLY) || (!writing && (bits&NODE_ACCESS)==NODE_WRONLY)){*native=FILE_ERROR_ADAPTER;errno=EBADF;return -1;}

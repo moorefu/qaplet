@@ -29,7 +29,7 @@ SPEC = public_c.PackageBuild(SCOPE, FIXTURES, tuple(f'host-{mode}.mjs' for mode 
                             {HOST: ('host-node-files.c', 'sdk_node_files.c', ())}, 'node_files_consumers')
 # The case graphs below describe the effects of these reviewed fixtures.
 REVIEWED_SOURCES = {
-    'tests/native/sdk_node_files.c': '12b0c9cadceee5fd10b1464ddec11d01ff79964ec9f481aadc7fd566a9794ef6',
+    'tests/native/sdk_node_files.c': 'b545e3eba3bbbec60b368e01cc849c4052d835e4441b7d73011d192b3ca76830',
     'tests/fixtures/node-fs/host-directory-limits.mjs': '2ee2b61835dcda64468c56eae4b88372e11dd70db0047f937efaafd17f32970d',
     'tests/fixtures/node-fs/host-metadata-work.mjs': '2744ae79153574dfa2cb8abb21cfe4ebbb8b0abcd208ea84b4af4d656624a40e',
     'tests/fixtures/node-fs/host-traversal-limits.mjs': '14af8048fe04d811fc9569494b0ac8d26f33c17c9c2c1eeb5d47792ed4d2ae8e',
