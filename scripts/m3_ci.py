@@ -17,7 +17,7 @@ import clack_acceptance
 import commander_acceptance
 from core_gate import Evidence, interval, same
 from foundation import command, host_facts
-from input_lock import component, consume_identity
+from input_lock import loader_inputs, component, consume_identity
 import m3_abort_c
 import m3_abort_engine_c
 import m3_buffer_c
@@ -144,7 +144,7 @@ def supplier(supply, commit):
 
 def official_arm_loader():
     locked = component('cosmocc')
-    return next(item for item in locked['files'] if item['path'] == 'bin/' + ARM_LOADER)
+    return next(item for item in loader_inputs(locked).values() if item["path"] == 'bin/' + ARM_LOADER)
 
 
 def seal(args):

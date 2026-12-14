@@ -75,7 +75,7 @@ import m3_tty
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
-from input_lock import InputLock, check_loader_bundle, check_portable_helper, consume_scoped_identity
+from input_lock import loader_inputs, InputLock, check_loader_bundle, check_portable_helper, consume_scoped_identity
 from node_child_process_acceptance import (CHILD_PROCESS_TEMPLATE as CHILD_PROCESS, LINUX_HELD_CASES,
                                            read_child_process_template, resolve_child_cases)
 from sdk import check_package, digest
@@ -508,7 +508,7 @@ def validate_loader(originals, target, host, handoff, loader, manifest_ref):
         if portable_arm:
             require(same(expected, portable["loader"]), "Linux ARM64 64 KiB loader differs from the selected SDK producer")
     else:
-        expected, = [entry for entry in locked.component("cosmocc")["files"] if entry["path"] == f"bin/ape-{arch}.elf"]
+        expected, = [entry for entry in loader_inputs(locked.component("cosmocc")).values() if entry["path"] == f"bin/ape-{arch}.elf"]
     require(same(loader, expected), "Selected native loader differs from the locked target route")
     if target in handoff["replay"]:
         require(same(loader, handoff["replay"][target]["loader"]), "Loader differs from the audited #42 native replay")
@@ -2560,7 +2560,10 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     index = originals.read(index_ref)
     require(not index.get("controlled_probe") and index.get("scope") != "controlled-runner-probe",
             "Controlled Oracle probes cannot enter formal replay")
-    if expected_lock is not None:
+    # Only verified historical CI recipes predate the Oracle index lock.
+    legacy_index = (expected_lock is not None and expected_lock.get("lock_state") == "pinned"
+                    and "input_lock" not in index)
+    if expected_lock is not None and not legacy_index:
         require(index.get("input_lock") == expected_lock, "Oracle index differs from the selected SDK input lock")
     require(index["target"] == target and same(index["handoff"], supply_ref), "Oracle index target/supply differs")
     native_host(index["host"], target)
@@ -2600,6 +2603,9 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
         require(set(index["suites"]) == expected_suites, "Incomplete or unexpected current CI Oracle suites")
     else:
         require(set(index["suites"]) <= set(SUITES), "Unexpected Oracle suite in index")
+    if legacy_index:
+        require(archived_discovery or scope == HISTORICAL_CURRENT_CI_SCOPE,
+                "Oracle index differs from the selected SDK input lock")
     has_unsettled_policy = "unsettled_acceptance_policy" in index
     require(not has_unsettled_policy or (target in m3_exit_finish.UNSETTLED_TARGETS
             and m3_exit_finish.SUITE in index["suites"] and scope != HISTORICAL_CURRENT_CI_SCOPE),

@@ -4,6 +4,16 @@
 
 原 B2 清单 1,219 项在更改入口前已由 Ubuntu 全部复核。原报告及原始清单未改写。本文本地路径以 `out/m31-full/` 为根。`b2-preserved.sha256` 只将原清单中八个仓库输入路径指向事先核过摘要的快照。B2 历史成绩不授予 B3。
 
+## B5 重发候选
+
+原定资产 877709509 已无法从 GitHub 获取。提交 `221a3bc0` 的 Foundation 和工作流工具通过，M0、M3、SCM 和 Job 在下载阶段分别收到 HTTP 403、404、404 和 403。五原生矩阵未执行。保留[首版收据](../../toolchains/history/m31-877709509-cosmocc.acquisition.json)、[组件锁](../../toolchains/history/m31-877709509-cosmocc.lock.json)和 b4/preserved-inputs。A 和 B4 各有两份本地独立原件，字节数、摘要和完整 CRC 已核对，见 b4/archive-identity.json。远程不可变镜像仍待发布门禁。
+
+经重新指定，[B5](../../toolchains/m31-5.1.0-b5.lock.json) 绑定 [3b5cef4a](https://github.com/jart/cosmopolitan/commit/3b5cef4ad7a0c6b5e7517491d97eaeae9565278c)、Release 481086811、资产 880037446。两份本地原件均为 443,880,999 字节，SHA-256 为 `5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69`。候选锁摘要 `28773cd64c323663a459f4c718fbef5760423c632659799a842a914e193a510d`，input_id 为 `e1fc18e4f57a3d59f575eb7dca436ece4341eed44409c2f04844b2cbd260ba9a`。仍为 selected_pending_validation。QuickJS 保持 28335104，旧产品成绩不授予新归档。
+
+两个 5.1.0 提交同父 9a654429。逐路径比较各自相对父提交的 Git blob，有 18 个路径不同，涉及 posix_spawn 的 fork 选择、Windows 轮询间隔从 200 ms 调为 33 ms 及工具打包等。ZIP 新增 13 项、已有 47 项内容变化、44 项模式变化，分类可重叠。双架构 libcosmo.a 和打包器均变化。27 项辅助源码按新 Git 树、对象 ID、长度和 SHA-256 全部复核，ape-m1.c 与归档所含源码逐字节相同。原始资料见 remote/b5-vs-b4-siblings.json、remote/trees-510-b5.json、b5/archive-delta.json 和 b5/selection.json。未推断完整 libc 源码映射。
+
+Ubuntu 锁、下载拒绝和原件保护定向测试 31 项通过。B5 原生 I/O 在 Linux x64 和 Windows x64 分别通过 20 和 21 项，在 ARM64 全系统 64 KiB 来宾通过，18 项 I/O 合同与两项特权预检合同通过。Windows ABI 的 NTFS 四项、TCP、UDP、线程及脱离后的管道通过。detached-console 仍失败，文件和后台重定向均收到子孙两代输出，保留下述平台限制判定。见 b5/targeted.log、b5/io-b5、b5/b5-native-contracts.log 和 b5/root-contracts.log。首次离线检查在派生视图生成前因缺件被拒，保留 b5/offline-b5。
+
 ## B4 候选
 
 当前[统一锁的 B4 快照](../../toolchains/m31-5.1.0-b4.lock.json)为 selected_pending_validation，SHA-256 为 `2172567c26c041a4054837ce39a29a65943e9df86d8bded740cc48a0586bec16`，input_id 为 `52d15f1d2cf3dd37ecb7f481e2e0b4e4081cf6bd9750ce96224de3a59ce26c75`。与 B3 相比，仅 scripts/input_lock.py 的配方摘要和长度变化。实际授权以 [CI 说明](../development/ci.md)为准。分支判断在共享入口按大小写复核，离线构建保留同样的授权范围。长测按实际锁状态标记加载器。五份发布材料及 M3 原生矩阵的 SDK 生产报告现在都在考虑平台差异前核对输入身份，拒绝混入探针。

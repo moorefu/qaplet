@@ -2,24 +2,26 @@
 
 ## M3.1 分支的固定来源
 
-5.1.0 原始 ZIP 的双架构 GCC、独立 loader 等 44 个工具记录为 0644。物化时用 `cosmocc-5.1.0-tools-v1` 校验原始字节数和 SHA-256，逐路径恢复执行位，完整名单见组件锁。DrvFS 无法存储逐文件执行位时同样按此配方核算。Ubuntu 派生视图把旧链接器名指向各自 GCC 的私有 GNU ld，并为 ARM64 使用随包提供的多目标 readelf。原始 ZIP 不改写。归档或配方不符时拒绝使用缓存。
+重发的 5.1.0 固定在提交 `3b5cef4ad7a0c6b5e7517491d97eaeae9565278c` 和资产 `880037446`。归档使用原始 Unix 权限及包内工具别名。原版资产 `877709509` 独有的 44 项权限修复和派生链接仅适用于[旧归档](../../toolchains/history/m31-877709509-cosmocc.lock.json)。原始 ZIP 不改写。归档或配方不符时拒绝使用缓存。
+
+组件清单分别记录 `bin/ape-aarch64.elf` 的链接文本和 `bin/ape-arm64.elf` 的文件内容。分发时保留 aarch64 文件名，按目标文件核验原版加载器。64 KiB 路径继续绑定另行构建的加载器。Apple Silicon 的 SYSLIB 11、四项 pthread TLS 接口与源码绑定独立于 ZIP 权限策略。
 
 本分支的唯一当前入口仍为 `toolchains/qaplet.lock.json`，状态为 `selected_pending_validation`。锁内 `selection.cosmocc` 只取两种来源之一。历史 Actions 使用 `run`，含仓库、工作流、Run、Artifact 和 HEAD。正式发行包使用 `release`，含仓库、tag、commit、Release ID、asset ID、名称、字节数和 SHA-256。两者都绑定原始 ZIP、组件清单和 acquisition 原件。tag、Workflow HEAD、GitHub digest 各有其证明范围。两组的完整 libc 源码映射均为 unproven，签名证明均为 false。
 
 依照[固定来源决策](../adr/0013-cosmocc-release-candidates.md)，后续优先选明确批准的 Release。Nightly 只用于定向调查，不能自动晋级或回退。新 Release 在 Ubuntu 上用 `nightly_toolchain.py select-release` 显式传入原件、元数据、独立批准的 SHA 和 tag commit，仅向 `out/` 新路径写候选。重新检查 loader 和 helper 绑定、必要配方后使用原迁移入口。旧锁、回滚提交和实测见[升级记录](../reviews/qaplet-cosmopolitan-5.1.0-upgrade.md)。
 
-B4 验收在 Ubuntu 仓库根运行。仅在本次验收进程中传入下面独立核对过的字面值，不要从待验文件自动取值。使用普通构建和严格回读路径，包含候选身份 `validation_scope=candidate`，不得与轻量探针混用。改动锁后需重新核准。已晋级输入的 build 路径拒绝非空的候选授权。
+B5 验收在 Ubuntu 仓库根运行。仅在本次验收进程中传入下面独立核对过的字面值，不要从待验文件自动取值。使用普通构建和严格回读路径，包含候选身份 `validation_scope=candidate`，不得与轻量探针混用。改动锁后需重新核准。已晋级输入的 build 路径拒绝非空的候选授权。
 
 ```sh
 (
   set -e
-  export QAPLET_VALIDATION_LOCK_SHA256=2172567c26c041a4054837ce39a29a65943e9df86d8bded740cc48a0586bec16
+  export QAPLET_VALIDATION_LOCK_SHA256=28773cd64c323663a459f4c718fbef5760423c632659799a842a914e193a510d
   python3 scripts/input_lock.py audit --purpose build --report out/m31-candidate-audit.json
   make check
 )
 ```
 
-轻量探针可单独使用下列命令。缓存完整时直接从核对开始。缺件时先用 `python3 scripts/fetch_locked_toolchain.py --archive .cache/downloads/m31-5.1.0/asset-877709509.zip --report out/m31-fetch.json` 获取指定输入，再用 `python3 scripts/nightly_toolchain.py fetch --archive .cache/downloads/m31-5.1.0/asset-877709509.zip --report out/m31-import.json`。不要覆盖旧 ZIP。已有 QuickJS、Zig、helper 与客体缓存仍按原流程校验。
+轻量探针可单独使用下列命令。缓存完整时直接从核对开始。缺件时先用 `python3 scripts/fetch_locked_toolchain.py --archive .cache/downloads/m31-5.1.0/asset-880037446.zip --report out/m31-fetch.json` 获取指定输入，再用 `python3 scripts/nightly_toolchain.py fetch --archive .cache/downloads/m31-5.1.0/asset-880037446.zip --report out/m31-import.json`。不要覆盖旧 ZIP。已有 QuickJS、Zig、helper 与客体缓存仍按原流程校验。
 
 ```sh
 python3 scripts/input_lock.py audit --purpose probe --report out/m31-audit.json

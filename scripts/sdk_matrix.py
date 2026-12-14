@@ -8,7 +8,7 @@ import posixpath
 
 from build_ape import BuildError, identity
 from core_gate import Evidence, interval, normalized, require, same, unique
-from input_lock import component, consume_identity
+from input_lock import loader_inputs, component, consume_identity
 from startup import check_ci_commit, loader_bundle
 import sdk
 import sdk_m2_example
@@ -62,7 +62,7 @@ def validate_loader(args, incoming, evidence):
     else:
         suffix = "elf" if host["os"] == "Linux" else "macho"
         name = "ape-" + host["execution_arch"] + "." + suffix
-        entries = [{**entry, "file": name} for entry in component("cosmocc")["files"] if entry["path"] == "bin/" + name]
+        entries = [{**entry, "file": name} for entry in loader_inputs(component("cosmocc")).values() if entry["path"] == "bin/" + name]
     require(len(entries) == 1 and Path(entries[0]["file"]).name == entries[0]["file"],
             "Exactly one safe distributed native loader required")
     entry = entries[0]

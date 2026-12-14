@@ -1,8 +1,8 @@
 # Fixed cosmocc inputs
 
 This branch selects the [5.1.0 Release](https://github.com/jart/cosmopolitan/releases/tag/5.1.0)
-for controlled verification. The selected archive has 443,714,885 bytes and SHA-256
-`cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17`.
+for controlled verification. The selected archive has 443,880,999 bytes and SHA-256
+`5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69`.
 The [receipt](cosmocc.acquisition.json) records the release, asset and tag commit.
 The [component manifest](cosmocc.lock.json) binds the measured ZIP contents.
 The source of the bundled libc remains unproven. Explicit probes and

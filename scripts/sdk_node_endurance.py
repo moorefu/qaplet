@@ -10,7 +10,7 @@ import time
 
 from build_ape import identity
 from foundation import host_facts
-from input_lock import check_loader_bundle, check_portable_helper, consume_identity, consume_scoped_identity
+from input_lock import loader_inputs, check_loader_bundle, check_portable_helper, consume_identity, consume_scoped_identity
 from node_oracle import DARWIN_PS, darwin_group_state, measured_host, require_native_host, supervised
 from sdk_m2_soak import observe_command, sample_summary, validate_duration
 from sdk_node_mixed import compile_host, require_identity
@@ -758,7 +758,7 @@ def loader_route(receipt, supplier, resolve, *, controlled_probe=False):
     loader = receipt['loader']
     selected_file(loader, resolve)
     name = f'ape-{arch}.elf'
-    official = next(entry for entry in locked.component('cosmocc')['files'] if entry['path'] == 'bin/' + name)
+    official = next(entry for entry in loader_inputs(locked.component('cosmocc')).values() if entry["path"] == 'bin/' + name)
     if arch == 'aarch64' and page == 65536:
         portable = supplier['portable_helpers']
         check_portable_helper(portable, locked)

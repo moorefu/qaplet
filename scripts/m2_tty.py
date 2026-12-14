@@ -15,7 +15,7 @@ from build_ape import publish_ape
 
 from build_ape import (BuildError, audit, identity, native_toolchain, run, verify_inputs,
                        prepare_portable_helpers, link_portable)
-from input_lock import component, consume_identity
+from input_lock import loader_inputs, component, consume_identity
 from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
 from native_toolchain import recheck
@@ -251,7 +251,7 @@ def consume(args, report, directory):
     if loader:
         suffix = "elf" if report["host"]["os"] == "Linux" else "macho"
         expected = "bin/ape-" + report["host"]["execution_arch"] + "." + suffix
-        entries = [item for item in component("cosmocc")["files"] if item["path"] == expected]
+        entries = [item for item in loader_inputs(component("cosmocc")).values() if item["path"] == expected]
         if len(entries) != 1 or sha256(loader) != entries[0]["sha256"]:
             raise BuildError("Explicit loader differs from locked native helper; use a supplied helpers.json bundle for derived loaders")
         loader.chmod(loader.stat().st_mode | 0o111)
@@ -389,7 +389,7 @@ def guest_manifest(args, report):
     loader = identity(args.loader)
     expected_loader = producer.get("portable_helpers", {}).get("loader", {}).get("sha256")
     if not expected_loader:
-        entries = [item for item in component("cosmocc")["files"] if item["path"] == "bin/ape-aarch64.elf"]
+        entries = [item for item in loader_inputs(component("cosmocc")).values() if item["path"] == "bin/ape-aarch64.elf"]
         expected_loader = entries[0]["sha256"] if len(entries) == 1 else None
     if loader["sha256"] != expected_loader:
         raise BuildError("Guest loader SHA-256 differs from producer's supplied/locked ARM64 helper")

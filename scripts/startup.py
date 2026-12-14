@@ -12,7 +12,7 @@ import uuid
 
 from build_ape import BuildError, M0A_CASES, OBJECT_LIFECYCLE_EXPRESSION, headers, identity
 from ci_identity import validate_ci_identity
-from input_lock import component, consume_identity, check_loader_bundle, check_portable_helper, consumption_purpose
+from input_lock import loader_inputs, component, consume_identity, check_loader_bundle, check_portable_helper, consumption_purpose
 from evidence import read_json
 from foundation import ROOT, command, host_facts, now, sha256
 from nightly_toolchain import write_json
@@ -113,7 +113,7 @@ def select_loader(args, report):
         suffix = "elf" if host["os"] == "Linux" else "macho"
         name = "ape-" + host["execution_arch"] + "." + suffix
         locked = component("cosmocc", purpose=consumption_purpose("build", getattr(args, "controlled_probe", False)))
-        entries = [{"file": name, **entry, "origin": "official cosmocc lock"} for entry in locked["files"] if entry["path"] == "bin/" + name]
+        entries = [{"file": name, **entry, "origin": "official cosmocc lock"} for entry in loader_inputs(locked).values() if entry["path"] == "bin/" + name]
     if len(entries) != 1:
         raise BuildError("Exactly one native loader matching actual OS/architecture required", "blocked")
     entry = entries[0]

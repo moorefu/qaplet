@@ -198,7 +198,8 @@ class InputLock:
         loader = next(item for item in n["files"] if item["path"] == "bin/ape-m1.c")
         if s["source"]["path"] != loader["path"] or s["source"]["sha256"] != loader["sha256"]:
             raise ValueError("Mac loader source differs from toolchain manifest")
-        if n["extraction"]["execute_bit_policy"] == "cosmocc-5.1.0-tools-v1":
+        if n["source"]["provider"] == "github-release" and n["source"]["github"]["tag"] == "5.1.0":
+            loader_inputs(n)
             mac = [item for item in h["files"] if item["path"] == "ape/ape-m1.c"]
             if (len(mac) != 1 or not same_content(mac[0], loader)
                     or mac[0]["git_blob_sha1"] != s["source"]["git_blob_sha1"]
@@ -309,6 +310,24 @@ def check_portable_helper(portable, locked):
         raise ValueError("Derived helper recipe differs from unified inputs")
 
 
+def loader_inputs(toolchain):
+    """Bind distributed loader names to file bytes without altering the raw ZIP inventory."""
+    files = {entry["path"]: entry for entry in toolchain["files"]}
+    if len(files) != len(toolchain["files"]):
+        raise ValueError("Duplicate toolchain path in loader inputs")
+    name = "bin/ape-aarch64.elf"
+    alias = files.get(name, {})
+    if alias.get("kind") == "symlink":
+        target = "ape-arm64.elf"
+        physical = files.get("bin/" + target, {})
+        if (alias.get("target") != target or alias.get("sha256") != sha(target.encode())
+                or alias.get("size_bytes") != len(target) or physical.get("kind") != "file"
+                or physical.get("executable") is not True):
+            raise ValueError("Invalid official ARM64 loader alias or target")
+        files[name] = {**physical, "path": name}
+    return files
+
+
 def check_loader_bundle(bundle, locked, selected_loader=None):
     """Classify helpers by target and locked bytes; missing provenance cannot change their class."""
     targets = {("Linux", "x86_64"): "ape-x86_64.elf", ("Linux", "aarch64"): "ape-aarch64.elf",
@@ -319,7 +338,7 @@ def check_loader_bundle(bundle, locked, selected_loader=None):
         raise ValueError("Distributed helper target inventory is incomplete or conflicting")
     toolchain = locked.component("cosmocc")
     fields = provider_fields(toolchain)
-    nightly = {entry["path"]: entry for entry in toolchain["files"]}
+    nightly = loader_inputs(toolchain)
     for entry, target in zip(entries, keys):
         filename = targets[target]
         if entry["file"] != filename:

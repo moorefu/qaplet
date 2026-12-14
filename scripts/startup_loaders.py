@@ -16,7 +16,7 @@ import urllib.request
 import uuid
 
 from build_ape import BuildError, identity, run
-from input_lock import component, attach, consume_identity, check_portable_helper, consumption_purpose, provider_fields
+from input_lock import component, attach, consume_identity, check_portable_helper, consumption_purpose, provider_fields, loader_inputs
 from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
 from nightly_toolchain import write_json
@@ -175,7 +175,14 @@ def build(args, report, directory, lock):
     if nightly["archive"]["sha256"] != lock["source"][fields.archive_digest]:
         raise BuildError("Loader source archive differs from lock")
     original = args.toolchain_cache.resolve() / nightly["archive"]["sha256"] / "tree"
-    files = {entry["path"]: entry for entry in nightly["files"]}
+    files = loader_inputs(nightly)
+    arm = next(entry for entry in nightly["files"] if entry["path"] == "bin/ape-aarch64.elf")
+    link = original / arm["path"]
+    if arm["kind"] == "symlink":
+        if not link.is_symlink() or os.readlink(link) != arm["target"] or (link.parent / arm["target"]).is_symlink():
+            raise BuildError("Official ARM64 loader alias differs from the lock")
+    elif link.is_symlink():
+        raise BuildError("Unexpected official ARM64 loader alias")
     inputs = []
     for name in ("ape-x86_64.elf", "ape-aarch64.elf", "ape-x86_64.macho", "ape-m1.c"):
         path = original / "bin" / name

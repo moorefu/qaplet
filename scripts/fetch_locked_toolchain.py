@@ -81,29 +81,38 @@ def main():
                 report["status"] = "blocked"
                 raise ValueError("curl is required for explicit archive acquisition")
             args.archive.parent.mkdir(parents=True, exist_ok=True)
-            argv = [curl, "--disable", "--proto", "=https", "--proto-redir", "=https",
-                    "--location", "--fail", "--silent", "--show-error", "--max-time", str(args.timeout),
-                    "--header", "@-", "--output", str(partial), url]
-            record = {"argv": argv, "cwd": str(ROOT), "started_at": now(), "exit_code": None,
-                      "timeout_seconds": args.timeout + 10, "timed_out": False,
-                      "stdout_log": str(directory / "download.stdout.log"),
-                      "stderr_log": str(directory / "download.stderr.log")}
-            report["commands"].append(record)
-            try:
-                result = subprocess.run(argv, input=headers,
-                                        capture_output=True, timeout=args.timeout + 10, cwd=ROOT)
-                record["exit_code"] = result.returncode
-                # Sanitize even exceptional curl diagnostics before persisting bytes.
-                output, errors = result.stdout, result.stderr
-                if token:
-                    output = output.replace(token.encode(), b"[redacted]")
-                    errors = errors.replace(token.encode(), b"[redacted]")
-            except subprocess.TimeoutExpired:
-                record["timed_out"] = True
-                output, errors = b"", b"Bounded archive acquisition timed out\n"
-            record["finished_at"] = now()
-            Path(record["stdout_log"]).write_bytes(output)
-            Path(record["stderr_log"]).write_bytes(errors)
+            # Shared runners may hit the unauthenticated asset API limit. Only try
+            # the validated Release download URL on HTTP failure, before any ZIP
+            # is accepted. A completed transfer with wrong bytes is always fatal.
+            endpoints = [url]
+            if lock["source"]["provider"] == "github-release":
+                endpoints.append(lock["source"]["url"])
+            for attempt, endpoint in enumerate(endpoints, 1):
+                argv = [curl, "--disable", "--proto", "=https", "--proto-redir", "=https",
+                        "--location", "--fail", "--silent", "--show-error", "--max-time", str(args.timeout),
+                        "--header", "@-", "--output", str(partial), endpoint]
+                record = {"argv": argv, "cwd": str(ROOT), "started_at": now(), "exit_code": None,
+                          "timeout_seconds": args.timeout + 10, "timed_out": False,
+                          "stdout_log": str(directory / f"download-{attempt}.stdout.log"),
+                          "stderr_log": str(directory / f"download-{attempt}.stderr.log")}
+                report["commands"].append(record)
+                try:
+                    result = subprocess.run(argv, input=headers,
+                                            capture_output=True, timeout=args.timeout + 10, cwd=ROOT)
+                    record["exit_code"] = result.returncode
+                    # Sanitize even exceptional curl diagnostics before persisting bytes.
+                    output, errors = result.stdout, result.stderr
+                    if token:
+                        output = output.replace(token.encode(), b"[redacted]")
+                        errors = errors.replace(token.encode(), b"[redacted]")
+                except subprocess.TimeoutExpired:
+                    record["timed_out"] = True
+                    output, errors = b"", b"Bounded archive acquisition timed out\n"
+                record["finished_at"] = now()
+                Path(record["stdout_log"]).write_bytes(output)
+                Path(record["stderr_log"]).write_bytes(errors)
+                if record["exit_code"] != 22:
+                    break
             if record["exit_code"] != 0 or record["timed_out"]:
                 raise ValueError("Exact locked upstream artifact acquisition failed; no rolling-channel fallback")
             measured = {"sha256": sha256(partial), "size_bytes": partial.stat().st_size}

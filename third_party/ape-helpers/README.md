@@ -1,7 +1,7 @@
 # Source-built APE helpers
 
 `source.lock.json` independently pins official Cosmopolitan commit
-`5b3bdaa2f56e1d9e12ad4790ce4fd987173369d3` and 27 source, header,
+`3b5cef4ad7a0c6b5e7517491d97eaeae9565278c` and 27 source, header,
 license and recipe files by SHA-256 and Git blob identity. The Git blob for
 `ape/ape-m1.c` also matches the 5.1.0 ZIP input to the separate Apple Silicon
 loader. Its recipe checks SYSLIB 11 and all four pthread TLS bindings. The

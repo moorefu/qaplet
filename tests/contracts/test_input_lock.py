@@ -78,12 +78,12 @@ class InputLockContract(unittest.TestCase):
         self.assertEqual(report["selection"]["quickjs"]["commit"],
                          "2833510432045f72915919cef680ba59e5153b16")
         self.assertEqual(report["selection"]["cosmocc"]["archive"]["sha256"],
-                         "cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17")
+                         "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69")
         cosmocc = report["selection"]["cosmocc"]
         self.assertNotIn("run", cosmocc)
         self.assertEqual(cosmocc["release"]["release_id"], 481086811)
-        self.assertEqual(cosmocc["release"]["asset_id"], 877709509)
-        self.assertEqual(cosmocc["release"]["tag_commit"], "5b3bdaa2f56e1d9e12ad4790ce4fd987173369d3")
+        self.assertEqual(cosmocc["release"]["asset_id"], 880037446)
+        self.assertEqual(cosmocc["release"]["tag_commit"], "3b5cef4ad7a0c6b5e7517491d97eaeae9565278c")
         self.assertFalse(cosmocc["signed_attestation"])
         self.assertEqual(cosmocc["libc_source"]["status"], "unproven")
         self.assertEqual(report["selection"]["quickjs"]["git_tree_oid"],

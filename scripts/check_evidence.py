@@ -23,6 +23,19 @@ M1_MODULES = ("test_m1_evidence", "test_sdk_guest.ActualSDKGuestImport", "test_e
 NOTICES = ("LICENSE", "source.lock.json", "HACL-LICENSE.txt")
 
 
+def artifact_paths(node):
+    """Collect every retained artifact path even when a sibling has invalid metadata."""
+    if isinstance(node, dict):
+        path = node.get("path")
+        if isinstance(path, str) and path and "\x00" not in path:
+            yield Path(path)
+        for child in node.values():
+            yield from artifact_paths(child)
+    elif isinstance(node, list):
+        for child in node:
+            yield from artifact_paths(child)
+
+
 def publication_files(config, roots):
     """Protect the independent build distributions, including on rejected selections."""
     if not config.is_file():
@@ -33,7 +46,7 @@ def publication_files(config, roots):
         if not path.is_file():
             return
         selected = read_json(path)
-        if selected.get("helper_source"):
+        if isinstance(selected.get("helper_source"), str) and selected["helper_source"]:
             yield Path(selected["helper_source"]) / "third_party/haclstar/blake2b.c"
         reports = selected["reports"]
         if not isinstance(reports, list):
@@ -47,18 +60,14 @@ def publication_files(config, roots):
             if not report.is_file():
                 continue
             for item in read_json(report).get("artifacts", []):
+                yield from artifact_paths(item)
+                if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not item["path"]:
+                    continue
                 binary = Path(item["path"])
                 roots.add(binary.parent)
-                yield binary
                 yield binary.parent / "ape-aarch64.elf"
                 for name in NOTICES:
                     yield binary.parent / "ape-helper-notices" / name
-                if item.get("build_commands"):
-                    yield Path(item["build_commands"]["path"])
-                for row in item.get("headers", {}).get("sidecars", []):
-                    yield Path(row["path"])
-                for row in item.get("maps", item.get("audit", {}).get("maps", [])):
-                    yield Path(row["path"])
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             # Diagnose malformed producers in selection, protect the remaining ones here.
             continue

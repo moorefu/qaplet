@@ -107,13 +107,17 @@ class StrictEvidenceCLI(unittest.TestCase):
             sidecar.write_bytes(b"retained")
             os.link(sidecar, root / "debug-link")
             os.link(commands, root / "command-link")
+            map_file = distribution / "job.map"
+            map_file.write_bytes(b"retained")
+            os.link(map_file, root / "map-link")
             producer, inputs, config = root / "job.json", root / "reports.json", root / "selection.json"
-            producer.write_text(json.dumps({"artifacts": [{"path": str(binary),
+            producer.write_text(json.dumps({"artifacts": [{"path": str(binary), "headers": None,
+                "build_commands": {"invalid": True}, "maps": [None, {"path": str(map_file)}]}, {"path": str(binary),
                 "build_commands": {"path": str(commands)}, "headers": {"sidecars": [{"path": str(sidecar)}]}}]}),
                 encoding="utf-8")
             inputs.write_text(json.dumps({"reports": [str(binary), str(producer)]}), encoding="utf-8")
             config.write_text(json.dumps({"publication_inputs": str(inputs)}), encoding="utf-8")
-            for path in (binary, alias, commands, sidecar, root / "debug-link", root / "command-link"):
+            for path in (binary, alias, commands, sidecar, root / "debug-link", root / "command-link", root / "map-link"):
                 result = subprocess.run([sys.executable, str(ROOT / "scripts/check_evidence.py"), "--preflight-only",
                                          "--config", str(config), "--report", str(path)], capture_output=True, timeout=30)
                 self.assertNotEqual(result.returncode, 0)

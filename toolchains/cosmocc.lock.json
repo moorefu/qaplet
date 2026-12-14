@@ -1,56 +1,11 @@
 {
   "archive": {
-    "sha256": "cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17",
-    "size_bytes": 443714885
+    "sha256": "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69",
+    "size_bytes": 443880999
   },
   "extraction": {
-    "execute_bit_policy": "cosmocc-5.1.0-tools-v1",
-    "normalized_executable_paths": [
-      "bin/aarch64-linux-cosmo-addr2line",
-      "bin/aarch64-linux-cosmo-ar",
-      "bin/aarch64-linux-cosmo-c++",
-      "bin/aarch64-linux-cosmo-c++filt",
-      "bin/aarch64-linux-cosmo-gcc",
-      "bin/aarch64-linux-cosmo-nm",
-      "bin/aarch64-linux-cosmo-objcopy",
-      "bin/aarch64-linux-cosmo-objdump",
-      "bin/aarch64-linux-cosmo-ranlib",
-      "bin/aarch64-linux-cosmo-size",
-      "bin/aarch64-linux-cosmo-strip",
-      "bin/ape-aarch64.elf",
-      "bin/ape-x86_64.elf",
-      "bin/ape-x86_64.macho",
-      "bin/assimilate",
-      "bin/clang-format",
-      "bin/ctags",
-      "bin/dedupe",
-      "bin/mktemper",
-      "bin/tlscc",
-      "bin/x86_64-linux-cosmo-addr2line",
-      "bin/x86_64-linux-cosmo-ar",
-      "bin/x86_64-linux-cosmo-c++",
-      "bin/x86_64-linux-cosmo-c++filt",
-      "bin/x86_64-linux-cosmo-elfedit",
-      "bin/x86_64-linux-cosmo-gcc",
-      "bin/x86_64-linux-cosmo-nm",
-      "bin/x86_64-linux-cosmo-objcopy",
-      "bin/x86_64-linux-cosmo-objdump",
-      "bin/x86_64-linux-cosmo-ranlib",
-      "bin/x86_64-linux-cosmo-readelf",
-      "bin/x86_64-linux-cosmo-size",
-      "bin/x86_64-linux-cosmo-strip",
-      "libexec/clang",
-      "libexec/gcc/aarch64-linux-cosmo/16.2.0/as",
-      "libexec/gcc/aarch64-linux-cosmo/16.2.0/cc1",
-      "libexec/gcc/aarch64-linux-cosmo/16.2.0/cc1plus",
-      "libexec/gcc/aarch64-linux-cosmo/16.2.0/collect2",
-      "libexec/gcc/aarch64-linux-cosmo/16.2.0/ld",
-      "libexec/gcc/x86_64-linux-cosmo/16.2.0/as",
-      "libexec/gcc/x86_64-linux-cosmo/16.2.0/cc1",
-      "libexec/gcc/x86_64-linux-cosmo/16.2.0/cc1plus",
-      "libexec/gcc/x86_64-linux-cosmo/16.2.0/collect2",
-      "libexec/gcc/x86_64-linux-cosmo/16.2.0/ld"
-    ]
+    "execute_bit_policy": "archive-unix-modes-v1",
+    "normalized_executable_paths": []
   },
   "files": [
     {
@@ -137,14 +92,14 @@
       "executable": false,
       "kind": "file",
       "path": "aarch64-linux-cosmo/lib/dbg/libcosmo.a",
-      "sha256": "d9dfb2d148d1936e5bd8fb97ab93abbdd8b38ef2acf6db4dbfeef80289f3e9a9",
-      "size_bytes": 126056044
+      "sha256": "052897f49cc22b42a58c658150e04e89b2ff37f35233772ac4a968e7d96f894b",
+      "size_bytes": 128186708
     },
     {
       "executable": false,
       "kind": "file",
       "path": "aarch64-linux-cosmo/lib/dbg/libcxx.a",
-      "sha256": "3bd45a703f923d20f5f035c700207eba828efa29d7d2049f5d50be31568eb3ce",
+      "sha256": "f8509b16240355eb244b21f4ebe17231588c1b06f2464f46ee5bdbfe07bf3afa",
       "size_bytes": 75399484
     },
     {
@@ -159,8 +114,8 @@
       "executable": false,
       "kind": "file",
       "path": "aarch64-linux-cosmo/lib/libcosmo.a",
-      "sha256": "32962e28f306ab4b3b3f8541a2e5f0f6aaa8bcf5138b18009ed6782ee2b41ee9",
-      "size_bytes": 59625236
+      "sha256": "880795a3816ac2588c12d699fad4dcd325b497d70964bf5f0335a1b7e8adfe43",
+      "size_bytes": 59588276
     },
     {
       "executable": false,
@@ -174,8 +129,8 @@
       "executable": false,
       "kind": "file",
       "path": "aarch64-linux-cosmo/lib/libcxx.a",
-      "sha256": "391f4084404cb46a641e8755c7e69462fb48b4bfebdd002c003ec1b132811e14",
-      "size_bytes": 19379380
+      "sha256": "a5bf035191407b506d686cb4eb6f3df27fc9cee0a099a50301754133745e901e",
+      "size_bytes": 19377812
     },
     {
       "executable": false,
@@ -275,8 +230,8 @@
       "executable": false,
       "kind": "file",
       "path": "aarch64-linux-cosmo/lib/optlinux/libcosmo.a",
-      "sha256": "fad311461765b0c0c5a7374280a2e872a9d1059b6b7d02b25e916a3d5b54ffb2",
-      "size_bytes": 18601436
+      "sha256": "962de6aea63e32915c1bb3a6e051a743fff8f08020953f42d17672926e894099",
+      "size_bytes": 18601828
     },
     {
       "executable": false,
@@ -311,8 +266,8 @@
       "executable": false,
       "kind": "file",
       "path": "aarch64-linux-cosmo/lib/sysv/libcosmo.a",
-      "sha256": "2053751016830530baf5347f588e31b0a3c6119ec925fa6cd1900e47ed8b766d",
-      "size_bytes": 21081164
+      "sha256": "6f3590417f201d596476696147001d15a57c88bb2f8eb64df7d7ee6e7fe0be0b",
+      "size_bytes": 21081796
     },
     {
       "executable": false,
@@ -347,8 +302,8 @@
       "executable": false,
       "kind": "file",
       "path": "aarch64-linux-cosmo/lib/tiny/libcosmo.a",
-      "sha256": "0adebe158e9dfafbc31970b3ed02bc7454bcf2a36c4f099d0b2cba3eb84785f2",
-      "size_bytes": 17517450
+      "sha256": "539ee72f62aad7ba89fb61e5faab6c83917317026bb77743d0c8d8ff41563331",
+      "size_bytes": 17517834
     },
     {
       "executable": false,
@@ -385,8 +340,8 @@
       "executable": false,
       "kind": "file",
       "path": "aarch64-linux-cosmo/lib/tinylinux/libcosmo.a",
-      "sha256": "55633ac76d11332978d31cecbb8b328535ab3c5bf4e60ebd48e554b89831058a",
-      "size_bytes": 17016104
+      "sha256": "99c2ae0f934111426becfb24e45b01ad98491765abf1952db5e89d4f10fe1ab6",
+      "size_bytes": 17016488
     },
     {
       "executable": false,
@@ -411,6 +366,14 @@
     },
     {
       "executable": true,
+      "kind": "symlink",
+      "path": "bin/aarch64-linux-cosmo-as",
+      "sha256": "91db7fdae56d2ed2d8667e1851ea1b7555d6d2bb1f639209364916c0792779c7",
+      "size_bytes": 44,
+      "target": "../libexec/gcc/aarch64-linux-cosmo/16.2.0/as"
+    },
+    {
+      "executable": true,
       "kind": "file",
       "path": "bin/aarch64-linux-cosmo-c++",
       "sha256": "ef3318708833e620f2f533f27d4bb11b4b279e9ce9ba8d8d57f1a43d1e649cd1",
@@ -425,10 +388,42 @@
     },
     {
       "executable": true,
+      "kind": "symlink",
+      "path": "bin/aarch64-linux-cosmo-elfedit",
+      "sha256": "9f1704e746d0be4dc816ac897e8a2819d8201114c04ad013e9a05dfb6587b748",
+      "size_bytes": 26,
+      "target": "x86_64-linux-cosmo-elfedit"
+    },
+    {
+      "executable": true,
+      "kind": "symlink",
+      "path": "bin/aarch64-linux-cosmo-g++",
+      "sha256": "addcd3a1ce970d61ff1ebf648b9398e9320508a0b77200bde43122db7252aa72",
+      "size_bytes": 23,
+      "target": "aarch64-linux-cosmo-c++"
+    },
+    {
+      "executable": true,
       "kind": "file",
       "path": "bin/aarch64-linux-cosmo-gcc",
       "sha256": "4e80164565b616e9e84dc8bcd39753389c2f16a21ded80543db506d49e7bef07",
       "size_bytes": 6192299
+    },
+    {
+      "executable": true,
+      "kind": "symlink",
+      "path": "bin/aarch64-linux-cosmo-ld",
+      "sha256": "5dc2b4d94c1604e7c77f0a46583155fcadd155e7499942d1874d59734bf5963f",
+      "size_bytes": 44,
+      "target": "../libexec/gcc/aarch64-linux-cosmo/16.2.0/ld"
+    },
+    {
+      "executable": true,
+      "kind": "symlink",
+      "path": "bin/aarch64-linux-cosmo-ld.bfd",
+      "sha256": "5dc2b4d94c1604e7c77f0a46583155fcadd155e7499942d1874d59734bf5963f",
+      "size_bytes": 44,
+      "target": "../libexec/gcc/aarch64-linux-cosmo/16.2.0/ld"
     },
     {
       "executable": true,
@@ -457,6 +452,14 @@
       "path": "bin/aarch64-linux-cosmo-ranlib",
       "sha256": "016409fe64f65fa0618da8569f41681e754749d7756f82a867006c2b09effb27",
       "size_bytes": 3700024
+    },
+    {
+      "executable": true,
+      "kind": "symlink",
+      "path": "bin/aarch64-linux-cosmo-readelf",
+      "sha256": "337a5e5fdd2472dd222675a3ec076cf79374aabea2941286725d75905a95a8c2",
+      "size_bytes": 26,
+      "target": "x86_64-linux-cosmo-readelf"
     },
     {
       "executable": true,
@@ -498,10 +501,18 @@
     },
     {
       "executable": true,
-      "kind": "file",
+      "kind": "symlink",
       "path": "bin/ape-aarch64.elf",
-      "sha256": "01d7f361b5e78ffddcc7b00d969f2687ffd96f8c6e0c4fcc652426c7dccfeb05",
-      "size_bytes": 9032
+      "sha256": "0ea155084bfb7c0dbd328b55c9fac411b44ffdd99ca78312368592d621989885",
+      "size_bytes": 13,
+      "target": "ape-arm64.elf"
+    },
+    {
+      "executable": true,
+      "kind": "file",
+      "path": "bin/ape-arm64.elf",
+      "sha256": "31f6f45ad0c5740ee673ba3c348adcb86217ac3da0aa129d409550192937ba18",
+      "size_bytes": 9072
     },
     {
       "executable": false,
@@ -528,29 +539,29 @@
       "executable": true,
       "kind": "file",
       "path": "bin/apelink",
-      "sha256": "5a4bc38888c8fab449cb8dc70a8711cd8b7b106673b4a0190c9b549ed092fe94",
-      "size_bytes": 815222
+      "sha256": "7ff28545cf3bced99bbecd910a3d1397e487b7d630b19e8f154d58e7f3cbf1b8",
+      "size_bytes": 815155
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/ar.ape",
-      "sha256": "cdff94673d84301b61b31011c22feb4253acfbb81fdc51673659e03f528b24cb",
-      "size_bytes": 654027
+      "sha256": "9314330297b466b246ec39647d9894840799141c226552fbc87b27f9de55217d",
+      "size_bytes": 653987
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/assimilate",
-      "sha256": "ae8d5b35ff374b569352628fff256869df18fbc4157b4b71745296a1204b243f",
-      "size_bytes": 726823
+      "sha256": "899e5a259ccf8e5a2d3c2bde2c5585c0ac7692bd77a192aa763a91902ba389c9",
+      "size_bytes": 726848
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/chmod.ape",
-      "sha256": "f190042ce6282dc813a42613781fecbb41c9208fd41389b9845dcc6bc4947a68",
-      "size_bytes": 598137
+      "sha256": "faad0b941b97fed0f02305e7ba074e98118900dba64876a42d793f8529d95bca",
+      "size_bytes": 598099
     },
     {
       "executable": true,
@@ -563,15 +574,15 @@
       "executable": true,
       "kind": "file",
       "path": "bin/cocmd",
-      "sha256": "9e32406317f0cefa52c2d44575d51883273f9c9110101c88ddb52ef846272081",
-      "size_bytes": 1233219
+      "sha256": "90483282096c0eec4cb1265779dc3b634171a7fa269205765816e5f8804ecb94",
+      "size_bytes": 1233236
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/compile.ape",
-      "sha256": "4e62e2863a18a9e0640a95463bd8f2a5dcf7f1dad065b66a9b1e938dc2f8b2c8",
-      "size_bytes": 864176
+      "sha256": "480b7d663af408d09b3aa5fa4fdfc8363ae3f6cce73454f21aa271720daea0be",
+      "size_bytes": 864175
     },
     {
       "executable": true,
@@ -627,141 +638,141 @@
       "executable": true,
       "kind": "file",
       "path": "bin/cp.ape",
-      "sha256": "d01198ce227a0e29bac95fee67e831ed892ba1e267b698bb81c212475857234c",
-      "size_bytes": 652523
+      "sha256": "729b9deb246c10dae30932d49ec71a989cbf1b3325d95bc23b00b5b8479d00ab",
+      "size_bytes": 652473
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/ctags",
-      "sha256": "97130a14ee1f5dbfc1308bc19d5bb4b19d155f00253a24d5afeb1432f13c874d",
-      "size_bytes": 1871014
+      "sha256": "9be02b2f51b8fc6840fdd00f55b9c63a7cc7e1920e09f6517371a44c732303ed",
+      "size_bytes": 1854699
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/dedupe",
-      "sha256": "8724fc13a66f3bdfc2238fc5a9675140663a7c9df4f4b69ae05d44fb226117fa",
-      "size_bytes": 854261
+      "sha256": "dd9aabe27c4872c8449e4bcb29e4cf67288a15cf2182a509dabbebb92cf63268",
+      "size_bytes": 854184
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/echo.ape",
-      "sha256": "714720e700a4db966726f16c10a0edf9465507cbb817d45fa49849925368ec5f",
-      "size_bytes": 595470
+      "sha256": "ea183c25ea97ec4ba6568008dbcb4574790081ccb84610e870a7dfccc43acce4",
+      "size_bytes": 595487
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/elf2pe",
-      "sha256": "02298a845337d85ac3e060d06ee5b254a3aadc2a7a20a275c777255d53837673",
-      "size_bytes": 745708
+      "sha256": "1323cfa0d10c225000c670965c1cca465cc1d663c09c51c9eabd131d7bd5b5b8",
+      "size_bytes": 745683
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/fixupobj",
-      "sha256": "e9b581e5aa7571c1ee76ce2b3f8c09aa5d2230a174b867b204e8851f8395b5db",
-      "size_bytes": 617403
+      "sha256": "2adcb5b93cfc8819f2ebacf48e8d8d88743505298c540d4b5a35c88188489a0f",
+      "size_bytes": 617363
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/gmake",
-      "sha256": "f36bfcfe3491c3048ec6a163d73ae16bfc05e6f77e8aa11b2641a3a921f93cc2",
-      "size_bytes": 1671883
+      "sha256": "fc39949609cb681c774f2df8aef4230c4cb6815cc4f5b4aae10f4d8c67c1fe58",
+      "size_bytes": 1671835
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/gzip.ape",
-      "sha256": "8e0129d036a3146b1e64a7167919bd7091a2fb2433f21e24120062aca6e27435",
-      "size_bytes": 885379
+      "sha256": "6626912fb0a7f53c7f2512f9d905c7b54efffb9a142c51f6f60cde28aa063cb2",
+      "size_bytes": 885320
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/march-native",
-      "sha256": "7c859113b41725e87670f9375f499cebb9617efc6743e3fe61ee37c41101a4d1",
-      "size_bytes": 483916
+      "sha256": "3ef4834aa8d46a962c37c23bd1a475a18bdeb8ed6684c2d875280da8f998da1e",
+      "size_bytes": 483872
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/mkdeps",
-      "sha256": "1a3b4211551f307b23d3c2bf6b5a8b4de163bf8d91b136846f15e51104f2d122",
-      "size_bytes": 752918
+      "sha256": "78f84630321faafdb5ae508bca0e132cf7f592d9d1fe429833c03aa783ef252d",
+      "size_bytes": 752891
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/mkdir.ape",
-      "sha256": "d962f01d16afbf401d844ee0073399baae1ddc7cc57af7baca5dccc9c1f7a7fc",
-      "size_bytes": 598340
+      "sha256": "3d2a5de6e11a9b7018b1905dbdf2b820a9956d95c48ba5914b8cf7bd28b6b821",
+      "size_bytes": 598293
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/mktemper",
-      "sha256": "1ab4de0f64ecf6770fe6e8c04c0723d6806d6ddb11ad5d529d7fb568c317f28c",
-      "size_bytes": 598061
+      "sha256": "4eb972386f917221189fe8dadef7579710f854e4e1da4cf59b1c05593ac664b0",
+      "size_bytes": 598016
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/objbincopy",
-      "sha256": "603b8d47c2610f1a25b21eac3673f5b7d39223bab00ed559f62f1c14bbb90d28",
-      "size_bytes": 600239
+      "sha256": "d21624ccbaefc2581e1fd142fbf6e7629df31301e3d07a8cff9cfd3ac2e9f7f3",
+      "size_bytes": 600206
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/package.ape",
-      "sha256": "1597c26fe06270206ff036c3b6c6a600d1fea3d2829368bb77d9cb871835d420",
-      "size_bytes": 600565
+      "sha256": "f93dd42076da911a3387b05dd24d7ab881b5766deb6003439aceddcafc281ef0",
+      "size_bytes": 600520
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/pecheck",
-      "sha256": "b466ccbd2c013e1fe12d6adeac601d2699bcffd06de4a4a38e8ce66b7ddc8584",
-      "size_bytes": 600599
+      "sha256": "9a0e52277b7c199636127d553424c7e6324d63d891d1305d68c0faaa969f5d33",
+      "size_bytes": 600549
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/resymbol",
-      "sha256": "e2e0919e53dc465162f4b1657e6a311e13f0daf521517adad52ebfbe0925f5e4",
-      "size_bytes": 615060
+      "sha256": "0df837dc732031c486bbfe0722b3a25c9d91a98a9bafd5389ffb74f57b154340",
+      "size_bytes": 615027
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/rm.ape",
-      "sha256": "a621362298dff04f05fe59450568ffe906d948f7b5fe1870d1ee7246e8477a66",
-      "size_bytes": 633982
+      "sha256": "924b3d692dc8550e28302afc62a8559780687a00dc5949bcc44466d7e3b09fb4",
+      "size_bytes": 633954
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/sha256sum.ape",
-      "sha256": "84626d3ef2eed9ddbdb5bfcd8d3bc977ed16da54b0f4d4f4ecf7e70c232ec379",
-      "size_bytes": 635685
+      "sha256": "62ffda7438f17678d106fb980a97e239c683e45b8c4382b9e2594ed12639f476",
+      "size_bytes": 635622
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/tlscc",
-      "sha256": "025e85012f3589acb4515e40682da2b69cd92cadbdf09175246c267889a6b736",
-      "size_bytes": 823383
+      "sha256": "126090a6013909872a91f63d0c07d4b3edccb504bd69986e007da5e6f9ac2355",
+      "size_bytes": 823315
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/touch.ape",
-      "sha256": "579ff840118b9d87dc57adc0a163765fd53ae2bed585378dc88886d8c4b2a6d2",
-      "size_bytes": 599188
+      "sha256": "9db8dcd276fdab82768ff08cb5170362f9e9f7a661346b3bc4ff2f8ef5deb546",
+      "size_bytes": 599140
     },
     {
       "executable": true,
@@ -819,6 +830,14 @@
     },
     {
       "executable": true,
+      "kind": "symlink",
+      "path": "bin/x86_64-linux-cosmo-as",
+      "sha256": "cb2f72b8f549e91113499924e160b37e83b06d9f660555d7ef981474eea454c0",
+      "size_bytes": 43,
+      "target": "../libexec/gcc/x86_64-linux-cosmo/16.2.0/as"
+    },
+    {
+      "executable": true,
       "kind": "file",
       "path": "bin/x86_64-linux-cosmo-c++",
       "sha256": "ab235a2528d8a8ac41d7c3b2c3a0cf61dc8f470a92032e76ce82258722a430ca",
@@ -840,10 +859,34 @@
     },
     {
       "executable": true,
+      "kind": "symlink",
+      "path": "bin/x86_64-linux-cosmo-g++",
+      "sha256": "a8800b4baeea667788c3a530f036d2e8714eb1e98623a4e8b44d4fa351723a2e",
+      "size_bytes": 22,
+      "target": "x86_64-linux-cosmo-c++"
+    },
+    {
+      "executable": true,
       "kind": "file",
       "path": "bin/x86_64-linux-cosmo-gcc",
       "sha256": "487c505c0e70c59797670af31ad1a1a2fd7728172388ecec49b71431cdd22123",
       "size_bytes": 6237240
+    },
+    {
+      "executable": true,
+      "kind": "symlink",
+      "path": "bin/x86_64-linux-cosmo-ld",
+      "sha256": "71ff9be1e77513797bd8a6dd8c251cdf55ffb051b19d0568a4ff3941b13bdf29",
+      "size_bytes": 43,
+      "target": "../libexec/gcc/x86_64-linux-cosmo/16.2.0/ld"
+    },
+    {
+      "executable": true,
+      "kind": "symlink",
+      "path": "bin/x86_64-linux-cosmo-ld.bfd",
+      "sha256": "71ff9be1e77513797bd8a6dd8c251cdf55ffb051b19d0568a4ff3941b13bdf29",
+      "size_bytes": 43,
+      "target": "../libexec/gcc/x86_64-linux-cosmo/16.2.0/ld"
     },
     {
       "executable": true,
@@ -921,15 +964,15 @@
       "executable": true,
       "kind": "file",
       "path": "bin/zipcopy",
-      "sha256": "4012ecc39fe9934efd53646a2e8a236d9090420d2cf10b7d69c7505803440c60",
-      "size_bytes": 504795
+      "sha256": "81dc0ab02c512089a9dc9c1e69dc1c3fd0bc1f6d9cebcdc63475846ca3c0ea46",
+      "size_bytes": 504746
     },
     {
       "executable": true,
       "kind": "file",
       "path": "bin/zipobj",
-      "sha256": "e38a7139e2c28aece17aa53aad3a34dfbc6db1bed3b4512d13f87c3b5b59c80a",
-      "size_bytes": 986137
+      "sha256": "84d7f09cd833eba784e82898836079c4933f83722aaf710cb0a3a9d8a8b14081",
+      "size_bytes": 986100
     },
     {
       "executable": false,
@@ -2874,8 +2917,8 @@
       "executable": false,
       "kind": "file",
       "path": "include/libc/calls/syscall_support-nt.internal.h",
-      "sha256": "4d77b67fdc1494c3751d7dbcad1e3013192c0f3bbca91a8a57c428e45ba187f8",
-      "size_bytes": 1766
+      "sha256": "aeab021e24a8534381bf011fbc445135549eeea45532cf0e3786f6dd12d12d70",
+      "size_bytes": 1765
     },
     {
       "executable": false,
@@ -8150,8 +8193,8 @@
       "executable": false,
       "kind": "file",
       "path": "include/libc/proc/posix_spawn.h",
-      "sha256": "2691db3899a0a9f691ce766b7b96a95c0ff14b00d49fafe72d65e02f86fc495f",
-      "size_bytes": 3308
+      "sha256": "d276a2030d4694841d7974059ede3d483f017f54cf93a78862d0eae3679338fc",
+      "size_bytes": 3346
     },
     {
       "executable": false,
@@ -21413,6 +21456,14 @@
     },
     {
       "executable": true,
+      "kind": "symlink",
+      "path": "libexec/gcc/aarch64-linux-cosmo/16.2.0/ld.bfd",
+      "sha256": "e5a08ffd3d7509c66e79642edbdcd8ed889269a7164c718afca541304188423d",
+      "size_bytes": 2,
+      "target": "ld"
+    },
+    {
+      "executable": true,
       "kind": "file",
       "path": "libexec/gcc/x86_64-linux-cosmo/16.2.0/as",
       "sha256": "8f3b998399996c4a8947ff245040809e46be4aa2cb95d9ebfe0b4ec8ec7104ab",
@@ -21445,6 +21496,14 @@
       "path": "libexec/gcc/x86_64-linux-cosmo/16.2.0/ld",
       "sha256": "aeb39f6d2b593bc3d571d034b52292e3a637f65fbf68a62596765872336007d3",
       "size_bytes": 5749966
+    },
+    {
+      "executable": true,
+      "kind": "symlink",
+      "path": "libexec/gcc/x86_64-linux-cosmo/16.2.0/ld.bfd",
+      "sha256": "e5a08ffd3d7509c66e79642edbdcd8ed889269a7164c718afca541304188423d",
+      "size_bytes": 2,
+      "target": "ld"
     },
     {
       "executable": false,
@@ -21525,8 +21584,8 @@
       "executable": false,
       "kind": "file",
       "path": "x86_64-linux-cosmo/lib/dbg/libcosmo.a",
-      "sha256": "9a755459ac25b5fed565c8028933cde17ce314a380f6fc05c0e5fe8833380f9f",
-      "size_bytes": 118879440
+      "sha256": "ca7e759ff410fad1d3b65ba02b17ed81cdf1ad79f87a2db57af08d28dcd4b38d",
+      "size_bytes": 118880600
     },
     {
       "executable": false,
@@ -21546,8 +21605,8 @@
       "executable": false,
       "kind": "file",
       "path": "x86_64-linux-cosmo/lib/libcosmo.a",
-      "sha256": "2432b3562abfd5da99b5d78b24d2647053e1471492fc449bf5e9cefe0810cadf",
-      "size_bytes": 61858768
+      "sha256": "c6a5152d7c62342fdad28e96616719e699443e6422eff3550c250264da0698fd",
+      "size_bytes": 61859744
     },
     {
       "executable": false,
@@ -21676,15 +21735,15 @@
       "executable": false,
       "kind": "file",
       "path": "x86_64-linux-cosmo/lib/optlinux/libcosmo.a",
-      "sha256": "8fcab2a3f2dbee65a93874b093e862cf30426ca94cd249fd564676f8f1f32f1a",
-      "size_bytes": 19482428
+      "sha256": "3cccdf396deac96699edf55a540b95a20c78c83de01590db627f6cf0cc7801a6",
+      "size_bytes": 19408860
     },
     {
       "executable": false,
       "kind": "file",
       "path": "x86_64-linux-cosmo/lib/optlinux/libcxx.a",
-      "sha256": "0afb9ca5feee6716cdd5a494232d500b1d84020604c86334317325dc5795761d",
-      "size_bytes": 3138426
+      "sha256": "555cb9d787cdd426f5ba9f6138b170cce1a4924e3ad2934073f748d4d6d6407b",
+      "size_bytes": 3138362
     },
     {
       "executable": false,
@@ -21725,8 +21784,8 @@
       "executable": false,
       "kind": "file",
       "path": "x86_64-linux-cosmo/lib/sysv/libcosmo.a",
-      "sha256": "5bc32f34a085009d2ab975582ab43ec2b193fd55ea76ffec37f808c062114fd6",
-      "size_bytes": 21540818
+      "sha256": "2e64eedef50989e7c6f0ffa689674e7d3e12d6988657f2a81c46925c2cc277d5",
+      "size_bytes": 21541346
     },
     {
       "executable": false,
@@ -21775,15 +21834,15 @@
       "executable": false,
       "kind": "file",
       "path": "x86_64-linux-cosmo/lib/tiny/libcosmo.a",
-      "sha256": "298705bb68c07a1da6d1821075df7ff0ab0827cacadae3baa5c5753433977c7a",
-      "size_bytes": 18458960
+      "sha256": "598e0294aee28f7e953a68537f92be2653a2e5b532f8a80cee56f5166b492365",
+      "size_bytes": 18433112
     },
     {
       "executable": false,
       "kind": "file",
       "path": "x86_64-linux-cosmo/lib/tiny/libcxx.a",
-      "sha256": "75b7906d4018d5738fa49dc21dca8703dadbc6573955bc343fde64cd8f81fa07",
-      "size_bytes": 2571920
+      "sha256": "7c8ef15e25774be5abc485e70f91132e07f09f393b58c2a6bde4bacdde243c51",
+      "size_bytes": 2571856
     },
     {
       "executable": false,
@@ -21829,8 +21888,8 @@
       "executable": false,
       "kind": "file",
       "path": "x86_64-linux-cosmo/lib/tinylinux/libcosmo.a",
-      "sha256": "82979e958bfb93bd24a67dcf74ec4eec91fc55516f3043bc1d9acf837f172c7b",
-      "size_bytes": 17381964
+      "sha256": "460f33b8e66a25724983ce744d156b37bfef05e05a2c94fa5e8eac2610b5ee28",
+      "size_bytes": 17382308
     },
     {
       "executable": false,
@@ -21848,20 +21907,20 @@
   },
   "schema_version": 1,
   "source": {
-    "acquisition_report_sha256": "21f960ca4fce872479417ba8694618f71b5b2b00725b8eb3fdacfd6b75806e09",
+    "acquisition_report_sha256": "393e4a2b6de5f45596a599e389e52fc4a6cf61e7b89a932cac8343d0e026f932",
     "github": {
-      "asset_id": 877709509,
+      "asset_id": 880037446,
       "asset_name": "cosmocc-5.1.0.zip",
-      "asset_sha256": "cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17",
-      "asset_size_bytes": 443714885,
+      "asset_sha256": "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69",
+      "asset_size_bytes": 443880999,
       "release_id": 481086811,
       "repository": "jart/cosmopolitan",
       "tag": "5.1.0",
-      "tag_commit": "5b3bdaa2f56e1d9e12ad4790ce4fd987173369d3"
+      "tag_commit": "3b5cef4ad7a0c6b5e7517491d97eaeae9565278c"
     },
     "kind": "official-release",
     "provider": "github-release",
-    "retrieved_at": "2026-12-14T11:49:34.3685954Z",
+    "retrieved_at": "2026-12-14T15:37:35.2114416Z",
     "url": "https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip"
   },
   "source_head": null,

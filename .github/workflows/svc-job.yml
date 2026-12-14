@@ -1,7 +1,7 @@
 {
   "env": {
     "QAPLET_VALIDATION_REF": "refs/heads/codex/m3.1-cosmocc-5.1.0",
-    "QAPLET_VALIDATION_LOCK_SHA256": "${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/codex/m3.1-cosmocc-5.1.0' && '2172567c26c041a4054837ce39a29a65943e9df86d8bded740cc48a0586bec16' || '' }}"
+    "QAPLET_VALIDATION_LOCK_SHA256": "${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/codex/m3.1-cosmocc-5.1.0' && '28773cd64c323663a459f4c718fbef5760423c632659799a842a914e193a510d' || '' }}"
   },
   "name": "M0-SVC private Job ABI",
   "on": {

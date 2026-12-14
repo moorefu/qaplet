@@ -11,15 +11,34 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/fetch_locked_toolchain.py"
 sys.path.insert(0, str(ROOT / "scripts"))
-from fetch_locked_toolchain import download_request
+from fetch_locked_toolchain import download_request, main as fetch
+from input_lock import loader_inputs
 from nightly_toolchain import extraction_policy, validate_lock, release_source, write_json
 sys.path.pop(0)
 
 
 class LockedArchiveContract(unittest.TestCase):
-    def test_execute_bit_repair_is_bound_to_exact_original_and_reviewed_paths(self):
+    def test_reissue_preserves_archive_modes_and_checks_aliased_arm_loader_bytes(self):
         lock = json.loads((ROOT / "toolchains/cosmocc.lock.json").read_bytes())
         validate_lock(lock)
+        self.assertEqual(lock["extraction"], {"execute_bit_policy": "archive-unix-modes-v1",
+                                             "normalized_executable_paths": []})
+        raw = {item["path"]: item for item in lock["files"]}
+        name, target = "bin/ape-aarch64.elf", "bin/ape-arm64.elf"
+        self.assertEqual(loader_inputs(lock)[name], {**raw[target], "path": name})
+        self.assertEqual(raw[name]["size_bytes"], 13)
+        self.assertEqual(raw[target]["size_bytes"], 9072)
+        for record, changes in [(name, {"target": "../ape-arm64.elf"}), (name, {"sha256": "11" * 32}),
+                                (target, {"kind": "symlink"}), (target, {"executable": False})]:
+            with self.subTest(changes=changes), patch.dict(raw[record], changes), self.assertRaises(ValueError):
+                loader_inputs(lock)
+        with self.assertRaises(ValueError):
+            loader_inputs({"files": [raw[name]]})
+
+    def test_execute_bit_repair_is_bound_to_exact_original_and_reviewed_paths(self):
+        lock = json.loads((ROOT / "toolchains/history/m31-877709509-cosmocc.lock.json").read_bytes())
+        validate_lock(lock)
+        self.assertEqual(loader_inputs(lock)["bin/ape-aarch64.elf"]["size_bytes"], 9032)
         paths = lock["extraction"]["normalized_executable_paths"]
         self.assertEqual(len(set(paths)), 44)
         self.assertIn("libexec/gcc/aarch64-linux-cosmo/16.2.0/ld", paths)
@@ -96,7 +115,7 @@ class LockedArchiveContract(unittest.TestCase):
         self.assertEqual(source, lock["source"])
         with patch.dict(os.environ, GH_TOKEN="must-not-leave-process"):
             self.assertEqual(download_request(source),
-                ("https://api.github.com/repos/jart/cosmopolitan/releases/assets/877709509",
+                ("https://api.github.com/repos/jart/cosmopolitan/releases/assets/880037446",
                  b"Accept: application/octet-stream\n", None))
 
     def test_tag_and_asset_must_match_the_same_release(self):
@@ -114,6 +133,26 @@ class LockedArchiveContract(unittest.TestCase):
                 receipt.write_text(json.dumps(data), encoding="utf-8")
                 with self.assertRaises(ValueError):
                     release_source(receipt, data["downloaded_archive"])
+
+    def test_public_http_error_can_retry_locked_url_but_bad_bytes_are_final(self):
+        for first, attempts in [(22, 2), (0, 1), (28, 1)]:
+            with self.subTest(first=first), tempfile.TemporaryDirectory() as temp:
+                archive, report = Path(temp) / "archive.zip", Path(temp) / "fetch.json"
+                calls = []
+                def transfer(argv, **kwargs):
+                    self.assertEqual(kwargs["input"], b"Accept: application/octet-stream\n")
+                    calls.append(argv[-1])
+                    Path(argv[argv.index("--output") + 1]).write_bytes(b"untrusted")
+                    return subprocess.CompletedProcess(argv, first if len(calls) == 1 else 0, b"", b"")
+                with patch.object(sys, "argv", [str(CLI), "--archive", str(archive), "--report", str(report)]), \
+                        patch("fetch_locked_toolchain.shutil.which", return_value="curl"), \
+                        patch("fetch_locked_toolchain.host_facts", return_value={}), \
+                        patch("fetch_locked_toolchain.subprocess.run", side_effect=transfer):
+                    self.assertEqual(fetch(), 1)
+                self.assertEqual(calls, ["https://api.github.com/repos/jart/cosmopolitan/releases/assets/880037446",
+                                         "https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip"][:attempts])
+                self.assertFalse(archive.exists())
+                self.assertEqual(len(json.loads(report.read_bytes())["commands"]), attempts)
 
     def test_release_refuses_mixed_actions_fields_and_unsupported_claims(self):
         original = (ROOT / "toolchains/cosmocc.lock.json").read_bytes()

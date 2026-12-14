@@ -16,7 +16,7 @@ from build_ape import (BuildError, audit, identity, link_portable, native_toolch
                        prepare_portable_helpers, publish_ape, run, verify_inputs)
 from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
-from input_lock import component, consume_identity
+from input_lock import loader_inputs, component, consume_identity
 from native_toolchain import recheck
 from nightly_toolchain import write_json
 from startup import check_ci_commit, ci_facts, measured_host, select_loader
@@ -164,7 +164,7 @@ def consume(args, report, directory):
     if args.loader:
         suffix = "elf" if report["host"]["os"] == "Linux" else "macho"
         name = "bin/ape-" + report["host"]["execution_arch"] + "." + suffix
-        entries = [f for f in component("cosmocc")["files"] if f["path"] == name]
+        entries = [f for f in loader_inputs(component("cosmocc")).values() if f["path"] == name]
         if len(entries) != 1 or sha256(args.loader) != entries[0]["sha256"]:
             raise BuildError("Explicit native loader differs from locked official helper")
         args.loader.chmod(args.loader.stat().st_mode | 0o111)

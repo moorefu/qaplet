@@ -12,10 +12,10 @@
     "license": "MIT; bundled components retain their own licenses in the original archive"
   },
   "source": {
-    "toolchain_archive_sha256": "cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17",
+    "toolchain_archive_sha256": "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69",
     "path": "bin/ape-m1.c",
     "sha256": "4d629edbffefd8684e220b6e9def218d9478f6234f63047477322a3814242ac3",
-    "upstream_file_commit": "5b3bdaa2f56e1d9e12ad4790ce4fd987173369d3",
+    "upstream_file_commit": "3b5cef4ad7a0c6b5e7517491d97eaeae9565278c",
     "git_blob_sha1": "f5f41ca58207dd1e6d1aa0ff509782de63ca2643",
     "libc_source_mapping": "unproven; this source file match does not establish full libc identity"
   },
