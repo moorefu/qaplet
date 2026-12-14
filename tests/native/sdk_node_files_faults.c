@@ -26,6 +26,7 @@ enum file_fault {
  FAULT_OBSERVE_TEMPORARY=12,
  FAULT_OBSERVE_MAPPED_WRITE_ACCESS=13,
  FAULT_MAPPED_COPY_DELAY=14,
+ FAULT_OBSERVE_EXISTING_READ=15,
  FAULT_MAPPED_FLUSH_FAILURE=16
 };
 static int armed,step,replacement=-1,delayed,allocation_refused;
@@ -78,6 +79,12 @@ static void observe_handle(int64_t h,uint32_t flags){
 int64_t __wrap_CreateFile(const char16_t *p,uint32_t access,uint32_t share,const void *security,int disposition,uint32_t flags,int64_t template){
  int64_t h=__real_CreateFile(p,access,share,security,disposition,flags,template);
  if(armed>=FAULT_OBSERVE_SEQUENTIAL&&armed<=FAULT_OBSERVE_MAPPED_WRITE_ACCESS)observe_handle(h,flags);
+ if(armed==FAULT_OBSERVE_EXISTING_READ){
+  armed=0;
+  /* OPEN_EXISTING, shared read/write/delete, no WRITE_DAC or inheritance. */
+  if(h!=-1 && disposition==3 && share==7 && !security && (access&1) && !(access&0x40000))
+   os_observations|=16;
+ }
  return h;
 }
 static qaplet_code arm(qaplet_runtime *r,uint64_t call,size_t argc,const qaplet_value *argv,void *unused){(void)r;(void)call;(void)unused;if(argc!=1||argv[0].type!=QAPLET_VALUE_DOUBLE)return QAPLET_HOST_ERROR;armed=argv[0].number;step=0;return QAPLET_OK;}
@@ -96,6 +103,7 @@ static int fault_host(qaplet_runtime *r){
  {"OBSERVE_RANDOM",FAULT_OBSERVE_RANDOM},
  {"OBSERVE_TEMPORARY",FAULT_OBSERVE_TEMPORARY},
  {"OBSERVE_MAPPED_WRITE_ACCESS",FAULT_OBSERVE_MAPPED_WRITE_ACCESS},
+ {"OBSERVE_EXISTING_READ",FAULT_OBSERVE_EXISTING_READ},
  {"MAPPED_COPY_DELAY",FAULT_MAPPED_COPY_DELAY},
  {"MAPPED_FLUSH_FAILURE",FAULT_MAPPED_FLUSH_FAILURE}
  };
@@ -113,7 +121,7 @@ int main(int argc,char **argv){CHECK(argc==3);qaplet_m3_config c=QAPLET_M3_CONFI
  if(!strcmp(argv[1],"windows-deadline")){CHECK(IsWindows()&&delayed&&result==QAPLET_DEADLINE_EXCEEDED&&s.lifecycle==QAPLET_FAILED&&s.termination_reason==QAPLET_DEADLINE_EXCEEDED);CHECK(!finish(r));puts("mapped native owner remains BUSY until return; deadline and retirement: pass");return 0;}
  if(!strncmp(argv[1],"windows-",8)){
   CHECK(IsWindows()&&!result&&p.phase==QAPLET_PHASE_DONE&&s.lifecycle==QAPLET_OPEN&&!s.termination_reason);
-  if(!strcmp(argv[1],"windows-os")){CHECK(os_observations==15);CHECK(!finish(r));puts("actual Windows access/hint readback and native retirement: pass");return 0;}
+  if(!strcmp(argv[1],"windows-os")){CHECK(os_observations==31);CHECK(!finish(r));puts("actual Windows access/hint readback and native retirement: pass");return 0;}
   CHECK(native_fault);
   if(!strcmp(argv[1],"windows-map-failure")||!strcmp(argv[1],"windows-copy-failure")||!strcmp(argv[1],"windows-flush")){CHECK(!finish(r));puts("controlled Windows native failure and resource retirement: pass");return 0;}
   CHECK(qaplet_close(r,NULL)==QAPLET_IO_ERROR);qaplet_drive_result d=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_quiesce(r,0,&d,NULL)==QAPLET_IO_ERROR&&d.reason!=QAPLET_DRIVE_QUIESCENT);CHECK(qaplet_destroy(r,NULL)==QAPLET_BUSY);

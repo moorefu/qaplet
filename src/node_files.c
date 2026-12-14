@@ -38,6 +38,7 @@ typedef struct {
 enum windows_flags {NODE_RDONLY=0,NODE_WRONLY=1,NODE_RDWR=2,NODE_ACCESS=3,
   NODE_APPEND=8,NODE_CREAT=256,NODE_TRUNC=512,NODE_EXCL=1024,NODE_FILEMAP=0x20000000,NODE_TEMPORARY=0x40,
   NODE_SHORT_LIVED=0x1000,NODE_SEQUENTIAL=0x20,NODE_RANDOM=0x10,
+  NODE_EXISTING_READ=0x40000000, /* internal route for the zero-valued access mode */
   NODE_PUBLIC_WINDOWS=NODE_FILEMAP|NODE_TEMPORARY|NODE_SHORT_LIVED|NODE_SEQUENTIAL|NODE_RANDOM};
 typedef struct file_record {
   struct file_record *next;
@@ -197,6 +198,11 @@ static void physical_path(char *path,size_t length){
 
 static qaplet_code reserve_file(qaplet_runtime *r,file_open_request *request,uint32_t windows_flags,size_t extra,int asynchronous){
   node_files *s=r->node_files_state;
+  /* Cosmo 5.1.0 open-nt.c can restrict ReadData on an existing file that
+   * appears between its attribute check and OPEN_EXISTING. Use the same
+   * non-inheritable native reader for sync, worker and whole-file reads. */
+  if(IsWindows() && !windows_flags && (request->flags&~O_SYNC)==O_RDONLY)
+    windows_flags=NODE_EXISTING_READ;
   unsigned handles=(windows_flags&(NODE_TEMPORARY|NODE_FILEMAP))==(NODE_TEMPORARY|NODE_FILEMAP) ? 2 : 1;
   pthread_mutex_lock(&r->mutex);
   qaplet_code code=QAPLET_OK;
@@ -510,22 +516,28 @@ static void read_whole(qaplet_work_context *work,qaplet_runtime *r,whole_file_re
   file_record *file=request->open.file;
   size_t maximum=r->node_resource_limits.whole_file_bytes,block=r->m2_limits.io_block_bytes;
   if(file->uncertain){request->error=EBADF;return;}
-  if(!file->windows_flags){
+  int64_t size=0,cursor=-1;
+  if(file->windows_flags==NODE_EXISTING_READ && !file->directory){
+    if(windows_extent(file,&size,&request->origin)){
+      request->error=errno;request->syscall="fstat";return;
+    }
+    cursor=file->cursor;
+  }else if(!file->windows_flags){
     struct stat status;
     if(fstat(file->fd,&status)){
       request->error=errno;request->origin=windows_error_source(errno,FILE_ERROR_NATIVE);request->syscall="fstat";
       return;
     }
     if(S_ISREG(status.st_mode)){
-      off_t cursor=lseek(file->fd,0,SEEK_CUR);
-      if(cursor>=0 && status.st_size>cursor){
-        uint64_t remaining=status.st_size-cursor;
-        if(remaining>maximum){request->error=-1;return;}
-        qaplet_code code=grow_whole_output(r,request,remaining,remaining);
-        if(code==QAPLET_RESOURCE_LIMIT)request->error=-1;
-        if(code)return;
-      }
+      size=status.st_size;cursor=lseek(file->fd,0,SEEK_CUR);
     }
+  }
+  if(cursor>=0 && size>cursor){
+    uint64_t remaining=size-cursor;
+    if(remaining>maximum){request->error=-1;return;}
+    qaplet_code code=grow_whole_output(r,request,remaining,remaining);
+    if(code==QAPLET_RESOURCE_LIMIT)request->error=-1;
+    if(code)return;
   }
   while(!qaplet_work_cancelled(work)){
     unsigned char excess;
