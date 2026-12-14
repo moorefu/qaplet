@@ -17,6 +17,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from foundation import host_facts
+from input_lock import consume_identity
 import node_oracle
 from workflow_support import guard_evidence_outputs, identity, now, parse_evidence_json, write_json
 
@@ -330,8 +331,16 @@ def run(args, raw, report):
     if not args.overlay:
         package = node_oracle.load(args.product_inputs)
         product = next(row for row in package['artifacts'] if row['name'] == 'qaplet')
-        if package['status'] != 'pass' or package['controlled_probe'] or product['sha256'] != report['product']['sha256']:
+        if (package['status'] != 'pass' or package['controlled_probe'] is not args.controlled_probe
+                or product['sha256'] != report['product']['sha256']):
             raise ValueError('CLI differs from the passing Ubuntu SDK build receipt')
+        if args.controlled_probe:
+            locked = consume_identity(package, report, 'probe')
+            if args.loader:
+                expected = next(row for row in locked.component('cosmocc')['files']
+                                if row['path'] == 'bin/' + args.loader.name)
+                if report['loader']['sha256'] != expected['sha256']:
+                    raise ValueError('Controlled loader differs from the selected toolchain')
         report['sdk'] = {key: package['sdk'][key] for key in ('sha256', 'recipe_id')}
     environment = {k: v for k, v in os.environ.items()
                    if k not in ('NODE_OPTIONS', 'NODE_PATH', 'NODE_EXTRA_CA_CERTS', 'NODE_ICU_DATA')}
@@ -392,7 +401,9 @@ def main():
     for flag in ('loader', 'temp-root'):
         parser.add_argument('--' + flag, type=lambda value: Path(value).resolve())
     parser.add_argument('--target', choices=('linux-x64', 'win-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64'), required=True)
-    parser.add_argument('--overlay', action='store_true', help='Label exploratory APE relink, never SDK acceptance')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--overlay', action='store_true', help='Label exploratory APE relink, never SDK acceptance')
+    mode.add_argument('--controlled-probe', action='store_true', help='Only accept a matching controlled SDK')
     parser.add_argument('--file-error-fields', action='store_true', help='Record filesystem rejection fields in separate cases')
     parser.add_argument('--retain-case-workspaces', action='store_true', help='Keep both executed case directories for raw replay')
     args = parser.parse_args()
@@ -407,6 +418,8 @@ def main():
              'public-file-error-differential' if args.file_error_fields else 'public-cli-differential')
     report = dict(schema='qaplet.commander-acceptance.v1', status='fail', started_at=now(), host=host_facts(),
                   scope=scope, target=args.target, cases=[])
+    if args.controlled_probe:
+        report.update(controlled_probe=True, scope='controlled-' + scope)
     try:
         run(args, raw, report)
     except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as error:

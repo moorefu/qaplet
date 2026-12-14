@@ -138,8 +138,8 @@
     },
     {
       "path": "scripts/ape_helpers.py",
-      "sha256": "9efe7c203a535842e2ca2e4590b7ab6e12df84bdf5aaa19b49f4b91a3f741409",
-      "size_bytes": 13883
+      "sha256": "444dacc3777bb0ffba8d80d00a3f9de3c6c042bb5a69dd37a330d4ce53de52a1",
+      "size_bytes": 14062
     },
     {
       "path": "scripts/build_ape.py",
@@ -168,8 +168,8 @@
     },
     {
       "path": "scripts/nightly_toolchain.py",
-      "sha256": "d657fb26d876dd1dca8f1e97bbdaac4da4f0db91223d9ad00f7d8d2d2c8271a8",
-      "size_bytes": 42716
+      "sha256": "4602af2c1f28da2c0b84a174754c10791cd7314188b1ceee097e250dcacef8bc",
+      "size_bytes": 42885
     },
     {
       "path": "scripts/quickjs_source.py",

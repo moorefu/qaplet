@@ -56,6 +56,12 @@ class InputLockContract(unittest.TestCase):
             value = json.loads(path.read_text(encoding="utf-8"))
             value["archive"]["sha256"] = "1234567890abcdef" * 4
             path.write_text(json.dumps(value), encoding="utf-8")
+            # Exercise the manifest guard beyond the earlier state guard. This
+            # isolated fixture already has an invalid manifest and no cache.
+            fixture = repo / "toolchains/qaplet.lock.json"
+            invalid = json.loads(fixture.read_bytes())
+            invalid["lock_state"] = "pinned"
+            fixture.write_text(json.dumps(invalid), encoding="utf-8")
             commands = [("quickjs_source.py", "verify"), ("nightly_toolchain.py", "verify"),
                         ("ape_helpers.py", "verify"), ("startup_loaders.py", "verify"),
                         ("build_ape.py", "build"), ("native_io.py", "build"),
@@ -79,7 +85,7 @@ class InputLockContract(unittest.TestCase):
                 'from evidence import read_json\nfrom foundation import ROOT\n'
                 'old_lock = ROOT / "toolchains/cosmocc.lock.json"\nvalue = read_json(old_lock)\n', encoding="utf-8")
             report = repo / "out/audit.json"
-            result = subprocess.run([sys.executable, str(repo / "scripts/input_lock.py"), "audit",
+            result = subprocess.run([sys.executable, str(repo / "scripts/input_lock.py"), "audit", "--purpose", "probe",
                                      "--report", str(report)], capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn("unmigrated.py", json.loads(report.read_text(encoding="utf-8"))["reason"])
@@ -265,7 +271,7 @@ class InputLockContract(unittest.TestCase):
                 report.write_text('{"status":"pass","old_report":true}', encoding="utf-8")
                 operation = "build" if script == "build_ape.py" else "verify"
                 result = subprocess.run([sys.executable, str(repo / "scripts" / script), operation,
-                                         "--report", str(report)], capture_output=True, text=True, timeout=30)
+                                         "--controlled-probe", "--report", str(report)], capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 1)
                 actual = json.loads(report.read_text(encoding="utf-8"))
                 self.assertEqual(actual["status"], "fail", result.stderr)
@@ -273,18 +279,18 @@ class InputLockContract(unittest.TestCase):
                 self.assertEqual(actual["commands"], [])
 
     def test_helper_build_refuses_other_inputs_and_wrong_source_before_using_zig(self):
-        _, resolved = self.run_cli()
+        _, resolved = self.run_cli("--purpose", "probe")
         with tempfile.TemporaryDirectory(prefix="qaplet-helper-identity-") as temp:
             work = Path(temp)
             for wrong_source in (False, True):
                 producer = {"report_kind": "ape-build", "status": "pass", "input_lock": copy.deepcopy(resolved["input_lock"]),
                             "portable_helpers": {"source": {"commit": "wrong-helper-source"}}}
                 if not wrong_source:
-                    producer["input_lock"]["lock_state"] = "selected_pending_validation"
+                    producer["input_lock"]["input_id"] = "bad-identity"
                 path, report = work / "producer.json", work / "refusal.json"
                 path.write_text(json.dumps(producer), encoding="utf-8")
                 result = subprocess.run([sys.executable, str(ROOT / "scripts/startup_loaders.py"), "build",
-                                         "--producer-report", str(path), "--zig-cache", str(work / "absent"),
+                                         "--controlled-probe", "--producer-report", str(path), "--zig-cache", str(work / "absent"),
                                          "--output-dir", str(work / "loaders"), "--report", str(report)],
                                         capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -304,7 +310,7 @@ class InputLockContract(unittest.TestCase):
                         "toolchain": {}, "build": {}, "artifacts": artifacts}
             path, report = work / "producer.json", work / "refusal.json"
             path.write_text(json.dumps(producer), encoding="utf-8")
-            result = subprocess.run([sys.executable, str(ROOT / "scripts/startup.py"), "run", "--build-report", str(path),
+            result = subprocess.run([sys.executable, str(ROOT / "scripts/startup.py"), "run", "--controlled-probe", "--build-report", str(path),
                                      "--artifact-dir", str(work), "--report", str(report)], capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1)
             actual = json.loads(report.read_text(encoding="utf-8"))
@@ -326,7 +332,7 @@ class InputLockContract(unittest.TestCase):
             self.assertEqual(target.read_bytes(), before)
 
     def test_derived_helper_with_omitted_source_is_rejected_before_artifact_use(self):
-        _, resolved = self.run_cli()
+        _, resolved = self.run_cli("--purpose", "probe")
         with tempfile.TemporaryDirectory(prefix="qaplet-helper-source-omission-") as temp:
             work = Path(temp)
             producer = {"schema_version": 1, "report_kind": "ape-build", "status": "pass", "input_lock": resolved["input_lock"],
@@ -338,7 +344,7 @@ class InputLockContract(unittest.TestCase):
                                                   ("Darwin", "x86_64", "ape-x86_64.macho"), ("Darwin", "aarch64", "ape-aarch64.macho"))]
             (work / "helpers.json").write_text(json.dumps({"schema_version": 1, "report_kind": "ape-loaders", "status": "pass",
                 "input_lock": resolved["input_lock"], "helpers": entries}), encoding="utf-8")
-            result = subprocess.run([sys.executable, str(ROOT / "scripts/startup.py"), "run", "--build-report", str(path),
+            result = subprocess.run([sys.executable, str(ROOT / "scripts/startup.py"), "run", "--controlled-probe", "--build-report", str(path),
                                      "--artifact-dir", str(work), "--loader-dir", str(work), "--report", str(work / "refusal.json")],
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1)

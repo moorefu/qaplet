@@ -16,7 +16,7 @@ import sys
 import uuid
 
 from build_ape import BuildError, identity
-from input_lock import component, attach, consume_identity
+from input_lock import attach, consume_identity, consumption_purpose
 from evidence import read_json
 from foundation import ROOT, command, host_facts, now
 from nightly_toolchain import write_json
@@ -80,13 +80,13 @@ def network_trace(trace):
 
 
 def refusal_cases(args, report, directory):
-    attach(report)
+    locked = attach(report, consumption_purpose("build", args.controlled_probe))
     root = args.cache_root.resolve()
     if args.cache_root.absolute() != root:
         raise BuildError("Refusal fixtures require a physical repository cache root")
-    source_lock = component("quickjs")
-    nightly = component("cosmocc")
-    helpers = component("ape_helpers")
+    source_lock = locked.component("quickjs")
+    nightly = locked.component("cosmocc")
+    helpers = locked.component("ape_helpers")
     source_name = source_lock["commit"] + "-" + source_lock["patch_manifest_sha256"][:16]
     source = root / "quickjs" / source_name / "source"
     archive = root / "toolchains/cosmocc" / nightly["archive"]["sha256"] / "archive.zip"
@@ -179,6 +179,8 @@ def refusal_cases(args, report, directory):
             write_json(lock_path, lock)
             argv = [sys.executable, str(ROOT / "scripts/nightly_toolchain.py"), "verify", "--fixture-lock", "--lock", str(lock_path),
                     "--cache-dir", str(cache), "--report", str(target)]
+        if args.controlled_probe and (name == "missing-zig" or "helper" in name):
+            argv.append("--controlled-probe")
         started = now()
         fixture_inventory = directory / (name + "-fixture-inventory.json")
         write_json(fixture_inventory, inventory(root, [case_dir]))
@@ -218,6 +220,8 @@ def launch(args, report, directory):
             os.readlink("/proc/self/ns/net"), "--cache-root", args.cache_root, "--phase", args.operation,
             "--report", child_path]
     argv.extend(("--build-timeout", str(args.build_timeout)))
+    if args.controlled_probe:
+        argv.append("--controlled-probe")
     for path in args.input:
         argv.extend(("--input", str(path)))
     record = execute(report, directory, "namespace-child", argv, 2 * args.build_timeout + 900)
@@ -238,7 +242,10 @@ def launch(args, report, directory):
 def compare(first, second, report):
     producers = [read_json(path) for path in (first, second)]
     for producer in producers:
-        consume_identity(producer, report)
+        probe = report.get("controlled_probe", False)
+        consume_identity(producer, report, consumption_purpose("build", probe))
+        if producer.get("controlled_probe", False) is not probe:
+            raise BuildError("Rebuild validation scopes differ")
         if (producer.get("report_kind") != "ape-build" or producer.get("status") != "pass"
                 or [a["name"] for a in producer["artifacts"]] != ["hello", "quickjs-eval"]):
             raise BuildError("Two successful complete APE producer reports are required")
@@ -305,12 +312,12 @@ def inventory(root, selected):
 
 
 def rebuild(args, report, directory):
-    attach(report)
+    locked = attach(report, consumption_purpose("build", args.controlled_probe))
     root = args.cache_root.absolute()
-    source_lock = component("quickjs")
-    nightly = component("cosmocc")
-    helpers = component("ape_helpers")
-    startup = component("startup_loaders")
+    source_lock = locked.component("quickjs")
+    nightly = locked.component("cosmocc")
+    helpers = locked.component("ape_helpers")
+    startup = locked.component("startup_loaders")
     selected = [root / "quickjs" / (source_lock["commit"] + "-" + source_lock["patch_manifest_sha256"][:16]),
                 root / "toolchains/cosmocc" / nightly["archive"]["sha256"],
                 root / "toolchains/cosmocc/official-assimilate-linux-x86_64-v1" / nightly["archive"]["sha256"],
@@ -347,6 +354,8 @@ def rebuild(args, report, directory):
         argv = [sys.executable, str(ROOT / "scripts/build_ape.py"), "build", "--source-cache", str(root / "quickjs"),
                 "--toolchain-cache", str(root / "toolchains/cosmocc"), "--helper-source-cache", str(root / "sources/ape-loader"),
                 "--build-dir", str(base), "--output-dir", str(output / "artifacts"), "--report", str(target)]
+        if args.controlled_probe:
+            argv.append("--controlled-probe")
         started = now()
         record, trace = traced(report, directory, "rebuild-" + name, argv, args.build_timeout)
         actual = read_json(target) if target.is_file() else None
@@ -408,6 +417,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("run", "preflight", "worker", "compare", "inventory", "refusals", "audit-network"))
     parser.add_argument("--parent-netns", default="")
+    parser.add_argument("--controlled-probe", action="store_true")
     parser.add_argument("--cache-root", type=Path, default=ROOT / ".cache")
     parser.add_argument("--report", type=Path, default=ROOT / "out/offline-integrity.json")
     parser.add_argument("--first-build", type=Path)
@@ -427,6 +437,7 @@ def main():
               "m0_core_status": "not_run", "host": host_facts(), "network": None,
               "commands": [], "builds": [], "cases": [], "comparisons": [], "implementation": identity(Path(__file__))}
     directory = args.report.parent / "evidence" / report["report_id"]
+    report["controlled_probe"] = args.controlled_probe
     directory.mkdir(parents=True)
     try:
         if args.operation == "compare":

@@ -519,13 +519,14 @@ def acquire(args, report, directory):
         if (args.cache_dir / locked["archive"]["sha256"]).exists():
             return resolve(args, report, directory)
         if locked["source"].get("provider") in ("github-actions", "github-release") and not args.archive:
-            raise Unavailable("GitHub cache missing: obtain the locked ZIP and import with --archive; rolling-channel fallback is forbidden")
+            kind = "release asset" if locked["kind"] == "cosmocc-release" else "Actions artifact"
+            raise Unavailable(f"GitHub {kind} cache missing: obtain the locked ZIP and import with --archive; rolling-channel fallback is forbidden")
     if args.operation == "bump" and not args.lock.is_file():
         raise Unavailable("No existing lock to bump; use explicit fetch")
     if args.operation == "bump":
         validate_lock(supply_lock(args))
         report["previous_lock_sha256"] = sha256(args.lock)
-    official_input = not args.archive or args.acquisition_report or (locked and locked["source"]["kind"] == "official-nightly")
+    official_input = not args.archive or args.acquisition_report or (locked and locked["source"]["kind"] != "local-import")
     filesystem = mounted_filesystem(args.cache_dir)
     if (official_input and "wsl" in report["host"]["kernel"].lower() and args.backing_dir is None
             and not (filesystem and filesystem["drvfs"])):
@@ -675,6 +676,7 @@ def main():
         if args.operation == "select-release":
             if (args.fixture_lock or not args.archive or not args.acquisition_report or not args.expected_sha256
                     or not args.tag_commit or args.lock.exists() or args.lock.is_symlink()
+                    or args.lock.absolute() != args.lock.resolve()
                     or not args.lock.resolve().is_relative_to((ROOT / "out").resolve())):
                 raise ValueError("Release selection requires approved inputs and a new component manifest under out/")
         elif args.fixture_lock:

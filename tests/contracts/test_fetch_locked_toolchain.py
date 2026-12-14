@@ -34,6 +34,33 @@ class LockedArchiveContract(unittest.TestCase):
                 ("https://api.github.com/repos/jart/cosmopolitan/releases/assets/862763877",
                  b"Accept: application/octet-stream\n", None))
 
+    def test_tag_and_asset_must_match_the_same_release(self):
+        original = (ROOT / "toolchains/cosmocc.acquisition.json").read_bytes()
+        for field, value in (("draft", True), ("prerelease", True), ("id", 1), ("tag_name", "latest"),
+                             ("asset.id", True), ("asset.size", 440852160), ("asset.digest", None),
+                             ("asset.browser_download_url", "https://example.org/other.zip"),
+                             ("ref.ref", "refs/heads/master"), ("ref.url", "https://example.org/refs/tags/5.0.0")):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as temp:
+                data = json.loads(original)
+                release = data["github_release"]
+                parent = {"ref": data["github_ref"], "asset": release["assets"][0]}.get(field.split(".")[0], release)
+                parent[field.split(".")[-1]] = value
+                receipt = Path(temp) / "receipt.json"
+                receipt.write_text(json.dumps(data), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    release_source(receipt, data["downloaded_archive"])
+
+    def test_release_refuses_mixed_actions_fields_and_unsupported_claims(self):
+        original = (ROOT / "toolchains/cosmocc.lock.json").read_bytes()
+        for field, value in (("asset_id", False), ("run_id", 41169443573), ("tag_commit", "0" * 40),
+                             ("repository", "other/cosmopolitan"), ("asset_name", "other.zip"),
+                             ("asset_size_bytes", 1), ("tag", "5.0.1")):
+            with self.subTest(field=field):
+                lock = json.loads(original)
+                lock["source"]["github"][field] = value
+                with self.assertRaises(ValueError):
+                    validate_lock(lock)
+
     def test_existing_bad_archive_rejected_without_network_or_overwrite(self):
         with tempfile.TemporaryDirectory(prefix="qaplet-locked-download-") as temp:
             work = Path(temp)
