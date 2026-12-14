@@ -8,10 +8,11 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def current_input_identity():
+def current_input_identity(*, purpose="build"):
     with tempfile.TemporaryDirectory(prefix="qaplet-fixture-inputs-") as temp:
         report = Path(temp) / "report.json"
-        result = subprocess.run([sys.executable, str(ROOT / "scripts/input_lock.py"), "resolve", "--report", str(report)],
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/input_lock.py"), "resolve",
+                                 "--purpose", purpose, "--report", str(report)],
                                 capture_output=True, text=True, timeout=30)
         if result.returncode:
             raise RuntimeError(result.stdout + result.stderr)

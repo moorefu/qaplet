@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
-// One process per sample. Date.now() gives coarse elapsed ms, including GC.
+// One process per sample. Elapsed ms includes any GC during the workload.
 import { Buffer } from 'node:buffer';
+import { performance } from 'node:perf_hooks';
 
 const times = {};
 function measure(name, fn, expected) {
-    const start = Date.now();
+    const start = performance.now();
     const result = fn();
-    times[name] = Date.now() - start;
+    times[name] = performance.now() - start;
     if (result !== expected) throw Error(name + ' checksum ' + result);
 }
 
@@ -50,7 +51,10 @@ measure('bufferTypedArray', () => {
     return sum;
 }, 54000);
 
-const start = Date.now();
-for (let i = 0; i < 100; i++) await new Promise(resolve => setImmediate(resolve));
-times.immediates = Date.now() - start;
+const start = performance.now();
+for (let i = 0; i < 1000; i++) await new Promise(resolve => setImmediate(resolve));
+times.immediates1000 = performance.now() - start;
+const timers = performance.now();
+for (let i = 0; i < 12; i++) await new Promise(resolve => setTimeout(resolve, 1));
+times.timers12 = performance.now() - timers;
 console.log(JSON.stringify(times));

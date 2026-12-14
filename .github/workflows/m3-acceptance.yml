@@ -59,7 +59,7 @@
           "run": "python -B -m unittest discover -s tests/contracts -p test_workflow_m3.py"
         },
         {
-          "name": "Acquire the locked Nightly archive",
+          "name": "Acquire the locked cosmocc archive",
           "env": {
             "GH_TOKEN": "${{ github.token }}"
           },

@@ -17,7 +17,7 @@ import zipfile
 from build_ape import (BuildError, audit, identity, link_portable, native_toolchain,
                        prepare_portable_helpers, run, verify_inputs)
 from native_toolchain import recheck
-from input_lock import component, consume_identity
+from input_lock import component, consume_identity, consumption_purpose
 from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
 from nightly_toolchain import write_json
@@ -62,7 +62,8 @@ def build(args, report, directory):
         info.external_attr = 0o100444 << 16
         archive.writestr(info, resource)
     report["build"]["resource"]["sha256"] = hashlib.sha256(resource).hexdigest()
-    publish_ape(work, output, "pages64k", helpers, ape_helpers.source_cache(args.helper_source_cache.resolve()))
+    purpose = consumption_purpose("build", args.controlled_probe)
+    publish_ape(work, output, "pages64k", helpers, ape_helpers.source_cache(args.helper_source_cache.resolve(), purpose))
     report["loader"] = identity(output / "ape-aarch64.elf")
     artifact = audit(args, report, directory, tree, "pages64k", output)
     artifact["build_commands"] = identity(output / "pages64k.build-commands.log")
@@ -77,13 +78,20 @@ def build(args, report, directory):
         raise BuildError("Probe accepted wrong actual architecture/page size")
     report["negative_cases"] = [{"case_id": "wrong-native-environment", "status": "pass", "actual": expected_negative, "command": command}]
     verify_inputs(args, report, directory, source=False, stage="after")
-    recheck(report["native_toolchain"], Path(report["native_toolchain"]["original_tree"]), component("cosmocc"))
+    recheck(report["native_toolchain"], Path(report["native_toolchain"]["original_tree"]), component("cosmocc", purpose=purpose))
     report["build"]["sha256"] = hashlib.sha256(json.dumps(report["build"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def guest_manifest(args, report):
+def read_producer(args, report):
     producer = read_json(args.input_report)
-    consume_identity(producer, report)
+    consume_identity(producer, report, consumption_purpose("build", args.controlled_probe))
+    if producer.get("controlled_probe", False) is not args.controlled_probe:
+        raise BuildError("Independent 64K probe scope differs from producer")
+    return producer
+
+
+def guest_manifest(args, report):
+    producer = read_producer(args, report)
     if producer["status"] != "pass" or producer["report_kind"] != "pages64k-build":
         raise BuildError("Manifest requires a passing independent probe producer")
     files = []
@@ -108,8 +116,7 @@ def guest_manifest(args, report):
 
 def verify_guest(args, report):
     guest = read_json(args.guest_report)
-    producer = read_json(args.input_report)
-    consume_identity(producer, report)
+    producer = read_producer(args, report)
     check_ci_commit(producer, guest)
     if guest["status"] != "pass" or guest["report_kind"] != "arm64-guest" or producer["status"] != "pass":
         raise BuildError("Passing real guest and independent producer reports are required")
@@ -148,8 +155,7 @@ def run_native(args, report, directory):
     host = report["host"]
     if host["os"] != "Linux" or host["execution_arch"] != "aarch64" or host["execution_mode"] != "native" or host["page_size"] != 65536:
         raise BuildError("Actual native Linux/AArch64/65536 host required; use full-system guest for a missing page configuration", "blocked")
-    producer = read_json(args.input_report)
-    consume_identity(producer, report)
+    producer = read_producer(args, report)
     check_ci_commit(producer, report)
     if producer.get("status") != "pass" or producer.get("report_kind") != "pages64k-build":
         raise BuildError("Passing independent probe producer required")
@@ -191,6 +197,7 @@ def run_native(args, report, directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("build", "guest-manifest", "verify-guest", "run-native"))
+    parser.add_argument("--controlled-probe", action="store_true")
     parser.add_argument("--toolchain-cache", type=Path, default=ROOT / ".cache/toolchains/cosmocc")
     parser.add_argument("--helper-source-cache", type=Path, default=ROOT / ".cache/sources/ape-loader")
     parser.add_argument("--guest-cache", type=Path, default=ROOT / ".cache/guests")
@@ -217,7 +224,7 @@ def main():
     report = {"schema_version": 1, "report_kind": "pages64k-" + ("build" if args.operation == "build" else "validation"),
               "report_id": directory.name, "started_at": now(), "status": "not_run", "commands": [], "cases": [],
               "artifacts": [], "host": host_facts(), "ci": ci_facts(), "input_reports": {}, "build": None, "toolchain": None,
-              "source": {"probe": identity(ROOT / "tests/native/pages64k.c")}}
+              "controlled_probe": args.controlled_probe, "source": {"probe": identity(ROOT / "tests/native/pages64k.c")}}
     try:
         if args.operation == "build":
             build(args, report, directory)

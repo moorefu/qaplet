@@ -10,6 +10,7 @@ import unittest
 
 from node_oracle import DARWIN_PS
 from sdk_node_endurance import (FIXTURE, HOST, PERSISTENT, QUIET, ROOT, SOURCE, Barriers, check_open_identity,
+                                inspect_run, probe_inputs,
                                 verify_cycle_batch_timing, verify_cycle_timings, verify_darwin_command, verify_endurance_source,
                                 verify_finished, verify_logs, verify_open_end_clock, verify_outer_elapsed,
                                 verify_sequential_timings)
@@ -17,6 +18,34 @@ from workflow_support import identity
 
 
 class EnduranceLaunch(unittest.TestCase):
+    def test_controlled_workflow_requires_matching_producer_archive_and_commit(self):
+        supplier = dict(path='/out/sdk-build.json')
+        archive = dict(sha256='b' * 64, size_bytes=123)
+        cli = dict(name='qaplet', audit=dict(status='pass'))
+        recipe = dict(git_commit='a' * 40, working_tree_dirty=False, sha256='c' * 64)
+        supply = dict(report_kind='qaplet-sdk', status='pass', scope='build', controlled_probe=True,
+                      sdk_recipe=recipe, package=archive, artifacts=[cli], sdk=dict(sha256='d' * 64))
+        command = dict(argv=['sdk.py', 'build', '--report', supplier['path'], '--controlled-probe'],
+                       exit_code=0, timed_out=False)
+        workflow = dict(report_kind='workflow-command', status='pass', controlled_probe=True, commands=[command],
+                        source_snapshot=dict(commit=recipe['git_commit']))
+        self.assertEqual(probe_inputs(workflow, supply, supplier, archive)['source'], recipe['git_commit'])
+        for change in (dict(controlled_probe=False), dict(status='fail'), dict(source_snapshot=dict(commit='f' * 40)),
+                       dict(commands=[dict(command, timed_out=True)])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                probe_inputs({**workflow, **change}, supply, supplier, archive)
+        with self.assertRaises(ValueError):
+            probe_inputs(workflow, supply, dict(path='/elsewhere'), archive)
+        with self.assertRaises(ValueError):
+            probe_inputs(workflow, supply, supplier, dict(archive, size_bytes=122))
+
+    def test_controlled_workload_cannot_enter_ordinary_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / 'run.json'
+            report.write_text('{"controlled_probe":true}', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'scope differs'):
+                inspect_run(report, Path)
+
     @unittest.skipUnless(sys.platform == 'linux', 'Linux POSIX launch and temporary file permissions required')
     def test_transported_host_launches_after_its_bytes_are_verified(self):
         with tempfile.TemporaryDirectory(prefix='qaplet-endurance-0644-') as directory:

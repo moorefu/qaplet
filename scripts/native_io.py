@@ -17,7 +17,7 @@ import zipfile
 
 from build_ape import (BuildError, audit, identity, native_toolchain, run, verify_inputs,
                        prepare_portable_helpers, link_portable)
-from input_lock import component, consume_identity
+from input_lock import component, consume_identity, consumption_purpose, check_portable_helper
 from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
 from native_toolchain import recheck
@@ -111,14 +111,15 @@ def build(args, report, directory):
         args.compile_timeout, work, environment)
     link_portable(args, report, directory, tree, helpers, "native-io", [work / "native-io.o"], work / "native-io.com",
                   work, environment, libraries=("-lpthread",))
-    publish_ape(work, output, "native-io", helpers, ape_helpers.source_cache(args.helper_source_cache.resolve()))
+    purpose = consumption_purpose("build", args.controlled_probe)
+    publish_ape(work, output, "native-io", helpers, ape_helpers.source_cache(args.helper_source_cache.resolve(), purpose))
     report["distributed_helpers"] = [identity(output / "ape-aarch64.elf")]
     append_resource(output / "native-io.com")
     artifact = audit(args, report, directory, tree, "native-io", output)
     artifact["build_commands"] = identity(output / "native-io.build-commands.log")
     report["artifacts"].append(artifact)
     verify_inputs(args, report, directory, source=False, stage="after")
-    recheck(report["native_toolchain"], original, component("cosmocc"))
+    recheck(report["native_toolchain"], original, component("cosmocc", purpose=purpose))
     report.update(status="pass", reason="Independent native I/O fat APE built and audited on Ubuntu; run evidence is separate")
 
 
@@ -126,7 +127,9 @@ def producer_inputs(args, report):
     if not args.artifact or not args.artifact.is_file() or not args.build_report or not args.build_report.is_file():
         raise BuildError("Supplied artifact and producer build report are required; no compilation on validation hosts", "blocked")
     producer = read_json(args.build_report)
-    consume_identity(producer, report)
+    locked = consume_identity(producer, report, consumption_purpose("build", args.controlled_probe))
+    if producer.get("controlled_probe", False) is not args.controlled_probe:
+        raise BuildError("Native I/O probe scope differs from producer")
     if not isinstance(producer, dict) or producer.get("report_kind") != "native-io" or producer.get("status") != "pass":
         raise BuildError("Invalid or nonpassing native I/O producer report")
     artifacts = [a for a in producer["artifacts"] if a["name"] == "native-io"]
@@ -144,6 +147,8 @@ def producer_inputs(args, report):
         raise BuildError("Producer schema/source/build identity is missing")
     if artifact.get("audit", {}).get("status") != "pass" or [s.get("machine") for s in artifact.get("headers", {}).get("slices", [])] != [62, 183]:
         raise BuildError("Producer does not prove audited fat x86_64/AArch64 content")
+    if args.controlled_probe:
+        check_portable_helper(producer["portable_helpers"], locked)
     report.update(source=producer["source"], toolchain=producer["toolchain"], build=producer["build"],
                   producer_report=identity(args.build_report), artifacts=[{**artifact, "path": str(args.artifact.resolve())}])
     if args.operation == "run":
@@ -165,7 +170,8 @@ def consume(args, report, directory):
         if args.loader:
             suffix = "elf" if report["host"]["os"] == "Linux" else "macho"
             expected_path = "bin/ape-" + report["host"]["execution_arch"] + "." + suffix
-            locked = [f for f in component("cosmocc")["files"] if f["path"] == expected_path]
+            manifest = component("cosmocc", purpose=consumption_purpose("build", args.controlled_probe))
+            locked = [f for f in manifest["files"] if f["path"] == expected_path]
             if len(locked) != 1 or sha256(loader) != locked[0]["sha256"]:
                 raise BuildError("Explicit loader differs from the official cosmocc identity; use a supplied helpers.json bundle for derived loaders")
             loader.chmod(loader.stat().st_mode | 0o111)
@@ -390,7 +396,8 @@ def guest_manifest(args, report):
     loader = identity(args.loader)
     expected_loader = producer.get("portable_helpers", {}).get("loader", {}).get("sha256")
     if not expected_loader:
-        entries = [item for item in component("cosmocc")["files"] if item["path"] == "bin/ape-aarch64.elf"]
+        manifest = component("cosmocc", purpose=consumption_purpose("build", args.controlled_probe))
+        entries = [item for item in manifest["files"] if item["path"] == "bin/ape-aarch64.elf"]
         expected_loader = entries[0]["sha256"] if len(entries) == 1 else None
     if loader["sha256"] != expected_loader:
         raise BuildError("Guest loader SHA-256 differs from producer's supplied/locked ARM64 helper")
@@ -410,6 +417,7 @@ def guest_manifest(args, report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("build", "run", "import-guest", "guest-manifest"))
+    parser.add_argument("--controlled-probe", action="store_true")
     parser.add_argument("--artifact", type=Path)
     parser.add_argument("--build-report", type=Path)
     parser.add_argument("--guest-report", type=Path)
@@ -441,7 +449,7 @@ def main():
               "started_at": now(), "finished_at": None, "status": "not_run", "m0_core_status": "not_run",
               "reason": "", "host": host_facts(), "ci": ci_facts(), "qemu": None, "source": None,
               "toolchain": None, "build": None, "artifacts": [], "cases": [], "commands": [],
-              "input_reports": {}, "evidence_directory": str(directory)}
+              "input_reports": {}, "evidence_directory": str(directory), "controlled_probe": args.controlled_probe}
     report["required_cases"] = sorted(REQUIRED) if args.operation == "run" else []
     report["runner"] = [identity(ROOT / "scripts" / name) for name in ("native_io.py", "native_io_terminal.py", "startup.py")]
     report["requested_host"] = {"os": args.expected_os, "arch": args.expected_arch, "runner_label": args.runner_label}

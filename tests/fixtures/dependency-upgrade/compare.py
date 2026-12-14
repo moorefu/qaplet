@@ -2,13 +2,17 @@
 # SPDX-License-Identifier: MIT
 """Paired Linux x64 observations on supplied SDK builds. No acceptance verdict."""
 import argparse
+import ctypes
 import hashlib
 import json
+import mmap
 import os
 from pathlib import Path
 import platform
+import shutil
 import statistics
 import subprocess
+import tempfile
 import time
 
 
@@ -46,6 +50,50 @@ def run(argv, *args):
     return result.stdout.strip(), elapsed_ms
 
 
+def resident(stream, warm=False):
+    size = os.fstat(stream.fileno()).st_size
+    pages = (size + mmap.PAGESIZE - 1) // mmap.PAGESIZE
+    vector = (ctypes.c_ubyte * pages)()
+    with mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_COPY) as mapping:
+        if warm:
+            mapping[::mmap.PAGESIZE]  # Fault each page for the positive control.
+        address = ctypes.addressof(ctypes.c_char.from_buffer(mapping))
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.mincore(ctypes.c_void_p(address), ctypes.c_size_t(size), vector):
+            raise OSError(ctypes.get_errno(), "mincore")
+    return sum(value & 1 for value in vector), pages
+
+
+def cold_start(row):
+    """Evict only private, byte-checked copies. The host's backing storage may still be warm."""
+    cache = HERE.parents[2] / ".cache/build"
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache, prefix="startup-") as temp:
+        paths = []
+        counts = {}
+        for label, src in zip(("loader", "cli"), row["argv"]):
+            path = Path(temp) / Path(src).name
+            shutil.copyfile(src, path)
+            path.chmod(0o700)
+            if digest(path) != row[label]:
+                raise ValueError("Cold startup copy differs from supply")
+            paths.append(str(path))
+            with path.open("rb+") as stream:
+                os.fsync(stream.fileno())
+                touched, total = resident(stream, warm=True)
+                if touched != total or resident(stream)[0] != total:
+                    raise ValueError("Could not confirm warm executable pages")
+                os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+                counts[label] = {"pages": total, "residentBeforeLaunch": resident(stream)[0]}
+        if any(r["residentBeforeLaunch"] for r in counts.values()):
+            raise ValueError("Could not evict private executable pages")
+        answer, elapsed = run(paths, "eval", "--source", "21*2")
+        if answer != "42":
+            raise ValueError("Unexpected cold startup result")
+        row.setdefault("privateCopyPages", []).append(counts)
+        return elapsed
+
+
 def idle(argv):
     source = "import('qaplet:timers').then(t=>new Promise(r=>t.setTimeout(()=>r(42),1500)))"
     with subprocess.Popen([*argv, "eval", "--source", source], stdout=subprocess.PIPE,
@@ -70,6 +118,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suppliers", nargs="+", type=Path)
     parser.add_argument("--report", required=True, type=Path)
+    parser.add_argument("--cold-executables", action="store_true",
+                        help="Also measure fresh processes with nonresident Linux loader and CLI pages")
     args = parser.parse_args()
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         parser.error("Requires Linux x64")
@@ -86,11 +136,15 @@ def main():
             if answer != "42":
                 raise ValueError("Unexpected startup result")
             values, total = run(argv, "run", "--compat=node", str(workload))
-            row["samples"].append(dict(startupMs=startup, nodeWorkloadMs=total, **json.loads(values), **idle(argv)))
+            sample = dict(startupMs=startup, nodeWorkloadMs=total, **json.loads(values), **idle(argv))
+            if args.cold_executables:
+                sample["coldExecutableMs"] = cold_start(row)
+            row["samples"].append(sample)
     for row in rows:
         row["median"] = {key: statistics.median(s[key] for s in row["samples"]) for key in row["samples"][0]}
     with args.report.open("x", encoding="utf-8") as output:
-        json.dump(dict(host=platform.platform(), cache="warm filesystem, fresh processes",
+        json.dump(dict(host=platform.platform(), cache="fresh processes, warm unless coldExecutableMs",
+                       coldScope="Linux private executable pages only, underlying host caches uncontrolled",
                        fixtures={name: digest(HERE / name) for name in ("workload.mjs", "collections.js", "compare.py")},
                        suppliers=rows), output, indent=2)
 
