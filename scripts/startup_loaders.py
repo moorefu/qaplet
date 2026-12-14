@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import platform
+import re
 import shutil
 import struct
 import sys
@@ -153,6 +154,17 @@ def macho_facts(path):
     return facts
 
 
+def verify_syslib(source, recipe):
+    if "syslib_version" not in recipe:
+        return  # Historical recipes predate the SYSLIB 11 binding.
+    versions = re.findall(r"^#define SYSLIB_VERSION (\d+)\b", source, re.MULTILINE)
+    if versions != [str(recipe["syslib_version"])] or "M->lib.version = SYSLIB_VERSION;" not in source:
+        raise BuildError("Mac loader SYSLIB version differs from recipe")
+    for name in recipe["pthread_tls"]:
+        if f"(*{name})(" not in source or f"M->lib.{name} = {name};" not in source:
+            raise BuildError("Mac loader lacks pthread TLS binding: " + name)
+
+
 def build(args, report, directory, lock):
     archive = check_archive(args, lock)
     if platform.system() != "Linux" or platform.freedesktop_os_release().get("ID") != "ubuntu" or report["host"]["execution_arch"] != "x86_64":
@@ -176,6 +188,7 @@ def build(args, report, directory, lock):
     source = original / lock["source"]["path"]
     if sha256(source) != lock["source"]["sha256"]:
         raise BuildError("Mac loader source differs from helper lock")
+    verify_syslib(source.read_text(encoding="utf-8"), lock["recipe"])
     output = args.output_dir.resolve()
     if output.exists() and any(output.iterdir()):
         raise BuildError("Loader output directory must be new or empty")

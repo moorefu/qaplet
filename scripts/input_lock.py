@@ -182,6 +182,15 @@ class InputLock:
         loader = next(item for item in n["files"] if item["path"] == "bin/ape-m1.c")
         if s["source"]["path"] != loader["path"] or s["source"]["sha256"] != loader["sha256"]:
             raise ValueError("Mac loader source differs from toolchain manifest")
+        if n["extraction"]["execute_bit_policy"] == "cosmocc-5.1.0-tools-v1":
+            mac = [item for item in h["files"] if item["path"] == "ape/ape-m1.c"]
+            if (len(mac) != 1 or not same_content(mac[0], loader)
+                    or mac[0]["git_blob_sha1"] != s["source"]["git_blob_sha1"]
+                    or s["source"]["upstream_file_commit"] != h["commit"]
+                    or h["commit"] != n["source"]["github"]["tag_commit"]
+                    or s["recipe"]["syslib_version"] != 11 or s["recipe"]["pthread_tls"] != [
+                        "pthread_key_create", "pthread_key_delete", "pthread_getspecific", "pthread_setspecific"]):
+                raise ValueError("Apple Silicon loader provenance or SYSLIB 11 contract differs")
         required = set()
         for key, parent in (("quickjs", "third_party/quickjs"), ("ape_helpers", "third_party/ape-helpers")):
             patches = read_json(self.root / parent / "patches.json")

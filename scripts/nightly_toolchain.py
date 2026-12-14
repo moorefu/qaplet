@@ -130,6 +130,22 @@ def validate_official_source(source, archive):
         raise ValueError("unsupported official Nightly provider")
 
 
+def extraction_policy(identity):
+    # The original 5.1.0 asset stores 44 native tools as regular 0644 files.
+    # Never infer permissions from a filename pattern or an untrusted lock.
+    if identity != {"sha256": "cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17",
+                    "size_bytes": 443714885}:
+        return {"execute_bit_policy": "archive-unix-modes-v1", "normalized_executable_paths": []}
+    paths = ["bin/ape-aarch64.elf", "bin/ape-x86_64.elf", "bin/ape-x86_64.macho", "bin/assimilate",
+             "bin/clang-format", "bin/ctags", "bin/dedupe", "bin/mktemper", "bin/tlscc", "libexec/clang",
+             "bin/x86_64-linux-cosmo-elfedit", "bin/x86_64-linux-cosmo-readelf"]
+    for target in ("x86_64-linux-cosmo", "aarch64-linux-cosmo"):
+        paths.extend(f"bin/{target}-{tool}" for tool in
+                     ("addr2line", "ar", "c++", "c++filt", "gcc", "nm", "objcopy", "objdump", "ranlib", "size", "strip"))
+        paths.extend(f"libexec/gcc/{target}/16.2.0/{tool}" for tool in ("as", "cc1", "cc1plus", "collect2", "ld"))
+    return {"execute_bit_policy": "cosmocc-5.1.0-tools-v1", "normalized_executable_paths": sorted(paths)}
+
+
 def validate_lock(lock):
     try:
         source = lock["source"]
@@ -177,13 +193,11 @@ def validate_lock(lock):
             if (entry["sha256"], entry["size_bytes"], entry["executable"]) != (tool["sha256"], tool["size_bytes"], True):
                 raise ValueError("compiler differs from file manifest")
         extraction = lock["extraction"]
-        if extraction["execute_bit_policy"] != "archive-unix-modes-v1":
+        if extraction != extraction_policy(lock["archive"]):
             raise ValueError("unsupported extraction execute-bit policy")
         normalized = extraction["normalized_executable_paths"]
-        if not isinstance(normalized, list) or len(set(normalized)) != len(normalized):
-            raise ValueError("invalid normalized executable manifest")
         for name in normalized:
-            if not safe_name(name) or not any(entry["path"] == name and entry["executable"] for entry in files):
+            if not any(entry["path"] == name and entry["kind"] == "file" and entry["executable"] for entry in files):
                 raise ValueError("normalized executable differs from file manifest")
         if lock["libc_source"]["status"] != "unproven" or lock["libc_source"]["commit"] is not None:
             raise ValueError("unsupported libc source mapping; separate provenance proof is required")
@@ -278,7 +292,7 @@ def measure_tools(tree, directory, report, timeout):
     return tools
 
 
-def extract(archive, tree):
+def extract(archive, tree, normalized=()):
     # Canonicalize the extraction parent too (macOS /var aliases /private/var).
     # Compare link destinations and the allowed root in the same namespace.
     tree = tree.resolve()
@@ -315,7 +329,7 @@ def extract(archive, tree):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with bundle.open(item) as source, target.open("xb") as output:
                     shutil.copyfileobj(source, output)
-                target.chmod(0o755 if mode & 0o111 else 0o644)
+                target.chmod(0o755 if mode & 0o111 or item.filename in normalized else 0o644)
         root = tree.resolve()
         for name, value in links.items():
             path = tree / name
@@ -393,15 +407,15 @@ def filesystem_permissions(cache_root, report):
     if not permissions["file_execute_bits_enforced"] or not permissions["directory_readonly_enforced"]:
         permissions["policy"] = "drvfs-no-metadata-v1"
         if not permissions["file_execute_bits_enforced"]:
-            permissions["limits"].append("File execute bits use original ZIP metadata because this mount cannot represent them")
+            permissions["limits"].append("File execute bits use ZIP metadata and the locked extraction policy on this mount")
         if not permissions["directory_readonly_enforced"]:
             permissions["limits"].append("Directory no-write is not representable; full entry/content/link verification remains enforced")
     return permissions
 
 
-def archive_executable_modes(archive):
+def archive_executable_modes(archive, normalized=()):
     with zipfile.ZipFile(archive) as bundle:
-        return {item.filename: bool(item.external_attr >> 16 & 0o111) for item in bundle.infolist()
+        return {item.filename: bool(item.external_attr >> 16 & 0o111) or item.filename in normalized for item in bundle.infolist()
                 if not item.is_dir() and not stat.S_ISLNK(item.external_attr >> 16)}
 
 
@@ -570,10 +584,11 @@ def acquire(args, report, directory):
         check_space(args, report, max(args.min_free_bytes, expanded_bytes + 512 * 1024**2))
         tree = candidate / "tree"
         tree.mkdir()
-        extract(archive, tree)
-        extraction = {"execute_bit_policy": "archive-unix-modes-v1", "normalized_executable_paths": []}
+        extraction = extraction_policy(identity)
+        normalized = extraction["normalized_executable_paths"]
+        extract(archive, tree, normalized)
         permissions = filesystem_permissions(args.cache_dir, report)
-        modes = archive_executable_modes(archive) if not permissions["file_execute_bits_enforced"] else None
+        modes = archive_executable_modes(archive, normalized) if not permissions["file_execute_bits_enforced"] else None
         files = manifest(tree, modes)
         if any(not next((entry["executable"] for entry in files if entry["path"] == tool), False) for tool in TOOLS):
             raise ValueError("Required compiler is missing or not executable in archive metadata")
@@ -623,7 +638,8 @@ def check_cache(lock, cache, report):
     if archive.stat().st_size != lock["archive"]["size_bytes"] or sha256(archive) != lock["archive"]["sha256"]:
         raise ValueError("Locked archive length/SHA-256 mismatch")
     permissions = filesystem_permissions(cache.parent, report)
-    modes = archive_executable_modes(archive) if not permissions["file_execute_bits_enforced"] else None
+    normalized = extraction_policy(lock["archive"])["normalized_executable_paths"]
+    modes = archive_executable_modes(archive, normalized) if not permissions["file_execute_bits_enforced"] else None
     if manifest(tree, modes) != lock["files"]:
         raise ValueError("Extracted cache manifest mismatch")
     if os.name != "nt" and any(path.stat().st_mode & 0o222 for path in [cache, archive, tree, *tree.rglob("*")]

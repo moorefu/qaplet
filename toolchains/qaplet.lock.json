@@ -9,25 +9,25 @@
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
-      "sha256": "74f146e6fe374079c7d6546a9456249eb861e3d3b578fcd9c21bf28f583c9fdc",
-      "size_bytes": 715782
+      "sha256": "29ca679cd84cdf16b5946a2d966ba542aa90c318fb5c276df74fd0de9abe2bfa",
+      "size_bytes": 717146
     },
     "ape_helpers": {
       "path": "third_party/ape-helpers/source.lock.json",
-      "sha256": "6a784eccb164e2c66a985db6d64cf6fb0ed2304b55a2652d0ab3a66238aa554d",
-      "size_bytes": 16132
+      "sha256": "f3bf2ce46f121aefea099d85ce050f42eb19da50cccffdb90a71b0449a6131db",
+      "size_bytes": 16657
     },
     "startup_loaders": {
       "path": "toolchains/startup-loaders.lock.json",
-      "sha256": "f3fd83c0c3185e0278d59273458b29abc7f0a896bf69c6577fb3a7729452cc5f",
-      "size_bytes": 1285
+      "sha256": "3d06884c29f385168ba962af87435521ab9bf3b9715afa66937b95908297a4e2",
+      "size_bytes": 1487
     }
   },
   "metadata": [
     {
       "path": "third_party/ape-helpers/LICENSE",
-      "sha256": "188101f17152d898b65719a4c4fc501aa71c16649cc37ebab534bcb3511c6127",
-      "size_bytes": 759
+      "sha256": "305699831720d03b3d838284129ab61873bbbf3270c7ed32a10a0ec3ab2de4e3",
+      "size_bytes": 758
     },
     {
       "path": "third_party/ape-helpers/patches.json",
@@ -126,8 +126,8 @@
     },
     {
       "path": "toolchains/cosmocc.acquisition.json",
-      "sha256": "8ae879d043ddd519ca5821cb7d39f6e987d259e00a63742c8c2b951bf0b95db7",
-      "size_bytes": 13159
+      "sha256": "21f960ca4fce872479417ba8694618f71b5b2b00725b8eb3fdacfd6b75806e09",
+      "size_bytes": 10419
     }
   ],
   "recipes": [
@@ -158,18 +158,18 @@
     },
     {
       "path": "scripts/input_lock.py",
-      "sha256": "e41c16d40f075e6dc5830296f9be1047a0268b5ca3728326319679127d8ec49a",
-      "size_bytes": 25311
+      "sha256": "19b351cd24a060a85969963c2287aaedb6adab0b25b827dffca55865b150224f",
+      "size_bytes": 26072
     },
     {
       "path": "scripts/native_toolchain.py",
-      "sha256": "ebc6a32de983df1c37cadb1a71ba524ee4857cb733e5eb0a309a3cbc2dd31960",
-      "size_bytes": 10283
+      "sha256": "6de9b2134ec97eb75497db67ebcb49113a597e559ab8fa9829cd4c456b5466f2",
+      "size_bytes": 11473
     },
     {
       "path": "scripts/nightly_toolchain.py",
-      "sha256": "04f16d781b1d8b56f39d2c7ef4c4171e18792471b9efd3210a16bfd7eda86aaf",
-      "size_bytes": 45549
+      "sha256": "e23d70fa73d6d39ef34ad523f5b32902ea76fcbd0f4461ca103fbb8e5784cf14",
+      "size_bytes": 46781
     },
     {
       "path": "scripts/quickjs_source.py",
@@ -178,8 +178,8 @@
     },
     {
       "path": "scripts/startup_loaders.py",
-      "sha256": "c7230e732e60d47b99763c0b08ac88c880c36bae3d7394e91f4ce6e2087d534f",
-      "size_bytes": 15944
+      "sha256": "b2de2ad57bea7eaa6f88020beb3dcf14efa3207f9bfe26859f0f006b0d0f7ee8",
+      "size_bytes": 16631
     },
     {
       "path": "scripts/workflow_support.py",
@@ -209,19 +209,19 @@
     },
     "cosmocc": {
       "archive": {
-        "sha256": "a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0",
-        "size_bytes": 440852161
+        "sha256": "cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17",
+        "size_bytes": 443714885
       },
-      "component_manifest_sha256": "b210e61f1d723f7a319618e8847f4216a4c8dcc3137f7d5cb5eca91e01b0049c",
+      "component_manifest_sha256": "a880d0c4dc498a5fdf51d0955dd3b20a971fc1b66b0845c82b9494f08f88ae38",
       "release": {
-        "asset_id": 862763877,
-        "asset_name": "cosmocc-5.0.0.zip",
-        "asset_sha256": "a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0",
-        "asset_size_bytes": 440852161,
-        "release_id": 477384805,
+        "asset_id": 877709509,
+        "asset_name": "cosmocc-5.1.0.zip",
+        "asset_sha256": "cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17",
+        "asset_size_bytes": 443714885,
+        "release_id": 481086811,
         "repository": "jart/cosmopolitan",
-        "tag": "5.0.0",
-        "tag_commit": "a520dc7b7eab5cda8fbd7eb6245d66cf59005b13"
+        "tag": "5.1.0",
+        "tag_commit": "5b3bdaa2f56e1d9e12ad4790ce4fd987173369d3"
       },
       "libc_source": {
         "commit": null,
@@ -231,10 +231,10 @@
       "signed_attestation": false
     },
     "ape_helpers": {
-      "commit": "aefad27c09ffda64c6ac64bd69f758e9f9c7b91d",
-      "git_tree_oid": "39b98a5a1aca0ce501d3c8b5cc80c630468b3b63",
-      "component_manifest_sha256": "ff8ef45fbca33b1abca0cc126cdee072904c198a990905227e1c4ca78287417b",
-      "toolchain_archive_sha256": "a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0"
+      "commit": "5b3bdaa2f56e1d9e12ad4790ce4fd987173369d3",
+      "git_tree_oid": "2b5824401af05355e03a357bef6f6a36169213a0",
+      "component_manifest_sha256": "43a6e83bf75b3b45ca1d1de2bf3cd5be0826b14cc4f0c8bf7b94223d4bf88e3c",
+      "toolchain_archive_sha256": "cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17"
     },
     "startup_loaders": {
       "zig": {
@@ -248,10 +248,11 @@
         "license": "MIT; bundled components retain their own licenses in the original archive"
       },
       "source": {
-        "toolchain_archive_sha256": "a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0",
+        "toolchain_archive_sha256": "cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17",
         "path": "bin/ape-m1.c",
-        "sha256": "78af79e20abbb3f99a97355959b59bd58949564064adb754f0302ebabb4bf7a3",
-        "upstream_file_commit": "aefad27c09ffda64c6ac64bd69f758e9f9c7b91d",
+        "sha256": "4d629edbffefd8684e220b6e9def218d9478f6234f63047477322a3814242ac3",
+        "upstream_file_commit": "5b3bdaa2f56e1d9e12ad4790ce4fd987173369d3",
+        "git_blob_sha1": "f5f41ca58207dd1e6d1aa0ff509782de63ca2643",
         "libc_source_mapping": "unproven; this source file match does not establish full libc identity"
       },
       "recipe": {
@@ -260,6 +261,13 @@
           "-O",
           "-fno-sanitize=undefined",
           "-rtlib=none"
+        ],
+        "syslib_version": 11,
+        "pthread_tls": [
+          "pthread_key_create",
+          "pthread_key_delete",
+          "pthread_getspecific",
+          "pthread_setspecific"
         ],
         "product_ape_mutation": false,
         "signing": "Zig Mach-O linker emits an ad-hoc signature on the separate helper; never sign or assimilate product APEs"

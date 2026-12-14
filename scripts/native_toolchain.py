@@ -95,6 +95,20 @@ def plan_view(original, lock):
             if kind == "directory":
                 visit(name)
     visit("")
+    if lock.get("extraction", {}).get("execute_bit_policy") == "cosmocc-5.1.0-tools-v1":
+        # 5.1.0 ships one multi-target readelf and only GCC's private GNU
+        # linkers. Keep -fuse-ld=bfd inside the verified view on both targets.
+        aliases = {"bin/aarch64-linux-cosmo-readelf": "bin/x86_64-linux-cosmo-readelf"}
+        for arch in ("aarch64", "x86_64"):
+            linker = f"libexec/gcc/{arch}-linux-cosmo/16.2.0/ld"
+            aliases[linker + ".bfd"] = linker
+            aliases[f"bin/{arch}-linux-cosmo-ld"] = linker
+            aliases[f"bin/{arch}-linux-cosmo-ld.bfd"] = linker
+        for name, source in sorted(aliases.items()):
+            if name in entries or source not in helpers:
+                raise ValueError("Unexpected locked tool layout: " + name)
+            plan.append({"path": name, "kind": "tool-link",
+                         "target": os.path.relpath(source, PurePosixPath(name).parent)})
     return entries, helpers, plan
 
 
@@ -108,8 +122,9 @@ def check_view(view, original, entries, helpers, plan):
         if kind == "directory":
             if path.is_symlink() or not path.is_dir():
                 raise ValueError("Derived directory changed: " + name)
-        elif kind in ("data-link", "archive-link"):
-            expected = (entries[name]["target"] if kind == "archive-link" else
+        elif kind in ("data-link", "archive-link", "tool-link"):
+            expected = (item["target"] if kind == "tool-link" else
+                        entries[name]["target"] if kind == "archive-link" else
                         os.path.relpath(original / name, path.parent))
             if not path.is_symlink() or os.readlink(path) != expected:
                 raise ValueError("Derived safe link changed: " + name)
@@ -151,6 +166,8 @@ def prepare(original, cache_root, lock, report, directory, run, timeout=300):
                 path.symlink_to(os.path.relpath(original / name, path.parent), target_is_directory=(original / name).is_dir())
             elif kind == "archive-link":
                 path.symlink_to(entries[name]["target"], target_is_directory=(original / name).is_dir())
+            elif kind == "tool-link":
+                path.symlink_to(item["target"])
             else:
                 if kind == "native-executable":
                     run(report, directory, "assimilate-" + str(index),
@@ -174,6 +191,7 @@ def prepare(original, cache_root, lock, report, directory, run, timeout=300):
     receipt = parent / "derivation.json"
     result = {"kind": "derived-linux-elf-x86_64", "recipe": RECIPE, "tree": str(view),
               "original_tree": str(original), "source_archive_sha256": lock["archive"]["sha256"],
+              "tool_links": [item for item in plan if item["kind"] == "tool-link"],
               "helpers": list(helpers.values()), "receipt": file_identity(receipt),
               "copied_executables": [{"path": item["path"], "sha256": entries[item["path"]]["sha256"],
                                        "size_bytes": entries[item["path"]]["size_bytes"]} for item in plan
