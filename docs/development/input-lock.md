@@ -8,12 +8,23 @@
 
 依照[固定来源决策](../adr/0013-cosmocc-release-candidates.md)，后续优先选明确批准的 Release。Nightly 只用于定向调查，不能自动晋级或回退。新 Release 在 Ubuntu 上用 `nightly_toolchain.py select-release` 显式传入原件、元数据、独立批准的 SHA 和 tag commit，仅向 `out/` 新路径写候选。重新检查 loader 和 helper 绑定、必要配方后使用原迁移入口。旧锁、回滚提交和实测见[升级记录](../reviews/qaplet-cosmopolitan-5.1.0-upgrade.md)。
 
-下列命令在仓库根运行。缓存完整时直接从核对开始。缺件时先用 `python3 scripts/fetch_locked_toolchain.py --archive .cache/downloads/m31-5.1.0/asset-877709509.zip --report out/m31-fetch.json` 获取指定输入，再用 `python3 scripts/nightly_toolchain.py fetch --archive .cache/downloads/m31-5.1.0/asset-877709509.zip --report out/m31-import.json`。不要覆盖旧 ZIP。已有 QuickJS、Zig、helper 与客体缓存仍按原流程校验。
+B3 验收在 Ubuntu 仓库根运行。仅在本次验收进程中传入下面独立核对过的字面值，不要从待验文件自动取值。使用普通构建和严格回读路径，包含候选身份 `validation_scope=candidate`，不得与轻量探针混用。改动锁后需重新核准。已晋级输入拒绝非空的候选授权。
+
+```sh
+(
+  set -e
+  export QAPLET_VALIDATION_LOCK_SHA256=fefdce9f50dc78b35ce5e4a8e791275ebf9852a973e1584c317b307e602562aa
+  python3 scripts/input_lock.py audit --purpose build --report out/m31-candidate-audit.json
+  make check
+)
+```
+
+轻量探针可单独使用下列命令。缓存完整时直接从核对开始。缺件时先用 `python3 scripts/fetch_locked_toolchain.py --archive .cache/downloads/m31-5.1.0/asset-877709509.zip --report out/m31-fetch.json` 获取指定输入，再用 `python3 scripts/nightly_toolchain.py fetch --archive .cache/downloads/m31-5.1.0/asset-877709509.zip --report out/m31-import.json`。不要覆盖旧 ZIP。已有 QuickJS、Zig、helper 与客体缓存仍按原流程校验。
 
 ```sh
 python3 scripts/input_lock.py audit --purpose probe --report out/m31-audit.json
 python3 scripts/nightly_toolchain.py verify --controlled-probe --report out/m31-verify.json
-ref=$(git log -1 --diff-filter=A --format=%H -- toolchains/m31-5.1.0-b2.lock.json)
+ref=$(git log -1 --diff-filter=A --format=%H -- toolchains/m31-5.1.0-b3.lock.json)
 python3 scripts/dev.py build-sdk --controlled-probe --source-ref "$ref" --output-dir out/m31-replay
 ```
 

@@ -239,7 +239,7 @@ class ExecutionContract(unittest.TestCase):
             (repo / 'marker').write_bytes(b'working edits')
             context = {'checkout': str(repo), 'cache_root': str(repo / '.cache')}
             environment = dev_execution.child_environment(repo)
-            args = SimpleNamespace(source_ref=commit, plan=False, timeout=20)
+            args = SimpleNamespace(source_ref=commit, plan=False, timeout=20, controlled_probe=False)
             output = repo / 'out/build'
             output.mkdir(parents=True)
             report = {'commands': []}
@@ -247,6 +247,12 @@ class ExecutionContract(unittest.TestCase):
             self.assertEqual(json.loads((output / 'sdk-build.json').read_text(encoding='utf-8'))['marker'], 'committed')
             self.assertEqual((repo / 'marker').read_bytes(), b'working edits')
             self.assertIn(str(repo / '.cache/quickjs'), report['planned_commands'][0])
+            mismatch = repo / 'out/wrong-scope'
+            mismatch.mkdir()
+            args.controlled_probe = True
+            with self.assertRaisesRegex(ValueError, 'different validation scope'):
+                dev_execution.frozen_sdk(args, context, mismatch, {'commands': []}, environment)
+            args.controlled_probe = False
             (repo / 'scripts/sdk.py').write_text(producer + "Path('marker').write_text('changed')\n", encoding='utf-8')
             git(repo, 'add', 'scripts/sdk.py')
             git(repo, 'commit', '-qm', 'mutating supplier')
