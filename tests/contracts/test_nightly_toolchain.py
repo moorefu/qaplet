@@ -69,8 +69,20 @@ class NightlyToolchainContract(unittest.TestCase):
         self.assertIn("lock", report["reason"].lower())
         self.assertEqual(report["cases"][0]["case_id"], "nightly.verify")
         self.assertEqual(report["cases"][0]["status"], "blocked")
+        self.assertIsNone(report["cases"][0]["expected"]["official_url"])
         self.assertEqual(report["m0_core_status"], "not_run")
         self.assertFalse(self.cache.exists())
+
+    def test_missing_release_cache_preserves_release_url_without_downloading(self):
+        current = (ROOT / "toolchains/cosmocc.lock.json").read_bytes()
+        self.lock.write_bytes(current)
+        for operation in ("verify", "fetch"):
+            with self.subTest(operation=operation):
+                completed, report = self.run_cli(operation)
+                self.assertEqual(completed.returncode, 2, completed.stderr)
+                self.assertEqual(report["cases"][0]["expected"]["official_url"], json.loads(current)["source"]["url"])
+                self.assertEqual(report["commands"], [])
+                self.assertFalse(self.cache.exists())
 
     def test_malformed_lock_cannot_select_a_path_outside_the_cache(self):
         malformed = [{"archive": {"sha256": "../../foreign", "size_bytes": 1}},

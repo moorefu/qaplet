@@ -12,11 +12,20 @@ ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/fetch_locked_toolchain.py"
 sys.path.insert(0, str(ROOT / "scripts"))
 from fetch_locked_toolchain import download_request
-from nightly_toolchain import validate_lock, release_source
+from nightly_toolchain import validate_lock, release_source, write_json
 sys.path.pop(0)
 
 
 class LockedArchiveContract(unittest.TestCase):
+    def test_release_publication_does_not_replace_an_existing_selection(self):
+        with tempfile.TemporaryDirectory() as work:
+            destination = Path(work) / "selected.json"
+            write_json(destination, {"winner": 1}, exclusive=True)
+            with self.assertRaises(FileExistsError):
+                write_json(destination, {"winner": 2}, exclusive=True)
+            self.assertEqual(json.loads(destination.read_bytes()), {"winner": 1})
+            self.assertEqual(list(destination.parent.iterdir()), [destination])
+
     def test_historical_nightly_still_requires_authentication(self):
         lock = json.loads((ROOT / "toolchains/history/m3-998e8a41-cosmocc.lock.json").read_bytes())
         validate_lock(lock)
@@ -79,6 +88,15 @@ class LockedArchiveContract(unittest.TestCase):
             self.assertEqual(report["commands"], [])
             self.assertEqual((work / "archive.zip").read_bytes(), b"broken")
             self.assertEqual(before, lock.read_bytes())
+
+    def test_report_cannot_replace_even_an_invalid_retained_archive(self):
+        with tempfile.TemporaryDirectory(prefix="qaplet-locked-report-") as directory:
+            archive = Path(directory) / "original.zip"
+            archive.write_bytes(b"preserve the rejected original")
+            result = subprocess.run([sys.executable, CLI, "--archive", archive, "--report", archive],
+                                    capture_output=True, text=True, timeout=20)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(archive.read_bytes(), b"preserve the rejected original")
 
 
 if __name__ == "__main__":

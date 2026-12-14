@@ -15,7 +15,7 @@ import urllib.request
 import uuid
 
 from build_ape import BuildError, identity, run
-from input_lock import component, attach, consume_identity, check_portable_helper
+from input_lock import component, attach, consume_identity, check_portable_helper, provider_fields
 from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
 from nightly_toolchain import write_json
@@ -159,8 +159,8 @@ def build(args, report, directory, lock):
         raise BuildError("Loader builds require Ubuntu x86_64; other hosts only validate supplied bytes", "blocked")
     tree = verify_tree(args, lock, archive)
     nightly = component("cosmocc", purpose=args.purpose)
-    provider = "toolchain_archive_sha256" if nightly["kind"] == "cosmocc-release" else "nightly_archive_sha256"
-    if nightly["archive"]["sha256"] != lock["source"][provider]:
+    fields = provider_fields(nightly)
+    if nightly["archive"]["sha256"] != lock["source"][fields.archive_digest]:
         raise BuildError("Loader source archive differs from lock")
     original = args.toolchain_cache.resolve() / nightly["archive"]["sha256"] / "tree"
     files = {entry["path"]: entry for entry in nightly["files"]}
@@ -195,8 +195,7 @@ def build(args, report, directory, lock):
         path = output / name
         shutil.copyfile(original / "bin" / name, path)
         path.chmod(0o555)
-        origin = "unchanged official cosmocc loader" if nightly["kind"] == "cosmocc-release" else "unchanged official Nightly loader"
-        report["helpers"].append({"os": system, "arch": arch, "file": name, **identity(path), "origin": origin})
+        report["helpers"].append({"os": system, "arch": arch, "file": name, **identity(path), "origin": fields.loader_origin})
     if args.producer_report:
         producer = args.portable_producer
         supplied = producer["portable_helpers"]["loader"]
@@ -215,8 +214,8 @@ def build(args, report, directory, lock):
     helper.chmod(0o555)
     report["helpers"].append({"os": "Darwin", "arch": "aarch64", "file": helper.name, **identity(helper),
                               "origin": "Ubuntu Zig cross-build of unchanged locked ape-m1.c", "inspection": macho_facts(helper)})
-    key = "cosmocc_lock" if nightly["kind"] == "cosmocc-release" else "nightly_lock"
-    report["source"] = {"inputs": inputs, key: identity(ROOT / "toolchains/cosmocc.lock.json"), "helper_lock": identity(args.lock)}
+    report["source"] = {"inputs": inputs, fields.loader_manifest: identity(ROOT / "toolchains/cosmocc.lock.json"),
+                        "helper_lock": identity(args.lock)}
     report["toolchain"] = {"zig": identity(compiler), "archive": identity(archive), "version": lock["zig"]["version"],
                            "tree_verification": "every file/type/path against pinned original archive"}
     report["build"] = {"argv": list(map(str, argv)), "cwd": str(work), "host": report["host"], "recipe": lock["recipe"]}

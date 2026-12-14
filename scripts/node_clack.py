@@ -132,12 +132,19 @@ def verified_product(args, report, host):
             directory = 'official-arm64' if official_arm else 'loaders'
             extension = 'elf' if linux else 'macho'
             loader = [args.supply / directory / f'ape-{arch}.{extension}']
-        elif args.toolchain_cache is None:
+        elif args.controlled_probe and args.loader:
+            loader = [args.loader]
+        elif args.toolchain_cache is None or (host['os'], host['execution_arch']) != ('Linux', 'x86_64'):
+            if args.controlled_probe:
+                raise ValueError('Supply --loader for this host and --loader-manifest on Darwin')
             raise ValueError('Linux replay requires --toolchain-cache')
         else:
             tree, _, lock = pinned_toolchain(producer, args.toolchain_cache, controlled_probe=args.controlled_probe)
             loader = [locked_loader(tree, lock)]
         report['loader'] = identity(loader[0])
+    if args.controlled_probe:
+        from sdk_node_endurance import verify_application_loader
+        verify_application_loader(report, producer, loader[0] if loader else args.loader, args.loader_manifest)
     return loader, path
 
 
@@ -150,7 +157,13 @@ def main():
     parser.add_argument('--case', choices=CASES, action='append', help='Run only selected differential cases')
     parser.add_argument('--ci-supply', action='store_true', help='use sealed Ubuntu CI CLI and native loader')
     parser.add_argument('--controlled-probe', action='store_true')
+    parser.add_argument('--loader', type=lambda p: Path(p).resolve())
+    parser.add_argument('--loader-manifest', type=lambda p: Path(p).resolve())
     args = parser.parse_args()
+    if (args.loader or args.loader_manifest) and not args.controlled_probe:
+        parser.error('Explicit native loaders require a controlled probe')
+    if args.loader and args.toolchain_cache:
+        parser.error('Select one loader source')
     if args.ci_supply and (args.consumer or args.case or args.toolchain_cache or args.controlled_probe):
         parser.error('CI mode runs every applicable CLI case with its own sealed supply')
     work = args.work
@@ -194,6 +207,9 @@ def main():
         if args.consumer:
             path = args.consumer.parent / 'consumer.json'
             producer = load(path)
+            if args.controlled_probe:
+                from input_lock import consume_identity
+                consume_identity(producer, report, 'probe')
             if (producer['status'] != 'pass' or producer.get('controlled_probe', False) is not args.controlled_probe
                     or producer['sdk_zip']['sha256'] != report['sdk_zip']['sha256'] or
                     producer['source'] != report['source_commit'] or not matches(CONSUMER_SOURCE, producer['consumer_source']) or

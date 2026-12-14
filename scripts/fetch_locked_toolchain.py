@@ -18,6 +18,7 @@ import uuid
 from input_lock import attach
 from foundation import ROOT, host_facts, now, sha256
 from nightly_toolchain import RELEASE_API, validate_lock, write_json
+from workflow_support import guard_evidence_outputs
 
 
 def download_request(source):
@@ -44,6 +45,11 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.timeout <= 1800:
         parser.error("--timeout must be between 1 and 1800 seconds")
+    try:
+        guard_evidence_outputs([args.report], [], roots=[ROOT / "toolchains", ROOT / ".cache"],
+                               files=[args.archive, args.lock])
+    except ValueError as error:
+        parser.error(str(error))
     args.archive, args.report = args.archive.resolve(), args.report.resolve()
     directory = args.report.parent / "evidence" / str(uuid.uuid4())
     directory.mkdir(parents=True)

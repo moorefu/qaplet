@@ -10,7 +10,7 @@ import unittest
 
 from node_oracle import DARWIN_PS
 from sdk_node_endurance import (FIXTURE, HOST, PERSISTENT, QUIET, ROOT, SOURCE, Barriers, check_open_identity,
-                                inspect_run, probe_inputs,
+                                inspect_run, probe_inputs, verify_darwin_bundle,
                                 verify_cycle_batch_timing, verify_cycle_timings, verify_darwin_command, verify_endurance_source,
                                 verify_finished, verify_logs, verify_open_end_clock, verify_outer_elapsed,
                                 verify_sequential_timings)
@@ -254,6 +254,12 @@ class OpenApplication(unittest.TestCase):
 
 
 class DarwinLifecycle(unittest.TestCase):
+    def test_darwin_loader_rejects_a_different_probe_scope_before_using_artifacts(self):
+        bundle = dict(schema_version=1, report_kind='ape-loaders', operation='build', status='pass')
+        for probe in (True, False):
+            with self.subTest(probe=probe), self.assertRaisesRegex(ValueError, 'loader probe scope differs'):
+                verify_darwin_bundle(dict(bundle, controlled_probe=not probe), controlled_probe=probe)
+
     def test_darwin_supervisor_verifies_raw_process_group_retirement(self):
         with tempfile.TemporaryDirectory() as directory:
             capture = Path(directory) / 'command-capture'

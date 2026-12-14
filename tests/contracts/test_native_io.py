@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from input_fixtures import current_input_identity
+from input_fixtures import current_fixture_scope
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/native_io.py"
@@ -175,12 +175,11 @@ class NativeIOContract(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="qaplet-io-corrupt-") as temp:
             work = Path(temp)
             (work / "native-io.com").write_bytes(b"MZ-corrupt-zip-resource")
-            current = current_input_identity(purpose="probe")
-            probe = current["lock_state"] == "selected_pending_validation"
+            current, probe, options = current_fixture_scope()
             producer = {"report_kind": "native-io", "status": "pass", "input_lock": current, "controlled_probe": probe, "artifacts": [
                 {"name": "native-io", "sha256": "1" * 64, "size_bytes": 22}]}
             (work / "build.json").write_text(json.dumps(producer), encoding="utf-8")
-            result = subprocess.run([sys.executable, CLI, "run", *(["--controlled-probe"] if probe else []), "--artifact", work / "native-io.com",
+            result = subprocess.run([sys.executable, CLI, "run", *options, "--artifact", work / "native-io.com",
                                      "--build-report", work / "build.json", "--report", work / "io.json"],
                                     capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -193,13 +192,12 @@ class NativeIOContract(unittest.TestCase):
             work = Path(temp)
             data = b"native I/O malformed identity fixture"
             (work / "native-io.com").write_bytes(data)
-            current = current_input_identity(purpose="probe")
-            probe = current["lock_state"] == "selected_pending_validation"
+            current, probe, options = current_fixture_scope()
             producer = {"schema_version": 1, "report_kind": "native-io", "scope": "build", "status": "pass", "input_lock": current, "controlled_probe": probe,
                         "source": None, "build": {"sha256": "2" * 64}, "artifacts": [
                             {"name": "native-io", "sha256": hashlib.sha256(data).hexdigest(), "size_bytes": len(data)}]}
             (work / "build.json").write_text(json.dumps(producer), encoding="utf-8")
-            result = subprocess.run([sys.executable, CLI, "run", *(["--controlled-probe"] if probe else []), "--artifact", work / "native-io.com",
+            result = subprocess.run([sys.executable, CLI, "run", *options, "--artifact", work / "native-io.com",
                                      "--build-report", work / "build.json", "--report", work / "io.json"],
                                     capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

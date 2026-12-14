@@ -17,7 +17,7 @@ import zipfile
 from build_ape import (BuildError, audit, identity, link_portable, native_toolchain,
                        prepare_portable_helpers, run, verify_inputs)
 from native_toolchain import recheck
-from input_lock import component, consume_identity, consumption_purpose
+from input_lock import component, consume_identity, consumption_purpose, check_portable_helper, same_content
 from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
 from nightly_toolchain import write_json
@@ -84,9 +84,13 @@ def build(args, report, directory):
 
 def read_producer(args, report):
     producer = read_json(args.input_report)
-    consume_identity(producer, report, consumption_purpose("build", args.controlled_probe))
+    locked = consume_identity(producer, report, consumption_purpose("build", args.controlled_probe))
     if producer.get("controlled_probe", False) is not args.controlled_probe:
         raise BuildError("Independent 64K probe scope differs from producer")
+    portable = producer["portable_helpers"]
+    check_portable_helper(portable, locked)
+    if not same_content(producer["loader"], portable["loader"]):
+        raise BuildError("64K loader differs from verified helper output")
     return producer
 
 
@@ -116,13 +120,13 @@ def guest_manifest(args, report):
 
 def verify_guest(args, report):
     guest = read_json(args.guest_report)
+    actual = guest["guest"]
+    if actual["os"] != "Linux" or actual["architecture"] != "aarch64" or actual["page_size"] != 65536 or actual["execution_mode"] != "emulated-system":
+        raise BuildError("Actual Linux/AArch64/65536 full-system guest evidence required")
     producer = read_producer(args, report)
     check_ci_commit(producer, guest)
     if guest["status"] != "pass" or guest["report_kind"] != "arm64-guest" or producer["status"] != "pass":
         raise BuildError("Passing real guest and independent producer reports are required")
-    actual = guest["guest"]
-    if actual["os"] != "Linux" or actual["architecture"] != "aarch64" or actual["page_size"] != 65536 or actual["execution_mode"] != "emulated-system":
-        raise BuildError("Actual Linux/AArch64/65536 full-system guest evidence required")
     if actual["file_sha256"] != actual["file_sha256_after"]:
         raise BuildError("Guest payload changed during execution")
     for item in (producer["loader"], producer["artifacts"][0]):

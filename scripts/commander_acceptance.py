@@ -335,12 +335,11 @@ def run(args, raw, report):
                 or product['sha256'] != report['product']['sha256']):
             raise ValueError('CLI differs from the passing Ubuntu SDK build receipt')
         if args.controlled_probe:
-            locked = consume_identity(package, report, 'probe')
-            if args.loader:
-                expected = next(row for row in locked.component('cosmocc')['files']
-                                if row['path'] == 'bin/' + args.loader.name)
-                if report['loader']['sha256'] != expected['sha256']:
-                    raise ValueError('Controlled loader differs from the selected toolchain')
+            from sdk_node_endurance import verify_application_loader
+            consume_identity(package, report, 'probe')
+            report['host'] = node_oracle.measured_host()
+            node_oracle.require_native_host(report['host'], args.target)
+            verify_application_loader(report, package, args.loader, args.loader_manifest)
         report['sdk'] = {key: package['sdk'][key] for key in ('sha256', 'recipe_id')}
     environment = {k: v for k, v in os.environ.items()
                    if k not in ('NODE_OPTIONS', 'NODE_PATH', 'NODE_EXTRA_CA_CERTS', 'NODE_ICU_DATA')}
@@ -398,7 +397,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for flag in ('cli', 'product-inputs', 'oracle-cache', 'oracle-acquisition', 'npm-cache', 'report'):
         parser.add_argument('--' + flag, type=lambda value: Path(value).resolve(), required=True)
-    for flag in ('loader', 'temp-root'):
+    for flag in ('loader', 'loader-manifest', 'temp-root'):
         parser.add_argument('--' + flag, type=lambda value: Path(value).resolve())
     parser.add_argument('--target', choices=('linux-x64', 'win-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64'), required=True)
     mode = parser.add_mutually_exclusive_group()
@@ -407,9 +406,11 @@ def main():
     parser.add_argument('--file-error-fields', action='store_true', help='Record filesystem rejection fields in separate cases')
     parser.add_argument('--retain-case-workspaces', action='store_true', help='Keep both executed case directories for raw replay')
     args = parser.parse_args()
+    if args.loader_manifest and not args.controlled_probe:
+        parser.error('--loader-manifest requires --controlled-probe')
     raw = args.report.with_name(args.report.stem + '-raw')
     guard_evidence_outputs([args.report, raw], [], roots=[args.npm_cache, args.oracle_cache],
-                           files=[args.cli, args.loader, args.product_inputs, args.oracle_acquisition, APP, IMPORTS,
+                           files=[args.cli, args.loader, args.loader_manifest, args.product_inputs, args.oracle_acquisition, APP, IMPORTS,
                                   FILE_ERRORS, NPM_LOCK])
     if args.report.exists() or raw.exists():
         raise SystemExit('Refusing to overwrite retained original evidence')

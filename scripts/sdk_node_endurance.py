@@ -480,7 +480,8 @@ def run_host(args):
     manifest = identity(args.loader_manifest.resolve(strict=True)) if args.loader_manifest else None
     if darwin:
         require(args.mode in PLATFORM_LIMITS, 'Darwin supports lifecycle and mixed platform evidence')
-        darwin_loader_route({'host': measured, 'loader': loader, 'loader_manifest': manifest}, Path)
+        darwin_loader_route({'host': measured, 'loader': loader, 'loader_manifest': manifest}, Path,
+                            controlled_probe=args.controlled_probe)
     else:
         require(manifest is None, 'Only Darwin workloads select a loader manifest')
     directory = args.output_dir.resolve()
@@ -668,7 +669,15 @@ def selected_file(record, resolve):
     return path
 
 
-def darwin_loader_route(receipt, resolve):
+def verify_darwin_bundle(bundle, *, controlled_probe):
+    require(values(bundle, ('schema_version', 'report_kind', 'operation', 'status')) ==
+            (1, 'ape-loaders', 'build', 'pass'), 'A passing native loader build manifest is required')
+    require(bundle.get('controlled_probe', False) is controlled_probe, 'Darwin loader probe scope differs')
+    locked = consume_identity(bundle, {}, 'probe' if controlled_probe else 'build')
+    check_loader_bundle(bundle, locked)
+
+
+def darwin_loader_route(receipt, resolve, *, controlled_probe=False):
     host = receipt['host']
     arch = host['execution_arch']
     target = {'x86_64': 'darwin-x64', 'aarch64': 'darwin-arm64'}.get(arch)
@@ -677,9 +686,7 @@ def darwin_loader_route(receipt, resolve):
     loader, manifest = receipt.get('loader'), receipt.get('loader_manifest')
     require(loader and manifest, 'Darwin requires explicit Mach-O loader and audited loader manifest')
     bundle = read_json(selected_file(manifest, resolve))
-    require(values(bundle, ('schema_version', 'report_kind', 'operation', 'status')) ==
-            (1, 'ape-loaders', 'build', 'pass'), 'A passing native loader build manifest is required')
-    check_loader_bundle(bundle, consume_identity(bundle, {}, 'build'))
+    verify_darwin_bundle(bundle, controlled_probe=controlled_probe)
     expected, = [row for row in bundle['helpers'] if (row['os'], row['arch']) == ('Darwin', arch)]
     path = selected_file(loader, resolve)
     require(values(loader, ('sha256', 'size_bytes')) == values(expected, ('sha256', 'size_bytes')),
@@ -731,7 +738,7 @@ def loader_route(receipt, supplier, resolve, *, controlled_probe=False):
             'Host is outside the supported native evidence scope')
     locked = consume_identity(supplier, {}, 'probe' if controlled_probe else 'build')
     if system == 'Darwin':
-        return darwin_loader_route(receipt, resolve)
+        return darwin_loader_route(receipt, resolve, controlled_probe=controlled_probe)
     if system == 'Windows':
         require(arch == 'x86_64' and receipt['loader'] is None, 'Windows x64 must launch the supplied PE directly')
         return [], 'Windows PE CreateProcess'
@@ -749,6 +756,20 @@ def loader_route(receipt, supplier, resolve, *, controlled_probe=False):
     require(values(loader, ('sha256', 'size_bytes')) == values(expected, ('sha256', 'size_bytes')),
             'Native loader differs from its lock')
     return [loader['path']], origin.replace('pinned ', 'selected ') if controlled_probe else origin
+
+
+def verify_application_loader(report, supplier, loader, manifest):
+    """Apply the native endurance loader contract to a controlled CLI consumer."""
+    require(supplier.get('controlled_probe') is True and report.get('controlled_probe') is True,
+            'Controlled application and SDK required')
+    if manifest:
+        require(report['host']['os'] == 'Darwin', 'Only Darwin selects a separate Mach-O manifest')
+        report['loader_manifest'] = identity(manifest)
+    receipt = dict(host=report['host'], loader=identity(loader) if loader else None,
+                   loader_manifest=report.get('loader_manifest'))
+    _, report['loader_route'] = loader_route(receipt, supplier, Path, controlled_probe=True)
+    if loader:
+        report['loader'] = receipt['loader']
 
 
 

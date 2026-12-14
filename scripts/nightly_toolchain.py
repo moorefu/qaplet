@@ -7,6 +7,7 @@ from datetime import datetime
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 from pathlib import PurePosixPath
 import shutil
@@ -34,11 +35,17 @@ class Unavailable(Exception):
     pass
 
 
-def write_json(path, value):
+def write_json(path, value, *, exclusive=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     staged = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
-    staged.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(staged, path)
+    try:
+        staged.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        if exclusive:
+            os.link(staged, path)
+        else:
+            os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def safe_name(name):
@@ -516,6 +523,7 @@ def acquire(args, report, directory):
     if args.operation == "fetch" and args.lock.exists():
         locked = supply_lock(args)
         validate_lock(locked)
+        report["expected_url"] = locked["source"]["url"]
         if (args.cache_dir / locked["archive"]["sha256"]).exists():
             return resolve(args, report, directory)
         if locked["source"].get("provider") in ("github-actions", "github-release") and not args.archive:
@@ -546,6 +554,7 @@ def acquire(args, report, directory):
         report["downloaded_archive"] = identity
         if args.operation == "select-release":
             source = release_source(args.acquisition_report, identity)
+            report["expected_url"] = source["url"]
             if identity["sha256"] != args.expected_sha256 or source["github"]["tag_commit"] != args.tag_commit:
                 raise ValueError("Release differs from approved archive or tag commit")
         elif args.acquisition_report and locked and locked["kind"] == "cosmocc-release":
@@ -590,7 +599,7 @@ def acquire(args, report, directory):
             freeze(destination)
             check_cache(lock, destination, report)
         if not locked:
-            write_json(args.lock, lock)
+            write_json(args.lock, lock, exclusive=args.operation == "select-release")
         return lock, destination / "tree"
 
 
@@ -617,6 +626,7 @@ def resolve(args, report, directory):
         raise Unavailable("Toolchain lock is missing; run explicit fetch")
     lock = supply_lock(args)
     validate_lock(lock)
+    report["expected_url"] = lock["source"]["url"]
     if lock["source"]["kind"] == "local-import" and not args.allow_local_import:
         raise ValueError("Local-import lock is not official Nightly; fixture use requires --allow-local-import")
     cache = args.cache_dir / lock["archive"]["sha256"]
@@ -651,6 +661,12 @@ def main():
         parser.error("timeout must be 1–300, download-timeout 1–3600 and min-free-bytes positive")
     if args.acquisition_report and not args.archive:
         parser.error("--acquisition-report requires --archive")
+    from workflow_support import guard_evidence_outputs
+    try:
+        guard_evidence_outputs([args.report], [], roots=[ROOT / "toolchains", args.cache_dir],
+                               files=[args.lock, args.archive, args.acquisition_report, args.download_to])
+    except ValueError as error:
+        parser.error(str(error))
     if args.operation == "select-release":
         target = args.report.absolute()
         if (target != target.resolve() or not target.is_relative_to(ROOT / "out")
@@ -674,6 +690,8 @@ def main():
         }.items()}
     try:
         if args.operation == "select-release":
+            if platform.system() != "Linux" or platform.freedesktop_os_release().get("ID") != "ubuntu":
+                raise Unavailable("Release component selection requires an Ubuntu producer")
             if (args.fixture_lock or not args.archive or not args.acquisition_report or not args.expected_sha256
                     or not args.tag_commit or args.lock.exists() or args.lock.is_symlink()
                     or args.lock.absolute() != args.lock.resolve()
@@ -685,7 +703,7 @@ def main():
         else:
             locked = attach(report, consumption_purpose(args.operation, args.controlled_probe))
             report["controlled_probe"] = args.controlled_probe
-            locked.component("cosmocc", args.lock)
+            report["expected_url"] = locked.component("cosmocc", args.lock)["source"]["url"]
             if args.operation in ("bump", "download"):
                 raise ValueError("Production acquisition uses the v3 fixed artifact; rolling Nightly download/bump is forbidden")
         if args.operation == "download":
@@ -718,7 +736,7 @@ def main():
     report["cases"] = [case_record("nightly." + args.operation, report["status"], report["reason"],
         started_at=report["started_at"], finished_at=report["finished_at"],
         commands=report["commands"], toolchain=report["toolchain"],
-        expected={"official_url": (report.get("toolchain") or {}).get("source", {}).get("url", NIGHTLY_URL),
+        expected={"official_url": (report.get("toolchain") or {}).get("source", {}).get("url", report.get("expected_url")),
                   "operation": args.operation},
         actual={key: report[key] for key in ("downloaded_archive", "resolved_path") if key in report},
         artifact=({**report["downloaded_archive"], "path": report.get("download_path"), "kind": "cosmocc-original-zip"}

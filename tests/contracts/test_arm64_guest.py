@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from input_fixtures import current_input_identity
+from input_fixtures import current_fixture_scope
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/arm64_guest.py"
@@ -57,14 +57,13 @@ class ARM64GuestContract(unittest.TestCase):
             work = Path(temp)
             producer = work / "producer.json"
             guest = work / "guest.json"
-            current = current_input_identity(purpose="probe")
-            probe = current["lock_state"] == "selected_pending_validation"
+            current, probe, options = current_fixture_scope()
             producer.write_text(json.dumps({"status": "pass", "input_lock": current, "controlled_probe": probe}), encoding="utf-8")
             guest.write_text(json.dumps({"status": "pass", "report_kind": "arm64-guest", "guest": {
                 "os": "Linux", "architecture": "aarch64", "page_size": 4096, "execution_mode": "emulated-system"}}), encoding="utf-8")
             result = subprocess.run([sys.executable, str(ROOT / "scripts/pages64k.py"), "verify-guest",
                 "--input-report", str(producer), "--guest-report", str(guest), "--report", str(work / "report.json"),
-                *(["--controlled-probe"] if probe else [])],
+                *options],
                 capture_output=True, text=True)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             report = json.loads((work / "report.json").read_text(encoding="utf-8"))
