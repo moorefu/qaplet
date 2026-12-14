@@ -1,0 +1,99 @@
+# Cosmopolitan 5.0.0 候选与 A/B/C 对照
+
+2026-12-14。当前状态为 **B2 / selected_pending_validation**，`release_ready=false`。本记录的路径以仓库根或本机证据根 `out/m31/` 为准。未取得五原生、正式严格判定和两轴验收，禁止晋级。C 仅完成[上游及补丁调查](qaplet-quickjs-upgrade-1cbb32a0.md)。
+
+## 重新确认 A
+
+本次查远端 main 为 `998e8a41c17e286e1b8e30e299a053a33f608087`。[PR #5](https://github.com/moorefu/qaplet/pull/5) 在 2026-12-04 合入，最终 head `b02733b3d149bde215d8c9ae1f08e1abbb863ea6` 的树与合入树一致。核对 [M3](https://github.com/moorefu/qaplet/actions/runs/47351987421)、[同 head Full](https://github.com/moorefu/qaplet/actions/runs/47351987493)、[PR Full](https://github.com/moorefu/qaplet/actions/runs/47351997785) 和 [main push Full](https://github.com/moorefu/qaplet/actions/runs/47367700968)。任务书的 [49142650495](https://github.com/moorefu/qaplet/actions/runs/49142650495) 也显示 Full 成功，合入事件按对应的 push 记录归档。
+
+`out/main-pr5/pr5-m3-acceptance-b02733b3.json` 的 formal_m3 为 pass，发布未就绪。本轮核对其引用的 10 份原件记录及 `final-m3-provider.json` 关联的 16 个 ZIP，重算 4,118,397,005 字节的长度及摘要，见 `a-originals.json`。历史成绩为五原生共 2,132 项，两条登记差异均是 20-unsettled-custom 在 Linux/Windows 的 stderr。各目标 1,000 次生命周期和 100 次混合资源，历史 M0 Full、两轴审查、64 KiB、Linux/Windows 万次混合和一小时长测按原件的连续性范围读取。此次复核没有重新签发 A 的结论。
+
+## 固定输入和差异
+
+| 项目 | A | B1 / B2 |
+| --- | --- | --- |
+| 来源 | jart/cosmopolitan [Actions 41169443573](https://github.com/jart/cosmopolitan/actions/runs/41169443573)，artifact 13031425078 | [Release 477384805](https://github.com/jart/cosmopolitan/releases/tag/5.0.0)，[asset 862763877](https://github.com/jart/cosmopolitan/releases/download/5.0.0/cosmocc-5.0.0.zip) |
+| 上游观测 | workflow HEAD `aefad27c09ffda64c6ac64bd69f758e9f9c7b91d` | tag 5.0.0 → `a520dc7b7eab5cda8fbd7eb6245d66cf59005b13` |
+| ZIP 字节 | 419,652,152 | 440,852,161 |
+| SHA-256 | `f2f984d3a9790674fc0da11c1c00a32d4fe3f8dafde99af74b0c6dc24a2a16cf` | `a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0` |
+| 文件及链接 | 3,043，其中 208 个链接 | 3,084，其中 208 个链接 |
+| x64 / ARM64 GCC | 14.1.0 | 16.2.0 |
+| 双架构 ld.bfd、as | 2.42 | 2.47.20260726 |
+| clang-format | 19.1.0-rc3 | 23.1.7 |
+
+下载页直连重置或超时后，使用同一 GitHub 固定 asset API、Accept application/octet-stream，HTTP 200。核对 tag ref、tag commit、Release 和 asset 元数据。Windows Get-FileHash 和 Ubuntu 分别复算，二次物化核对 ZIP。原始[回执](../../toolchains/cosmocc.acquisition.json)、[内容清单](../../toolchains/cosmocc.lock.json)和 `select-release.json` 保留身份。ZIP 包含 3,237 个成员，展开 1,440,117,243 字节。检查路径、类型、目标、重复项和 executable 模式。DrvFS 无 metadata 时使用 ZIP 模式校验，文件只读，挂载点不能独立强制目录只读和非执行位。两套原件均保存在 `.cache/toolchains/cosmocc/<SHA-256>/archive.zip`。本地只读缓存不满足长期镜像。上游 immutable 为 false，没有独立签名或完整 libc 源码证明。远程保留仍需授权的不可变存储位置、写入和独立取回核验。
+
+[两个上游提交的实际差异](https://github.com/jart/cosmopolitan/compare/aefad27c09ffda64c6ac64bd69f758e9f9c7b91d...a520dc7b7eab5cda8fbd7eb6245d66cf59005b13)为四项。6d26dd25 增加 Windows/NetBSD fexecve，adc7a323 是 DSP 工具，fdb86891 修订 XNU 测试，a520dc7b 发布并更新工具链。4.0.2 以来的 Windows 路径、errno、分配和文件锁改进无法整体归入 A→B。实物清单新增 53、删除 12、同路径变更 206。两架构 libcosmo.a、apelink、assimilate、tlscc 有变化。elf2pe 新增。归档未提供可实测的 Clang C 前端，LLVM 23 只由发行说明及配套工具佐证。四项辅助工具不支持通用 --version，保留退出码和文件哈希。帮助输出可读 assimilate v1.6、elf2pe v0.1。原件见 `versions-f2f984d3/` 和 `versions-a452a981/`。
+
+两个 ELF loader、x64 Mach-O 和 ape-m1.c 字节不变。独立 helper 源仍固定 aefad27c，更新 provider 原件绑定。对比未发现 tool/build/apelink.c 上游实现等价的 PT_LOAD 对齐保留。原 0001 overlay 继续生效，检查各段最大对齐及偏移同余，在两个 ARM64 页配置运行。Zig 构建 Mac ARM64 helper 通过，待 Mac 主机验证。线程局部存储行为由独立 pthread 探针验证，网络 TLS 后端、协议、HACL* 仍归 M4 调查。
+
+保留 `official-assimilate-linux-x86_64-v1` 视图，SDK 仍使用 -Os、-fwrapv、-D_GNU_SOURCE 和锁定的 CONFIG_VERSION，B 驱动使用 gnu17。三次 SDK 构建各有 25 条生成的 JS 头文件 trigraph 告警。外部耐久 Host 在 sdk_node_endurance.c:1089 还有 signed/unsigned 计数比较告警。未放宽诊断、预算或超时。
+
+## 供应身份
+
+所有产品均由 Ubuntu 22.04 / WSL2 x86_64、4 KiB 页供应。A 与 B 的 QuickJS 为 `2833510432045f72915919cef680ba59e5153b16`、原 15 项补丁。Node v24.21.0、npm 和应用输入未换。B1 先验证基本供应，B2 加入受控断网、guest 和 helper 证据路径后单独冻结。后来增加的独立探针与测试不改已冻结的 B2 SDK。每份报告以自己的 source 和 recipe 为准。
+
+| 标识 | 提交 | input_id | SDK ZIP SHA-256 |
+| --- | --- | --- | --- |
+| A | 998e8a41 | `a8e91c45d818d294b96cabfd852ea43814a233de9606a6ecb4bb33ab8566f8ef` | `20da06c769d407e63919c554e5e5d3cfd15ee2977b716365dfadb1f6191ca71a` |
+| B1 | 8bdac72d | `176b22900294c66de07ed51148a17d83b169a4224afb605476307c2af4b641f6` | `83c9997963d7cadd3829fed33c90f84887e34de6b0453df4d492ebf2c27430db` |
+| B2 | 7f70411e | `40fca659802b2f924decaadbce23310240a13bb3b2591264c90a40b5bcde65e3` | `69efaee6cb064a7c26000a0da23371509aaa75fd6480d47f0aa990fb015a2ac3` |
+
+`sdk-a/`、`sdk-b1/`、`sdk-b2/` 分别保留冻结的 source、sdk-build.json、workflow.json 和 artifacts。B1/B2 的 958 个 ZIP 成员中 16 项变化，涉及命令日志、map、manifest 和 Host。Host 两个架构文件各有 1 字节差异，嵌入路径从 sdk-b1 变为 sdk-b2。Host APE 差 30 字节，含打包分隔符。静态库、两示例和 CLI 一致。未主张 SDK ZIP 跨路径可复现。
+
+## 实测范围
+
+| 指标 | A 已验对照 | B2 受控验证 | C |
+| --- | --- | --- | --- |
+| 工具链 / QuickJS / 补丁 | Nightly / 28335104 / 15 | 5.0.0 / 28335104 / 15 | 5.0.0 / 1cbb32a0 / pending |
+| CLI APE SHA-256 | `855eacf4a7c48d96562eed123d1e14b30fed3e19aa0192cf46124dc7161db957` | `f2f1908e3e1d7762497f21f6fe1756005849ca09277516506bc28f0d36aebf12` | not_run |
+| CLI / SDK ZIP 字节 | 5,907,504 / 31,500,834 | 5,907,890 / 31,592,140 | not_run |
+| SDK 构建秒数 | 323.216 | 352.384 | not_run |
+| SDK ABI | 1 | 1，公开头 72,309 字节相同。两架构各 404 个 qaplet_ 外部定义符号与 A 同名 | not_run |
+| Linux Fast | 重测 241/241 | 241/241，包外 C 112/112 | not_run |
+| Windows x64 | 历史验收，另重测 stdin 故障 | 239 pass，1 可选符号链接 blocked | not_run |
+| macOS x64 / ARM64、Linux ARM64 原生 | 历史 pass | blocked，缺少原生 runner | not_run |
+| ARM64 来宾 | 历史 64 KiB pass | 4 KiB 和 64 KiB 各 17 项启动、20 项 I/O。64 KiB 另有 SDK 241 项、独立 C 12 项通过 | not_run |
+| Node Oracle | 历史验收含两条差异 | Linux / Windows 各 20 组 182 个 match，定向范围 | not_run |
+| Commander / Clack | 历史验收，Linux Commander 重测 12 项 | Commander 各 12，Clack CLI 9 / 8，SDK 各 12，Windows SIGTERM 不适用 | not_run |
+| 生命周期 | 历史五端，Linux 重测 1,000 | Linux / Windows 各 1,000，另各 100 混合通过 | not_run |
+| 万次混合及一小时 OPEN | 历史 pass | pending | not_run |
+| 断网双构建 | 历史 Full | Core 受控 16/16，6 个二进制文件和两个 helper 一致 | not_run |
+| 严格证据及审查 | 历史 M3 pass | 正式门禁 blocked | blocked |
+
+B2 的 `ape-b2/` 核对断网第一份产物在 Windows 和两个实际 ARM64 客体的 17 项。Ubuntu 生产时执行相同用例。Hello 754,555 字节，SHA-256 `41746611ddeca2c869282dce75cd08023f5139c3eb6c00653ca73491fc933ddf`。QuickJS eval 2,277,757 字节，SHA-256 `c958f8a849a570a1df9b6545c76b363d86faafb1004a654356ec7ec73f401a66`。独立 `io-b2/` 为 Linux x64 20 项、Windows 21 项及客体结果。覆盖套接字、管道、TTY、进程和清理。`pages-b2/verified.json` 包括错架构拒绝以外的 12 项深度断言。客体 SDK 见 `sdk-b2/guest/import.json`，已校验原始日志、限时、内核 6.8.0-147-generic-64k、smaps 64 KiB 及前后文件哈希。TCG 全系统模拟仅证明实际内核执行，不计原生硬件覆盖。
+
+`offline-b2/run.json` 在隔离网络命名空间内降权执行。独立构建目录分别产生 Hello、QuickJS eval 及其 ELF 文件。6 个交付文件和 loader、packer 逐字节一致，14 个缺件或损坏输入在执行供应工具前拒绝，21,221 个缓存文件的前后清单一致。Zig 单独构建加载器，SDK 分发 ZIP 和运行时长测没有计入 Core 双构建的相同性结论。
+
+## 失败与复测
+
+- B1 的 Windows 默认命令在 node-file 路径出现 UNSUPPORTED。冻结源码去除工作区 12 处换行差异后仍可复现。对照 `sdk-b1/windows-node-replay.json`，A、B1 各三种标准输入、每种 25 次，NUL 均失败，管道均通过。保留原 windows.json、windows-frozen.json 和 EOF 管道复跑报告。B2 的 windows-frozen-pipe.json 也使用显式 EOF，未改产品。文件符号链接缺失独立计 blocked。
+- B1 首次 exceptions 调用缺少现有矩阵要求的 `--`，四个 INVALID_ARGUMENT。修正调用后发生一次进程后代观测不可用，再次同设置通过。B2 Linux CJS 首轮也有 descendant_observation_unavailable，保留 5 项 not_run，`retry-1-linux-x64/` 复跑 5 项 match，无重复计数。未调超时。
+- 工具合同曾在测试输入阶段被 selected 提前拒绝。仅对需要构造候选的夹具显式选取范围，保留原损坏输入和拒绝断言。B2 工具 44 项通过，耐久与 CI 80 项通过、3 项跳过，来宾与断网 31 项通过、39 项跳过，原生 I/O 工具 5 项通过、11 项跳过。跳过的历史原件或特定环境用例不计通过，实际运行另列。
+
+## 相同程序的性能观察
+
+`python3 tests/fixtures/dependency-upgrade/compare.py out/m31/sdk-a out/m31/sdk-b2 --cold-executables --report out/m31/ab-b2.json`。新运行应改用新报告路径。交错顺序，每组 8 个样本，以下为中位数。后台有并行验证和长测。仅对临时副本执行文件级 fadvise，先确认所有页驻留再确认启动前 loader 3 页、CLI 1,443 页均不驻留。Windows 底层缓存、路径差异和并行负载均未控制。启动含 21*2 求值和退出。构建使用已物化输入，新输出目录，冷构建 not_run。
+
+| 指标 | A | B2 | C |
+| --- | ---: | ---: | --- |
+| Linux 可执行页冷启动 ms | 9.940 | 9.458 | not_run |
+| 常用路径热启动 ms | 12.060 | 10.946 | not_run |
+| 空闲 RSS KiB / CPU 采样 | 1,976 / 0% | 1,980 / 0% | not_run |
+| Node 模式工作负载进程 ms | 188.751 | 184.064 | not_run |
+| 百万次算术 ms | 26.100 | 23.688 | not_run |
+| 分批分配和丢弃 10 万对象 ms | 13.936 | 13.501 | not_run |
+| Map/Set 3 万项 ms | 13.427 | 12.908 | not_run |
+| 2,000 个 Buffer 和 TypedArray ms | 2.341 | 2.361 | not_run |
+| 1,000 次串行 setImmediate ms | 5.787 | 5.905 | not_run |
+| 12 次串行 1 ms timer 总耗时 ms | 12.924 | 12.913 | not_run |
+
+CPU 为进程等待计时器时约 0.9 秒的时钟 tick 差，零仅表示该窗口未观察到增量。对象测试未强制 GC。A/B2 都通过 #638 的 100 次遍历及双游标断言。B1 的初次 `ab-warm.json` 是低分辨率旧夹具，SDK 384.298 秒、31,592,309 字节，CLI 与 B2 相同。以上差异不足以给出总体提速结论。
+
+## 复现、后续和回滚
+
+见[统一输入](../development/input-lock.md)。本轮使用已有 SDK、startup、native_io、pages64k、arm64_guest、sdk_guest、offline_integrity、node_oracle、Commander、Clack 和 sdk_node_endurance 入口。受控长测的 build 使用已冻结的 workflow.json 作为 --handoff，绑定 sdk-build.json 和分发 ZIP。run 和 verify-run 都显式要求 --controlled-probe，Windows 回读可将原 WSL 路径映射到同一仓库。不能由此进入 verify-local-full。
+
+A 回滚使用 `998e8a41` 的完整检出以及原 SHA 缓存。历史清单在 `toolchains/history/m3-998e8a41-*`，原 helper 绑定也按该提交还原。B1、B2 分别以 `8bdac72d`、`7f70411e` 的完整源树和锁重建。禁止混用旧产物或覆盖原件。M2 独立欠项、M8 的 24 小时门禁与镜像保持未关闭。
+
+U04 还需要可消费同字节的五原生环境、完整适用 M0–M3、严格判定和独立审查。普通 Full 及 M3 封存拒绝 selected。保留该拒绝，先完成独立候选验证，不能提前 pin 或把旧证据套到新锁。C 的构建、验收与性能对比均等待 U04。

@@ -1,24 +1,34 @@
-# Locked cosmocc Nightly
+# Fixed cosmocc inputs
+
+This branch selects the [5.0.0 Release](https://github.com/jart/cosmopolitan/releases/tag/5.0.0)
+for controlled verification. The selected archive has 440,852,161 bytes and SHA-256
+`a452a98100902479a8f36eda9c2b5f99556784127799609b01bb4cffc345efe0`.
+The [receipt](cosmocc.acquisition.json) records the release, asset and tag commit.
+The [component manifest](cosmocc.lock.json) binds the measured ZIP contents.
+The source of the bundled libc remains unproven. Only explicit probes can use
+the selected lock until the [transition gates](../docs/reviews/qaplet-cosmopolitan-5.0.0-upgrade.md) pass.
 
 Current authority is `qaplet.lock.json` (`qaplet.toolchain-lock.v3`). The legacy
 locks below are exact-digest-bound component manifests, not independent version
 selectors. See [migration and state rules](../docs/development/input-lock.md).
 Historical initial acquisition and rolling `download`/`bump` examples below are
 retained for provenance; production use now refuses those operations. Use
-`fetch_locked_toolchain.py` for explicit acquisition of the fixed Artifact ZIP.
+`fetch_locked_toolchain.py` for explicit acquisition of the fixed Release or Actions ZIP.
 
 `scripts/nightly_toolchain.py` is the shared CLI. A production lock is generated
 only after actual official acquisition, ZIP checks, full file hashing, and three
 successful compiler version commands. A missing lock is a missing prerequisite;
 there is no placeholder fallback.
 
-The committed lock is the original `cosmocc` artifact from the official
+## Historical Actions input at 998e8a41
+
+The [retained lock](history/m3-998e8a41-cosmocc.lock.json) identifies the original `cosmocc` artifact from the official
 [Nightly run 41169443573](https://github.com/jart/cosmopolitan/actions/runs/41169443573),
 artifact `13031425078`, not the cosmo.zip server's packaging. Its original ZIP is
 419,652,152 bytes, SHA-256
 `f2f984d3a9790674fc0da11c1c00a32d4fe3f8dafde99af74b0c6dc24a2a16cf`.
-The receipt is `cosmocc.acquisition.json`; measured versions, full content/link
-manifest and source identities are in `cosmocc.lock.json`. `validation.json`
+The [original receipt](history/m3-998e8a41-cosmocc.acquisition.json) and the
+measured versions, full content/link manifest and source identities are retained in `history/`. `validation.json`
 records the offline/restore/refusal summary. Raw logs in `evidence/` are local
 generated outputs and are ignored by Git; fresh CLI runs retain reports and
 raw logs under `out/`.

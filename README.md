@@ -1,5 +1,7 @@
 # Qaplet
 
+M3 于 2026-12-04 通过 [PR #5](https://github.com/moorefu/qaplet/pull/5) 合入。当前升级分支使用 [Cosmopolitan 5.0.0 候选](docs/reviews/qaplet-cosmopolitan-5.0.0-upgrade.md)。普通构建和下面的 `make check` 仅适用于已晋级的锁。候选使用[显式验证入口](docs/development/input-lock.md)。CLI 仍报告 `qaplet 0.1.0 (Embed SDK ABI 1)`，QuickJS 和 [Node 能力矩阵](compat/README.md)保持 M3 基线。
+
 可移植 JavaScript 应用运行时与应用交付平台。当前路线见[文档入口](docs/INDEX.md)和 [v1.5 执行计划](docs/plans/qaplet-v1-implementation-plan-v1.5.md)。既有 v1.4 M0 已完成固定输入、Ubuntu fat APE、六目标启动/I/O、ARM64 64K 和断网合同；原结论由 [Core gate](.scratch/qaplet-m0/core-evidence-gate-validation.md) 保留。
 
 [统一 v3 锁、QuickJS 目标升级和 M0-A ESM/Promise 增量](.scratch/qaplet-v15-alignment/README.md)已完成。正式 M1 已实现 Runtime、公开静态 Embed SDK、共用执行器的最小 CLI 和完整纯 C 应用；[M1 索引](.scratch/qaplet-m1/README.md)与[最终集成记录](.scratch/qaplet-m1/final-review-validation.md)记录已完成的源码、五宿主、64K、独立审查和清理后严格重放。构建使用 pinned v3 统一入口，旧分锁只作摘要绑定的组件清单。具体业务应用继续作为参考，长期原 ZIP 镜像仍是独立发布门禁。

@@ -1,6 +1,8 @@
 # 开发与验证入口
 
-当前规划和迁移范围见[文档入口](INDEX.md)。[统一 v3 锁](development/input-lock.md)已晋级 `pinned`；正式 M1 的 Runtime、公开静态 SDK、最小 CLI 与纯 C 应用已实现。历史 M1 产品源码 `43193d6e9163aaccece5e3c30d96bcbabd3cd260` 的成功 Full `41542426189` 提供五个原生宿主、实际 64K 和独立 M0 Full；[M1 严格入口](development/evidence.md#正式-m1-严格入口)只读重放显式选择的原件和语义。逐票验收见[M1 索引](../.scratch/qaplet-m1/README.md)，已完成的独立审查、证据保存与清理后 98 项严格重放见[最终集成记录](../.scratch/qaplet-m1/final-review-validation.md)，旧 M0/对齐成绩保留原范围。当前 M2 开发按[父规格](../.scratch/qaplet-m2/spec.md)推进；配方变化必须重新验收，历史成绩不晋级为当前成绩。06 发布镜像由用户暂缓，`release_ready=false`。
+截至 2026-12-14，M3 已通过 [PR #5](https://github.com/moorefu/qaplet/pull/5) 合入 `998e8a41`。该提交保留已验收的 A 组。M3.1 分支正在验证 Cosmopolitan 5.0.0，当前[统一 v3 锁](development/input-lock.md)为 `selected_pending_validation`，只允许显式候选探针。普通构建及 `make check` 会拒绝该锁。构建前请确认所在提交及对应的[升级记录](reviews/qaplet-cosmopolitan-5.0.0-upgrade.md)。M3.2 还未切换引擎。产品版本和能力声明以各供应的实际输出为准。
+
+历史入口保留在[文档索引](INDEX.md)、[M1 最终集成](../.scratch/qaplet-m1/final-review-validation.md)、[M1 严格回读](development/evidence.md#正式-m1-严格入口)和 [M2 父规格](../.scratch/qaplet-m2/spec.md)。旧成绩仅限各自配方。M2 欠项、原件不可变镜像与 M8 发布长测独立跟踪，`release_ready=false`。
 
 构建制品和SDK发行物统一在Ubuntu执行；其他平台消费同一字节制品和SDK。可复用输入和构建缓存使用主工作区物理 `.cache/`，报告与最终制品使用 `out/`；`toolchains/evidence/` 保持Git忽略。
 

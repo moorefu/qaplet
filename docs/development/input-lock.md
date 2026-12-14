@@ -1,5 +1,23 @@
 # 统一 v3 构建输入锁
 
+## M3.1 分支的固定来源
+
+本分支的唯一当前入口仍为 `toolchains/qaplet.lock.json`，状态为 `selected_pending_validation`。锁内 `selection.cosmocc` 只取两种来源之一。历史 Actions 使用 `run`，含仓库、工作流、Run、Artifact 和 HEAD。正式发行包使用 `release`，含仓库、tag、commit、Release ID、asset ID、名称、字节数和 SHA-256。两者都绑定原始 ZIP、组件清单和 acquisition 原件。tag、Workflow HEAD、GitHub digest 各有其证明范围。两组的完整 libc 源码映射均为 unproven，签名证明均为 false。
+
+正式开发优先选明确批准的 Release。Nightly 只用于定向调查，不能自动晋级或回退。新 Release 在 Ubuntu 上用 `nightly_toolchain.py select-release` 显式传入原件、元数据、独立批准的 SHA 和 tag commit，仅向 `out/` 新路径写候选。重新检查 loader 和 helper 绑定、必要配方后使用原迁移入口。旧锁、回滚提交和实测见[升级记录](../reviews/qaplet-cosmopolitan-5.0.0-upgrade.md)。
+
+下列命令在仓库根运行。缓存完整时直接从核对开始。缺件时先用 `python3 scripts/fetch_locked_toolchain.py --archive .cache/downloads/m31-5.0.0/asset-862763877.zip --report out/m31-fetch.json` 获取指定输入，再用 `python3 scripts/nightly_toolchain.py fetch --archive .cache/downloads/m31-5.0.0/asset-862763877.zip --report out/m31-import.json`。不要覆盖旧 ZIP。已有 QuickJS、Zig、helper 与客体缓存仍按原流程校验。
+
+```sh
+python3 scripts/input_lock.py audit --purpose probe --report out/m31-audit.json
+python3 scripts/nightly_toolchain.py verify --controlled-probe --report out/m31-verify.json
+python3 scripts/dev.py build-sdk --controlled-probe --source-ref 7f70411e77bde477893a64400fd6a0201e8c13ab --output-dir out/m31-replay
+```
+
+受控运行使用对应的 `source/` 冻结脚本、`sdk-build.json` 和 `artifacts/`。普通入口仍拒绝 selected。候选可以显式运行 SDK、独立 loader、来宾、断网双构建、Commander、Clack 和耐久工作负载。不得把受控原件改标后送入正式判定。
+
+## 历史迁移
+
 `toolchains/qaplet.lock.json` 是唯一当前输入入口，schema 为
 `qaplet.toolchain-lock.v3`。任务 01 迁移的是已验 M0 组合：QuickJS
 `e621135dc542e000e31038bedc52944aa0adaf1a`、Tree
@@ -87,7 +105,7 @@ input ID 为 `a8e91c45d818d294b96cabfd852ea43814a233de9606a6ecb4bb33ab8566f8ef`�
 | `lock_state` | `pinned` 或 `selected_pending_validation`；普通构建只接受前者 |
 | `manifests` | QuickJS、cosmocc、APE helper 源码、startup loader/Zig 四份旧清单的路径、原始字节长度、SHA-256；旧文件不再独立选版本 |
 | `selection.quickjs` | repository、Commit、原始 Git Tree、VERSION、upstream/source 内容清单摘要和有序 patchset 摘要，分别保留 |
-| `selection.cosmocc` | 原始 ZIP 长度/SHA、完整组件清单摘要、Run/Artifact 关联、`libc_source: unproven`、无独立签名 attestation |
+| `selection.cosmocc` | 原始 ZIP 长度/SHA、完整组件清单摘要、Release/asset 或 Run/Artifact 关联、`libc_source: unproven`、无独立签名 attestation |
 | `selection.ape_helpers` | 独立源 Commit/Tree、组件清单摘要、provider 原 ZIP SHA；不作为原 Nightly helper/libc 的源码证明 |
 | `selection.startup_loaders` | Zig 原件/编译器、Mac helper 源码及目标/flags 配方 |
 | `selection.native_toolchain_recipe` | `official-assimilate-linux-x86_64-v1`；每次实际派生的原始/结果 SHA、模式、布局及转换命令继续由 native helper 报告记录 |
