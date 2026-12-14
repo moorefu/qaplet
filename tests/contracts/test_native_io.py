@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from input_fixtures import current_fixture_scope
 
@@ -15,6 +16,19 @@ CLI = ROOT / "scripts/native_io.py"
 
 
 class NativeIOContract(unittest.TestCase):
+    def test_shared_delete_preserves_handle_and_denial_preserves_both_names(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from native_io_windows import replacement_matches
+        for source in (True, False):
+            held = "new.tmp" if source else "target.dat"
+            old = "new" if source else "old"
+            success = dict(held=held, share_mask=7, handle=old, rc=0, errno=0, source=None, target="new")
+            denied = dict(held=held, share_mask=3, handle=old, rc=-1, errno=13, source="new", target="old")
+            for row, shared in ((success, True), (denied, False)):
+                self.assertTrue(replacement_matches(row, shared, source))
+                for key in row:
+                    self.assertFalse(replacement_matches({**row, key: "invalid"}, shared, source), key)
+
     @unittest.skipUnless(os.environ.get("QAPLET_TEST_IO_PRODUCER") and os.environ.get("QAPLET_TEST_IO_LOADER_DIR"),
                          "Explicit actual I/O producer and distributed loader directory required")
     def test_loader_directory_uses_pinned_inputs_without_a_candidate_probe_option(self):

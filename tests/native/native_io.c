@@ -300,9 +300,16 @@ static void zip_resources(void) {
   snprintf(json, sizeof(json), "{\"reader_closed\":%d,\"unexpected_writer_closed\":%s}", released, writable < 0 ? "true" : "false");
   result("zipos.cleanup", released && writable < 0, json);
 }
+#ifdef __x86_64__
+#include "windows_abi.h"
+#endif
 int main(int argc, char **argv) {
   evidence = stdout;
   signal(SIGPIPE, SIG_IGN);
+#ifdef __x86_64__
+  if (IsWindows() && argc == 2 && !strncmp(argv[1], "--win-", 6))
+    return windows_abi(argv[0], argv[1]);
+#endif
   if (argc >= 2 && !strcmp(argv[1], "--child"))
     return argc == 5 && !strcmp(argv[2], "参数 空格") && !strcmp(argv[3], "quote\"slash\\") &&
         !strcmp(argv[4], "literal&|;$()") ? 37 : 98;

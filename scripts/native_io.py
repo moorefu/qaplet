@@ -80,7 +80,8 @@ def build(args, report, directory):
     (work / "tmp").mkdir()
     output.mkdir(parents=True, exist_ok=True)
     source = ROOT / "tests/native/native_io.c"
-    recipe_files = [source, *(ROOT / "scripts" / name for name in
+    windows_abi = source.with_name("windows_abi.h")
+    recipe_files = [source, windows_abi, *(ROOT / "scripts" / name for name in
         ("native_io.py", "native_io_terminal.py", "build_ape.py", "ape_helpers.py", "native_toolchain.py", "foundation.py", "evidence.py", "nightly_toolchain.py"))]
     files = [identity(p) for p in recipe_files]
     git = shutil.which("git")
@@ -97,6 +98,7 @@ def build(args, report, directory):
     environment["BUILDLOG"] = str(output / "native-io.build-commands.log")
     own = work / source.name
     shutil.copyfile(source, own)
+    shutil.copyfile(windows_abi, work / windows_abi.name)
     flags = ["-Os", "-D_GNU_SOURCE", "-ffile-prefix-map=" + str(work) + "=build", *args.cflag]
     report["build"] = {"flags": flags, "recipe_files": files,
                        "portable_helpers_sha256": helpers["sha256"],
@@ -149,7 +151,7 @@ def producer_inputs(args, report):
         check_portable_helper(producer["portable_helpers"], locked)
     report.update(source=producer["source"], toolchain=producer["toolchain"], build=producer["build"],
                   producer_report=identity(args.build_report), artifacts=[{**artifact, "path": str(args.artifact.resolve())}])
-    if args.operation == "run":
+    if args.operation in ("run", "windows-abi"):
         check_ci_commit(producer, report)
     return producer, artifact
 
@@ -414,7 +416,7 @@ def guest_manifest(args, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("build", "run", "import-guest", "guest-manifest"))
+    parser.add_argument("operation", choices=("build", "run", "windows-abi", "import-guest", "guest-manifest"))
     parser.add_argument("--controlled-probe", action="store_true")
     parser.add_argument("--artifact", type=Path)
     parser.add_argument("--build-report", type=Path)
@@ -443,7 +445,8 @@ def main():
     directory = args.report.parent / "evidence" / str(uuid.uuid4())
     directory.mkdir(parents=True)
     report = {"schema_version": 1, "report_kind": "native-io", "report_id": directory.name,
-              "scope": {"build": "build", "run": "host", "import-guest": "guest", "guest-manifest": "manifest"}[args.operation],
+              "scope": {"build": "build", "run": "host", "windows-abi": "supplemental",
+                        "import-guest": "guest", "guest-manifest": "manifest"}[args.operation],
               "started_at": now(), "finished_at": None, "status": "not_run", "m0_core_status": "not_run",
               "reason": "", "host": host_facts(), "ci": ci_facts(), "qemu": None, "source": None,
               "toolchain": None, "build": None, "artifacts": [], "cases": [], "commands": [],
@@ -452,10 +455,17 @@ def main():
     report["runner"] = [identity(ROOT / "scripts" / name) for name in ("native_io.py", "native_io_terminal.py", "startup.py")]
     report["requested_host"] = {"os": args.expected_os, "arch": args.expected_arch, "runner_label": args.runner_label}
     try:
-        if args.operation in ("run", "build") and (args.expected_os and args.expected_os != report["host"]["os"] or args.expected_arch and args.expected_arch != report["host"]["execution_arch"]):
+        if args.operation in ("run", "build", "windows-abi") and (args.expected_os and args.expected_os != report["host"]["os"] or args.expected_arch and args.expected_arch != report["host"]["execution_arch"]):
             raise BuildError("Actual host OS/execution architecture differs from scheduled target")
         if args.operation == "run":
             consume(args, report, directory)
+        elif args.operation == "windows-abi":
+            from native_io_windows import validate
+            from startup import measured_host
+            report["runner"].append(identity(ROOT / "scripts/native_io_windows.py"))
+            _, artifact = producer_inputs(args, report)
+            measured_host(args, report, directory)
+            validate(args, report, directory, artifact)
         elif args.operation == "import-guest":
             import_guest(args, report)
         elif args.operation == "guest-manifest":
