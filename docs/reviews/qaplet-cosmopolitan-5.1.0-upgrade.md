@@ -163,6 +163,18 @@ Ubuntu 从 `sdk-b2/source-snapshot.json` 记录的完整提交构建，已有输
 
 B2 的三份 Linux 及 Darwin x64 loader 与 B1 相同。Darwin ARM64 的分发文件仍为 75,616 字节，**B2 实际摘要为 `f22e5969b3569cbe434e6e958908dacc76972329c907ac9d07b187bb7f881e7e`**。两次构建的 10 个有文件内容的 Mach-O section 逐一相同。111 处字节差异分别为 LC_UUID 16、N_OSO 对象时间 2、字符串表构建目录 29、签名 64。见 `b1-b2-macho-diff.json`。独立 Loader 不在断网 Core 的字节相同声明内。`loaders-b2/helpers.json` 的签名页哈希静态复算一致，`negative-replay.json` 独立拒绝全部 5 个替换负例。原生验签和运行仍为 not_run。
 
+### 独立 I/O 复审后的实测
+
+复审发现，旧回读器接受 pthread_join=22 和 joined=true 同时出现的记录。旧探针只在删键后读析构数。`thread-join-red.log` 记录新增断言在修复前的 21 处失败。`725724a5df61905f8db30c7a7c6b7c4b282d67c9` 只改动独立 I/O 测试和回读，B2 输入锁与 SDK 供应未变。新报告必须包含成功的创建和 join 返回码，返回值、布尔量和计数分别验证类型。工作线程退出后立即检查析构和键值，再删除键并复查计数。
+
+Ubuntu 重建的 `io-b2-join/artifacts/native-io.com` 摘要为 `ff049abf87bfdb60ec77ae0e318c97c1813f64ebe8d06a39eee648fa2bcd3a4f`。**后续 I/O 验证使用此探针及配套回读器**，旧报告只按原提交解释。Linux x64、Windows x64、ARM64 64 KiB 和 4 KiB 全系统内核分别通过 20、21、20、20 项。四处创建和 join 均返回 0，worker_key_cleaned 为 true，删键前后析构计数都为 1。Windows NTFS、回环、线程名、管道通过，detached-console 再次失败。两端挂起负例超时并被回收。
+
+`io-b2-join/negative/` 中 12 份来宾报告副本分别改坏线程返回码、键值、隔离、析构或 join，包括遗漏 pthread_join 和以 false 冒充 0。各自重建日志摘要，均只在 pthread.tls 处被拒绝，真实原件不变。
+
+`thread-join-green.log` 的两个定向用例通过。`b51-join-contracts.log` 扩至含 Core 门禁的 286 个用例，通过 238，跳过 48。另在 `b51-join-extra.log` 补跑其中 5 个，4 个客体传输合同通过，1 个正式 CI 身份合同失败，其余 43 个仍跳过。失败用例 test_ci_producer_identity_is_validated_before_archive_and_host_checks 的四个变体都在 Gate 初始化时被待验锁拒绝，未到达预期的 runner、commit 和归档身份诊断。保留失败，正式锁阶段须重跑。
+
+另用 `io-b2-join/combined/` 将最新 I/O 和已有启动、页探针放入同一次客体启动。4 KiB 内核执行 18 条命令，64 KiB 执行 21 条。分别回读两端各 17 项启动与 20 项 I/O、64 KiB 另 12 项深度检查，均通过。未重复计入宿主或用例数量。
+
 ### A、B2、C 对照
 
 | 检查 | A | B2 | C |
@@ -178,6 +190,7 @@ B2 的三份 Linux 及 Darwin x64 loader 与 B1 相同。Darwin ARM64 的分发�
 | Linux / Windows Node Oracle | M3 历史已验 | 35 / 34 组 | not_run |
 | Commander / Clack | M3 历史已验 | 两端各 12 / 9 场 | not_run |
 | 生命周期及混合资源 | 历史原件 | 两端各 1,000、100、10,000 轮通过 | not_run |
+| Linux / Windows 一小时长测 | 历史原件 | 各 120 个周期通过 | not_run |
 | 断网复建 | 历史已验 | 16 项通过 | not_run |
 | 严格晋级判定 | M3 已合入 | blocked | blocked |
 
@@ -211,8 +224,15 @@ B2 各轮均用 `013b6438` 供应和 `verify-run` 回读。下表为 `sdk-b2/end
 | 1,000 轮生命周期 | 96,119 | 83–156 | 123,592 | 114–227 |
 | 100 轮混合 | 10,797 | 97–113 | 14,687 | 134–170 |
 | 10,000 轮混合 | 976,383 | 85–156 | 1,295,260 | 120–513 |
+| 一小时长测 | 3,601,331 | 2–38 | 3,600,383 | 12–43 |
 
-B2 一小时长测等待两端分别完成并回读。
+两份一小时 `soak` 均由各自的原始事件和 OS 样本回读通过。每端完成 120 个周期，记录 602 个负载批次、1,202 个取消批次和 602 个错误批次。Linux 与 Windows 分别取得 3,591 和 3,559 个进程样本。空闲阶段 CPU 增量均为 0。Linux 有一次非 owner 线程查询返回 ENOENT，原始报告保留该观测。两端均无终态采样缺失。
+
+进程存活时，前 5 分钟、第 30–35 分钟、最后 5 分钟的 RSS 中位数分别为 Linux 12,044、14,604、14,604 KiB，Windows 20,920、24,124、24,200 KiB。不能用单次长测推断长期内存上界。资源回收按 `barriers.ndjson` 最后一条 destroyed 记录核对。Linux 由 6 个 FD、1 条线程回到 6 和 1，Windows 从 147 个句柄、7 条线程降至 146 和 3。两端均满足原基线。长测未设新的性能门槛，release_ready=false。
+
+### 本地证据定位
+
+在仓库根执行 `sha256sum --strict --check out/m31-5.1.0/b2-SHA256SUMS`。清单 SHA-256 为 `0fc6858832be1db188678865f8d16f52cca3c5182ea9edb56807ce71b1949b0a`。Windows 侧生成，Ubuntu 复算 1,219 个条目全部相符，合计 1,212,941,953 字节。包含 A、B 原始 ZIP、B2 分发、两个架构的库、各组 Node 差分、长测原件和回读、探针及失败记录等选定文件。摘要一致只证明所列文件的字节身份。该清单保存在本机，未替代正式封存、完整证据门禁或独立取回验证。
 
 ### 回滚与未关闭项
 
@@ -233,6 +253,14 @@ B2 一小时长测等待两端分别完成并回读。
 
 处置见 `013b6438` 的模式负例、executable_modes、executable_member、RenameScenario 及三个具名地址长度。文档已同步当前资产、冻结提交与解包范围。
 
+### B2 修订复审
+
+`out/reviews/m31-51-e4bacd99/standards` 对 `d4abdb44...e4bacd99` 独立复审。
+
+- 规范违规。scripts/native_io.py 第 51–52 行、tests/contracts/test_native_io.py 第 33–42 行。docs/agents/review.md 要求以实际 join 证明执行者退出，且失败不能获判清理成功。新增析构和删键判定依赖 joined=True，却不核对 C 探针输出的 pthread_create、pthread_join 返回码。新增正例缺少两字段仍通过，补入 pthread_join=22 也会通过。C 生产端已正确处理失败，缺口在回读端。建议要求两个返回码均为 0，补充缺失及矛盾值负例。
+- 判断项 Mysterious Name。native_io.c 第 287–293 行的 `int key = pthread_key_create(...)` 保存返回码，实际键为 probe_key。`!key && (created || !joined)` 又将多项返回码当布尔量反向使用。建议改用 key_create_rc、create_rc、join_rc，显式表达允许删键的条件。
+- 判断项 Repeated Switches。native_io_windows.py 的 `4 if scenario.share_delete else 0` 与 `7 if scenario.share_delete else 3` 重复描述共享掩码。可给 RenameScenario 增加 share_mask 属性，合同测试保留独立的 7/3 断言。
+
 ## Spec
 
 同一对提交的独立需求审查材料在 `out/reviews/m31-51-d4abdb44/spec`。
@@ -244,4 +272,13 @@ B2 一小时长测等待两端分别完成并回读。
 
 `013b6438` 已将线程键测试和回读纳入各目标原生 I/O，收紧工具检查。其他工具实测见本文来源记录，Apple Silicon 实机仍待验。
 
-本次 Standards 共 6 项，最严重为缓存接受不可执行目标。Spec 共 2 项，最严重为 Apple Silicon 缺少新接口行为覆盖。
+### B2 修订复审
+
+`out/reviews/m31-51-e4bacd99/spec` 对上述修订独立复审。
+
+- 实现偏差（低）。规格第 1021 行要求验证“线程局部存储及生命周期变化。重点验证 Event Loop、WorkPool、取消和物理资源回收。” tests/native/native_io.c 第 292–303 行将析构计数检查移到 pthread_key_delete 之后，丢失了原 Windows 探针在 pthread_join 返回后、删除键前验证析构完成的断言。若运行库将工作线程的析构推迟到删键时，探针仍会通过。建议在成功 join 后立即记录计数，要求此时已析构一次，删键后计数不变。
+- 未发现本轮其他规格缺口或范围扩张。三个原生宿主待验符合“保留 B 候选，继续本地验证”，仍是晋级前置。仅静态审查指定包，未核实包外报告及运行结果。
+
+复审各项已在 `725724a5` 处理。独立 I/O 重新构建和实测见 B2 宿主记录。
+
+初审 Standards 6 项，最严重为缓存接受不可执行目标。初审 Spec 2 项，最严重为 Apple Silicon 缺少新接口行为覆盖。复审 Standards 3 项，最严重为未核对 join 返回码。复审 Spec 1 项，为删除键前缺少析构计数。
