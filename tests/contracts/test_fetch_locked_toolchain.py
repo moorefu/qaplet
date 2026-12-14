@@ -17,6 +17,23 @@ sys.path.pop(0)
 
 
 class LockedArchiveContract(unittest.TestCase):
+    def test_release_retry_cannot_overwrite_an_earlier_report_or_lock(self):
+        (ROOT / "out").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / "out") as work:
+            original = b'{"status":"pass"}\n'
+            selected = Path(work) / "selected.lock.json"
+            selected.write_bytes(original)
+            for name in ("report.json", "other.lock.json"):
+                previous = Path(work) / name
+                previous.write_bytes(original)
+                result = subprocess.run([sys.executable, str(CLI.with_name("nightly_toolchain.py")),
+                                         "select-release", "--lock", str(selected),
+                                         "--report", str(previous)], capture_output=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"new separate physical report", result.stderr)
+                self.assertEqual(previous.read_bytes(), original)
+                self.assertEqual(selected.read_bytes(), original)
+
     def test_release_publication_does_not_replace_an_existing_selection(self):
         with tempfile.TemporaryDirectory() as work:
             destination = Path(work) / "selected.json"

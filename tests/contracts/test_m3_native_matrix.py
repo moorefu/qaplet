@@ -930,6 +930,31 @@ class OracleInvocationContract(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "another SDK producer"):
                 controlled_oracle_supply(args, {}, {})
 
+    def test_probe_refuses_duplicate_suites_and_labels_setup_failures(self):
+        from m3_native_matrix import PROCESS
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cli, workflow = root / "qaplet.com", root / "workflow.json"
+            cli.touch()
+            workflow.touch()
+            args = SimpleNamespace(current_ci=False, controlled_probe=True, timeout=30, max_output_bytes=1024**2,
+                                   target="win-x64", suite=[PROCESS, PROCESS], output_dir=root / "out",
+                                   cli=cli, handoff=workflow, acquisition=None, loader=None, loader_manifest=None)
+            with patch("m3_native_matrix.catalog", return_value={}), \
+                    patch("m3_native_matrix.current_ci_suites", return_value=[PROCESS]):
+                with self.assertRaisesRegex(ValueError, "Repeated Oracle suite"):
+                    collect_oracle(args)
+                self.assertFalse(args.output_dir.exists())
+                args.suite = [PROCESS]
+                with patch("m3_native_matrix.native_host"), \
+                        patch("m3_native_matrix.controlled_oracle_supply", return_value={}), \
+                        patch("m3_native_matrix.current_process_cases", side_effect=ValueError("setup failed")):
+                    self.assertEqual(collect_oracle(args), 1)
+                index = json.loads((args.output_dir / "index.json").read_bytes())
+                result = json.loads(Path(index["suites"][PROCESS]["path"]).read_bytes())
+                self.assertEqual((result["status"], result["scope"], result["error"]),
+                                 ("run_failed", "controlled-runner-probe", "setup failed"))
+
     def test_current_ci_runs_the_current_process_cases_and_applicable_promise_hook(self):
         from m3_native_matrix import ROOT_WAIT
 

@@ -681,9 +681,9 @@ def main():
         parser.error(str(error))
     if args.operation == "select-release":
         target = args.report.absolute()
-        if (target != target.resolve() or not target.is_relative_to(ROOT / "out")
+        if (target.exists() or target.is_symlink() or target != target.resolve() or not target.is_relative_to(ROOT / "out")
                 or target in {p.resolve() for p in (args.lock, args.archive, args.acquisition_report) if p}):
-            parser.error("Release selection requires a separate physical report under out/")
+            parser.error("Release selection requires a new separate physical report under out/")
     directory = args.report.resolve().parent / "evidence" / str(uuid.uuid4())
     directory.mkdir(parents=True)
     report = {"report_kind": "nightly-toolchain", "schema_version": 1,
@@ -755,7 +755,10 @@ def main():
                   if "downloaded_archive" in report else None),
         exit_code=(report["commands"][-1]["exit_code"] if report["commands"] else None),
         timeout_seconds=args.timeout)]
-    write_json(args.report, report)
+    try:
+        write_json(args.report, report, exclusive=args.operation == "select-release")
+    except FileExistsError:
+        parser.error("Report was created concurrently, refusing to replace it")
     if report["status"] == "pass" and args.operation == "path":
         print(report["resolved_path"])
     else:

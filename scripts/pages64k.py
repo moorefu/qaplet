@@ -122,13 +122,29 @@ def guest_manifest(args, report):
     report.update(schema_version=1, page_size=65536, files=files, commands=guest_commands(), producer=identity(args.input_report))
 
 
-def replay_probe(guest, producer, report, base):
+def selected_export(evidence, payload, producer, producer_ref):
+    exports = ([evidence.json(ref) for ref in payload["input_manifests"]]
+               if "input_manifests" in payload else [payload])
+    probes = [export for export in exports if export.get("report_kind") == "pages64k-validation"]
+    if len(probes) != 1:
+        raise BuildError("Expected one independent 64K export")
+    export = probes[0]
+    if (export["status"] != "pass" or export["page_size"] != 65536 or export["commands"] != guest_commands()
+            or not same_content(export["producer"], producer_ref)
+            or export["input_lock"] != producer["input_lock"]
+            or export.get("controlled_probe", False) is not producer.get("controlled_probe", False)):
+        raise BuildError("64K export differs from selected producer, scope or command catalog")
+    return export
+
+
+def replay_probe(guest, producer, report, base, producer_ref):
     # The Core evaluator also imports the native case catalog from this module.
     from core_gate import Evidence, unique, verify_guest_transport
     from sdk_guest import verify_64k_init
     evidence = Evidence({}, base)
     files, cases = verify_guest_transport(evidence, guest, report)
     payload = evidence.json(guest["manifest"])
+    export = selected_export(evidence, payload, producer, producer_ref)
     commands = unique(payload["commands"])
     if payload["page_size"] != 65536 or set(commands) != set(cases):
         raise BuildError("64K guest manifest and actual cases differ")
@@ -138,8 +154,11 @@ def replay_probe(guest, producer, report, base):
     selected = {"/payload/ape-aarch64.elf": producer["loader"],
                 "/payload/pages64k.com": producer["artifacts"][0], "/payload/busybox": busybox}
     manifest = unique(payload["files"], "guest_path")
+    original = unique(export["files"], "guest_path")
+    if set(original) != set(selected):
+        raise BuildError("Independent 64K export payload inventory differs")
     for path, expected in selected.items():
-        if files[path]["sha256"] != expected["sha256"] or manifest[path]["sha256"] != expected["sha256"]:
+        if any(items[path]["sha256"] != expected["sha256"] for items in (files, manifest, original)):
             raise BuildError("Guest artifact differs from independent producer")
         evidence.read(files[path])
     check_probe_commands(commands, cases)
@@ -164,7 +183,7 @@ def verify_guest(args, report):
     check_ci_commit(producer, guest)
     if guest["status"] != "pass" or guest["report_kind"] != "arm64-guest" or producer["status"] != "pass":
         raise BuildError("Passing real guest and independent producer reports are required")
-    cases = replay_probe(guest, producer, report, args.guest_report.resolve().parent)
+    cases = replay_probe(guest, producer, report, args.guest_report.resolve().parent, identity(args.input_report))
     for name in ("pages64k.facts", "pages64k.shell-header"):
         result = cases[name]
         if result["status"] != "pass" or result["actual"]["exit_code"] != 0 or result["actual"]["stderr"] or json.loads(result["actual"]["stdout"]) != {"probe": "pages64k", "arch": "aarch64", "page_size": 65536}:

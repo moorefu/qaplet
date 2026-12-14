@@ -21,6 +21,30 @@ import sdk_guest
 
 
 class ARM64GuestContract(unittest.TestCase):
+    def test_direct_or_merged_deep_export_binds_producer_lock_and_scope(self):
+        from core_gate import Evidence
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            evidence = Evidence({}, root)
+            selected = {"controlled_probe": True, "input_lock": {"input_id": "current"}}
+            producer = root / "build.json"
+            producer.write_text(json.dumps(selected), encoding="utf-8")
+            reference = identity(producer)
+            original = dict(selected, status="pass", report_kind="pages64k-validation", page_size=65536,
+                            producer=reference, commands=pages64k.guest_commands())
+            export = root / "export.json"
+            export.write_text(json.dumps(original), encoding="utf-8")
+            other = root / "startup.json"
+            other.write_text("{}", encoding="utf-8")
+            merged = {"input_manifests": [identity(other), identity(export)]}
+            for payload in (original, merged):
+                self.assertEqual(pages64k.selected_export(evidence, payload, selected, reference), original)
+                for changed, ref in ((selected, dict(reference, sha256="0"*64)),
+                                     (dict(selected, input_lock={}), reference),
+                                     (dict(selected, controlled_probe=False), reference)):
+                    with self.assertRaisesRegex(BuildError, "export differs"):
+                        pages64k.selected_export(evidence, payload, changed, ref)
+
     def test_deep_probe_rejects_substitution_even_when_the_selected_ape_is_present(self):
         commands = {row["case_id"]: row for row in pages64k.guest_commands()}
         cases = {name: {"argv": list(row["argv"]), "cwd": "/", "timeout_seconds": 30,

@@ -1,6 +1,6 @@
 # Cosmopolitan 5.0.0 候选与 A/B/C 对照
 
-2026-12-14。当前状态为 **B4 / selected_pending_validation**，`release_ready=false`。本记录的路径以仓库根或本机证据根 `out/m31/` 为准。未取得五原生和正式严格判定，禁止晋级。[两轴复审](qaplet-m31-candidate-review.md)记录静态问题。C 仅完成[上游及补丁调查](qaplet-quickjs-upgrade-1cbb32a0.md)。
+2026-12-14。当前状态为 **B5 / selected_pending_validation**，`release_ready=false`。本记录的路径以仓库根或本机证据根 `out/m31/` 为准。未取得五原生和正式严格判定，禁止晋级。[两轴复审](qaplet-m31-candidate-review.md)记录静态问题。C 仅完成[上游及补丁调查](qaplet-quickjs-upgrade-1cbb32a0.md)。
 
 ## 重新确认 A
 
@@ -39,17 +39,26 @@
 | B1 | 8bdac72d | `176b22900294c66de07ed51148a17d83b169a4224afb605476307c2af4b641f6` | `83c9997963d7cadd3829fed33c90f84887e34de6b0453df4d492ebf2c27430db` |
 | B2 | 7f70411e | `40fca659802b2f924decaadbce23310240a13bb3b2591264c90a40b5bcde65e3` | `69efaee6cb064a7c26000a0da23371509aaa75fd6480d47f0aa990fb015a2ac3` |
 | B3 | e060c1c1 | `5b5f36d75a9cfdb5de9a4ff7ee372997793a02a8690a2a5b8b308936eabfa0ee` | `1823ca9f4b720c3b074edbb6ed0cf42a71a62205cb0153f1ababcd8c8d86f3fe` |
+| B4 | 88539679 | `9d69df3b6a9b241031ad47bbd10f182b829541f6bb28ffa71b19e452c6881e78` | `a52861ca8b571112f61c934a527f98edd1d778a905236123803df603a63534c0` |
 
 `sdk-a/`、`sdk-b1/`、`sdk-b2/` 分别保留冻结的 source、sdk-build.json、workflow.json 和 artifacts。B1/B2 的 958 个 ZIP 成员中 16 项变化，涉及命令日志、map、manifest 和 Host。Host 两个架构文件各有 1 字节差异，嵌入路径从 sdk-b1 变为 sdk-b2。Host APE 差 30 字节，含打包分隔符。静态库、两示例和 CLI 一致。未主张 SDK ZIP 跨路径可复现。
 
+## B5 受控候选
+
+以首次提交 `toolchains/m31-5.0.0-b5.lock.json` 的代码为供应源。锁 SHA-256 为 `d9ef64ddd476c0f0443be1c9c8c8912457013e6853812c19de7ff5aa75fd8b3a`，input_id 为 `34a5bec2408011704227f1ee41b90090f3ea113ad63f550f57bb6fd4ddd5d9ea`。普通消费拒绝见 `b5-normal-refusal.json`。前序受控运行按各自身份保留。
+
+此次修订覆盖三个证据问题。选型报告和组件清单均排他写入，使用真实原件重试后两份文件摘要不变，见 `stage-b5/out/selection/`。Oracle 拒绝重复组，在准备阶段即标识受控范围。64 KiB 比对直接或合并清单中的原始导出、输入锁、生产报告和消费范围。加载器统一复用用途解析。
+
 ## B4 配方与验收范围
 
-当前受控候选由首次提交 `toolchains/m31-5.0.0-b4.lock.json` 的源码供应。锁文件 SHA-256 为 `af2c5e7dfe3b7423925ff1c3d6cec3a1f7afb4c10098b9ffca99746177bfd0b6`，input_id 为 `9d69df3b6a9b241031ad47bbd10f182b829541f6bb28ffa71b19e452c6881e78`。B4 的 SDK、原生验证、来宾、离线和长测以各自新报告为准，前序结果仅用于定位和比较。
+B4 锁文件 SHA-256 为 `af2c5e7dfe3b7423925ff1c3d6cec3a1f7afb4c10098b9ffca99746177bfd0b6`。`offline-b4/run.json` 的 Core 双构建通过，六个二进制文件相同，损坏和缺件被拒绝，缓存前后清单一致。
 
 1. Release 物化在临时目录冻结及校验后原子发布。重用缓存时照常逐项验证。归入 Loader / Environment 的一次失败保存在 `stage-b4/out/materialize/`。从另一目录调用工具时，相对缓存路径被版本查询子进程按源码根解释。现已按调用目录固定，使用同一相对路径和本地原始 ZIP 重新物化。见 `stage-b4/out/materialize2/`，与锁中组件清单字节一致。注入冻结或检查异常都不会留下新正式目录。
 2. 将 verify 依赖的 workflow_support 纳入统一配方，断网盘点复用同一配方清单。普通 Commander、Clack 及其 C 消费者逐项校验统一输入和范围。耐久生产报告保留实际文件系统权限观测。
 3. 独立 64 KiB 回读复用 Core 的原始传输、日志、内核、时钟及清理检查。另核对实际 init、执行清单、BusyBox、loader、APE 和三条命令，拒绝重复用例和换包。区分 30 秒普通探针与已有的 SDK 专项看门狗。实测不外推原生硬件覆盖。
 4. 复用原生矩阵的 Oracle 采集、适用性、补充用例和预算。受控模式使用冻结 workflow、SDK 生产报告和 ZIP，单独标识采集程序和范围。禁止送入正式 CI 和回读。详见[输入说明](../development/input-lock.md)。
+
+`b4-contracts.log` 248 项中通过 227 项、跳过 21 项。`sdk-b4/` 供应 393.746 秒，ZIP 31,592,226 字节，Linux Fast 241/241。两端生命周期各 1,000 次、混合各 100 次，退出、强终止、流和同步文件四组 Oracle 按现有策略通过。独立 ARM64 64 KiB 的 12 项断言在 `pages-b4/verified.json`。回读该原件时，另用 B3 生产报告代入的负例见 `pages-b4/replay-probe-negatives.json`。
 
 ## B3 修订与定向验证
 
@@ -58,6 +67,7 @@
 - `checked-b3/` 使用同一 ZIP 重新生成完整工具链清单，SHA-256 仍为 `74f146e6fe374079c7d6546a9456249eb861e3d3b578fcd9c21bf28f583c9fdc`。普通解析在 `b3-normal-refusal.json` 拒绝候选。能力声明检查通过。
 - `sdk-b3/` 供应 390.304 秒，ZIP 31,592,324 字节。CLI 及两架构 libqaplet.a 与 B2 各自逐字节相同。Linux Fast 241/241。候选矩阵的定向试验包括 Linux Process、两端 Child Process 和 Path/URL，均通过。未以此签发整个平台的矩阵成绩。
 - 同一组 Hello、QuickJS eval APE 在 Ubuntu、Windows 及 ARM64 64 KiB 全系统来宾各有 17 项通过。候选 loader 导出接受原件，拒绝损坏副本。`pages-b3/` 另有 12 项实测及 `replay-probe-negatives.json`，后者是修订后的回读逻辑对 B3 原始输入的单独试验。换命令、重复用例、内嵌输出变化、文件摘要变化及修改超时均拒绝。
+- `offline-b3/run.json` 两次断网构建的 6 个二进制交付文件逐字节相同，缺件或损坏输入在执行工具前被拒绝，缓存前后清单一致。
 
 ## A 与 B2 的实测范围
 
@@ -75,7 +85,7 @@
 | Node Oracle | 历史验收含两条差异 | Linux / Windows 各 20 组 182 个 match，定向范围 | not_run |
 | Commander / Clack | 历史验收，Linux Commander 重测 12 项 | Commander 各 12，Clack CLI 9 / 8，SDK 各 12，Windows SIGTERM 不适用 | not_run |
 | 生命周期 | 历史五端，Linux 重测 1,000 | Linux / Windows 各 1,000，另各 100 混合通过 | not_run |
-| 万次混合及一小时 OPEN | 历史 pass | Linux 和 Windows 各 10,000 次通过，OPEN pending | not_run |
+| 万次混合及一小时 OPEN | 历史 pass | Linux 和 Windows 各 10,000 次和一小时 OPEN 通过 | not_run |
 | 断网双构建 | 历史 Full | Core 受控 16/16，6 个二进制文件和两个 helper 一致 | not_run |
 | 严格证据及审查 | 历史 M3 pass | 正式门禁 blocked | blocked |
 
@@ -84,6 +94,8 @@ B2 的 `ape-b2/` 核对断网第一份产物在 Windows 和两个实际 ARM64 �
 `offline-b2/run.json` 在隔离网络命名空间内降权执行。独立构建目录分别产生 Hello、QuickJS eval 及其 ELF 文件。6 个交付文件和 loader、packer 逐字节一致，14 个缺件或损坏输入在执行供应工具前拒绝，21,221 个缓存文件的前后清单一致。Zig 单独构建加载器，SDK 分发 ZIP 和运行时长测没有计入 Core 双构建的相同性结论。
 
 ## 失败与复测
+
+- B2 一小时 OPEN 分别运行 3,602.170 和 3,600.368 秒，每端 120 轮。Linux 基准 6 个描述符和 1 个线程，Windows 基准 147 个句柄和 7 个线程。B4 驱动拒绝这两份原件，原因为统一输入不同。使用 `bb31ad30` 的 B2 驱动快照和 `7f70411e` 的 SDK 供应重新验证，见 `sdk-b2/endurance-{linux,win}-soak-3600/verified-b2.json`。这些是 B2 的受控结果。
 
 - B2 在 Linux / Windows 的生命周期千次耗时 88.852 / 111.309 秒，混合百次耗时 10.065 / 13.673 秒，万次耗时 949.519 / 1,256.532 秒，单次范围 87–138 / 120–449 ms。万次记录在 `sdk-b2/endurance-{linux,win}-mixed-10000/verified.json`。加载器改动后，两端使用 B2 实物复测 Commander 和 Clack 通过。
 - Evidence / Aggregation。接入锁定客体缓存后，`stage-b4/out/guest.log` 复现受控传输夹具把两个 SDK 命令都写成 12.00–12.10 秒，且与实际清单顺序不同。仅修正合成日志生成顺序和时钟，新增重叠负例，保留超期 101 厘秒的原拒绝断言。`guest-retest.log` 40 项中通过 22 项、跳过 18 项。这些测试不计来宾执行成绩。

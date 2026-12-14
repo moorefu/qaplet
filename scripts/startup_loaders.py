@@ -15,7 +15,7 @@ import urllib.request
 import uuid
 
 from build_ape import BuildError, identity, run
-from input_lock import component, attach, consume_identity, check_portable_helper, provider_fields
+from input_lock import component, attach, consume_identity, check_portable_helper, consumption_purpose, provider_fields
 from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
 from nightly_toolchain import write_json
@@ -245,7 +245,7 @@ def main():
               "status": "not_run", "reason": "", "started_at": now(), "finished_at": None,
               "host": host_facts(), "ci": ci_facts(), "helpers": [], "commands": [], "source": None, "toolchain": None, "build": None}
     try:
-        args.purpose = "fetch" if args.operation == "fetch" else "probe" if args.controlled_probe else "build"
+        args.purpose = consumption_purpose(args.operation, args.controlled_probe)
         report["controlled_probe"] = args.controlled_probe
         lock = attach(report, args.purpose).component("startup_loaders", args.lock)
         if args.operation == "build" and args.producer_report:

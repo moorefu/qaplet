@@ -168,8 +168,8 @@
     },
     {
       "path": "scripts/nightly_toolchain.py",
-      "sha256": "2c70ba7c0bc19f586cd880d6fdb5b20b0b4435948417494d59bb74702f2c321c",
-      "size_bytes": 44312
+      "sha256": "79313a39ad21d3546f82e58a4187db061452b566ccb16206b31bf604dcece719",
+      "size_bytes": 44525
     },
     {
       "path": "scripts/quickjs_source.py",
@@ -178,8 +178,8 @@
     },
     {
       "path": "scripts/startup_loaders.py",
-      "sha256": "788d51b7729071b2e4e8e838915d0885e92e7c5e340078ac7949d4cb5e5b11bf",
-      "size_bytes": 15952
+      "sha256": "c7230e732e60d47b99763c0b08ac88c880c36bae3d7394e91f4ce6e2087d534f",
+      "size_bytes": 15944
     },
     {
       "path": "scripts/workflow_support.py",

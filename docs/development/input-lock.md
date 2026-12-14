@@ -11,7 +11,7 @@
 ```sh
 python3 scripts/input_lock.py audit --purpose probe --report out/m31-audit.json
 python3 scripts/nightly_toolchain.py verify --controlled-probe --report out/m31-verify.json
-ref=$(git log -1 --diff-filter=A --format=%H -- toolchains/m31-5.0.0-b4.lock.json)
+ref=$(git log -1 --diff-filter=A --format=%H -- toolchains/m31-5.0.0-b5.lock.json)
 python3 scripts/dev.py build-sdk --controlled-probe --source-ref "$ref" --output-dir out/m31-replay
 ```
 

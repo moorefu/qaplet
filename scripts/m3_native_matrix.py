@@ -689,6 +689,7 @@ def collect_oracle(args):
             "Current CI uses the fixed Oracle invocation budgets")
     applicable = current_ci_suites(args.target, catalog()) if current_ci or probe else SUITES
     selected = args.suite or applicable
+    require(len(selected) == len(set(selected)), "Repeated Oracle suite would overwrite previous results")
     require(not probe or set(selected) <= set(applicable), "Oracle suite is inapplicable on this host")
     host = node_oracle.measured_host()
     native_host(host, args.target)
@@ -717,6 +718,8 @@ def collect_oracle(args):
         report = output_dir / (filename + ".json")
         command = [*product_command, "--"] if name in ARGUMENT_SEPARATOR_SUITES else product_command
         result = dict(schema="qaplet.node-oracle.v1", action="run", started_at=node_oracle.now())
+        if probe:
+            result["scope"] = "controlled-runner-probe"
         try:
             if name == m3_stream_oracle.SUITE:
                 suite = m3_stream_oracle.collect_suite(report)
