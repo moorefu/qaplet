@@ -18,12 +18,28 @@ from foundation import ROOT
 from m3_guest_node import (ORACLE_LIBRARY_LOCK, ORACLE_LOCK, cached_oracle_binary, checked, export_endurance, export_oracle,
                            replay as replay_guest, replay_evidence,
                            replay_transport, verify_oracle_library_inventory)
-from m3_guest_node_platform import (export, replay as replay_platform, verified_python_runtime,
+from m3_guest_node_platform import (export, observer_scripts, replay as replay_platform, verified_python_runtime,
                                     verify_python_package_members)
 from m3_guest_node_resources import export as export_resources
 
 
 class GuestNodeContract(unittest.TestCase):
+    def test_guest_commander_imports_only_from_the_selected_observer_bundle(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            for name in observer_scripts(ROOT, "product"):
+                shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+            self.assertEqual(observer_scripts(ROOT, "product"), observer_scripts(ROOT, "oracle"))
+            self.assertEqual(observer_scripts(ROOT, "product"), observer_scripts(ROOT, "both"))
+            subprocess.run([sys.executable, "-I", "-S", "-B", "-c",
+                            "import sys; sys.path.insert(0, sys.argv[1]); import commander_acceptance",
+                            str(scripts)], cwd=root, check=True, timeout=15)
+            self.assertNotIn("input_lock.py", observer_scripts(ROOT, "sdk"))
+            (scripts / "commander_acceptance.py").write_bytes(b"import node_oracle\n")
+            self.assertNotIn("input_lock.py", observer_scripts(root, "product"))
+
     def test_payload_inventory_and_oracle_lock_follow_the_frozen_product(self):
         with tempfile.TemporaryDirectory() as directory:
             evaluator = Path(directory)

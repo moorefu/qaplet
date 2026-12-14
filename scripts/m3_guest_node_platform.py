@@ -3,6 +3,7 @@
 """Replay real POSIX and pinned npm Node cases in the full-system ARM64 guest."""
 
 import argparse
+import ast
 import base64
 import hashlib
 from io import BytesIO
@@ -45,6 +46,17 @@ TTY = {'unicode': 'tty-unicode.mjs', 'resize': 'tty-resize.mjs', 'stream-close':
 TTY_PRODUCT_ONLY = {'stream-close'}
 PERMISSIONS = ('permissions', 'metadata-permissions')
 COMMANDER = tuple(case.name for case in selected_cases())
+
+
+def observer_scripts(source, side):
+    # Older frozen Commander observers ran without the unified input reader.
+    # The SDK terminal observer does not import Commander.
+    if side != 'sdk':
+        observer = source / 'scripts/commander_acceptance.py'
+        imports = ast.parse(observer.read_bytes(), filename=str(observer)).body
+        if any(isinstance(node, ast.ImportFrom) and node.module == 'input_lock' for node in imports):
+            return (*SCRIPTS, 'input_lock.py')
+    return SCRIPTS
 
 
 def commands(flags, backend):
@@ -220,7 +232,8 @@ def selected_inputs(args, bundle, evidence, *, allow_extract=False):
                       payload('/payload/compat/matrix.json', checked(args.distribution / MATRIX, members[MATRIX]))))
     files.extend(row for row in oracle if row['guest_path'] == '/payload/oracle-libs/libm.so.6' or
                  (args.side in ('oracle', 'both') and row['guest_path'].startswith(('/payload/oracle-node', '/payload/oracle-libs/'))))
-    files.extend(payload('/payload/test-tools/' + name, checked(source / 'scripts' / name)) for name in SCRIPTS)
+    files.extend(payload('/payload/test-tools/' + name, checked(source / 'scripts' / name))
+                 for name in observer_scripts(source, args.side))
     files.extend(payload('/payload/platform/' + name, checked(fixtures / 'node-oracle' / name)) for name in sorted(set(TTY.values())))
     files.extend(payload('/payload/platform/' + name + '.mjs', checked(fixtures / 'node-fs' / (name + '.mjs'))) for name in PERMISSIONS)
     return files, commands(lock['flags'], args.side), producer, lock
