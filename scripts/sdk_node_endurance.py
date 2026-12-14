@@ -124,7 +124,7 @@ def build(args):
                   handoff=identity(args.handoff), supplier=identity(args.supplier), archive=archive,
                   source=handoff['source'], recipe=handoff['recipe'], sdk=handoff['sdk'],
                   cli=next(row for row in handoff['primary_artifacts'] if row['path'].endswith('qaplet.com')),
-                  commands=[], input_lock=locked.identity())
+                  commands=[], input_lock=locked.identity(), portable_helpers=supply['portable_helpers'])
     try:
         if args.controlled_probe:
             report.update(controlled_probe=True,
@@ -483,6 +483,10 @@ def run_host(args):
                             controlled_probe=args.controlled_probe)
     else:
         require(manifest is None, 'Only Darwin workloads select a loader manifest')
+        # A short sensitivity run may use a native Linux test script without an APE loader.
+        if measured['os'] != 'Linux' or loader or not args.short:
+            loader_route({'host': measured, 'loader': loader}, producer, Path,
+                         controlled_probe=args.controlled_probe)
     directory = args.output_dir.resolve()
     directory.mkdir(parents=True, exist_ok=False)
     seed = directory / 'input.bin'

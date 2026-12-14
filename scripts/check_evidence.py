@@ -20,6 +20,36 @@ SELECTION = {"input_manifest": "QAPLET_GATE_MANIFEST", "guest_report": "QAPLET_G
 M1_MODULES = ("test_m1_evidence", "test_sdk_guest.ActualSDKGuestImport", "test_evidence_preservation")
 
 
+def publication_files(config):
+    """Protect the independent build distributions, including on rejected selections."""
+    if not config.is_file():
+        return
+    try:
+        inputs = read_json(config)
+        path = local_path(inputs["publication_inputs"], config.resolve().parent)
+        if not path.is_file():
+            return
+        selected = read_json(path)
+        if selected.get("helper_source"):
+            yield Path(selected["helper_source"]) / "third_party/haclstar/blake2b.c"
+        for reference in selected["reports"]:
+            report = Path(reference)
+            yield report
+            if not report.is_file():
+                continue
+            for item in read_json(report).get("artifacts", []):
+                binary = Path(item["path"])
+                yield binary
+                yield binary.parent / "ape-aarch64.elf"
+                for name in ("LICENSE", "source.lock.json", "HACL-LICENSE.txt"):
+                    yield binary.parent / "ape-helper-notices" / name
+                for row in item.get("maps", item.get("audit", {}).get("maps", [])):
+                    yield Path(row["path"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        # The strict reader will diagnose missing or malformed input.
+        return
+
+
 def selection(config, value=None):
     value = read_json(config) if value is None else value
     if value.get("schema_version") != 1 or value.get("profile") != "m0-evidence":
@@ -55,6 +85,9 @@ def selection(config, value=None):
             if any(actual[key] != artifact[key] for key in ("sha256", "size_bytes")):
                 raise ValueError("Publication artifact differs from its producer: " + artifact["path"])
             output = Path(artifact["path"]).parent
+            loader = identity(output / "ape-aarch64.elf")
+            if any(loader[key] != producer["portable_helpers"]["loader"][key] for key in ("sha256", "size_bytes")):
+                raise ValueError("Published ARM64 loader differs from producer")
             for name in ("LICENSE", "source.lock.json", "HACL-LICENSE.txt"):
                 if not (output / "ape-helper-notices" / name).is_file():
                     raise ValueError("Missing producer notice: " + str(output / "ape-helper-notices" / name))
@@ -76,6 +109,9 @@ def check_core_publications(publications, producers):
         family = families.get(report["report_kind"])
         if family and binaries(report) != binaries(producers[family]):
             raise ValueError("Publication differs from selected Core binaries: " + family)
+        if family and any(report["portable_helpers"]["loader"][key] != producers[family]["portable_helpers"]["loader"][key]
+                          for key in ("sha256", "size_bytes")):
+            raise ValueError("Publication differs from selected Core loader: " + family)
 
 
 class RequiredResult(unittest.TextTestResult):
@@ -105,7 +141,8 @@ def run(config, output, preflight_only=False):
     # never be used even for the failure report itself.
     directory = output.resolve().parent / "evidence" / uuid.uuid4().hex
     try:
-        guard_evidence_outputs([output, directory], [config])
+        originals = list(publication_files(config))
+        guard_evidence_outputs([output, directory], [config], files=originals)
     except ValueError as error:
         report.update(status="fail", reason=str(error), finished_at=now())
         return report
@@ -212,6 +249,7 @@ def run(config, output, preflight_only=False):
         report["finished_at"] = now()
         try:
             report["report_written"] = True
+            guard_evidence_outputs([output], [], files=originals)
             write_evidence_report(output, report, created=not existing_output)
         except ValueError as error:
             report.update(status="fail", report_written=False, validation_reason=report["reason"], reason=str(error))

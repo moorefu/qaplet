@@ -707,7 +707,13 @@ def collect_oracle(args):
             for key, location in (("supplier", "sdk/build.json"), ("archive", "sdk/artifacts/qaplet-sdk.zip")):
                 maps.append(handoff[key]["path"] + "=" + str(local / location))
         originals = Originals(maps)
-        consume_scoped_identity(originals.read(handoff["supplier"]), index_inputs, False)
+        supplier = originals.read(handoff["supplier"])
+        consume_scoped_identity(supplier, {}, False)
+        require((supplier["report_kind"], supplier["scope"], supplier["status"], supplier["host"]["os"])
+                == ("qaplet-sdk", "build", "pass", "Linux"), "A passing Ubuntu SDK build is required")
+        audited_cli, = (row for row in supplier["artifacts"] if row["name"] == "qaplet")
+        require(audited_cli["audit"]["status"] == "pass" and same(identity(args.cli), audited_cli),
+                "Oracle CLI differs from the audited SDK executable")
         validate_loader(originals, args.target, host, handoff, loader, loader_manifest)
     acquisition = identity(args.acquisition) if args.acquisition else None
     if "oracle" in handoff:
@@ -804,11 +810,11 @@ def collect_oracle(args):
                 m3_package_cli.collect(result, report.with_name(report.stem + "-package-cli"),
                                        [executable, *result["flags"]], command[:-1], timeout, args.max_output_bytes)
             if name in m3_exit_finish.NATIVE_SUITES:
-                originals = Originals([])
+                comparison_logs = Originals([])
                 for case, row in zip(cases, result["cases"], strict=True):
                     if row["status"] in ("match", "mismatch"):
                         row.update(m3_exit_finish.comparison(case, row["oracle"], row["product"], args.target,
-                                                             originals.file))
+                                                             comparison_logs.file))
                 if result["status"] in ("pass", "mismatch"):
                     states = {row["status"] for row in result["cases"]}
                     result["status"] = next((state for state in ("run_failed", "mismatch", "not_run") if state in states),

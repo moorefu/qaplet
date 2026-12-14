@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from input_lock import InputLock
+from input_fixtures import oracle_supplier_fixture
 from m3_native_matrix import collect_oracle, identity
 
 SUITE = "tests/fixtures/node-timers/oracle-suite.json"
@@ -79,8 +79,7 @@ class NativeTimerRoute(unittest.TestCase):
             root = Path(directory)
             handoff, cli = root / "handoff.json", root / "qaplet.com"
             cli.write_bytes(b"selected CLI")
-            supplier = root / "supplier.json"
-            supplier.write_text(json.dumps({"input_lock": InputLock().identity()}), encoding="utf-8")
+            supplier = oracle_supplier_fixture(cli)
             handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "supplier": identity(supplier)}),
                                encoding="utf-8")
             observed = []

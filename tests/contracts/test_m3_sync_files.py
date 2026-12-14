@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from input_lock import InputLock
+from input_fixtures import oracle_supplier_fixture
 
 from m3_native_matrix import (Originals, TARGETS, catalog, collect_oracle, recorded_path,
                               replay_target_oracle)
@@ -74,8 +74,7 @@ class SyncFileCatalog(unittest.TestCase):
             root = Path(directory).resolve()
             handoff, cli = root / 'handoff.json', root / 'qaplet.com'
             cli.touch()
-            supplier = root / "supplier.json"
-            supplier.write_text(json.dumps({"input_lock": InputLock().identity()}), encoding="utf-8")
+            supplier = oracle_supplier_fixture(cli)
             write_json(handoff, {'status': 'pass', 'primary_artifacts': [identity(cli)], "supplier": identity(supplier)})
             for target in ('darwin-x64', 'darwin-arm64'):
                 with self.subTest(target=target):

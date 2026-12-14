@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/m3_native_matrix.py"
 sys.path.insert(0, str(RUNNER.parent))
 
+from input_fixtures import oracle_supplier_fixture
 from input_lock import InputLock
 
 from m3_native_matrix import (Originals, TARGETS, TIMERS, check_invocation, collect_oracle, evaluate, replay_current_process_suite,
@@ -882,8 +883,7 @@ class OracleInvocationContract(unittest.TestCase):
             handoff, cli, loader = root / "handoff.json", root / "qaplet.com", root / "ape-aarch64.elf"
             cli.write_bytes(b"selected CLI")
             loader.write_bytes(b"unbound loader")
-            supplier = root / "supplier.json"
-            supplier.write_text(json.dumps({"input_lock": InputLock().identity()}), encoding="utf-8")
+            supplier = oracle_supplier_fixture(cli)
             handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "supplier": identity(supplier), "replay": {}}),
                                encoding="utf-8")
             host = {"os": "Linux", "cpu": "aarch64", "execution_arch": "aarch64", "execution_mode": "native",
@@ -977,8 +977,7 @@ class OracleInvocationContract(unittest.TestCase):
             root = Path(directory)
             handoff, cli = root / "handoff.json", root / "qaplet.com"
             cli.write_bytes(b"selected CLI")
-            supplier = root / "supplier.json"
-            supplier.write_text(json.dumps({"input_lock": InputLock().identity()}), encoding="utf-8")
+            supplier = oracle_supplier_fixture(cli)
             write_json(handoff, {"status": "pass", "primary_artifacts": [identity(cli)], "supplier": identity(supplier)})
             windows_child = root / "sdk/process-child.exe"
             windows_child.parent.mkdir()
@@ -1243,8 +1242,7 @@ class OracleInvocationContract(unittest.TestCase):
             root = Path(directory)
             handoff, cli = root / "handoff.json", root / "qaplet.com"
             cli.write_bytes(b"selected CLI")
-            supplier = root / "supplier.json"
-            supplier.write_text(json.dumps({"input_lock": InputLock().identity()}), encoding="utf-8")
+            supplier = oracle_supplier_fixture(cli)
             handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "supplier": identity(supplier), "replay": {}}),
                                encoding="utf-8")
             host = {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
@@ -1262,6 +1260,15 @@ class OracleInvocationContract(unittest.TestCase):
                     self.assertEqual(collect_oracle(args), int(status != "pass"))
                 self.assertTrue((args.output_dir / "index.json").is_file())
 
+            cli.write_bytes(b"changed after supplier audit")
+            write_json(handoff, {"status": "pass", "supplier": identity(supplier), "primary_artifacts": [identity(cli)]})
+            args.output_dir = root / "wrong-cli"
+            with patch("m3_native_matrix.node_oracle.measured_host", return_value=host), \
+                    patch("m3_native_matrix.node_oracle.differential") as execute, \
+                    self.assertRaisesRegex(ValueError, "audited SDK executable"):
+                collect_oracle(args)
+            execute.assert_not_called()
+            self.assertFalse(args.output_dir.exists())
             supplier.write_text(json.dumps({"input_lock": {}, "controlled_probe": True}), encoding="utf-8")
             write_json(handoff, {"status": "pass", "supplier": identity(supplier), "primary_artifacts": [identity(cli)]})
             args.output_dir = root / "wrong-scope"
@@ -1621,8 +1628,7 @@ class PathURLRouteContract(unittest.TestCase):
             root = Path(temp)
             handoff, cli = root / 'handoff.json', root / 'qaplet.com'
             cli.touch()
-            supplier = root / "supplier.json"
-            supplier.write_text(json.dumps({"input_lock": InputLock().identity()}), encoding="utf-8")
+            supplier = oracle_supplier_fixture(cli)
             write_json(handoff, {'status': 'pass', 'primary_artifacts': [identity(cli)], "supplier": identity(supplier)})
             for current_ci in (False, True):
                 for label, unavailable, reason in (

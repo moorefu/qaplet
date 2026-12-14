@@ -85,11 +85,32 @@ class StrictEvidenceCLI(unittest.TestCase):
         from check_evidence import check_core_publications
         from input_lock import InputLock
         artifact = dict(name="native-io", sha256="a" * 64, size_bytes=10)
-        producer = dict(report_kind="native-io", input_lock=InputLock().identity(), artifacts=[artifact])
+        producer = dict(report_kind="native-io", input_lock=InputLock().identity(), artifacts=[artifact],
+                        portable_helpers={"loader": artifact})
         check_core_publications([producer], {"io": producer})
         for changed in (dict(artifact, sha256="b" * 64), dict(artifact, size_bytes=11)):
             with self.assertRaisesRegex(ValueError, "selected Core binaries"):
                 check_core_publications([dict(producer, artifacts=[changed])], {"io": producer})
+            with self.assertRaisesRegex(ValueError, "selected Core loader"):
+                check_core_publications([dict(producer, portable_helpers={"loader": changed})], {"io": producer})
+
+    def test_publication_artifact_and_hardlink_are_protected_before_preflight(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            binary, alias = root / "job.com", root / "result.json"
+            binary.write_bytes(b"retained")
+            os.link(binary, alias)
+            producer, inputs, config = root / "job.json", root / "reports.json", root / "selection.json"
+            producer.write_text(json.dumps({"artifacts": [{"path": str(binary)}]}), encoding="utf-8")
+            inputs.write_text(json.dumps({"reports": [str(producer)]}), encoding="utf-8")
+            config.write_text(json.dumps({"publication_inputs": str(inputs)}), encoding="utf-8")
+            for path in (binary, alias):
+                result = subprocess.run([sys.executable, str(ROOT / "scripts/check_evidence.py"), "--preflight-only",
+                                         "--config", str(config), "--report", str(path)], capture_output=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("immutable inputs", json.loads(result.stdout)["reason"])
+                self.assertEqual(path.read_bytes(), b"retained")
+                self.assertFalse((root / "evidence").exists())
 
     def test_publication_preflight_rejects_probe_even_with_five_selections(self):
         with tempfile.TemporaryDirectory() as temporary:

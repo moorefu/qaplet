@@ -8,6 +8,16 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def oracle_supplier_fixture(cli):
+    from workflow_support import identity
+    supplier = cli.with_name("supplier.json")
+    data = dict(report_kind="qaplet-sdk", scope="build", status="pass", host={"os": "Linux"},
+                input_lock=current_input_identity(),
+                artifacts=[dict(identity(cli), name="qaplet", audit={"status": "pass"})])
+    supplier.write_text(json.dumps(data), encoding="utf-8")
+    return supplier
+
+
 def current_input_identity(*, purpose="build"):
     with tempfile.TemporaryDirectory(prefix="qaplet-fixture-inputs-") as temp:
         report = Path(temp) / "report.json"
