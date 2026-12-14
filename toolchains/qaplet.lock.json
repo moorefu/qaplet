@@ -158,8 +158,8 @@
     },
     {
       "path": "scripts/input_lock.py",
-      "sha256": "2f72cfe0acab6656e1081fa3ce312e86855a730f389a535c27e4bee391b891a8",
-      "size_bytes": 24960
+      "sha256": "e41c16d40f075e6dc5830296f9be1047a0268b5ca3728326319679127d8ec49a",
+      "size_bytes": 25311
     },
     {
       "path": "scripts/native_toolchain.py",
@@ -168,8 +168,8 @@
     },
     {
       "path": "scripts/nightly_toolchain.py",
-      "sha256": "8edbb781e334961e7bb8af73fc8b6d0313297c19d61b1d02a952b590bf6e6acf",
-      "size_bytes": 43855
+      "sha256": "2c70ba7c0bc19f586cd880d6fdb5b20b0b4435948417494d59bb74702f2c321c",
+      "size_bytes": 44312
     },
     {
       "path": "scripts/quickjs_source.py",
@@ -180,6 +180,11 @@
       "path": "scripts/startup_loaders.py",
       "sha256": "788d51b7729071b2e4e8e838915d0885e92e7c5e340078ac7949d4cb5e5b11bf",
       "size_bytes": 15952
+    },
+    {
+      "path": "scripts/workflow_support.py",
+      "sha256": "e77e77ea0f7a83be77d4f666fe632779d65a5be2c09f187726078964306250a4",
+      "size_bytes": 12292
     },
     {
       "path": "tests/native/ape_hello.c",

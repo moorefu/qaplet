@@ -15,11 +15,28 @@ from input_fixtures import current_fixture_scope
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/arm64_guest.py"
 sys.path.insert(0, str(ROOT / "scripts"))
-from build_ape import identity
+from build_ape import BuildError, identity
+import pages64k
 import sdk_guest
 
 
 class ARM64GuestContract(unittest.TestCase):
+    def test_deep_probe_rejects_substitution_even_when_the_selected_ape_is_present(self):
+        commands = {row["case_id"]: row for row in pages64k.guest_commands()}
+        cases = {name: {"argv": list(row["argv"]), "cwd": "/", "timeout_seconds": 30,
+                        "expected": {"expected_exit_code": 0}} for name, row in commands.items()}
+        pages64k.check_probe_commands(commands, cases)
+        for name in commands:
+            for change_manifest in (False, True):
+                with self.subTest(name=name, change_manifest=change_manifest):
+                    changed = deepcopy(cases)
+                    changed[name]["argv"][-2] = "/payload/other.com"
+                    manifest = deepcopy(commands)
+                    if change_manifest:
+                        manifest[name]["argv"] = changed[name]["argv"]
+                    with self.assertRaisesRegex(BuildError, "invocation differs"):
+                        pages64k.check_probe_commands(manifest, changed)
+
     def test_missing_locked_inputs_are_blocked_without_fetch_or_qemu(self):
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
@@ -211,6 +228,10 @@ class GuestTransportContract(unittest.TestCase):
             facts, cjs, extra = guest["cases"]
             self.assertEqual([case["timeout_seconds"] for case in (facts, cjs, extra)], [60, 1800, 1])
             self.assertTrue(consume(guest)["evidence_verified"])
+            process, overlap = self.run_fixture("sdk-overlap", manifest)
+            self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+            with self.assertRaisesRegex(ValueError, "uptime overlaps"):
+                consume(overlap)
             for index, claim, reason in (
                 (0, {"timeout_seconds": 1}, "timeout.*qaplet-host.facts"),
                 (2, {"argv": ["/payload/probe", "--extra"]}, "invocation.*probe"),

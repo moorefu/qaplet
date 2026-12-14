@@ -107,7 +107,8 @@ def build(args):
         native = supply['native_toolchain']
         original = Path(native['original_tree'])
         toolchain = locked.component('cosmocc')
-        check_cache(toolchain, original.parent, {})
+        cache_facts = {}
+        check_cache(toolchain, original.parent, cache_facts)
         recheck(native, original, toolchain)
         for key in ('loader', 'packer'):
             entry = supply['portable_helpers'][key]
@@ -127,7 +128,8 @@ def build(args):
                   commands=[])
     try:
         if args.controlled_probe:
-            report.update(controlled_probe=True, input_lock=locked.identity())
+            report.update(controlled_probe=True, input_lock=locked.identity(),
+                          filesystem_permissions=cache_facts['filesystem_permissions'])
         compile_host(supply, Path(archive['path']), directory, report, name=HOST, source_path=SOURCE, fixture_path=FIXTURE)
         if args.controlled_probe:
             recheck(native, original, toolchain)

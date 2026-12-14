@@ -872,6 +872,7 @@ class OracleInvocationContract(unittest.TestCase):
 
     def test_linux_arm64_collection_rejects_an_unbound_loader(self):
         from types import SimpleNamespace
+        from input_lock import InputLock
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -885,7 +886,9 @@ class OracleInvocationContract(unittest.TestCase):
             args = SimpleNamespace(target="linux-arm64", handoff=handoff, cli=cli, loader=loader,
                                    loader_manifest=None, output_dir=root / "out", suite=["bootstrap-suite.json"],
                                    acquisition=None, cache=None, timeout=1, max_output_bytes=1)
-            with patch("m3_native_matrix.node_oracle.measured_host", return_value=host):
+            # Exercise the loader comparison even on an unpromoted development lock.
+            with patch("m3_native_matrix.node_oracle.measured_host", return_value=host), \
+                    patch("m3_native_matrix.InputLock", return_value=InputLock(purpose="probe")):
                 with self.assertRaisesRegex(ValueError, "loader differs"):
                     collect_oracle(args)
             self.assertFalse(args.output_dir.exists())
@@ -898,6 +901,34 @@ class OracleInvocationContract(unittest.TestCase):
                 with (patch("m3_native_matrix.catalog", side_effect=AssertionError("Unexpected collection")),
                       self.assertRaisesRegex(ValueError, "Current CI uses the fixed Oracle invocation budgets")):
                     collect_oracle(args)
+
+    def test_controlled_oracle_rejects_ci_selection_custom_budgets_and_formal_replay(self):
+        from m3_native_matrix import replay_target_oracle
+
+        args = SimpleNamespace(current_ci=True, controlled_probe=True, suite=None, timeout=31,
+                               max_output_bytes=1024 * 1024)
+        with self.assertRaisesRegex(ValueError, "cannot select formal CI"):
+            collect_oracle(args)
+        args.current_ci = False
+        with self.assertRaisesRegex(ValueError, "fixed Oracle invocation budgets"):
+            collect_oracle(args)
+        for index in ({"controlled_probe": True}, {"scope": "controlled-runner-probe"}):
+            with patch("m3_native_matrix.Originals.read", return_value=index), \
+                    self.assertRaisesRegex(ValueError, "cannot enter formal replay"):
+                replay_target_oracle(Originals([]), {}, "linux-x64", {}, {}, {}, {}, {})
+
+    def test_controlled_oracle_binds_the_workflow_to_the_local_producer(self):
+        from m3_native_matrix import controlled_oracle_supply
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            args = SimpleNamespace(handoff=root / "workflow.json", path_map=[])
+            (root / "sdk-build.json").touch()
+            other = root / "other.json"
+            other.touch()
+            write_json(args.handoff, {"commands": [{"argv": ["--report", str(other)]}]})
+            with self.assertRaisesRegex(ValueError, "another SDK producer"):
+                controlled_oracle_supply(args, {}, {})
 
     def test_current_ci_runs_the_current_process_cases_and_applicable_promise_hook(self):
         from m3_native_matrix import ROOT_WAIT

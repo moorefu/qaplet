@@ -27,7 +27,7 @@ RECIPE_PATHS = (
     "Makefile", "scripts/ape_helpers.py", "scripts/build_ape.py", "scripts/evidence.py",
     "scripts/foundation.py", "scripts/input_lock.py", "scripts/native_toolchain.py",
     "scripts/nightly_toolchain.py", "scripts/quickjs_source.py", "scripts/startup_loaders.py",
-    "tests/native/ape_hello.c", "tests/native/quickjs_eval.c",
+    "scripts/workflow_support.py", "tests/native/ape_hello.c", "tests/native/quickjs_eval.c",
 )
 
 
@@ -242,6 +242,13 @@ def consume_identity(producer, report, purpose="build"):
     if producer["input_lock"] != locked.identity():
         raise ValueError("Supplied producer resolved different unified v3 inputs")
     report["input_lock"] = locked.identity()
+    return locked
+
+
+def consume_scoped_identity(producer, report, controlled_probe):
+    locked = consume_identity(producer, report, consumption_purpose("build", controlled_probe))
+    if producer.get("controlled_probe", False) is not controlled_probe:
+        raise ValueError("Validation scope differs from producer")
     return locked
 
 

@@ -78,7 +78,7 @@ from evidence import read_json
 from input_lock import InputLock, check_loader_bundle, check_portable_helper
 from node_child_process_acceptance import (CHILD_PROCESS_TEMPLATE as CHILD_PROCESS, LINUX_HELD_CASES,
                                            read_child_process_template, resolve_child_cases)
-from sdk import digest
+from sdk import check_package, digest
 from workflow_support import identity, write_json
 
 
@@ -657,18 +657,49 @@ def oracle_suite_schedule(suite, timeout, output_limit):
     return timeout, output_limit
 
 
+def controlled_oracle_supply(args, host, index):
+    """Use a frozen dev.py build only for a separately scoped Oracle collection."""
+    workflow = read(args.handoff)
+    argv = workflow["commands"][-1]["argv"]
+    require(argv.count("--report") == 1 and argv[-1] != "--report", "Missing frozen SDK build report")
+    original = argv[argv.index("--report") + 1]
+    path = (args.handoff.parent / "sdk-build.json").resolve(strict=True)
+    require(Originals(args.path_map).path(original) == path, "Workflow points to another SDK producer")
+    supplier = read(path)
+    directory = args.cli.resolve().parent
+    archive = identity(directory / "qaplet-sdk.zip")
+    local = identity(path)
+    handoff = sdk_node_endurance.probe_inputs(workflow, supplier, dict(local, path=original), archive)
+    require(supplier["host"]["os"] == "Linux" and args.cli.name == "qaplet.com"
+            and same(identity(args.cli), handoff["primary_artifacts"][0]), "CLI differs from the controlled SDK")
+    index.update(scope="controlled-runner-probe", controlled_probe=True, host=host,
+                 supplier=local, archive=archive, driver=identity(Path(__file__)))
+    sdk_node_endurance.verify_application_loader(index, supplier, args.loader, args.loader_manifest)
+    check_package(supplier, directory)
+    return dict(handoff, supplier=local)
+
+
 def collect_oracle(args):
     current_ci = getattr(args, "current_ci", False)
+    probe = getattr(args, "controlled_probe", False)
+    require(not probe or not current_ci, "Controlled Oracle probes cannot select formal CI")
+    require(probe or not getattr(args, "path_map", None), "Only probes may map a frozen workflow path")
     require(not current_ci or not args.suite, "Current CI selects the complete applicable suite inventory")
-    require(not current_ci or (args.timeout, args.max_output_bytes) == (ORACLE_TIMEOUT, ORACLE_OUTPUT_LIMIT),
+    require(not (current_ci or probe) or (args.timeout, args.max_output_bytes) == (ORACLE_TIMEOUT, ORACLE_OUTPUT_LIMIT),
             "Current CI uses the fixed Oracle invocation budgets")
-    selected = current_ci_suites(args.target, catalog()) if current_ci else args.suite or SUITES
-    handoff = load_supply(args.handoff, args.cli)
+    applicable = current_ci_suites(args.target, catalog()) if current_ci or probe else SUITES
+    selected = args.suite or applicable
+    require(not probe or set(selected) <= set(applicable), "Oracle suite is inapplicable on this host")
     host = node_oracle.measured_host()
     native_host(host, args.target)
     loader = identity(args.loader) if args.loader else None
     loader_manifest = identity(args.loader_manifest) if args.loader_manifest else None
-    validate_loader(Originals([]), args.target, host, handoff, loader, loader_manifest)
+    index_inputs = {"scope": CURRENT_CI_SCOPE} if current_ci else {}
+    if probe:
+        handoff = controlled_oracle_supply(args, host, index_inputs)
+    else:
+        handoff = load_supply(args.handoff, args.cli)
+        validate_loader(Originals([]), args.target, host, handoff, loader, loader_manifest)
     acquisition = identity(args.acquisition) if args.acquisition else None
     if "oracle" in handoff:
         require(acquisition and same(acquisition, handoff["oracle"]["signed_acquisition"]),
@@ -678,7 +709,6 @@ def collect_oracle(args):
     loader_prefix = [str(args.loader.resolve())] if args.loader else []
     product_command = [*loader_prefix, str(args.cli.resolve()), "run", "--compat=node", "{fixture}"]
     executions, statuses = {}, {}
-    index_inputs = {"scope": CURRENT_CI_SCOPE} if current_ci else {}
     if args.target in m3_exit_finish.UNSETTLED_TARGETS and m3_exit_finish.SUITE in selected:
         index_inputs["unsettled_acceptance_policy"] = identity(ROOT / m3_exit_finish.UNSETTLED_POLICY)
     for name in selected:
@@ -697,7 +727,7 @@ def collect_oracle(args):
                                                      include_unsettled=name == m3_exit_finish.SUITE)
                 suite = report.with_name(report.stem + "-resolved.json")
                 write_json(suite, m3_exit_finish.resolved_suite(cases, ROOT))
-            if current_ci and name == PROCESS:
+            if (current_ci or probe) and name == PROCESS:
                 suite = report.with_name(report.stem + "-current-ci.json")
                 write_json(suite, current_process_suite(current_process_cases(), (ROOT / PROCESS).parent))
             if name == CHILD_PROCESS:
@@ -724,7 +754,7 @@ def collect_oracle(args):
             timeout, output_limit = oracle_suite_schedule(name, args.timeout, args.max_output_bytes)
             differential = m3_checkpoint_cli.differential if name == CHECKPOINTS_ORACLE else node_oracle.differential
             differential(SimpleNamespace(
-                controlled_probe=False, controlled_proc_root=None, suite=suite, target=args.target,
+                controlled_probe=probe, controlled_proc_root=None, suite=suite, target=args.target,
                 product_command=command, product_inputs=args.handoff,
                 acquisition_report=args.acquisition, report=report, cache=args.cache,
                 timeout=timeout, max_output_bytes=output_limit,
@@ -748,7 +778,7 @@ def collect_oracle(args):
                 except m3_path_url_cli.WindowsBackendUnavailable as error:
                     unavailable = {"status": "not_run", "reason": str(error)}
                     result.update(path_url_windows=unavailable, windows_unc_cases=unavailable)
-                    if current_ci:
+                    if current_ci or probe:
                         result["status"] = "mismatch"
             if (name == m3_sync_files.SUITE and args.target == m3_sync_files.WINDOWS_TARGET
                     and result["status"] in ("pass", "mismatch")):
@@ -2513,6 +2543,8 @@ def historical_current_ci_suites(originals, handoff, target, inventory, recipe_s
 def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inventory, row, selected_acquisition,
                          *, builtin_selected=False):
     index = originals.read(index_ref)
+    require(not index.get("controlled_probe") and index.get("scope") != "controlled-runner-probe",
+            "Controlled Oracle probes cannot enter formal replay")
     require(index["target"] == target and same(index["handoff"], supply_ref), "Oracle index target/supply differs")
     native_host(index["host"], target)
     load_supply(originals.file(index["handoff"]), originals.file(index["cli"]))
@@ -2670,6 +2702,9 @@ def main():
     oracle.add_argument("--loader-manifest", type=Path)
     oracle.add_argument("--suite", action="append", choices=SUITES)
     oracle.add_argument("--current-ci", action="store_true", help="Run the complete current native CI selection")
+    oracle.add_argument("--controlled-probe", action="store_true",
+                        help="Use a frozen dev.py workflow.json as --handoff, never formal CI evidence")
+    oracle.add_argument("--path-map", action="append", default=[], help="Probe only, map producer paths FROM=TO")
     oracle.add_argument("--timeout", type=float, default=ORACLE_TIMEOUT)
     oracle.add_argument("--max-output-bytes", type=int, default=ORACLE_OUTPUT_LIMIT)
     replay = sub.add_parser("evaluate")
@@ -2690,7 +2725,7 @@ def main():
         require(math.isfinite(args.timeout) and args.timeout > 0 and args.max_output_bytes > 0,
                 "Execution and output budgets must be positive")
         return collect_oracle(args)
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, IndexError, BuildError, zipfile.BadZipFile) as error:
         parser.exit(1, f"{error}\n")
 
 

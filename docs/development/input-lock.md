@@ -4,17 +4,31 @@
 
 本分支的唯一当前入口仍为 `toolchains/qaplet.lock.json`，状态为 `selected_pending_validation`。锁内 `selection.cosmocc` 只取两种来源之一。历史 Actions 使用 `run`，含仓库、工作流、Run、Artifact 和 HEAD。正式发行包使用 `release`，含仓库、tag、commit、Release ID、asset ID、名称、字节数和 SHA-256。两者都绑定原始 ZIP、组件清单和 acquisition 原件。tag、Workflow HEAD、GitHub digest 各有其证明范围。两组的完整 libc 源码映射均为 unproven，签名证明均为 false。
 
-正式开发优先选明确批准的 Release。Nightly 只用于定向调查，不能自动晋级或回退。新 Release 在 Ubuntu 上用 `nightly_toolchain.py select-release` 显式传入原件、元数据、独立批准的 SHA 和 tag commit，仅向 `out/` 新路径写候选。重新检查 loader 和 helper 绑定、必要配方后使用原迁移入口。旧锁、回滚提交和实测见[升级记录](../reviews/qaplet-cosmopolitan-5.0.0-upgrade.md)。
+依照[固定来源决策](../adr/0013-cosmocc-release-candidates.md)，后续优先选明确批准的 Release。Nightly 只用于定向调查，不能自动晋级或回退。新 Release 在 Ubuntu 上用 `nightly_toolchain.py select-release` 显式传入原件、元数据、独立批准的 SHA 和 tag commit，仅向 `out/` 新路径写候选。重新检查 loader 和 helper 绑定、必要配方后使用原迁移入口。旧锁、回滚提交和实测见[升级记录](../reviews/qaplet-cosmopolitan-5.0.0-upgrade.md)。
 
 下列命令在仓库根运行。缓存完整时直接从核对开始。缺件时先用 `python3 scripts/fetch_locked_toolchain.py --archive .cache/downloads/m31-5.0.0/asset-862763877.zip --report out/m31-fetch.json` 获取指定输入，再用 `python3 scripts/nightly_toolchain.py fetch --archive .cache/downloads/m31-5.0.0/asset-862763877.zip --report out/m31-import.json`。不要覆盖旧 ZIP。已有 QuickJS、Zig、helper 与客体缓存仍按原流程校验。
 
 ```sh
 python3 scripts/input_lock.py audit --purpose probe --report out/m31-audit.json
 python3 scripts/nightly_toolchain.py verify --controlled-probe --report out/m31-verify.json
-python3 scripts/dev.py build-sdk --controlled-probe --source-ref 7f70411e77bde477893a64400fd6a0201e8c13ab --output-dir out/m31-replay
+ref=$(git log -1 --diff-filter=A --format=%H -- toolchains/m31-5.0.0-b4.lock.json)
+python3 scripts/dev.py build-sdk --controlled-probe --source-ref "$ref" --output-dir out/m31-replay
 ```
 
 受控运行使用对应的 `source/` 冻结脚本、`sdk-build.json` 和 `artifacts/`。普通入口仍拒绝 selected。候选可以显式运行 SDK、独立 loader、来宾、断网双构建、Commander、Clack 和耐久工作负载。不得把受控原件改标后送入正式判定。
+
+### 受控 Node 差分
+
+在已核对的供应和签名 Node 缓存上执行。以下为 Linux x64，`ORACLE_RECEIPT` 指向实际获取报告。`LOADER` 指向锁定的 x64 ELF loader。目标机保留同一目录下的 workflow.json、sdk-build.json、artifacts 原件。Windows x64 使用 `--target win-x64` 直接执行 PE，省略 `--loader`。跨平台路径用 `--path-map 原供应目录=本机目录` 指向同一份证据。Darwin 须额外提供 `--loader-manifest`。在对应冻结源码中运行验证脚本，使用全新的输出目录。
+
+```sh
+d="$PWD/out/m31-replay"
+python3 scripts/m3_native_matrix.py oracle --controlled-probe --target linux-x64 \
+  --handoff "$d/workflow.json" --cli "$d/artifacts/qaplet.com" --loader "$LOADER" \
+  --cache .cache/node-oracle/v24.21.0 --acquisition "$ORACLE_RECEIPT" --output-dir "$d/matrix-linux-x64"
+```
+
+不传 `--suite` 时使用当前目标的全部适用组。显式指定用于故障复测。原始差异、不可执行项及复测分别保留。采集使用原有预算，索引和执行报告分别标识受控范围，正式读取拒绝该范围。
 
 ## 历史迁移
 
@@ -151,7 +165,7 @@ Git Commit/Tree 和 VERSION，保留 Git 命令、退出码及原始日志；所
 断网消费后记录证据。后续任何源码/patch/provider/recipe 变动先成为候选。晋级需要完整统一锁、
 原件/组件/模式/链接及 source/patch 身份验证、实际工具链与目标引擎探针，并在同次受审查变更
 中记录证据、更新 state；迁移工具没有“跳过验证并 pin”选项。普通 builder、离线构建和 Core
-consumer 拒绝 selected。源码和 Nightly CLI 的显式 `fetch` 以及 `verify --controlled-probe`
+consumer 拒绝 selected。源码和工具链 CLI 的显式 `fetch` 以及 `verify --controlled-probe`
 可验证完整候选输入；这些不是普通产品构建成绩，不能签发 release-ready。
 
 任务 02 增加 builder 的显式 `--controlled-probe`：仍逐次完整验证供应输入、派生 helper
@@ -175,7 +189,7 @@ v3 身份，拒绝把 fixture 报告用作构建输入。生产 `bump` 和 rolli
 导入 producer 的派生启动 helper 和分发 `helpers.json` 必须携带当前 v3 身份；显式候选或其他
 组合会在使用前拒绝。派生 helper 的源 Commit/Tree、独立来源范围、原清单与有序 patch 身份
 另与 v3 对照。旧派生 bundle 保留原验收记录，须重新生成后才能作为当前组合分发；官方原版
-loader 的直接消费仍按绑定的 Nightly 组件清单验证。Core 同时核对供应报告、host context、
+loader 的直接消费仍按绑定的工具链组件清单验证。Core 同时核对供应报告、host context、
 bundle 以及选中 producer 的实际派生 loader 身份。
 helper 校验按目标与原件字节区分官方组件、Linux ARM64 派生物和 Zig 生成的 Apple ARM64
 派生物，各自强制所需来源和配方字段，不能通过删除 `source` 改变类别。
@@ -188,7 +202,7 @@ helper 校验按目标与原件字节区分官方组件、Linux ARM64 派生物�
 | 入口 | v3 解析与验证落点 |
 | --- | --- |
 | Makefile 的 check-ci / CI 中的 make check | `input_lock.py audit`；dev preflight 也验证锁与旧权威读取扫描 |
-| QuickJS verify/fetch、toolchains bootstrap/verify、Nightly verify/fetch/path | 供应 CLI 先解析完整 v3，随后验证缓存；QuickJS 另核对实际 Commit/Tree/VERSION |
+| QuickJS verify/fetch、toolchains bootstrap/verify、cosmocc verify/fetch/path | 供应 CLI 先解析完整 v3，随后验证缓存。QuickJS 另核对实际 Commit/Tree/VERSION |
 | `fetch_locked_toolchain.py` | 从 v3 解析固定 Artifact 原件；令牌仍只在环境/stdin 中传递 |
 | `build_ape.py`、native I/O、pages64k、SCM/Job producer | 共用 `verify_inputs`，构建前后比较同一 v3 身份，拒绝不一致的供应报告 |
 | `ape_helpers.py`、`startup_loaders.py`、`native_toolchain.py` | helper 清单从 v3 解析；imported producer/bundle 强制当前 v3 与独立源/patch；native derivation 接收上游已验组件，保留独立派生身份 |

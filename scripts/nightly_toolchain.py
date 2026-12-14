@@ -592,15 +592,25 @@ def acquire(args, report, directory):
             lock = locked
         validate_lock(lock)
         destination = args.cache_dir / identity["sha256"]
-        if destination.exists():
-            check_cache(lock, destination, report)
-        else:
-            os.rename(candidate, destination)
-            freeze(destination)
-            check_cache(lock, destination, report)
+        publish_cache(lock, candidate, destination, report)
         if not locked:
             write_json(args.lock, lock, exclusive=args.operation == "select-release")
         return lock, destination / "tree"
+
+
+def publish_cache(lock, candidate, destination, report):
+    if destination.exists() or destination.is_symlink():
+        check_cache(lock, destination, report)
+        return
+    freeze(candidate)
+    check_cache(lock, candidate, report)
+    try:
+        os.rename(candidate, destination)
+    except OSError:
+        if not destination.exists():
+            raise
+        # Another supplier may have published the same digest concurrently.
+        check_cache(lock, destination, report)
 
 
 def check_cache(lock, cache, report):
@@ -657,6 +667,8 @@ def main():
                         help="free-space safety floor; ZIP expansion is checked separately")
     parser.add_argument("--backing-dir", type=Path, help="mounted physical volume containing the WSL VHD, e.g. /mnt/c")
     args = parser.parse_args()
+    # Version subprocesses run at the checkout root, which may differ from the caller.
+    args.cache_dir = args.cache_dir.absolute()
     if not 1 <= args.timeout <= 300 or not 1 <= args.download_timeout <= 3600 or args.min_free_bytes < 1:
         parser.error("timeout must be 1–300, download-timeout 1–3600 and min-free-bytes positive")
     if args.acquisition_report and not args.archive:

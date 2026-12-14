@@ -16,7 +16,7 @@ import sys
 import uuid
 
 from build_ape import BuildError, identity
-from input_lock import attach, consume_identity, consumption_purpose
+from input_lock import RECIPE_PATHS, attach, consume_scoped_identity, consumption_purpose
 from evidence import read_json
 from foundation import ROOT, command, host_facts, now
 from nightly_toolchain import write_json
@@ -243,9 +243,7 @@ def compare(first, second, report):
     producers = [read_json(path) for path in (first, second)]
     for producer in producers:
         probe = report.get("controlled_probe", False)
-        consume_identity(producer, report, consumption_purpose("build", probe))
-        if producer.get("controlled_probe", False) is not probe:
-            raise BuildError("Rebuild validation scopes differ")
+        consume_scoped_identity(producer, report, probe)
         if (producer.get("report_kind") != "ape-build" or producer.get("status") != "pass"
                 or [a["name"] for a in producer["artifacts"]] != ["hello", "quickjs-eval"]):
             raise BuildError("Two successful complete APE producer reports are required")
@@ -325,15 +323,12 @@ def rebuild(args, report, directory):
                 root / "tools/zig/0.15.2" / startup["zig"]["archive"],
                 root / "tools/zig/0.15.2" / startup["zig"]["tree"], *args.input]
     recipe_paths = [ROOT / path for path in (
-        "toolchains/qaplet.lock.json", "scripts/input_lock.py",
+        "toolchains/qaplet.lock.json", *RECIPE_PATHS,
         "third_party/quickjs/source.lock.json", "third_party/quickjs/patches.json",
         "toolchains/cosmocc.lock.json", "toolchains/cosmocc.acquisition.json",
         "third_party/ape-helpers/source.lock.json", "third_party/ape-helpers/patches.json",
         "third_party/ape-helpers/LICENSE", "toolchains/startup-loaders.lock.json",
-        "Makefile", "scripts/offline_integrity.py", "scripts/build_ape.py", "scripts/ape_helpers.py",
-        "scripts/native_toolchain.py", "scripts/quickjs_source.py", "scripts/nightly_toolchain.py",
-        "scripts/startup_loaders.py", "scripts/foundation.py", "scripts/evidence.py",
-        "tests/native/ape_hello.c", "tests/native/quickjs_eval.c")]
+        "scripts/offline_integrity.py")]
     for parent in ("third_party/quickjs", "third_party/ape-helpers"):
         recipe_paths.extend(ROOT / parent / entry["path"] for entry in read_json(ROOT / parent / "patches.json")["patches"])
     report["recipe_inputs"] = [identity(path) for path in recipe_paths]

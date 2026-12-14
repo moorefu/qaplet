@@ -17,7 +17,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from foundation import host_facts
-from input_lock import consume_identity
+from input_lock import consume_scoped_identity
 import node_oracle
 from workflow_support import guard_evidence_outputs, identity, now, parse_evidence_json, write_json
 
@@ -331,12 +331,11 @@ def run(args, raw, report):
     if not args.overlay:
         package = node_oracle.load(args.product_inputs)
         product = next(row for row in package['artifacts'] if row['name'] == 'qaplet')
-        if (package['status'] != 'pass' or package['controlled_probe'] is not args.controlled_probe
-                or product['sha256'] != report['product']['sha256']):
+        consume_scoped_identity(package, report, args.controlled_probe)
+        if package['status'] != 'pass' or product['sha256'] != report['product']['sha256']:
             raise ValueError('CLI differs from the passing Ubuntu SDK build receipt')
         if args.controlled_probe:
             from sdk_node_endurance import verify_application_loader
-            consume_identity(package, report, 'probe')
             report['host'] = node_oracle.measured_host()
             node_oracle.require_native_host(report['host'], args.target)
             verify_application_loader(report, package, args.loader, args.loader_manifest)

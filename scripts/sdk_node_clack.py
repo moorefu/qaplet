@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 from build_ape import identity, run
 from foundation import ROOT, host_facts
-from input_lock import attach
+from input_lock import attach, consume_scoped_identity
 from native_toolchain import RECIPE, recheck
 from nightly_toolchain import check_cache, validate_lock
 from sdk_link import link_portable
@@ -68,9 +68,8 @@ def main():
     report = {'status': 'fail', 'host': host_facts(), 'source': producer['sdk_recipe']['git_commit'],
               'frozen_sdk_report': identity(source_report), 'sdk_zip': identity(package), 'commands': []}
     try:
+        consume_scoped_identity(producer, report, args.controlled_probe)
         if args.controlled_probe:
-            from input_lock import consume_identity
-            consume_identity(producer, report, 'probe')
             report['controlled_probe'] = True
         with ZipFile(package) as archive:
             for member in MEMBERS:

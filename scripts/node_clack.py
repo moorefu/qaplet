@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 from foundation import ROOT
+from input_lock import consume_scoped_identity
 from node_clack_terminal import CASES, SDK_CASES, environment
 from node_oracle import LOCK, TARGETS, configured_oracle, load, measured_host, require_native_host
 from sdk_node_clack import CONSUMER_SOURCE, locked_loader, matches, pinned_toolchain
@@ -111,11 +112,9 @@ def verified_product(args, report, host):
     build = args.supply / ('sdk/build.json' if args.ci_supply else 'sdk-build.json')
     artifacts = build.parent / 'artifacts'
     producer = load(build)
-    if producer['status'] != 'pass' or producer['controlled_probe'] is not args.controlled_probe:
+    consume_scoped_identity(producer, report, args.controlled_probe)
+    if producer['status'] != 'pass':
         raise ValueError('Need a successful frozen SDK producer with matching validation scope')
-    if args.controlled_probe:
-        from input_lock import consume_identity
-        consume_identity(producer, report, 'probe')
     path = artifacts / 'qaplet.com'
     artifact = next(item for item in producer['artifacts'] if item['name'] == 'qaplet')
     package = artifacts / 'qaplet-sdk.zip'
@@ -207,10 +206,8 @@ def main():
         if args.consumer:
             path = args.consumer.parent / 'consumer.json'
             producer = load(path)
-            if args.controlled_probe:
-                from input_lock import consume_identity
-                consume_identity(producer, report, 'probe')
-            if (producer['status'] != 'pass' or producer.get('controlled_probe', False) is not args.controlled_probe
+            consume_scoped_identity(producer, report, args.controlled_probe)
+            if (producer['status'] != 'pass'
                     or producer['sdk_zip']['sha256'] != report['sdk_zip']['sha256'] or
                     producer['source'] != report['source_commit'] or not matches(CONSUMER_SOURCE, producer['consumer_source']) or
                     not matches(args.consumer, producer['consumer'])):

@@ -17,7 +17,7 @@ import zipfile
 from build_ape import (BuildError, audit, identity, link_portable, native_toolchain,
                        prepare_portable_helpers, run, verify_inputs)
 from native_toolchain import recheck
-from input_lock import component, consume_identity, consumption_purpose, check_portable_helper, same_content
+from input_lock import component, consume_scoped_identity, consumption_purpose, check_portable_helper, same_content
 from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
 from nightly_toolchain import write_json
@@ -84,9 +84,10 @@ def build(args, report, directory):
 
 def read_producer(args, report):
     producer = read_json(args.input_report)
-    locked = consume_identity(producer, report, consumption_purpose("build", args.controlled_probe))
-    if producer.get("controlled_probe", False) is not args.controlled_probe:
-        raise BuildError("Independent 64K probe scope differs from producer")
+    locked = consume_scoped_identity(producer, report, args.controlled_probe)
+    if (producer["status"] != "pass" or producer["report_kind"] != "pages64k-build"
+            or [entry["name"] for entry in producer["artifacts"]] != ["pages64k"]):
+        raise BuildError("Passing independent pages64k producer required")
     portable = producer["portable_helpers"]
     check_portable_helper(portable, locked)
     if not same_content(producer["loader"], portable["loader"]):
@@ -94,10 +95,16 @@ def read_producer(args, report):
     return producer
 
 
+def guest_commands():
+    return [{"case_id": "pages64k." + name, "argv": [*launcher, "/payload/pages64k.com", option],
+             "expected_exit_code": 0} for name, launcher, option in (
+        ("facts", ["/payload/ape-aarch64.elf"], "--facts"),
+        ("suite", ["/payload/ape-aarch64.elf"], "--suite"),
+        ("shell-header", ["/payload/busybox", "sh"], "--facts"))]
+
+
 def guest_manifest(args, report):
     producer = read_producer(args, report)
-    if producer["status"] != "pass" or producer["report_kind"] != "pages64k-build":
-        raise BuildError("Manifest requires a passing independent probe producer")
     files = []
     for item in (producer["loader"], producer["artifacts"][0]):
         path = Path(item["path"])
@@ -110,12 +117,42 @@ def guest_manifest(args, report):
     if not path.is_file() or sha256(path) != item["sha256"]:
         raise BuildError("Verified guest BusyBox cache required for shell startup control", "blocked")
     files.append({"path": str(path), "guest_path": "/payload/busybox", "sha256": item["sha256"]})
-    commands = [{"case_id": "pages64k.facts", "argv": ["/payload/ape-aarch64.elf", "/payload/pages64k.com", "--facts"], "expected_exit_code": 0},
-                {"case_id": "pages64k.suite", "argv": ["/payload/ape-aarch64.elf", "/payload/pages64k.com", "--suite"], "expected_exit_code": 0},
-                {"case_id": "pages64k.shell-header", "argv": ["/payload/busybox", "sh", "/payload/pages64k.com", "--facts"], "expected_exit_code": 0}]
     # Manifest is the shared guest runner input itself; metadata fields retain
     # the independent producer/report identities for later gate verification.
-    report.update(schema_version=1, page_size=65536, files=files, commands=commands, producer=identity(args.input_report))
+    report.update(schema_version=1, page_size=65536, files=files, commands=guest_commands(), producer=identity(args.input_report))
+
+
+def replay_probe(guest, producer, report, base):
+    # The Core evaluator also imports the native case catalog from this module.
+    from core_gate import Evidence, unique, verify_guest_transport
+    from sdk_guest import verify_64k_init
+    evidence = Evidence({}, base)
+    files, cases = verify_guest_transport(evidence, guest, report)
+    payload = evidence.json(guest["manifest"])
+    commands = unique(payload["commands"])
+    if payload["page_size"] != 65536 or set(commands) != set(cases):
+        raise BuildError("64K guest manifest and actual cases differ")
+    token = "QAPLET_" + guest["report_id"].replace("-", "")
+    verify_64k_init(evidence.read(guest["qemu"]["init"]), payload, token, sdk_64k=False)
+    busybox = read_json(ROOT / "guests/arm64.lock.json")["rootfs_files"]["bin/busybox"]
+    selected = {"/payload/ape-aarch64.elf": producer["loader"],
+                "/payload/pages64k.com": producer["artifacts"][0], "/payload/busybox": busybox}
+    manifest = unique(payload["files"], "guest_path")
+    for path, expected in selected.items():
+        if files[path]["sha256"] != expected["sha256"] or manifest[path]["sha256"] != expected["sha256"]:
+            raise BuildError("Guest artifact differs from independent producer")
+        evidence.read(files[path])
+    check_probe_commands(commands, cases)
+    return cases
+
+
+def check_probe_commands(commands, cases):
+    for command in guest_commands():
+        name = command["case_id"]
+        case = cases[name]
+        if (commands[name] != command or case["argv"] != command["argv"] or case["cwd"] != "/"
+                or case["expected"] != {"expected_exit_code": 0} or case["timeout_seconds"] != 30):
+            raise BuildError("64K guest invocation differs from required command: " + name)
 
 
 def verify_guest(args, report):
@@ -127,12 +164,7 @@ def verify_guest(args, report):
     check_ci_commit(producer, guest)
     if guest["status"] != "pass" or guest["report_kind"] != "arm64-guest" or producer["status"] != "pass":
         raise BuildError("Passing real guest and independent producer reports are required")
-    if actual["file_sha256"] != actual["file_sha256_after"]:
-        raise BuildError("Guest payload changed during execution")
-    for item in (producer["loader"], producer["artifacts"][0]):
-        if actual["file_sha256"].get("/payload/" + Path(item["path"]).name) != item["sha256"]:
-            raise BuildError("Guest artifact differs from independent producer")
-    cases = {case["case_id"]: case for case in guest["cases"]}
+    cases = replay_probe(guest, producer, report, args.guest_report.resolve().parent)
     for name in ("pages64k.facts", "pages64k.shell-header"):
         result = cases[name]
         if result["status"] != "pass" or result["actual"]["exit_code"] != 0 or result["actual"]["stderr"] or json.loads(result["actual"]["stdout"]) != {"probe": "pages64k", "arch": "aarch64", "page_size": 65536}:
@@ -161,8 +193,6 @@ def run_native(args, report, directory):
         raise BuildError("Actual native Linux/AArch64/65536 host required; use full-system guest for a missing page configuration", "blocked")
     producer = read_producer(args, report)
     check_ci_commit(producer, report)
-    if producer.get("status") != "pass" or producer.get("report_kind") != "pages64k-build":
-        raise BuildError("Passing independent probe producer required")
     artifact = args.artifact.resolve()
     loader = args.loader.resolve()
     for path, item in ((artifact, producer["artifacts"][0]), (loader, producer["loader"])):

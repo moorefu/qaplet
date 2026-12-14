@@ -31,15 +31,15 @@ make test-bootstrap OUT=out/wsl
 make doctor OUT=out/wsl
 ```
 
-产品构建统一在 Ubuntu 中执行；其他平台消费同一制品并验证 SDK。所需输入和构建中间文件统一保存在本仓库 `.cache/` 实体目录，报告和分发制品保存在 `out/`。首次先显式获取锁定输入；Nightly 原 ZIP 必须匹配 `toolchains/cosmocc.lock.json`，不能换成任意最新版本：
+产品构建统一在 Ubuntu 中执行。其他平台消费同一制品并验证 SDK。所需输入和构建中间文件保存在本仓库 `.cache/` 实体目录，报告和分发制品保存在 `out/`。首次显式获取锁定输入。原 ZIP 必须匹配 `toolchains/cosmocc.lock.json` 中指定来源、长度和摘要。
 
 ```sh
 make quickjs-fetch OUT=out/inputs
-# 已有匹配 ZIP 时直接使用；也可显式用下列 helper 获取锁中 GitHub artifact。
-# GH_TOKEN 仅从进程环境读取；归档过期/不可访问会失败，不切换滚动通道。
+# 已有匹配 ZIP 时直接使用。缺件时由下列 helper 按锁获取。
+# Release 公开资产无需令牌。Actions 原件只从进程环境读取 GH_TOKEN。失败时不切换通道。
 python3 scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/inputs/acquisition.json
 make toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/inputs
-# 只有缓存实际依赖 VHD 时才显式提供对应 backing 卷；当前缓存位于仓库 .cache。
+# 只有缓存实际依赖 VHD 时才显式提供对应 backing 卷。以下普通构建要求 pinned。
 make build-ape OUT=out/m0
 ```
 

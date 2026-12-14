@@ -17,7 +17,7 @@ import zipfile
 
 from build_ape import (BuildError, audit, identity, native_toolchain, run, verify_inputs,
                        prepare_portable_helpers, link_portable)
-from input_lock import component, consume_identity, consumption_purpose, check_portable_helper
+from input_lock import component, consume_scoped_identity, consumption_purpose, check_portable_helper
 from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
 from native_toolchain import recheck
@@ -127,9 +127,7 @@ def producer_inputs(args, report):
     if not args.artifact or not args.artifact.is_file() or not args.build_report or not args.build_report.is_file():
         raise BuildError("Supplied artifact and producer build report are required; no compilation on validation hosts", "blocked")
     producer = read_json(args.build_report)
-    locked = consume_identity(producer, report, consumption_purpose("build", args.controlled_probe))
-    if producer.get("controlled_probe", False) is not args.controlled_probe:
-        raise BuildError("Native I/O probe scope differs from producer")
+    locked = consume_scoped_identity(producer, report, args.controlled_probe)
     if not isinstance(producer, dict) or producer.get("report_kind") != "native-io" or producer.get("status") != "pass":
         raise BuildError("Invalid or nonpassing native I/O producer report")
     artifacts = [a for a in producer["artifacts"] if a["name"] == "native-io"]

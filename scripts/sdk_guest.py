@@ -14,7 +14,7 @@ from build_ape import BuildError, headers, identity
 from core_gate import Evidence, interval, require, same, unique, verify_guest_transport
 from evidence import read_json
 from foundation import ROOT, now
-from input_lock import consume_identity, check_portable_helper
+from input_lock import consume_scoped_identity, check_portable_helper
 from nightly_toolchain import write_json
 import sdk
 import sdk_m2_example
@@ -71,20 +71,20 @@ def verify_deadline(case, expected):
     return elapsed
 
 
-def verify_64k_init(original, manifest, token):
-    expected = init_script(manifest, token, 60, sdk_64k=True)
+def verify_64k_init(original, manifest, token, *, sdk_64k=True):
+    expected = init_script(manifest, token, 60 if sdk_64k else 30, sdk_64k=sdk_64k)
     # The runner seeds the guest clock when constructing the initramfs.
     clock_seed = re.compile(rb"(?m)^(/bin/busybox date -u -s ')\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(' >/dev/null)$")
     timestamp = rb"\g<1><timestamp>\g<2>"
     normalized, seed_count = clock_seed.subn(timestamp, original, count=1)
     require(seed_count == 1 and normalized == clock_seed.sub(timestamp, expected, count=1),
-            "SDK guest init differs from the selected 64 KiB command watchdogs")
+            "SDK guest init differs from the selected 64 KiB command watchdogs" if sdk_64k else
+            "Core guest init differs from the selected 64 KiB command watchdogs")
 
 
 def producer(evidence, reference, distribution, report, expected_commit=None, *, controlled_probe=False):
     item = evidence.report(reference, "qaplet-sdk", ("build",))
-    locked = consume_identity(item, report, "probe" if controlled_probe else "build")
-    require(item.get("controlled_probe", False) is controlled_probe, "SDK guest validation scope mismatch")
+    locked = consume_scoped_identity(item, report, controlled_probe)
     check_portable_helper(item["portable_helpers"], locked)
     require(item["sdk_recipe"]["files"] == sdk.recipe(), "Consumer recipe differs from selected SDK producer")
     revision = item["sdk_recipe"]["git_commit"]

@@ -10,6 +10,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 
@@ -18,6 +19,19 @@ CLI = ROOT / "scripts/nightly_toolchain.py"
 
 
 class NightlyToolchainContract(unittest.TestCase):
+    def test_failed_freeze_or_validation_cannot_publish_a_partial_cache(self):
+        with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+            import nightly_toolchain as toolchain
+        for operation in ("freeze", "check_cache"):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory(dir=self.work) as scratch:
+                staged = Path(scratch)
+                destination = self.work / "digest"
+                with patch.object(toolchain, operation, side_effect=OSError(operation)), \
+                        self.assertRaisesRegex(OSError, operation):
+                    toolchain.publish_cache({}, staged, destination, {})
+                self.assertFalse(destination.exists())
+                self.assertTrue(staged.is_dir())
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="qaplet-nightly-contract-")
         self.addCleanup(self.temp.cleanup)
@@ -26,11 +40,11 @@ class NightlyToolchainContract(unittest.TestCase):
         self.cache = self.work / "cache"
         self.output = self.work / "report.json"
 
-    def run_cli(self, operation, *args, env=None):
+    def run_cli(self, operation, *args, env=None, cwd=ROOT):
         completed = subprocess.run([sys.executable, str(CLI), operation,
             "--fixture-lock", "--lock", str(self.lock), "--cache-dir", str(self.cache),
             "--report", str(self.output), *map(str, args)],
-            cwd=ROOT, env=env, capture_output=True, text=True, timeout=45)
+            cwd=cwd, env=env, capture_output=True, text=True, timeout=45)
         report = json.loads(self.output.read_text(encoding="utf-8")) if self.output.exists() else None
         return completed, report
 
@@ -72,6 +86,14 @@ class NightlyToolchainContract(unittest.TestCase):
         self.assertIsNone(report["cases"][0]["expected"]["official_url"])
         self.assertEqual(report["m0_core_status"], "not_run")
         self.assertFalse(self.cache.exists())
+
+    @unittest.skipIf(os.name == "nt", "Tool execution is verified in WSL")
+    def test_relative_cache_is_measured_from_the_invoking_directory(self):
+        self.cache = Path("cache")
+        completed, report = self.run_cli("fetch", "--archive", self.archive(), cwd=self.work)
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertEqual(Path(report["cache_root"]), self.work / "cache")
+        self.assertTrue(all(Path(command["argv"][0]).is_absolute() for command in report["commands"]))
 
     def test_missing_release_cache_preserves_release_url_without_downloading(self):
         current = (ROOT / "toolchains/cosmocc.lock.json").read_bytes()
