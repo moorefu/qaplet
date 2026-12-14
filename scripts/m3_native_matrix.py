@@ -698,9 +698,17 @@ def collect_oracle(args):
     index_inputs = {"scope": CURRENT_CI_SCOPE} if current_ci else {}
     if probe:
         handoff = controlled_oracle_supply(args, host, index_inputs)
+        originals = Originals([])
     else:
         handoff = load_supply(args.handoff, args.cli)
-        validate_loader(Originals([]), args.target, host, handoff, loader, loader_manifest)
+        maps = []
+        if handoff.get("schema") == CI_SUPPLY:
+            local = args.handoff.resolve().parent
+            for key, location in (("supplier", "sdk/build.json"), ("archive", "sdk/artifacts/qaplet-sdk.zip")):
+                maps.append(handoff[key]["path"] + "=" + str(local / location))
+        originals = Originals(maps)
+        consume_scoped_identity(originals.read(handoff["supplier"]), index_inputs, False)
+        validate_loader(originals, args.target, host, handoff, loader, loader_manifest)
     acquisition = identity(args.acquisition) if args.acquisition else None
     if "oracle" in handoff:
         require(acquisition and same(acquisition, handoff["oracle"]["signed_acquisition"]),
@@ -736,13 +744,6 @@ def collect_oracle(args):
             if name == CHILD_PROCESS:
                 cli = identity(args.cli)
                 child = identity(child_path(args.cli.resolve(), args.target))
-                maps = []
-                if handoff.get("schema") == CI_SUPPLY:
-                    # A downloaded CI supply uses local paths for both Ubuntu originals.
-                    local = args.handoff.resolve().parent
-                    for key, location in (("supplier", "sdk/build.json"), ("archive", "sdk/artifacts/qaplet-sdk.zip")):
-                        maps.append(handoff[key]["path"] + "=" + str(local / location))
-                originals = Originals(maps)
                 supplier = originals.read(handoff["supplier"])
                 native = verify_child(originals, child, cli, args.target, handoff, supplier)
                 context, missing = child_context_paths(report, args.target)

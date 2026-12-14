@@ -13,6 +13,8 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from input_lock import InputLock
+
 import m3_process_view_c
 from m3_native_matrix import Originals, catalog, evaluate, recorded_path
 from node_oracle import DARWIN_PS
@@ -41,7 +43,8 @@ class ProcessViewCReplayContract(unittest.TestCase):
         self.host.write_bytes(b"synthetic audited C Host")
         write_json(build, {})
         producer = supply / "sdk/build.json"
-        write_json(producer, {"status": "pass", "sdk_recipe": {"git_commit": "source", "sha256": "recipe",
+        write_json(producer, {"input_lock": InputLock().identity(),
+                              "status": "pass", "sdk_recipe": {"git_commit": "source", "sha256": "recipe",
                    "files": [{**identity(ROOT / "compat/matrix.json"), "path": "compat/matrix.json"}]}})
         archive = supply / "sdk/artifacts/qaplet-sdk.zip"
         archive.parent.mkdir()

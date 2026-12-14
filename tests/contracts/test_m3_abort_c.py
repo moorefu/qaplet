@@ -12,6 +12,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from input_lock import InputLock
+
 import m3_abort_c
 import m3_abort_engine_c
 from m3_native_matrix import TARGETS, catalog, evaluate
@@ -71,7 +73,8 @@ class AbortCReplayContract(unittest.TestCase):
         self.host.write_bytes(b"audited host")
         write_json(build, {})
         supplier = supply / "producer.json"
-        write_json(supplier, {"status": "pass", "sdk_recipe": {"git_commit": "source", "sha256": "recipe",
+        write_json(supplier, {"input_lock": InputLock().identity(),
+                              "status": "pass", "sdk_recipe": {"git_commit": "source", "sha256": "recipe",
                    "files": [{**identity(ROOT / "compat/matrix.json"), "path": "compat/matrix.json"}]}})
         archive = supply / "sdk.zip"
         archive.touch()

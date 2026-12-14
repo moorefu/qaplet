@@ -114,7 +114,8 @@ class LocalFullSelection(unittest.TestCase):
         self.lineage = self.file("lineage.json", self.handoff)
         host = {**self.file("host.com", {}), "audit": {"status": "pass"}}
         self.producer = self.file("producer.json", {
-            **self.handoff, "schema": "qaplet-node-endurance-build.v1", "host": {"os": "Linux"},
+            **self.handoff, "input_lock": InputLock().identity(),
+            "schema": "qaplet-node-endurance-build.v1", "host": {"os": "Linux"},
             "handoff": self.lineage, "cli": self.cli, "host_artifact": host,
             "host_source": identity(SOURCE), "fixture": identity(FIXTURE),
         })
@@ -132,6 +133,7 @@ class LocalFullSelection(unittest.TestCase):
         }
         self.runs[0] = self.run_report(
             "Windows", "mixed", schema="qaplet-node-endurance-run.v1", status="observed",
+            input_lock=InputLock().identity(),
             phase_ms=0, argv=argv, cwd=str(self.root), command=command, driver_snapshot=self.driver,
             supplier=supplier, archive=archive, host_artifact=host, host_source=identity(SOURCE),
             fixture=identity(FIXTURE), loader=None, input=identity(seed), raw={"stdout": stdout},

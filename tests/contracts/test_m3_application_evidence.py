@@ -10,6 +10,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/m3_native_matrix.py"
+sys.path.insert(0, str(RUNNER.parent))
+
+from input_lock import InputLock
+
 COMMANDER = {
     "40-commander-transform": ["transform-pipes", "transform-files"],
     "40-commander-help-version": ["help", "version"],
@@ -57,7 +61,8 @@ class OriginalApplicationCatalogContract(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            producer = write(directory, "producer.json", {"status": "pass", "sdk_recipe": {
+            producer = write(directory, "producer.json", {"input_lock": InputLock().identity(),
+                                                          "status": "pass", "sdk_recipe": {
                 "git_commit": "tested", "sha256": "recipe",
                 "files": [{**identity(ROOT / "compat/matrix.json"), "path": "compat/matrix.json"}],
             }})

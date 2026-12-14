@@ -10,7 +10,7 @@ import time
 
 from build_ape import identity
 from foundation import host_facts
-from input_lock import check_loader_bundle, check_portable_helper, consume_identity
+from input_lock import check_loader_bundle, check_portable_helper, consume_identity, consume_scoped_identity
 from node_oracle import DARWIN_PS, darwin_group_state, measured_host, require_native_host, supervised
 from sdk_m2_soak import observe_command, sample_summary, validate_duration
 from sdk_node_mixed import compile_host, require_identity
@@ -95,13 +95,12 @@ def build(args):
     directory.mkdir(parents=True, exist_ok=False)
     handoff = json.loads(args.handoff.read_bytes())
     supply = json.loads(args.supplier.read_bytes())
-    require(supply.get('controlled_probe', False) is args.controlled_probe, 'SDK probe scope differs')
+    locked = consume_scoped_identity(supply, {}, args.controlled_probe)
     if args.controlled_probe:
         from native_toolchain import recheck
         from nightly_toolchain import check_cache
         from sdk import check_package
         handoff = probe_inputs(handoff, supply, identity(args.supplier), identity(args.archive))
-        locked = consume_identity(supply, {}, 'probe')
         check_portable_helper(supply['portable_helpers'], locked)
         check_package(supply, args.archive.resolve().parent)
         native = supply['native_toolchain']
@@ -125,10 +124,10 @@ def build(args):
                   handoff=identity(args.handoff), supplier=identity(args.supplier), archive=archive,
                   source=handoff['source'], recipe=handoff['recipe'], sdk=handoff['sdk'],
                   cli=next(row for row in handoff['primary_artifacts'] if row['path'].endswith('qaplet.com')),
-                  commands=[])
+                  commands=[], input_lock=locked.identity())
     try:
         if args.controlled_probe:
-            report.update(controlled_probe=True, input_lock=locked.identity(),
+            report.update(controlled_probe=True,
                           filesystem_permissions=cache_facts['filesystem_permissions'])
         compile_host(supply, Path(archive['path']), directory, report, name=HOST, source_path=SOURCE, fixture_path=FIXTURE)
         if args.controlled_probe:
@@ -458,9 +457,7 @@ def verify_open(raw, final, phase_ms, count, start_rows, os_baseline, warmup_sta
 def run_host(args):
     selection = args.producer.resolve(strict=True)
     producer = json.loads(selection.read_bytes())
-    require(producer.get('controlled_probe', False) is args.controlled_probe, 'Endurance producer scope differs')
-    if args.controlled_probe:
-        consume_identity(producer, {}, 'probe')
+    consume_scoped_identity(producer, {}, args.controlled_probe)
     if (producer['schema'], producer['status'], producer['host']['os'],
             producer['host_artifact']['audit']['status']) != ('qaplet-node-endurance-build.v1', 'pass', 'Linux', 'pass'):
         raise ValueError('A successful Ubuntu portable Host build is required')
@@ -500,8 +497,9 @@ def run_host(args):
                   argv=argv, input=identity(seed), cwd=str(directory))
     if darwin:
         report['loader_manifest'] = manifest
+    report['input_lock'] = producer['input_lock']
     if args.controlled_probe:
-        report.update(controlled_probe=True, input_lock=producer['input_lock'])
+        report.update(controlled_probe=True)
     driver_copy = directory / 'run-driver.py'
     driver_copy.write_bytes(Path(__file__).read_bytes())
     report['driver_snapshot'] = require_identity(driver_copy, report['driver'])
@@ -810,6 +808,9 @@ def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expe
     supplier = read_json(selected_file(receipt['supplier'], resolve))
     require(all(row.get('controlled_probe', False) is controlled_probe for row in (producer, supplier, handoff)),
             'Endurance input scope differs')
+    if not controlled_probe and (supplier['input_lock'].get('validation_scope') or 'input_lock' in producer):
+        require(receipt.get('input_lock') == producer.get('input_lock') == supplier['input_lock'],
+                'Endurance validation identity differs')
     if controlled_probe:
         require(receipt['input_lock'] == producer['input_lock'] == supplier['input_lock'] and
                 receipt['handoff'] == producer['handoff'] and receipt['supplier'] == producer['supplier'],
@@ -873,8 +874,10 @@ def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expe
     result.update(status='pass', scope=receipt['scope'], source=receipt['source'], recipe=receipt['recipe'],
                   sdk=receipt['sdk'], host=receipt['host'], producer=receipt['producer'], loader_route=route,
                   run=identity(run_path))
+    if 'input_lock' in receipt:
+        result.update(input_lock=receipt['input_lock'], release_ready=False)
     if controlled_probe:
-        result.update(controlled_probe=True, input_lock=receipt['input_lock'], release_ready=False)
+        result.update(controlled_probe=True)
     return result
 
 

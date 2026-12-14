@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 
+from input_lock import InputLock
 from node_oracle import DARWIN_PS
 from sdk_node_endurance import (FIXTURE, HOST, PERSISTENT, QUIET, ROOT, SOURCE, Barriers, check_open_identity,
                                 inspect_run, probe_inputs, verify_darwin_bundle,
@@ -62,12 +63,21 @@ class EnduranceLaunch(unittest.TestCase):
             producer = work / 'producer.json'
             producer.write_text(json.dumps(dict(
                 schema='qaplet-node-endurance-build.v1', status='pass', host={'os': 'Linux'},
+                input_lock=InputLock().identity(),
                 host_artifact=dict(artifact, audit={'status': 'pass'}), fixture=identity(fixture),
                 host_source=identity(source), source='a' * 40, recipe='b' * 64, sdk='c' * 64,
                 supplier={}, handoff={}, archive={}, cli={})), encoding='utf-8')
             command = [sys.executable, str(ROOT / 'scripts/sdk_node_endurance.py'), 'run',
                        '--producer', str(producer), '--mode', 'lifecycle', '--count', '1', '--short']
 
+            original = producer.read_bytes()
+            producer.write_text(json.dumps(dict(json.loads(original), input_lock={})), encoding='utf-8')
+            rejected = subprocess.run([*command, '--output-dir', str(work / 'wrong-lock')],
+                                      capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn('different unified v3 inputs', rejected.stderr)
+            self.assertFalse((work / 'wrong-lock').exists())
+            producer.write_bytes(original)
             host.write_bytes(host_bytes.replace(b'fixture', b'tampered'))
             rejected = subprocess.run([*command, '--output-dir', str(work / 'rejected')],
                                       capture_output=True, text=True, timeout=30)

@@ -14,6 +14,7 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
 
 
 class ReviewPacketCLI(unittest.TestCase):
@@ -80,6 +81,16 @@ class ReviewPacketCLI(unittest.TestCase):
 
 
 class StrictEvidenceCLI(unittest.TestCase):
+    def test_publication_cannot_substitute_another_build_with_the_same_lock(self):
+        from check_evidence import check_core_publications
+        from input_lock import InputLock
+        artifact = dict(name="native-io", sha256="a" * 64, size_bytes=10)
+        producer = dict(report_kind="native-io", input_lock=InputLock().identity(), artifacts=[artifact])
+        check_core_publications([producer], {"io": producer})
+        for changed in (dict(artifact, sha256="b" * 64), dict(artifact, size_bytes=11)):
+            with self.assertRaisesRegex(ValueError, "selected Core binaries"):
+                check_core_publications([dict(producer, artifacts=[changed])], {"io": producer})
+
     def test_publication_preflight_rejects_probe_even_with_five_selections(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
@@ -95,6 +106,14 @@ class StrictEvidenceCLI(unittest.TestCase):
                                      "--config", str(config), "--report", str(output)], capture_output=True, timeout=30)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Controlled probe evidence", json.loads(output.read_bytes())["reason"])
+            from input_lock import InputLock
+            producer.write_text(json.dumps(dict(status="pass", report_kind="native-io", scope="run",
+                                                 input_lock=InputLock().identity())), encoding="utf-8")
+            second = directory / "run-rejected.json"
+            result = subprocess.run([sys.executable, str(ROOT / "scripts/check_evidence.py"), "--preflight-only",
+                                     "--config", str(config), "--report", str(second)], capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires the native I/O build", json.loads(second.read_bytes())["reason"])
 
     def test_explicit_4k_manifest_must_exist_instead_of_silently_using_full_core_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
