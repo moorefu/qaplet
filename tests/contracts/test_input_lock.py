@@ -35,6 +35,15 @@ class InputLockContract(unittest.TestCase):
                 self.assertEqual(checked["input_lock"]["lock_state"], "selected_pending_validation")
                 self.assertEqual(checked["input_lock"]["validation_scope"], "candidate")
                 self.assertFalse(checked["release_ready"])
+                ref = "refs/heads/codex/approved"
+                for actual, event, success in ((ref, "push", True), (ref, "workflow_dispatch", True),
+                                               (ref.upper(), "push", False), ("", "push", False),
+                                               (ref, "pull_request", False)):
+                    with self.subTest(actual=actual, event=event), patch.dict(
+                            os.environ, GITHUB_ACTIONS="true", QAPLET_VALIDATION_REF=ref,
+                            GITHUB_REF=actual, GITHUB_EVENT_NAME=event):
+                        process, decision = self.run_cli("--lock", path)
+                        self.assertEqual(process.returncode == 0, success, decision.get("reason"))
                 _, probe = self.run_cli("--lock", path, "--purpose", "probe")
                 self.assertNotEqual(checked["input_lock"], probe["input_lock"])
                 other = path.with_name("alternate.json")

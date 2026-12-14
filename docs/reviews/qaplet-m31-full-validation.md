@@ -4,7 +4,13 @@
 
 原 B2 清单 1,219 项在更改入口前已由 Ubuntu 全部复核。原报告及原始清单未改写。本文本地路径以 `out/m31-full/` 为根。`b2-preserved.sha256` 只将原清单中八个仓库输入路径指向事先核过摘要的快照。B2 历史成绩不授予 B3。
 
-## 作用域和身份
+## B4 候选
+
+当前[统一锁的 B4 快照](../../toolchains/m31-5.1.0-b4.lock.json)为 selected_pending_validation，SHA-256 为 `2172567c26c041a4054837ce39a29a65943e9df86d8bded740cc48a0586bec16`，input_id 为 `52d15f1d2cf3dd37ecb7f481e2e0b4e4081cf6bd9750ce96224de3a59ce26c75`。与 B3 相比，仅 scripts/input_lock.py 的配方摘要和长度变化。实际授权以 [CI 说明](../development/ci.md)为准。分支判断在共享入口按大小写复核，离线构建保留同样的授权范围。长测按实际锁状态标记加载器。五份发布材料及 M3 原生矩阵的 SDK 生产报告现在都在考虑平台差异前核对输入身份，拒绝混入探针。
+
+B3 的本地 all 实际运行 159 项和包外 C，CI 身份四项拒绝语义通过。断网双构建六个二进制文件一致，缺件及损坏输入拒绝，缓存未变。新增测试的 UTF-8 编码声明补齐后，封存与配方合同通过。两个 ARM64 来宾完成启动及 I/O，64 KiB 另通过深层验证。原件见 fast/check.json、b3-identity.log、offline-b3、offline-consume-2.log、combined-retry 和 combined-retry/required.log。B3 的 43 项已完成第 1–13、15–19、40–43 项。第 14、20–39 项待验。工作目录变量重名造成的首次合并失败留在 combined。B4 重新验证受影响证据，目录为 `out/m31-full/b4/`。
+
+## B3 作用域和身份
 
 [候选锁](../../toolchains/m31-5.1.0-b3.lock.json)的 SHA-256 为 `fefdce9f50dc78b35ce5e4a8e791275ebf9852a973e1584c317b307e602562aa`，input_id 为 `51382e3f21d5b012924ed2d13d7e1411c8547260e691e30fc3b701f91d1a93d0`。通过实际 QuickJS 缓存重建，与 B2 比较只有 evidence.py 和 input_lock.py 两项配方字节发生变化。授权方式见[使用说明](../development/input-lock.md)。所有原有来源、组件、缓存、真实平台和严格回读约束继续有效。
 

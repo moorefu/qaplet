@@ -5,8 +5,9 @@ for controlled verification. The selected archive has 443,714,885 bytes and SHA-
 `cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17`.
 The [receipt](cosmocc.acquisition.json) records the release, asset and tag commit.
 The [component manifest](cosmocc.lock.json) binds the measured ZIP contents.
-The source of the bundled libc remains unproven. Only explicit probes can use
-the selected lock until the [transition gates](../docs/reviews/qaplet-cosmopolitan-5.1.0-upgrade.md) pass.
+The source of the bundled libc remains unproven. Explicit probes and
+[digest-authorized validation](../docs/development/input-lock.md) keep distinct identities.
+The lock remains selected until the [transition gates](../docs/reviews/qaplet-m31-full-validation.md) pass.
 
 Current authority is `qaplet.lock.json` (`qaplet.toolchain-lock.v3`). The legacy
 locks below are exact-digest-bound component manifests, not independent version

@@ -133,6 +133,13 @@ class InputLock:
         if self.validation:
             if self.path.name != LOCK.name or approved != self.digest:
                 raise ValueError("selected_pending_validation requires an explicit probe or exact validation lock SHA-256")
+            # Actions expression equality folds case. Recheck the runner's real
+            # event and full ref here, including subprocesses under sudo.
+            ref = os.environ.get("QAPLET_VALIDATION_REF")
+            if os.environ.get("GITHUB_ACTIONS") == "true" or ref is not None:
+                if (not ref or not ref.startswith("refs/heads/") or os.environ.get("GITHUB_REF") != ref
+                        or os.environ.get("GITHUB_EVENT_NAME") not in ("push", "workflow_dispatch")):
+                    raise ValueError("Candidate validation needs the exact approved branch and event")
         elif purpose == "build" and approved:
             raise ValueError("Candidate validation conflicts with a pinned input")
         if set(value["manifests"]) != set(MANIFESTS):

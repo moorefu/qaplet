@@ -2,7 +2,7 @@
 
 5.1.0 候选采用[上游 Windows 10 最低版本](https://github.com/jart/cosmopolitan/blob/5b3bdaa2f56e1d9e12ad4790ce4fd987173369d3/README.md)。本次实测 Windows x64 内核 10.0.22000。Windows 10 各版本及 Windows Server 的兼容范围尚未验证。
 
-M3 于 2026-12-04 通过 [PR #5](https://github.com/moorefu/qaplet/pull/5) 合入。当前升级分支使用 [Cosmopolitan 5.1.0 候选](docs/reviews/qaplet-cosmopolitan-5.1.0-upgrade.md)。本分支的构建和 `make check` 需要[显式验证授权](docs/development/input-lock.md)。[B3 验收记录](docs/reviews/qaplet-m31-full-validation.md)单列未决项。CLI 仍报告 `qaplet 0.1.0 (Embed SDK ABI 1)`，QuickJS 和 [Node 能力矩阵](compat/README.md)保持 M3 基线。
+M3 于 2026-12-04 通过 [PR #5](https://github.com/moorefu/qaplet/pull/5) 合入。当前升级分支使用 [Cosmopolitan 5.1.0 候选](docs/reviews/qaplet-cosmopolitan-5.1.0-upgrade.md)。本分支的构建和 `make check` 需要[显式验证授权](docs/development/input-lock.md)。[B4 验收记录](docs/reviews/qaplet-m31-full-validation.md)单列未决项。CLI 仍报告 `qaplet 0.1.0 (Embed SDK ABI 1)`，QuickJS 和 [Node 能力矩阵](compat/README.md)保持 M3 基线。
 
 可移植 JavaScript 应用运行时与应用交付平台。当前路线见[文档入口](docs/INDEX.md)和 [v1.5 执行计划](docs/plans/qaplet-v1-implementation-plan-v1.5.md)。既有 v1.4 M0 已完成固定输入、Ubuntu fat APE、六目标启动/I/O、ARM64 64K 和断网合同；原结论由 [Core gate](.scratch/qaplet-m0/core-evidence-gate-validation.md) 保留。
 

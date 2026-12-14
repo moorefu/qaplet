@@ -1,5 +1,7 @@
 # CI 编排与证据收集
 
+[Actions 表达式的字符串比较忽略大小写](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions)。候选工作流另传固定的 `QAPLET_VALIDATION_REF`。共享入口用 runner 的 `GITHUB_REF` 和 `GITHUB_EVENT_NAME` 逐字核对，缺失或不符时拒绝候选构建和回读。离线构建的 sudo 同样保留这些字段。
+
 5.1.0 的补充 Windows 观察沿用 Ubuntu 构建的 `native-io.com` 和生产报告。在 Windows x64 的 NTFS 卷上执行以下命令，使用独立报告路径。它检查跨进程共享删除、回环 TCP/UDP、pthread 及私有控制台，不能替代原有 `run` 或计入 M0 原生矩阵。
 
 ```powershell
@@ -8,7 +10,7 @@ python scripts/native_io.py windows-abi --controlled-probe --build-report out/io
 
 M3.1 候选的执行方式见[统一锁](input-lock.md)。M0、M3、SVC 使用同一 `fetch_locked_toolchain.py`，按锁选择精确的 Release asset 或 Actions artifact。保留原有工作流、缓存键和报告路径。Release 下载不发送认证头，Actions 原件仍需授权。`acquire-nightly.yml` 只做显式实验获取，不能作为正式缺件回退。
 
-仅在 `codex/m3.1-cosmocc-5.1.0` 的 push 或手动调度中提供 [B3 指定摘要](input-lock.md)。该分支推送同时触发 M3 原生和扩展长测。先固定待验提交、完成本地检查和独立审查，集中推送。Fast、Cross、Full、断网双构建和严格回读使用一致的候选身份，保留现有 required jobs 和超时。未经授权的 selected 输入仍在 preflight 被拒绝。工作流不传 `--controlled-probe`，不接纳探针证明。即使全绿，晋级仍须评审和显式更新锁，并撤去临时授权。
+仅在 `codex/m3.1-cosmocc-5.1.0` 的 push 或手动调度中提供 [B4 指定摘要](input-lock.md)。该分支推送同时触发 M3 原生和扩展长测。先固定待验提交、完成本地检查和独立审查，集中推送。Fast、Cross、Full、断网双构建和严格回读使用一致的候选身份，保留现有 required jobs 和超时。未经授权的 selected 输入仍在 preflight 被拒绝。工作流不传 `--controlled-probe`，不接纳探针证明。即使全绿，晋级仍须评审和显式更新锁，并撤去临时授权。
 
 日常检查和工具合同使用现有 foundation workflow 与独立 `workflow-tools.yml`；两者均在 Ubuntu 执行。新工具 CI 先拒绝已跟踪的生成输出、检查 Python 语法与自身编排，再执行公共CLI合同，并在失败时保留报告。完整 M0/SVC 仍由各独立workflow调度。foundation中的 RESERVED 占位不等于这些独立workflow被禁用。
 

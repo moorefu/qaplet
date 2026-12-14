@@ -20,6 +20,37 @@ from m3_native_matrix import PROMISE_HOOKS, evaluate
 
 
 class M3WorkflowContract(unittest.TestCase):
+    def test_endurance_loader_label_follows_lock_and_probe_scope(self):
+        import sdk_node_endurance as endurance
+        loader = endurance.identity(Path(__file__))
+        official = dict(loader, path='bin/ape-x86_64.elf')
+        receipt = dict(loader=loader, host=dict(os='Linux', kernel='fixture', execution_mode='native',
+                                               execution_arch='x86_64', page_size=4096))
+        for state, probe, expected in [('selected_pending_validation', False, 'selected'),
+                                       ('pinned', False, 'pinned'), ('pinned', True, 'selected')]:
+            locked = SimpleNamespace(value={'lock_state': state}, component=lambda _: {'files': [official]})
+            with self.subTest(state=state, probe=probe), patch.object(endurance, 'consume_identity', return_value=locked):
+                _, label = endurance.loader_route(receipt, {}, Path, controlled_probe=probe)
+                self.assertEqual(label, expected + ' official cosmocc loader')
+
+    def test_windows_direct_pe_replay_rejects_probe_supplier_before_oracle(self):
+        from build_ape import identity
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            supplier = root / 'sdk.json'
+            supplier.write_text(json.dumps(dict(status='pass', controlled_probe=True, input_lock={})), encoding="utf-8")
+            handoff = root / 'handoff.json'
+            handoff.write_text(json.dumps(dict(status='pass', supplier=identity(supplier),
+                                               archive=identity(Path(__file__)),
+                                               input_lock=identity(ROOT / 'toolchains/qaplet.lock.json'))), encoding="utf-8")
+            selection = root / 'selection.json'
+            selection.write_text(json.dumps(dict(schema='qaplet-m3-native-selection.v1',
+                                                 handoff=identity(handoff), native={'win-x64': {}})), encoding="utf-8")
+            report = root / 'report.json'
+            self.assertTrue(evaluate(SimpleNamespace(selection=selection, report=report,
+                                                    path_map=[], endurance_driver=None)))
+            self.assertIn('Controlled probe evidence', json.loads(report.read_bytes())['error'])
+
 
     def test_package_file_cache_runs_with_same_target_signed_node(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']

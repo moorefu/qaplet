@@ -158,8 +158,8 @@
     },
     {
       "path": "scripts/input_lock.py",
-      "sha256": "0ebcc8f47140991800b66d29b3d7181547267d14404443ae567e2ae4e372796a",
-      "size_bytes": 26892
+      "sha256": "9497d5235c18be66ac212549603f72bf1ab1effd13885eab08de3a8e5fd01fac",
+      "size_bytes": 27491
     },
     {
       "path": "scripts/native_toolchain.py",

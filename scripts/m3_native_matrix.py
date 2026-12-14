@@ -75,7 +75,7 @@ import m3_tty
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
-from input_lock import InputLock, check_loader_bundle, check_portable_helper
+from input_lock import InputLock, check_loader_bundle, check_portable_helper, consume_scoped_identity
 from node_child_process_acceptance import (CHILD_PROCESS_TEMPLATE as CHILD_PROCESS, LINUX_HELD_CASES,
                                            read_child_process_template, resolve_child_cases)
 from sdk import check_package, digest
@@ -2282,6 +2282,7 @@ def evaluate(args, *, originals=None):
             require(same(identity(ROOT / "toolchains/qaplet.lock.json"), handoff["input_lock"]),
                     "Toolchain lock differs from selected supply")
             supplier = originals.read(handoff["supplier"])
+            consume_scoped_identity(supplier, evidence, False)
             require(supplier["status"] == "pass"
                     and supplier["sdk_recipe"]["git_commit"] == handoff["source"]
                     and supplier["sdk_recipe"]["sha256"] == handoff["recipe"],

@@ -80,6 +80,22 @@ class ReviewPacketCLI(unittest.TestCase):
 
 
 class StrictEvidenceCLI(unittest.TestCase):
+    def test_publication_preflight_rejects_probe_even_with_five_selections(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            producer = directory / "probe.json"
+            producer.write_text(json.dumps(dict(status="pass", controlled_probe=True, input_lock={})), encoding="utf-8")
+            publications = directory / "publications.json"
+            publications.write_text(json.dumps({"reports": [str(producer)] * 5}), encoding="utf-8")
+            config = directory / "selection.json"
+            config.write_text(json.dumps(dict(schema_version=1, profile="m0-evidence",
+                input_manifest="probe.json", guest_report="probe.json", publication_inputs="publications.json")), encoding="utf-8")
+            output = directory / "report.json"
+            result = subprocess.run([sys.executable, str(ROOT / "scripts/check_evidence.py"), "--preflight-only",
+                                     "--config", str(config), "--report", str(output)], capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Controlled probe evidence", json.loads(output.read_bytes())["reason"])
+
     def test_explicit_4k_manifest_must_exist_instead_of_silently_using_full_core_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

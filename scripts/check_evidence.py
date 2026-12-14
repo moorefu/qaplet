@@ -10,6 +10,7 @@ import sys
 import unittest
 import uuid
 
+from input_lock import consume_scoped_identity
 from workflow_support import guard_evidence_outputs, identity, local_path, now, read_json, write_evidence_report, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +41,7 @@ def selection(config, value=None):
     for reference in publications["reports"]:
         # These are existing producer paths; no report bytes are rewritten.
         producer = read_json(Path(reference))
+        consume_scoped_identity(producer, {}, False)
         kinds.append(producer.get("report_kind"))
         if producer.get("status") != "pass":
             raise ValueError("Selected publication producer is not passing: " + reference)

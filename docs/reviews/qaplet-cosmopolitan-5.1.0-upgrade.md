@@ -4,7 +4,7 @@
 
 本记录引用的本地证据根为 `out/m31-5.1.0/`。A 的复核和 [5.0.0 历史记录](qaplet-cosmopolitan-5.0.0-upgrade.md)位于 `out/m31/`，各有独立锁、提交和报告。5.0.0 已停止晋级，只在诊断具体差异时使用其原件。参见[计划](../plans/qaplet-m3-dependency-upgrade-plan.md)和[受控入口](../development/input-lock.md)。
 
-本页记录至 [B2](#b2-复核修订与回滚)。后续见 [B3 完整验收](qaplet-m31-full-validation.md)。以下先记录首轮受控构建，用于解释工具适配、已观察的失败和修订原因。
+本页记录至 [B2](#b2-复核修订与回滚)。后续见 [B4 完整验收](qaplet-m31-full-validation.md)。以下先记录首轮受控构建，用于解释工具适配、已观察的失败和修订原因。
 
 ## 来源、权限和派生视图
 

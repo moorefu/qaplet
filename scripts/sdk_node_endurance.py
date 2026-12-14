@@ -752,12 +752,13 @@ def loader_route(receipt, supplier, resolve, *, controlled_probe=False):
     if arch == 'aarch64' and page == 65536:
         portable = supplier['portable_helpers']
         check_portable_helper(portable, locked)
-        expected, origin = portable['loader'], 'pinned SDK 64 KiB compatible loader'
+        expected, origin = portable['loader'], 'SDK 64 KiB compatible loader'
     else:
-        expected, origin = official, 'pinned official cosmocc loader'
+        expected, origin = official, 'official cosmocc loader'
     require(values(loader, ('sha256', 'size_bytes')) == values(expected, ('sha256', 'size_bytes')),
             'Native loader differs from its lock')
-    return [loader['path']], origin.replace('pinned ', 'selected ') if controlled_probe else origin
+    state = 'pinned' if not controlled_probe and locked.value['lock_state'] == 'pinned' else 'selected'
+    return [loader['path']], f'{state} {origin}'
 
 
 def verify_application_loader(report, supplier, loader, manifest):
