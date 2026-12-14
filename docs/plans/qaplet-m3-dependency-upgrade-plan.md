@@ -5,11 +5,11 @@
 | 包 | 工作与退出条件 |
 | --- | --- |
 | U01 | A 对照使用 Actions 41169443573 / 13031425078、QuickJS 28335104 和 15 个补丁。核对合入、原件和未关闭项，重测本地供应。 |
-| U02 | B 固定 [5.0.0](https://github.com/jart/cosmopolitan/releases/tag/5.0.0) 的 tag commit、Release、asset、原始长度和摘要。重测 ZIP、权限、链接、编译器与独立加载器。 |
-| U03 | 对照四次源码变更与两份实际清单。Ubuntu x64 先跑受控 Hello、引擎、CLI、SDK、包外 C 和 Fast，再验证同字节 Windows。 |
+| U02 | B 固定 [5.1.0](https://github.com/jart/cosmopolitan/releases/tag/5.1.0) 的 tag commit、Release、asset、原始长度和摘要。重测 ZIP、权限、链接、编译器与独立加载器。 |
+| U03 | 复用 5.0.0 适配，核对[新增 18 个提交](https://github.com/jart/cosmopolitan/compare/5.0.0...5.1.0)、实际 ZIP、辅助工具、SYSLIB 11、TLS、NTFS 和网络 ABI。Ubuntu x64 先跑受控 Hello、引擎、CLI、SDK、包外 C 和 Fast，再验证同字节 Windows。 |
 | U04 | 候选执行适用的 M0–M3、五原生、真实 64 KiB、断网双构建、循环及 Linux/Windows 长测。严格回读，独立双轴复核后才允许晋级 B。 |
 | U05 | 隔离审计 [76 个提交](https://github.com/bellard/quickjs/compare/2833510432045f72915919cef680ba59e5153b16...1cbb32a0b5d235b04cfffb55889958b4ea147fed) 及每项 overlay，不改 B 的引擎。 |
-| U06 | B 通过后，在同一 5.0.0 上将 C 固定到 1cbb32a0，逐项移植，重新物化 pristine、patched、补丁清单、兼容身份和统一锁。 |
+| U06 | B 通过后，在同一 5.1.0 上将 C 固定到 1cbb32a0，逐项移植，重新物化 pristine、patched、补丁清单、兼容身份和统一锁。 |
 | U07 | 引擎原生 sanitizer 与 APE 分别留证。覆盖值布局、存储所有权、模块策略、终止、中断、Promise、OOM 和集合迭代。 |
 | U08 | 重做 U04 全范围，比较 A/B/C，复核能力声明和 M4–M8 前置，审查通过后形成合入候选。 |
 

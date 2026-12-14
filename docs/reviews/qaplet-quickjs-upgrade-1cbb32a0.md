@@ -1,6 +1,6 @@
 # QuickJS 1cbb32a0 同步调查与补丁核对
 
-2026-12-14，U05 静态调查。U06–U08 等待 [B 正式验收](qaplet-cosmopolitan-5.0.0-upgrade.md)。A/B 仍使用 `2833510432045f72915919cef680ba59e5153b16`，Tree `b2763aa1a9395672adc131322f17d7fad7383053`。本次查询 [Bellard master](https://github.com/bellard/quickjs/commit/1cbb32a0b5d235b04cfffb55889958b4ea147fed) 指向指定的 2026-12-12 开发提交 `1cbb32a0b5d235b04cfffb55889958b4ea147fed`，Tree `d08f3db052d423cc263fb5509a2c78b7fe03920f`。两端 VERSION 同为 `2026-06-04`。后续只用完整提交，禁用跨源码、补丁、编译选项及表示的对象和字节码复用。
+2026-12-14，U05 静态调查。U06–U08 等待 [B 正式验收](qaplet-cosmopolitan-5.1.0-upgrade.md)。A/B 仍使用 `2833510432045f72915919cef680ba59e5153b16`，Tree `b2763aa1a9395672adc131322f17d7fad7383053`。本次查询 [Bellard master](https://github.com/bellard/quickjs/commit/1cbb32a0b5d235b04cfffb55889958b4ea147fed) 指向指定的 2026-12-12 开发提交 `1cbb32a0b5d235b04cfffb55889958b4ea147fed`，Tree `d08f3db052d423cc263fb5509a2c78b7fe03920f`。两端 VERSION 同为 `2026-06-04`。后续只用完整提交，禁用跨源码、补丁、编译选项及表示的对象和字节码复用。
 
 ## 上游变化及适用性
 

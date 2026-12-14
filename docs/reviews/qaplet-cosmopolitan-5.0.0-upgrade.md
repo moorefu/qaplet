@@ -1,5 +1,7 @@
 # Cosmopolitan 5.0.0 候选与 A/B/C 对照
 
+> 2026-12-14 修订后本记录归档。5.0.0 保留在 `ef3c04ee`，下文的当前输入链接均按该提交解读。正式目标已改为 [5.1.0](qaplet-cosmopolitan-5.1.0-upgrade.md)。不再为 5.0.0 安排晋级。
+
 2026-12-14。当前状态为 **B6 / selected_pending_validation**，`release_ready=false`。本记录的路径以仓库根或本机证据根 `out/m31/` 为准。未取得五原生和正式严格判定，禁止晋级。[两轴复审](qaplet-m31-candidate-review.md)记录静态问题。C 仅完成[上游及补丁调查](qaplet-quickjs-upgrade-1cbb32a0.md)。
 
 ## 重新确认 A
@@ -45,6 +47,10 @@
 `sdk-a/`、`sdk-b1/`、`sdk-b2/` 分别保留冻结的 source、sdk-build.json、workflow.json 和 artifacts。B1/B2 的 958 个 ZIP 成员中 16 项变化，涉及命令日志、map、manifest 和 Host。Host 两个架构文件各有 1 字节差异，嵌入路径从 sdk-b1 变为 sdk-b2。Host APE 差 30 字节，含打包分隔符。静态库、两示例和 CLI 一致。未主张 SDK ZIP 跨路径可复现。
 
 ## B6 配方
+
+归档补记。修订前已启动的 `ef3c04ee` 供应耗时 365.959 秒，ZIP 31,592,423 字节，摘要 `80b9bab3624580ba77b7d390f92dfdc2d8e4b433b38f14ef4a0a257ba75102b8`。Linux Fast 241、Windows 239 加一项符号链接 blocked、64 KiB 全系统客体 SDK 241、包外 112。两端 Commander 和 Clack 已运行。Linux Oracle 首轮 fs 组观测不可用，独立复跑六项匹配。Windows 34 组与 Linux 35 组按各自原始报告保留。断网双建通过。
+
+此前在跑的 Linux 与 Windows 各 1,000 轮生命周期、100 及 10,000 轮混合、一小时长测均由原输入验证器回读通过。两端万轮分别为 961,676 和 1,288,809 ms，长测为 3,601,245 和 3,600,379 ms。跨越锁切换的自动回读拒绝冲突，原件改用对应的 `sdk-b6/source/scripts/sdk_node_endurance.py` 回读，另存 `verified-b6.json`。B5 两份历史长测亦使用各自冻结脚本回读。以上均不计入 5.1.0。
 
 首次提交 `toolchains/m31-5.0.0-b6.lock.json` 的源码为当前受控供应源。锁 SHA-256 为 `036a566189d7b2d6e3176e972ab0b349fd5cf2fbe4f661390178ffd0da06a2c0`，input_id 为 `cf6f8b90a0ce160534fec73d51fd5b9edb6a0c9f07b2d75d68e6c50b15b5186c`。与 B5 的统一锁差异仅在工具链 CLI 的配方身份。其他输入和运行合同不变。
 

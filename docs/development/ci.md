@@ -1,5 +1,11 @@
 # CI 编排与证据收集
 
+5.1.0 的补充 Windows 观察沿用 Ubuntu 构建的 `native-io.com` 和生产报告。在 Windows x64 的 NTFS 卷上执行以下命令，使用独立报告路径。它检查跨进程共享删除、回环 TCP/UDP、pthread 及私有控制台，不能替代原有 `run` 或计入 M0 原生矩阵。
+
+```powershell
+python scripts/native_io.py windows-abi --controlled-probe --build-report out/io/build-info.json --artifact out/io/artifacts/native-io.com --expected-os Windows --expected-arch x86_64 --report out/io/windows-abi.json
+```
+
 M3.1 候选的执行方式见[统一锁](input-lock.md)。M0、M3、SVC 使用同一 `fetch_locked_toolchain.py`，按锁选择精确的 Release asset 或 Actions artifact。保留原有工作流、缓存键和报告路径。Release 下载不发送认证头，Actions 原件仍需授权。`acquire-nightly.yml` 只做显式实验获取，不能作为正式缺件回退。
 
 普通 preflight、Full、M3 供应封存和严格归档只接收正式输入。候选验证使用各命令显式支持的 `--controlled-probe`。该标志不传入正式工作流，不改变 required jobs 或超时。当前分支不能用普通 Full 签发候选结论。先取得候选对应的各宿主、长测、断网及审查记录，再按阶段门禁处理晋级及正式重跑。

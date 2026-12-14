@@ -2,7 +2,7 @@
 
 ## 当前路线
 
-- [M3.1 / M3.2 依赖升级](plans/qaplet-m3-dependency-upgrade-plan.md) 从已合入的 [M3 PR #5](https://github.com/moorefu/qaplet/pull/5) 出发。当前分支的 [5.0.0 候选与 A/B/C 对照](reviews/qaplet-cosmopolitan-5.0.0-upgrade.md) 尚待 U04，旧基线保留。
+- [M3.1 / M3.2 依赖升级](plans/qaplet-m3-dependency-upgrade-plan.md) 从已合入的 [M3 PR #5](https://github.com/moorefu/qaplet/pull/5) 出发。当前分支的 [5.1.0 候选与 A/B/C 对照](reviews/qaplet-cosmopolitan-5.1.0-upgrade.md) 尚待 U04，旧基线保留。
 - [QuickJS 上游与 15 项补丁核对](reviews/qaplet-quickjs-upgrade-1cbb32a0.md) 记录 U05 静态调查。C 尚未切换。以下 M0–M3 分票进度按各自记录日期阅读。
 
 - [v1.5 执行计划](plans/qaplet-v1-implementation-plan-v1.5.md)：通用 Runtime、SDK、工具链、包格式与发行；包含 2026-11-01 用户确认的实施修订。

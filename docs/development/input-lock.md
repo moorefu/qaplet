@@ -2,16 +2,18 @@
 
 ## M3.1 分支的固定来源
 
+5.1.0 原始 ZIP 的双架构 GCC、独立 loader 等 44 个工具记录为 0644。物化时用 `cosmocc-5.1.0-tools-v1` 校验原始字节数和 SHA-256，逐路径恢复执行位，完整名单见组件锁。DrvFS 无法存储逐文件执行位时同样按此配方核算。Ubuntu 派生视图把旧链接器名指向各自 GCC 的私有 GNU ld，并为 ARM64 使用随包提供的多目标 readelf。原始 ZIP 不改写。归档或配方不符时拒绝使用缓存。
+
 本分支的唯一当前入口仍为 `toolchains/qaplet.lock.json`，状态为 `selected_pending_validation`。锁内 `selection.cosmocc` 只取两种来源之一。历史 Actions 使用 `run`，含仓库、工作流、Run、Artifact 和 HEAD。正式发行包使用 `release`，含仓库、tag、commit、Release ID、asset ID、名称、字节数和 SHA-256。两者都绑定原始 ZIP、组件清单和 acquisition 原件。tag、Workflow HEAD、GitHub digest 各有其证明范围。两组的完整 libc 源码映射均为 unproven，签名证明均为 false。
 
-依照[固定来源决策](../adr/0013-cosmocc-release-candidates.md)，后续优先选明确批准的 Release。Nightly 只用于定向调查，不能自动晋级或回退。新 Release 在 Ubuntu 上用 `nightly_toolchain.py select-release` 显式传入原件、元数据、独立批准的 SHA 和 tag commit，仅向 `out/` 新路径写候选。重新检查 loader 和 helper 绑定、必要配方后使用原迁移入口。旧锁、回滚提交和实测见[升级记录](../reviews/qaplet-cosmopolitan-5.0.0-upgrade.md)。
+依照[固定来源决策](../adr/0013-cosmocc-release-candidates.md)，后续优先选明确批准的 Release。Nightly 只用于定向调查，不能自动晋级或回退。新 Release 在 Ubuntu 上用 `nightly_toolchain.py select-release` 显式传入原件、元数据、独立批准的 SHA 和 tag commit，仅向 `out/` 新路径写候选。重新检查 loader 和 helper 绑定、必要配方后使用原迁移入口。旧锁、回滚提交和实测见[升级记录](../reviews/qaplet-cosmopolitan-5.1.0-upgrade.md)。
 
-下列命令在仓库根运行。缓存完整时直接从核对开始。缺件时先用 `python3 scripts/fetch_locked_toolchain.py --archive .cache/downloads/m31-5.0.0/asset-862763877.zip --report out/m31-fetch.json` 获取指定输入，再用 `python3 scripts/nightly_toolchain.py fetch --archive .cache/downloads/m31-5.0.0/asset-862763877.zip --report out/m31-import.json`。不要覆盖旧 ZIP。已有 QuickJS、Zig、helper 与客体缓存仍按原流程校验。
+下列命令在仓库根运行。缓存完整时直接从核对开始。缺件时先用 `python3 scripts/fetch_locked_toolchain.py --archive .cache/downloads/m31-5.1.0/asset-877709509.zip --report out/m31-fetch.json` 获取指定输入，再用 `python3 scripts/nightly_toolchain.py fetch --archive .cache/downloads/m31-5.1.0/asset-877709509.zip --report out/m31-import.json`。不要覆盖旧 ZIP。已有 QuickJS、Zig、helper 与客体缓存仍按原流程校验。
 
 ```sh
 python3 scripts/input_lock.py audit --purpose probe --report out/m31-audit.json
 python3 scripts/nightly_toolchain.py verify --controlled-probe --report out/m31-verify.json
-ref=$(git log -1 --diff-filter=A --format=%H -- toolchains/m31-5.0.0-b6.lock.json)
+ref=$(git log -1 --diff-filter=A --format=%H -- toolchains/m31-5.1.0-b2.lock.json)
 python3 scripts/dev.py build-sdk --controlled-probe --source-ref "$ref" --output-dir out/m31-replay
 ```
 
@@ -218,7 +220,7 @@ CI workflow 继续调用这些共享入口，本任务不改变分级调度或�
 
 现有 `.cache/quickjs/<commit>-<patch-prefix>/source`、
 `.cache/toolchains/cosmocc/<archive-sha>/{archive.zip,tree}`、派生 native view、
-`.cache/sources/ape-loader/<commit>` 和 Zig 布局不变，不重打包 ZIP、不搬迁缓存或补做 chmod。
+`.cache/sources/ape-loader/<commit>` 和 Zig 布局不变。5.1.0 仅在新候选解包时对批准清单赋执行位。不得重新打包 ZIP、搬迁已有缓存或对旧缓存补做 chmod。派生工具逐个核对 0555 和可执行性，保留实测模式。
 缺失/损坏只会拒绝；普通构建不隐式联网或修复。复用缓存仍逐次验证完整内容、模式/链接与
 实际工具行为；DrvFS 限制遵循[环境合同](environment.md)。新构建在 `.cache/build/` 的唯一
 工作目录生成，不混用旧对象。回退时恢复消费者和旧入口版本，保留新锁、原清单及所有原始缓存
