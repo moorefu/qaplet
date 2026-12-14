@@ -2,18 +2,52 @@
 import json
 import copy
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/input_lock.py"
 
 
 class InputLockContract(unittest.TestCase):
+    def test_full_validation_is_explicit_digest_bound_and_distinct_from_probe(self):
+        with tempfile.TemporaryDirectory(prefix="qaplet-validation-") as temp:
+            repo = Path(temp)
+            self.copied_repo(repo)
+            path = repo / "toolchains/qaplet.lock.json"
+            data = json.loads(path.read_bytes())
+            data["lock_state"] = "selected_pending_validation"
+            path.write_bytes(json.dumps(data).encode())
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            key = "QAPLET_VALIDATION_LOCK_SHA256"
+            for invalid in ("", "true", "1" * 64, digest.upper()):
+                with patch.dict(os.environ, {key: invalid}):
+                    self.assertNotEqual(self.run_cli("--lock", path)[0].returncode, 0)
+            with patch.dict(os.environ, {key: digest}):
+                result, checked = self.run_cli("--lock", path)
+                self.assertEqual(result.returncode, 0, checked)
+                self.assertEqual(checked["input_lock"]["lock_state"], "selected_pending_validation")
+                self.assertEqual(checked["input_lock"]["validation_scope"], "candidate")
+                self.assertFalse(checked["release_ready"])
+                _, probe = self.run_cli("--lock", path, "--purpose", "probe")
+                self.assertNotEqual(checked["input_lock"], probe["input_lock"])
+                other = path.with_name("alternate.json")
+                shutil.copyfile(path, other)
+                self.assertNotEqual(self.run_cli("--lock", other)[0].returncode, 0)
+                path.write_bytes(path.read_bytes() + b"\n")
+                self.assertNotEqual(self.run_cli("--lock", path)[0].returncode, 0)
+                os.environ[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+                (repo / "scripts/build_ape.py").write_bytes(b"changed")
+                result, refused = self.run_cli("--lock", path)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("recipe conflict", refused["reason"])
+
     def copied_repo(self, destination):
         for name in ("scripts", "toolchains", "third_party", "tests/native"):
             shutil.copytree(ROOT / name, destination / name,
@@ -62,6 +96,8 @@ class InputLockContract(unittest.TestCase):
             invalid = json.loads(fixture.read_bytes())
             invalid["lock_state"] = "pinned"
             fixture.write_text(json.dumps(invalid), encoding="utf-8")
+            ordinary = dict(os.environ)
+            ordinary.pop("QAPLET_VALIDATION_LOCK_SHA256", None)
             commands = [("quickjs_source.py", "verify"), ("nightly_toolchain.py", "verify"),
                         ("ape_helpers.py", "verify"), ("startup_loaders.py", "verify"),
                         ("build_ape.py", "build"), ("native_io.py", "build"),
@@ -70,7 +106,7 @@ class InputLockContract(unittest.TestCase):
                 with self.subTest(script=script):
                     report = repo / "out" / (script + ".json")
                     result = subprocess.run([sys.executable, str(repo / "scripts" / script), operation,
-                                             "--report", str(report)], cwd=repo, capture_output=True,
+                                             "--report", str(report)], cwd=repo, env=ordinary, capture_output=True,
                                             text=True, timeout=30)
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                     actual = json.loads(report.read_text(encoding="utf-8"))

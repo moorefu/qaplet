@@ -15,6 +15,25 @@ CLI = ROOT / "scripts/ci_tiers.py"
 
 
 class CITiersContract(unittest.TestCase):
+    def test_candidate_validation_only_on_exact_branch_and_exact_lock(self):
+        lock = ROOT / "toolchains/qaplet.lock.json"
+        digest = hashlib.sha256(lock.read_bytes()).hexdigest()
+        expected = ("${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') "
+                    "&& github.ref == 'refs/heads/codex/m3.1-cosmocc-5.1.0' && '" + digest + "' || '' }}")
+        self.assertEqual(json.loads(lock.read_bytes())["lock_state"], "selected_pending_validation")
+        key = "QAPLET_VALIDATION_LOCK_SHA256"
+        for name in ("foundation", "workflow-tools", "m0", "m3-acceptance", "svc-scm", "svc-job"):
+            workflow = json.loads((ROOT / ".github/workflows" / (name + ".yml")).read_bytes())
+            with self.subTest(workflow=name):
+                self.assertEqual(workflow["env"][key], expected)
+                for job in workflow["jobs"].values():
+                    self.assertNotIn(key, job.get("env", {}))
+                    for step in job["steps"]:
+                        self.assertNotIn(key, step.get("env", {}))
+                        if "scripts/offline_integrity.py run" in step.get("run", ""):
+                            sudo = shlex.split(step["run"].splitlines()[-1])
+                            self.assertIn(key, sudo[1].removeprefix("--preserve-env=").split(","))
+
     def test_only_intel_native_startup_gets_the_longer_job_allowance(self):
         original = (ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory(prefix="qaplet-native-startup-watchdog-") as temp:

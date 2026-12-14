@@ -67,7 +67,8 @@ class StartupContract(unittest.TestCase):
             shutil.copytree(producer_path.parent / "artifacts", artifacts)
             loaders = work / "loaders"
             loaders.mkdir()
-            for state in (None, "selected_pending_validation"):
+            other = "pinned" if current["lock_state"] == "selected_pending_validation" else "selected_pending_validation"
+            for state in (None, other):
                 bundle = {"schema_version": 1, "report_kind": "ape-loaders", "status": "pass", "helpers": []}
                 if state:
                     bundle["input_lock"] = dict(current, lock_state=state)

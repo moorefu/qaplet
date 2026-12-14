@@ -80,7 +80,9 @@ class OfflineIntegrityContract(unittest.TestCase):
             argv = [sys.executable, str(CLI), "compare", "--first-build", str(work / "first/build.json"),
                     "--second-build", str(work / "second/build.json"), "--report", str(work / "compare.json")]
             if probe:
-                ordinary = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+                unapproved = dict(os.environ)
+                unapproved.pop("QAPLET_VALIDATION_LOCK_SHA256", None)
+                ordinary = subprocess.run(argv, env=unapproved, capture_output=True, text=True, timeout=20)
                 self.assertEqual(ordinary.returncode, 1)
                 self.assertIn("selected_pending_validation", ordinary.stdout)
                 argv.extend(options)

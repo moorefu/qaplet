@@ -1,4 +1,7 @@
 {
+  "env": {
+    "QAPLET_VALIDATION_LOCK_SHA256": "${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/codex/m3.1-cosmocc-5.1.0' && 'fefdce9f50dc78b35ce5e4a8e791275ebf9852a973e1584c317b307e602562aa' || '' }}"
+  },
   "name": "M0 Fast / Cross / Full (locked inputs)",
   "on": {
     "push": {
@@ -1032,7 +1035,7 @@
         },
         {
           "name": "Execute disconnected pair and supplier refusals",
-          "run": "mkdir -p out/full-offline/offline\nsudo --preserve-env=GITHUB_ACTIONS,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_WORKFLOW,GITHUB_SHA,RUNNER_OS,RUNNER_ARCH,RUNNER_NAME,ImageOS,ImageVersion python scripts/offline_integrity.py run --cache-root \"$PWD/.cache\" --uid \"$(id -u)\" --gid \"$(id -g)\" --report out/full-offline/offline/offline-integrity.json"
+          "run": "mkdir -p out/full-offline/offline\nsudo --preserve-env=QAPLET_VALIDATION_LOCK_SHA256,GITHUB_ACTIONS,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_WORKFLOW,GITHUB_SHA,RUNNER_OS,RUNNER_ARCH,RUNNER_NAME,ImageOS,ImageVersion python scripts/offline_integrity.py run --cache-root \"$PWD/.cache\" --uid \"$(id -u)\" --gid \"$(id -g)\" --report out/full-offline/offline/offline-integrity.json"
         },
         {
           "name": "Seal current offline recipe and helper bytes for transport",

@@ -12,6 +12,10 @@ import re
 
 
 def read_json(path):
+    return parse_json(path.read_text(encoding="utf-8"))
+
+
+def parse_json(text):
     def unique_keys(pairs):
         result = {}
         for key, value in pairs:
@@ -19,7 +23,7 @@ def read_json(path):
                 raise ValueError("Duplicate JSON key: " + key)
             result[key] = value
         return result
-    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+    return json.loads(text, object_pairs_hook=unique_keys)
 
 
 def validate(value, schema, location="report"):

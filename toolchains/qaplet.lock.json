@@ -148,8 +148,8 @@
     },
     {
       "path": "scripts/evidence.py",
-      "sha256": "0276e5e556ffe827caf7e5b2f2ae462148c60918e924af4b953a6818d6d96f53",
-      "size_bytes": 7781
+      "sha256": "ca095533f951d7174047dd49ef2693465bd20ccbbb962872721ce3cb65bc4592",
+      "size_bytes": 7833
     },
     {
       "path": "scripts/foundation.py",
@@ -158,8 +158,8 @@
     },
     {
       "path": "scripts/input_lock.py",
-      "sha256": "19b351cd24a060a85969963c2287aaedb6adab0b25b827dffca55865b150224f",
-      "size_bytes": 26072
+      "sha256": "0ebcc8f47140991800b66d29b3d7181547267d14404443ae567e2ae4e372796a",
+      "size_bytes": 26892
     },
     {
       "path": "scripts/native_toolchain.py",

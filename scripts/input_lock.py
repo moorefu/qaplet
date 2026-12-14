@@ -13,7 +13,7 @@ import sys
 from typing import NamedTuple
 import uuid
 
-from evidence import read_json
+from evidence import parse_json, read_json
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "toolchains/qaplet.lock.json"
@@ -117,15 +117,24 @@ class InputLock:
         self.root = lock_root(self.path)
         if self.path.is_symlink() or self.path.resolve() != self.path:
             raise ValueError("Unified input lock must be physical")
-        self.value = value = read_json(self.path)
+        raw = self.path.read_bytes()
+        self.digest = sha(raw)
+        self.value = value = parse_json(raw.decode("utf-8"))
         if not isinstance(value, dict) or value.get("schema") != "qaplet.toolchain-lock.v3":
             raise ValueError("Unsupported unified input lock schema")
         if value.get("lock_state") not in ("pinned", "selected_pending_validation"):
             raise ValueError("Unknown input lock state")
         if purpose not in ("build", "fetch", "probe"):
             raise ValueError("Unknown input consumption purpose")
-        if value["lock_state"] != "pinned" and purpose == "build":
-            raise ValueError("selected_pending_validation is restricted to explicit fetch or controlled probe")
+        # Full validation uses the regular producers and strict readers. The
+        # approved digest comes from the caller, never from the file under test.
+        self.validation = purpose == "build" and value["lock_state"] == "selected_pending_validation"
+        approved = os.environ.get("QAPLET_VALIDATION_LOCK_SHA256")
+        if self.validation:
+            if self.path.name != LOCK.name or approved != self.digest:
+                raise ValueError("selected_pending_validation requires an explicit probe or exact validation lock SHA-256")
+        elif purpose == "build" and approved:
+            raise ValueError("Candidate validation conflicts with a pinned input")
         if set(value["manifests"]) != set(MANIFESTS):
             raise ValueError("Incomplete component/helper manifest inventory")
         self.components = {}
@@ -222,7 +231,12 @@ class InputLock:
         return self.components[key]
 
     def identity(self):
-        return {**file_identity(self.path, self.path.relative_to(self.root).as_posix()), "schema": self.value["schema"],
+        current = file_identity(self.path, self.path.relative_to(self.root).as_posix())
+        if current["sha256"] != self.digest:
+            raise ValueError("Unified input lock changed after resolution")
+        if self.validation:
+            current["validation_scope"] = "candidate"
+        return {**current, "schema": self.value["schema"],
                 "lock_state": self.value["lock_state"],
                 "input_id": sha(canonical({key: self.value[key] for key in
                                          ("selection", "manifests", "metadata", "recipes", "policy")}))}

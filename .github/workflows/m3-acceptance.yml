@@ -3,7 +3,8 @@
   "on": {
     "push": {
       "branches": [
-        "codex/m3-acceptance"
+        "codex/m3-acceptance",
+        "codex/m3.1-cosmocc-5.1.0"
       ]
     },
     "workflow_dispatch": {
@@ -24,6 +25,7 @@
     "contents": "read"
   },
   "env": {
+    "QAPLET_VALIDATION_LOCK_SHA256": "${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/codex/m3.1-cosmocc-5.1.0' && 'fefdce9f50dc78b35ce5e4a8e791275ebf9852a973e1584c317b307e602562aa' || '' }}",
     "GIT_CONFIG_COUNT": "1",
     "GIT_CONFIG_KEY_0": "core.autocrlf",
     "GIT_CONFIG_VALUE_0": "false"
@@ -819,7 +821,7 @@
     },
     "extended-endurance": {
       "needs": "supply",
-      "if": "${{ always() && !cancelled() && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' && github.event_name == 'workflow_dispatch' && inputs.workload == 'native-and-soak' }}",
+      "if": "${{ always() && !cancelled() && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' && ((github.event_name == 'workflow_dispatch' && inputs.workload == 'native-and-soak') || (github.event_name == 'push' && github.ref == 'refs/heads/codex/m3.1-cosmocc-5.1.0')) }}",
       "runs-on": "${{ matrix.runner }}",
       "timeout-minutes": 145,
       "strategy": {

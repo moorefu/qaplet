@@ -587,7 +587,7 @@ class M3WorkflowContract(unittest.TestCase):
 
     def test_five_native_targets_consume_exact_ubuntu_supply(self):
         workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
-        self.assertEqual(workflow['on']['push']['branches'], ['codex/m3-acceptance'])
+        self.assertEqual(workflow['on']['push']['branches'], ['codex/m3-acceptance', 'codex/m3.1-cosmocc-5.1.0'])
         self.assertEqual(workflow['permissions'], {'contents': 'read'})
         self.assertEqual(workflow['env']['GIT_CONFIG_VALUE_0'], 'false')
         jobs = workflow['jobs']
@@ -635,6 +635,8 @@ class M3WorkflowContract(unittest.TestCase):
                 self.assertEqual(other, [])
         self.assertEqual(workflow['on']['workflow_dispatch']['inputs']['workload']['default'], 'native')
         self.assertIn("inputs.workload == 'native-and-soak'", jobs['extended-endurance']['if'])
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/codex/m3.1-cosmocc-5.1.0'",
+                      jobs['extended-endurance']['if'])
 
     def test_zero_child_exit_without_raw_receipt_cannot_pass(self):
         with tempfile.TemporaryDirectory() as directory:
