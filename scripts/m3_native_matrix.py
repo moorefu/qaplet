@@ -708,9 +708,12 @@ def collect_oracle(args):
                 maps.append(handoff[key]["path"] + "=" + str(local / location))
         originals = Originals(maps)
         supplier = originals.read(handoff["supplier"])
-        consume_scoped_identity(supplier, {}, False)
+        consume_scoped_identity(supplier, index_inputs, False)
         require((supplier["report_kind"], supplier["scope"], supplier["status"], supplier["host"]["os"])
                 == ("qaplet-sdk", "build", "pass", "Linux"), "A passing Ubuntu SDK build is required")
+        recipe = supplier["sdk_recipe"]
+        require(recipe["working_tree_dirty"] is False and recipe["git_commit"] == handoff["source"]
+                and recipe["sha256"] == handoff["recipe"], "Oracle SDK source or recipe differs from handoff")
         audited_cli, = (row for row in supplier["artifacts"] if row["name"] == "qaplet")
         require(audited_cli["audit"]["status"] == "pass" and same(identity(args.cli), audited_cli),
                 "Oracle CLI differs from the audited SDK executable")
@@ -2346,7 +2349,8 @@ def evaluate(args, *, originals=None):
         if provided.get("oracle"):
             try:
                 replay_target_oracle(originals, provided["oracle"], target, supply_ref, handoff, inventory, row,
-                                     selected_acquisition, builtin_selected="builtin_capabilities" in provided)
+                                     selected_acquisition, builtin_selected="builtin_capabilities" in provided,
+                                     expected_lock=evidence["input_lock"])
             except (OSError, ValueError, KeyError, TypeError) as error:
                 row["oracle_error"] = str(error)
         replay_public_cases(originals, provided, target, supply_ref, handoff, row,
@@ -2552,10 +2556,12 @@ def historical_current_ci_suites(originals, handoff, target, inventory, recipe_s
 
 
 def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inventory, row, selected_acquisition,
-                         *, builtin_selected=False):
+                         *, builtin_selected=False, expected_lock=None):
     index = originals.read(index_ref)
     require(not index.get("controlled_probe") and index.get("scope") != "controlled-runner-probe",
             "Controlled Oracle probes cannot enter formal replay")
+    if expected_lock is not None:
+        require(index.get("input_lock") == expected_lock, "Oracle index differs from the selected SDK input lock")
     require(index["target"] == target and same(index["handoff"], supply_ref), "Oracle index target/supply differs")
     native_host(index["host"], target)
     load_supply(originals.file(index["handoff"]), originals.file(index["cli"]))

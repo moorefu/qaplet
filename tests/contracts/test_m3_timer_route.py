@@ -80,7 +80,8 @@ class NativeTimerRoute(unittest.TestCase):
             handoff, cli = root / "handoff.json", root / "qaplet.com"
             cli.write_bytes(b"selected CLI")
             supplier = oracle_supplier_fixture(cli)
-            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "supplier": identity(supplier)}),
+            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "source": "a" * 40, "recipe": "b" * 64,
+                                "supplier": identity(supplier)}),
                                encoding="utf-8")
             observed = []
 

@@ -97,14 +97,23 @@ class StrictEvidenceCLI(unittest.TestCase):
     def test_publication_artifact_and_hardlink_are_protected_before_preflight(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            binary, alias = root / "job.com", root / "result.json"
+            distribution = root / "artifacts"
+            distribution.mkdir()
+            binary, alias = distribution / "job.com", root / "result.json"
             binary.write_bytes(b"retained")
             os.link(binary, alias)
+            commands, sidecar = distribution / "job.build-commands.log", distribution / "job.com.dbg"
+            commands.write_bytes(b"retained")
+            sidecar.write_bytes(b"retained")
+            os.link(sidecar, root / "debug-link")
+            os.link(commands, root / "command-link")
             producer, inputs, config = root / "job.json", root / "reports.json", root / "selection.json"
-            producer.write_text(json.dumps({"artifacts": [{"path": str(binary)}]}), encoding="utf-8")
-            inputs.write_text(json.dumps({"reports": [str(producer)]}), encoding="utf-8")
+            producer.write_text(json.dumps({"artifacts": [{"path": str(binary),
+                "build_commands": {"path": str(commands)}, "headers": {"sidecars": [{"path": str(sidecar)}]}}]}),
+                encoding="utf-8")
+            inputs.write_text(json.dumps({"reports": [str(binary), str(producer)]}), encoding="utf-8")
             config.write_text(json.dumps({"publication_inputs": str(inputs)}), encoding="utf-8")
-            for path in (binary, alias):
+            for path in (binary, alias, commands, sidecar, root / "debug-link", root / "command-link"):
                 result = subprocess.run([sys.executable, str(ROOT / "scripts/check_evidence.py"), "--preflight-only",
                                          "--config", str(config), "--report", str(path)], capture_output=True, timeout=30)
                 self.assertNotEqual(result.returncode, 0)

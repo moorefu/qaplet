@@ -124,7 +124,7 @@ def build(args):
                   handoff=identity(args.handoff), supplier=identity(args.supplier), archive=archive,
                   source=handoff['source'], recipe=handoff['recipe'], sdk=handoff['sdk'],
                   cli=next(row for row in handoff['primary_artifacts'] if row['path'].endswith('qaplet.com')),
-                  commands=[], input_lock=locked.identity(), portable_helpers=supply['portable_helpers'])
+                  commands=[], input_lock=locked.identity())
     try:
         if args.controlled_probe:
             report.update(controlled_probe=True,
@@ -485,7 +485,15 @@ def run_host(args):
         require(manifest is None, 'Only Darwin workloads select a loader manifest')
         # A short sensitivity run may use a native Linux test script without an APE loader.
         if measured['os'] != 'Linux' or loader or not args.short:
-            loader_route({'host': measured, 'loader': loader}, producer, Path,
+            authority = producer
+            if measured['os'] == 'Linux' and measured['execution_arch'] == 'aarch64' and measured['page_size'] == 65536:
+                # CI stages Ubuntu originals beside the transported endurance directory.
+                sdk = selection.parent.parent / 'sdk/build.json'
+                if not sdk.is_file():
+                    sdk = Path(producer['supplier']['path'])
+                require_identity(sdk, producer['supplier'])
+                authority = read_json(sdk)
+            loader_route({'host': measured, 'loader': loader}, authority, Path,
                          controlled_probe=args.controlled_probe)
     directory = args.output_dir.resolve()
     directory.mkdir(parents=True, exist_ok=False)

@@ -884,7 +884,8 @@ class OracleInvocationContract(unittest.TestCase):
             cli.write_bytes(b"selected CLI")
             loader.write_bytes(b"unbound loader")
             supplier = oracle_supplier_fixture(cli)
-            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "supplier": identity(supplier), "replay": {}}),
+            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "source": "a" * 40, "recipe": "b" * 64,
+                                "supplier": identity(supplier), "replay": {}}),
                                encoding="utf-8")
             host = {"os": "Linux", "cpu": "aarch64", "execution_arch": "aarch64", "execution_mode": "native",
                     "kernel": "6.8", "page_size": 4096}
@@ -978,7 +979,8 @@ class OracleInvocationContract(unittest.TestCase):
             handoff, cli = root / "handoff.json", root / "qaplet.com"
             cli.write_bytes(b"selected CLI")
             supplier = oracle_supplier_fixture(cli)
-            write_json(handoff, {"status": "pass", "primary_artifacts": [identity(cli)], "supplier": identity(supplier)})
+            write_json(handoff, {"status": "pass", "primary_artifacts": [identity(cli)], "source": "a" * 40, "recipe": "b" * 64,
+                                "supplier": identity(supplier)})
             windows_child = root / "sdk/process-child.exe"
             windows_child.parent.mkdir()
             windows_child.touch()
@@ -1243,7 +1245,8 @@ class OracleInvocationContract(unittest.TestCase):
             handoff, cli = root / "handoff.json", root / "qaplet.com"
             cli.write_bytes(b"selected CLI")
             supplier = oracle_supplier_fixture(cli)
-            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "supplier": identity(supplier), "replay": {}}),
+            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "source": "a" * 40, "recipe": "b" * 64,
+                                "supplier": identity(supplier), "replay": {}}),
                                encoding="utf-8")
             host = {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
                     "kernel": "10", "page_size": 4096}
@@ -1261,7 +1264,8 @@ class OracleInvocationContract(unittest.TestCase):
                 self.assertTrue((args.output_dir / "index.json").is_file())
 
             cli.write_bytes(b"changed after supplier audit")
-            write_json(handoff, {"status": "pass", "supplier": identity(supplier), "primary_artifacts": [identity(cli)]})
+            write_json(handoff, {"status": "pass", "source": "a" * 40, "recipe": "b" * 64,
+                                "supplier": identity(supplier), "primary_artifacts": [identity(cli)]})
             args.output_dir = root / "wrong-cli"
             with patch("m3_native_matrix.node_oracle.measured_host", return_value=host), \
                     patch("m3_native_matrix.node_oracle.differential") as execute, \
@@ -1270,7 +1274,8 @@ class OracleInvocationContract(unittest.TestCase):
             execute.assert_not_called()
             self.assertFalse(args.output_dir.exists())
             supplier.write_text(json.dumps({"input_lock": {}, "controlled_probe": True}), encoding="utf-8")
-            write_json(handoff, {"status": "pass", "supplier": identity(supplier), "primary_artifacts": [identity(cli)]})
+            write_json(handoff, {"status": "pass", "source": "a" * 40, "recipe": "b" * 64,
+                                "supplier": identity(supplier), "primary_artifacts": [identity(cli)]})
             args.output_dir = root / "wrong-scope"
             with patch("m3_native_matrix.node_oracle.measured_host", return_value=host), \
                     patch("m3_native_matrix.node_oracle.differential") as execute, \
@@ -1629,7 +1634,8 @@ class PathURLRouteContract(unittest.TestCase):
             handoff, cli = root / 'handoff.json', root / 'qaplet.com'
             cli.touch()
             supplier = oracle_supplier_fixture(cli)
-            write_json(handoff, {'status': 'pass', 'primary_artifacts': [identity(cli)], "supplier": identity(supplier)})
+            write_json(handoff, {'status': 'pass', 'primary_artifacts': [identity(cli)], "source": "a" * 40, "recipe": "b" * 64,
+                                "supplier": identity(supplier)})
             for current_ci in (False, True):
                 for label, unavailable, reason in (
                     ('system-drive', on_system_drive, 'distinct from the system drive'),
@@ -1990,7 +1996,7 @@ class NativeDifferentialRouteContract(unittest.TestCase):
                    "input_lock": identity(ROOT / "toolchains/qaplet.lock.json"), "archive": identity(archive),
                    "supplier": identity(supplier), "primary_artifacts": [identity(cli)]}
         write_json(supply, handoff)
-        index_doc = {"target": target, "host": {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64",
+        index_doc = {"input_lock": InputLock().identity(), "target": target, "host": {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64",
                      "execution_mode": "native", "kernel": "test", "page_size": 4096},
                      "handoff": identity(supply), "cli": identity(cli), "loader": None,
                      "acquisition": identity(acquisition), "suites": {SUITE: {}}}
@@ -2459,7 +2465,7 @@ class NativeM3MatrixContract(unittest.TestCase):
             acquisition = identity(archive)
             oracle = root / "node-oracle-capabilities-suite.json"
             write_json(oracle, {})
-            write_json(index, {"target": target, "scope": "current-ci", "host": host, "loader": None,
+            write_json(index, {"input_lock": InputLock().identity(), "target": target, "scope": "current-ci", "host": host, "loader": None,
                                "handoff": identity(handoff), "cli": identity(cli),
                                "acquisition": acquisition, "suites": {capabilities.SUITE: identity(oracle)}})
             malformed = root / "rejected.json"

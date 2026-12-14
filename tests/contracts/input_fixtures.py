@@ -12,6 +12,7 @@ def oracle_supplier_fixture(cli):
     from workflow_support import identity
     supplier = cli.with_name("supplier.json")
     data = dict(report_kind="qaplet-sdk", scope="build", status="pass", host={"os": "Linux"},
+                sdk_recipe=dict(working_tree_dirty=False, git_commit="a" * 40, sha256="b" * 64),
                 input_lock=current_input_identity(),
                 artifacts=[dict(identity(cli), name="qaplet", audit={"status": "pass"})])
     supplier.write_text(json.dumps(data), encoding="utf-8")

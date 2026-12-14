@@ -75,7 +75,8 @@ class SyncFileCatalog(unittest.TestCase):
             handoff, cli = root / 'handoff.json', root / 'qaplet.com'
             cli.touch()
             supplier = oracle_supplier_fixture(cli)
-            write_json(handoff, {'status': 'pass', 'primary_artifacts': [identity(cli)], "supplier": identity(supplier)})
+            write_json(handoff, {'status': 'pass', 'primary_artifacts': [identity(cli)], "source": "a" * 40, "recipe": "b" * 64,
+                                "supplier": identity(supplier)})
             for target in ('darwin-x64', 'darwin-arm64'):
                 with self.subTest(target=target):
                     output = root / target
