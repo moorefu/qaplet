@@ -428,7 +428,7 @@
       ],
       "if": "${{ always() && !cancelled() && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' }}",
       "runs-on": "${{ matrix.runner }}",
-      "timeout-minutes": 70,
+      "timeout-minutes": "${{ matrix.runner == 'macos-15-intel' && 90 || 70 }}",
       "strategy": {
         "fail-fast": false,
         "matrix": {

@@ -48,7 +48,16 @@ DARWIN_CACHE_LIMIT = 6 << 30
 DARWIN_CUSTODY_LIMIT = 64 << 20
 DARWIN_INPUTS = 'system-runtime'
 DARWIN_HASH = 'system-runtime-source-hashes'
-DARWIN_NATIVE_TIMEOUT = 120
+# Frozen collectors a9d31da9 through b02733b3 used 120 seconds for both phases.
+# Replay selects the original policy from Git, never from the command's claim.
+DARWIN_FIXED_HASH_COLLECTORS = frozenset({
+    '885f4f8951f7721ddd5eca437122cf8f0b98e86ea8c8def582053afb5b6e2130',
+    'abd640fc7f6b6c3d61cf22adc30712a6597f8515226751a4aadf282107bdc24f',
+    '046fd3587f8c08cbe316e7438d374475e1baec7b8c8c9a82c85a157612d0f9ef',
+    '54912ff536b8c548d41462e135bce6c3352404e1ff238fd755a5d93ea402e08c',
+    'cefa94fd950d686f0de6d2d5fae17761272af5ed44dd9e57dc7732a2a9435642',
+    '63f9ce194a55a6c5ff0a9fc0661364b63f07058d2410f11adae9733aa95e3c90',
+})
 DARWIN_NATIVE_HASHES = {phase: 'system-runtime-native-' + phase for phase in ('before', 'after')}
 DARWIN_OWNER = 'system-cache-ownership'
 DARWIN_SIGNATURE = 'root-node-signature'
@@ -312,7 +321,15 @@ def darwin_native_copies(roots, names):
     return {name: {side: darwin_cache_copy(root, name) for side, root in roots.items()} for name in names}
 
 
-def collect_darwin_native_hashes(directory, roots, detail, controls, phase, names):
+def darwin_native_timeout(target, phase, *, collector_sha256=None):
+    # Intel preflight reads both the host cache and its staged copy (~10 GB).
+    # The final check reads only the staged copy.
+    if target == 'darwin-x64' and phase == 'before' and collector_sha256 not in DARWIN_FIXED_HASH_COLLECTORS:
+        return 240
+    return 120
+
+
+def collect_darwin_native_hashes(directory, roots, detail, controls, target, phase, names):
     copies = darwin_native_copies(roots, names)
     require(all(members['product'] == members['oracle'] for members in copies.values()),
             'Darwin native bootstrap copies must be linked within the two owned roots')
@@ -322,7 +339,8 @@ def collect_darwin_native_hashes(directory, roots, detail, controls, phase, name
     argv, expected = darwin_native_hash_input(detail['runtime'], names, phase)
     name = DARWIN_NATIVE_HASHES[phase]
     detail.setdefault('native_runtime_copies', {})[phase] = copies
-    command = capture_posix_root(directory / name, argv, controls, name, detail, timeout=DARWIN_NATIVE_TIMEOUT)
+    command = capture_posix_root(directory / name, argv, controls, name, detail,
+                                 timeout=darwin_native_timeout(target, phase))
     require(clean_capture(command) and read_capture(command) == (expected, b''),
             'Darwin native bootstrap hashes differ: ' + phase)
     require(darwin_native_copies(roots, names) == copies, 'Darwin native bootstrap copies changed while hashing')
@@ -376,7 +394,7 @@ def darwin_runtime(directory, roots, target, row, controls):
         # host without adding operating system binaries to the public originals.
         unretained = sorted(runtime.keys() - row['retained_runtime'].keys())
         if unretained:
-            collect_darwin_native_hashes(directory, roots, row, controls, 'before', unretained)
+            collect_darwin_native_hashes(directory, roots, row, controls, target, 'before', unretained)
         yield
         for name, member in runtime.items():
             member['after'] = {side: identity(root / name.lstrip('/')) for side, root in roots.items()}
@@ -384,7 +402,7 @@ def darwin_runtime(directory, roots, target, row, controls):
                 require(all(darwin_cache_copy(root, name) == row['cache_ownership'][name]['after']
                             for root in roots.values()), 'Darwin shared-cache copy ownership changed during execution')
         if unretained:
-            collect_darwin_native_hashes(directory, roots, row, controls, 'after', unretained)
+            collect_darwin_native_hashes(directory, roots, row, controls, target, 'after', unretained)
     finally:
         if 'unretired_root_command' not in row:
             for path in reversed(created):
@@ -1426,6 +1444,7 @@ def replay_darwin_native_hashes(originals, root, directory, target, detail, cont
                 'Darwin native bootstrap after hashes require both owned-root assertions and unchanged copies')
 
     verified = {}
+    collector_sha256 = identity(originals.product_checkout / COLLECTOR)['sha256']
     for phase, command in commands.items():
         members = copies[phase]
         require(members.keys() == names, 'Darwin native bootstrap copy inventory differs')
@@ -1444,8 +1463,9 @@ def replay_darwin_native_hashes(originals, root, directory, target, detail, cont
 
         argv, expected = darwin_native_hash_input(runtime, names, phase)
         work = directory / DARWIN_NATIVE_HASHES[phase]
+        budget = darwin_native_timeout(target, phase, collector_sha256=collector_sha256)
         replay_observed_command(originals, command, root, work, target, argv, files,
-                                control=True, timeout=DARWIN_NATIVE_TIMEOUT)
+                                control=True, timeout=budget)
         if command['supervisor_reason'] is not None:
             replay_interrupted_darwin_cleanup(originals, command)
         require(sum(ref['size_bytes'] for ref in command['logs'].values()) <= LIMIT,

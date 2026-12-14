@@ -88,10 +88,14 @@ class RootReplayFixture:
             command['supervisor_cleanup'] = cleanup
         return command
 
+    def darwin_cache(self):
+        arch = 'x86_64h' if self.target == 'darwin-x64' else 'arm64e'
+        return '/System/Library/dyld/dyld_shared_cache_' + arch
+
     def darwin_setup(self, *, hash_code=0, hash_reason=None, owner_code=0):
         dyld = root_metadata.DYLD
         system = root_metadata.CACHE_DIRECTORY
-        cache = system + '/dyld_shared_cache_arm64e'
+        cache = self.darwin_cache()
         runtime, retained = {}, {}
         for name in (dyld, cache):
             ref = self.write(self.directory / root_metadata.DARWIN_INPUTS / name.lstrip('/'), name.encode())
@@ -166,7 +170,7 @@ class RootReplayFixture:
     def darwin_large_runtime(self):
         detail, controls = self.record['details'], self.record['commands']
         dyld = '/usr/lib/dyld'
-        cache = '/System/Library/dyld/dyld_shared_cache_arm64e'
+        cache = self.darwin_cache()
         ref = detail['retained_runtime'].pop(cache)
         raw = self.local / PurePosixPath(ref['path']).relative_to(self.root)
         raw.unlink()
@@ -195,7 +199,7 @@ class RootReplayFixture:
                 cache: {'product': dict(inode), 'oracle': dict(inode)}}
             controls[name] = self.capture(name, ['/usr/bin/shasum', '-a', '256', *paths], second,
                                           stdout=''.join(f"{'b' * 64}  {path}\n" for path in paths).encode(),
-                                          timeout=120)
+                                          timeout=240 if self.target == 'darwin-x64' and phase == 'before' else 120)
 
 
 class NativeCjsRootMetadata(unittest.TestCase):
@@ -424,6 +428,31 @@ class NativeCjsRootMetadata(unittest.TestCase):
             self.assertEqual(replayed['status'], 'pass')
             self.assertEqual(replayed['provisioning']['missing'], [])
             self.assertEqual(set(replayed['provisioning']['native_hashes']), {'before', 'after'})
+
+    def test_intel_native_hash_budget_only_doubles_for_source_plus_copy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            case = RootReplayFixture(Path(temporary).resolve(), 'darwin-x64')
+            case.darwin_cold_setup()
+            case.darwin_native_hashes(*case.darwin_large_runtime())
+            self.assertEqual(case.replay()['status'], 'pass')
+            controls = case.record['commands']
+            for phase, wrong in (('before', 120), ('before', 241), ('after', 240)):
+                with self.subTest(phase=phase, timeout=wrong):
+                    with patch.dict(controls['system-runtime-native-' + phase], timeout_seconds=wrong):
+                        with self.assertRaisesRegex(ValueError, 'supervision bounds differ'):
+                            case.replay()
+            before = 'system-runtime-native-before'
+            argv = controls[before]['argv']
+            controls[before] = case.capture(before, argv, 5, timeout=240,
+                                            stdout=f"{'b' * 64}  {argv[-2]}\n".encode())
+            with self.assertRaisesRegex(ValueError, 'bootstrap hashes differ: before'):
+                case.replay()
+
+    def test_historical_intel_collector_keeps_its_original_hash_budget(self):
+        prior = '63f9ce194a55a6c5ff0a9fc0661364b63f07058d2410f11adae9733aa95e3c90'
+        self.assertEqual(root_metadata.darwin_native_timeout('darwin-x64', 'before', collector_sha256=prior), 120)
+        self.assertEqual(root_metadata.darwin_native_timeout('darwin-arm64', 'before'), 120)
+        self.assertEqual(root_metadata.darwin_native_timeout('darwin-x64', 'after'), 120)
 
     def test_darwin_native_hashes_bind_both_phases_to_the_same_staged_file(self):
         for mutation, error in (

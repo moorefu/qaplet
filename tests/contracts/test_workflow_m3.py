@@ -117,6 +117,7 @@ class M3WorkflowContract(unittest.TestCase):
 
     def test_native_terminal_steps_leave_time_to_upload_raw_evidence(self):
         native = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']['native']
+        self.assertEqual(native['timeout-minutes'], "${{ matrix.runner == 'macos-15-intel' && 90 || 70 }}")
         steps = native['steps']
         upload, = (step for step in steps
                    if step.get('with', {}).get('name') == 'm3-native' + NATIVE_ARTIFACT_SUFFIX)
@@ -130,7 +131,7 @@ class M3WorkflowContract(unittest.TestCase):
                 self.assertIs(type(budget), int)
                 self.assertGreaterEqual(budget, 3)
                 self.assertLessEqual(budget, 8)
-                self.assertLess(budget, native['timeout-minutes'])
+                self.assertLess(budget, 70)
                 self.assertNotIn('continue-on-error', run)
 
     def test_checkpoint_c_routes_one_ubuntu_build_to_all_five_native_targets(self):
