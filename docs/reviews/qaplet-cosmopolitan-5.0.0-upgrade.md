@@ -1,6 +1,6 @@
 # Cosmopolitan 5.0.0 候选与 A/B/C 对照
 
-2026-12-14。当前状态为 **B5 / selected_pending_validation**，`release_ready=false`。本记录的路径以仓库根或本机证据根 `out/m31/` 为准。未取得五原生和正式严格判定，禁止晋级。[两轴复审](qaplet-m31-candidate-review.md)记录静态问题。C 仅完成[上游及补丁调查](qaplet-quickjs-upgrade-1cbb32a0.md)。
+2026-12-14。当前状态为 **B6 / selected_pending_validation**，`release_ready=false`。本记录的路径以仓库根或本机证据根 `out/m31/` 为准。未取得五原生和正式严格判定，禁止晋级。[两轴复审](qaplet-m31-candidate-review.md)记录静态问题。C 仅完成[上游及补丁调查](qaplet-quickjs-upgrade-1cbb32a0.md)。
 
 ## 重新确认 A
 
@@ -40,14 +40,25 @@
 | B2 | 7f70411e | `40fca659802b2f924decaadbce23310240a13bb3b2591264c90a40b5bcde65e3` | `69efaee6cb064a7c26000a0da23371509aaa75fd6480d47f0aa990fb015a2ac3` |
 | B3 | e060c1c1 | `5b5f36d75a9cfdb5de9a4ff7ee372997793a02a8690a2a5b8b308936eabfa0ee` | `1823ca9f4b720c3b074edbb6ed0cf42a71a62205cb0153f1ababcd8c8d86f3fe` |
 | B4 | 88539679 | `9d69df3b6a9b241031ad47bbd10f182b829541f6bb28ffa71b19e452c6881e78` | `a52861ca8b571112f61c934a527f98edd1d778a905236123803df603a63534c0` |
+| B5 | 78978db6 | `34a5bec2408011704227f1ee41b90090f3ea113ad63f550f57bb6fd4ddd5d9ea` | `14c3195541fbed9d4bdca3c055507d2467b51c337e19b45d3e203b67d26a38c1` |
 
 `sdk-a/`、`sdk-b1/`、`sdk-b2/` 分别保留冻结的 source、sdk-build.json、workflow.json 和 artifacts。B1/B2 的 958 个 ZIP 成员中 16 项变化，涉及命令日志、map、manifest 和 Host。Host 两个架构文件各有 1 字节差异，嵌入路径从 sdk-b1 变为 sdk-b2。Host APE 差 30 字节，含打包分隔符。静态库、两示例和 CLI 一致。未主张 SDK ZIP 跨路径可复现。
+
+## B6 配方
+
+首次提交 `toolchains/m31-5.0.0-b6.lock.json` 的源码为当前受控供应源。锁 SHA-256 为 `036a566189d7b2d6e3176e972ab0b349fd5cf2fbe4f661390178ffd0da06a2c0`，input_id 为 `cf6f8b90a0ce160534fec73d51fd5b9edb6a0c9f07b2d75d68e6c50b15b5186c`。与 B5 的统一锁差异仅在工具链 CLI 的配方身份。其他输入和运行合同不变。
+
+选型回执默认分离，普通验证拒绝覆盖旧选型。实际选型、缺件及覆盖尝试后摘要仍相同，见 `stage-b6/out/before.sha256` 和 `retry.stderr`。独立页探针对生产报告和来宾报告各读取一次原始字节并计算身份。直接清单及合并清单引用都必须同时包含路径、长度及摘要。对 B5 原始合并记录回读时拒绝两层缺摘要和替换文件的副本，见 `pages-b5/unbound-manifests.json`。暂存阶段针对性合同 57 项中 55 通过，2 项跳过。
 
 ## B5 受控候选
 
 以首次提交 `toolchains/m31-5.0.0-b5.lock.json` 的代码为供应源。锁 SHA-256 为 `d9ef64ddd476c0f0443be1c9c8c8912457013e6853812c19de7ff5aa75fd8b3a`，input_id 为 `34a5bec2408011704227f1ee41b90090f3ea113ad63f550f57bb6fd4ddd5d9ea`。普通消费拒绝见 `b5-normal-refusal.json`。前序受控运行按各自身份保留。
 
 此次修订覆盖三个证据问题。选型报告和组件清单均排他写入，使用真实原件重试后两份文件摘要不变，见 `stage-b5/out/selection/`。Oracle 拒绝重复组，在准备阶段即标识受控范围。64 KiB 比对直接或合并清单中的原始导出、输入锁、生产报告和消费范围。加载器统一复用用途解析。
+
+`sdk-b5/` 供应 358.942 秒，ZIP 31,592,492 字节。Linux Fast 241/241，Windows 239 通过、1 项可选符号链接 blocked。Linux 与 Windows 的全部适用 Oracle 组分别为 35 和 34，直接匹配 328 和 326 项，登记差异 3 和 2 项。两端共有的差异是 20-unsettled-custom、22-stream-identity，Linux 另有 29-guest-promise-constructor-and-file-close。这里记录采集器的原始分类，未用来改写正式汇总或历史结论。`b5-contracts.log` 251 项中 230 通过、21 项跳过。
+
+同一 B5 断网原件在 Ubuntu、Windows、ARM64 4 KiB 和 64 KiB 来宾均通过 17 项启动，分别实测 20、21、20、20 项原生 I/O。`io-b5/merged-65536.json` 还合并了独立三条页探针命令，`pages-b5/verified.json` 回读 12 项深度断言。
 
 ## B4 配方与验收范围
 

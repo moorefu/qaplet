@@ -38,12 +38,23 @@ class ARM64GuestContract(unittest.TestCase):
             other.write_text("{}", encoding="utf-8")
             merged = {"input_manifests": [identity(other), identity(export)]}
             for payload in (original, merged):
-                self.assertEqual(pages64k.selected_export(evidence, payload, selected, reference), original)
+                self.assertEqual(pages64k.selected_export(evidence, payload, dict(selected, producer=reference)), original)
                 for changed, ref in ((selected, dict(reference, sha256="0"*64)),
                                      (dict(selected, input_lock={}), reference),
                                      (dict(selected, controlled_probe=False), reference)):
                     with self.assertRaisesRegex(BuildError, "export differs"):
-                        pages64k.selected_export(evidence, payload, changed, ref)
+                        pages64k.selected_export(evidence, payload, dict(changed, producer=ref))
+            original_ref = identity(export)
+            export.write_text(json.dumps(dict(original, producer=identity(other))), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "SHA-256/size mismatch"):
+                pages64k.bound_manifest(evidence, original_ref)
+            for ref in (str(export), {"path": str(export)},
+                        {k: v for k, v in original_ref.items() if k != "sha256"},
+                        {k: v for k, v in original_ref.items() if k != "size_bytes"}):
+                with self.assertRaisesRegex(BuildError, "manifest reference"):
+                    pages64k.bound_manifest(evidence, ref)
+                with self.assertRaisesRegex(BuildError, "manifest reference"):
+                    pages64k.selected_export(evidence, {"input_manifests": [ref]}, dict(selected, producer=reference))
 
     def test_deep_probe_rejects_substitution_even_when_the_selected_ape_is_present(self):
         commands = {row["case_id"]: row for row in pages64k.guest_commands()}

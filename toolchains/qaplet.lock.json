@@ -168,8 +168,8 @@
     },
     {
       "path": "scripts/nightly_toolchain.py",
-      "sha256": "79313a39ad21d3546f82e58a4187db061452b566ccb16206b31bf604dcece719",
-      "size_bytes": 44525
+      "sha256": "04f16d781b1d8b56f39d2c7ef4c4171e18792471b9efd3210a16bfd7eda86aaf",
+      "size_bytes": 45549
     },
     {
       "path": "scripts/quickjs_source.py",

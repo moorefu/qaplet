@@ -17,6 +17,19 @@ sys.path.pop(0)
 
 
 class LockedArchiveContract(unittest.TestCase):
+    def test_verify_does_not_replace_release_selection_evidence(self):
+        with tempfile.TemporaryDirectory() as work:
+            report = Path(work) / "retained.json"
+            for item in ({"operation": "select-release"}, {"kind": "cosmocc-release"}):
+                data = json.dumps(item).encode()
+                report.write_bytes(data)
+                result = subprocess.run([sys.executable, str(CLI.with_name("nightly_toolchain.py")), "verify",
+                                         "--lock", str(Path(work) / "absent.lock.json"), "--report", str(report)],
+                                        capture_output=True, timeout=30)
+                self.assertIn(b"Existing Release selection", result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(report.read_bytes(), data)
+
     def test_release_retry_cannot_overwrite_an_earlier_report_or_lock(self):
         (ROOT / "out").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / "out") as work:

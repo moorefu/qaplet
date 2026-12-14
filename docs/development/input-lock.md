@@ -11,11 +11,13 @@
 ```sh
 python3 scripts/input_lock.py audit --purpose probe --report out/m31-audit.json
 python3 scripts/nightly_toolchain.py verify --controlled-probe --report out/m31-verify.json
-ref=$(git log -1 --diff-filter=A --format=%H -- toolchains/m31-5.0.0-b5.lock.json)
+ref=$(git log -1 --diff-filter=A --format=%H -- toolchains/m31-5.0.0-b6.lock.json)
 python3 scripts/dev.py build-sdk --controlled-probe --source-ref "$ref" --output-dir out/m31-replay
 ```
 
 受控运行使用对应的 `source/` 冻结脚本、`sdk-build.json` 和 `artifacts/`。普通入口仍拒绝 selected。候选可以显式运行 SDK、独立 loader、来宾、断网双构建、Commander、Clack 和耐久工作负载。不得把受控原件改标后送入正式判定。
+
+未指定 `--report` 的 `select-release` 在 `out/release-selections/` 生成独立文件，命令输出列明其路径。组件锁和选型回执均使用新路径。其他工具链操作拒绝覆盖已存在的发行包选型回执或组件锁。
 
 ### 受控 Node 差分
 

@@ -647,6 +647,19 @@ def resolve(args, report, directory):
     return lock, cache / "tree"
 
 
+def protect_selection_report(path):
+    if not path.is_file():
+        return
+    try:
+        previous = read_json(path)
+    except (ValueError, UnicodeError):
+        # Ordinary commands replace stale failure reports as before.
+        return
+    if isinstance(previous, dict) and (previous.get("operation") == "select-release"
+                                       or previous.get("kind") == "cosmocc-release"):
+        raise ValueError("Existing Release selection must be retained, choose a new report path")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("download", "fetch", "bump", "verify", "path", "select-release"))
@@ -656,7 +669,7 @@ def main():
     parser.add_argument("--fixture-lock", action="store_true", help="isolated historical supply tests only; cannot select product inputs")
     parser.add_argument("--controlled-probe", action="store_true", help="verify complete candidate inputs without a product build claim")
     parser.add_argument("--cache-dir", type=Path, default=ROOT / ".cache/toolchains/cosmocc")
-    parser.add_argument("--report", type=Path, default=ROOT / "out/nightly-toolchain.json")
+    parser.add_argument("--report", type=Path)
     parser.add_argument("--archive", type=Path, help="explicit local ZIP import; cannot authenticate official origin")
     parser.add_argument("--acquisition-report", type=Path, help="successful official download receipt, rechecked against imported bytes")
     parser.add_argument("--download-to", type=Path, help="output ZIP for explicit download-only operation")
@@ -667,6 +680,9 @@ def main():
                         help="free-space safety floor; ZIP expansion is checked separately")
     parser.add_argument("--backing-dir", type=Path, help="mounted physical volume containing the WSL VHD, e.g. /mnt/c")
     args = parser.parse_args()
+    if args.report is None:
+        args.report = (ROOT / "out" / "release-selections" / (uuid.uuid4().hex + ".json")
+                       if args.operation == "select-release" else ROOT / "out/nightly-toolchain.json")
     # Version subprocesses run at the checkout root, which may differ from the caller.
     args.cache_dir = args.cache_dir.absolute()
     if not 1 <= args.timeout <= 300 or not 1 <= args.download_timeout <= 3600 or args.min_free_bytes < 1:
@@ -674,9 +690,11 @@ def main():
     if args.acquisition_report and not args.archive:
         parser.error("--acquisition-report requires --archive")
     from workflow_support import guard_evidence_outputs
+    fresh_report = args.operation == "select-release" or not args.report.exists()
     try:
         guard_evidence_outputs([args.report], [], roots=[ROOT / "toolchains", args.cache_dir],
                                files=[args.lock, args.archive, args.acquisition_report, args.download_to])
+        protect_selection_report(args.report)
     except ValueError as error:
         parser.error(str(error))
     if args.operation == "select-release":
@@ -756,9 +774,14 @@ def main():
         exit_code=(report["commands"][-1]["exit_code"] if report["commands"] else None),
         timeout_seconds=args.timeout)]
     try:
-        write_json(args.report, report, exclusive=args.operation == "select-release")
+        protect_selection_report(args.report)
+        write_json(args.report, report, exclusive=fresh_report)
+    except ValueError as error:
+        parser.error(str(error))
     except FileExistsError:
         parser.error("Report was created concurrently, refusing to replace it")
+    if args.operation == "select-release":
+        print("Release selection report", args.report, file=sys.stderr)
     if report["status"] == "pass" and args.operation == "path":
         print(report["resolved_path"])
     else:
