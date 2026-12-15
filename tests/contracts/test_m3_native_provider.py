@@ -282,17 +282,21 @@ class NativeProviderSelection(unittest.TestCase):
         self.assertEqual(verify_native_provider(self.manifest, self.repo, self.commit,
                                                local_useful_cli_only=True)["artifact_count"], 4)
 
-    def test_null_merge_needs_immutable_same_repository_git_ref_for_the_tested_commit(self):
+    def unresolved_pull_request(self):
         self.fixture(pull_request=True, typescript=True)
         self.event["action"] = "opened"
         self.pull.update(merge_commit_sha=None, state="open")
         write(self.event_path, self.event)
         self.selection["pull_request_event"] = archive_identity(self.event_path)
-        self.rejects("pull_request_merge_ref")
-        path = self.root / "merge-ref.json"
         git = f"https://api.github.com/repos/{REPO}/git"
         obj = {"type": "commit", "sha": self.commit, "url": f"{git}/commits/{self.commit}"}
-        doc = {"ref": "refs/pull/23/merge", "url": f"{git}/refs/pull/23/merge", "object": obj}
+        return {"ref": "refs/pull/23/merge", "url": f"{git}/refs/pull/23/merge", "object": obj}
+
+    def test_null_merge_needs_immutable_same_repository_git_ref_for_the_tested_commit(self):
+        doc = self.unresolved_pull_request()
+        obj = doc["object"]
+        self.rejects("pull_request_merge_ref")
+        path = self.root / "merge-ref.json"
         write(path, doc)
         self.selection["pull_request_merge_ref"] = archive_identity(path)
         self.write_selection()
@@ -302,7 +306,7 @@ class NativeProviderSelection(unittest.TestCase):
         path.write_bytes(path.read_bytes() + b" ")
         self.rejects("size mismatch")
         for item, changes in (
-                (obj, dict(sha=self.head)), (obj, dict(type="tag")), (obj, dict(url=f"{git}/commits/{self.head}")),
+                (obj, dict(sha=self.head)), (obj, dict(type="tag")), (obj, dict(url=obj["url"].replace(self.commit, self.head))),
                 (doc, dict(ref="refs/pull/24/merge")), (doc, dict(url="https://api.github.com/repos/a/b/git/refs/pull/23/merge")),
                 (self.event, dict(action="closed")), (self.pull, dict(state="closed")),
                 (self.pull, dict(merge_commit_sha=self.head)), (self.pull, dict(merge_commit_sha=self.commit))):
@@ -320,15 +324,17 @@ class NativeProviderSelection(unittest.TestCase):
         self.rejects("Invalid pull request")
 
     def test_event_and_merge_ref_cannot_share_a_document_or_a_copy(self):
-        self.fixture(pull_request=True)
-        self.event["action"] = "opened"
-        self.pull.update(merge_commit_sha=None, state="open")
-        git = f"https://api.github.com/repos/{REPO}/git"
-        self.event.update(ref="refs/pull/23/merge", url=f"{git}/refs/pull/23/merge",
-                          object={"type": "commit", "sha": self.commit, "url": f"{git}/commits/{self.commit}"})
-        write(self.event_path, self.event)
-        self.selection["pull_request_event"] = archive_identity(self.event_path)
+        doc = self.unresolved_pull_request()
+        combined = {**self.event, **doc}
         duplicate = self.root / "copy.json"
+        write(duplicate, combined)
+        self.selection["pull_request_merge_ref"] = archive_identity(duplicate)
+        self.rejects("independent")
+        write(self.event_path, combined)
+        self.selection["pull_request_event"] = archive_identity(self.event_path)
+        write(duplicate, doc)
+        self.selection["pull_request_merge_ref"] = archive_identity(duplicate)
+        self.rejects("independent")
         for path, suffix in ((self.event_path, b""), (duplicate, b""), (duplicate, b"\n")):
             with self.subTest(path=path, suffix=suffix):
                 path.write_bytes(self.event_path.read_bytes() + suffix)
