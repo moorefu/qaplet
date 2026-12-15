@@ -16,7 +16,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import evidence_m3_native
-from evidence_m3_native_provider import verify_native_provider
+from evidence_m3_native_provider import catalogue_rows, require_pr_attempt, verify_native_provider
 from evidence_m3_actual64k import read_lanes
 
 PLATFORMS = ("linux-x64", "win-x64", "darwin-x64", "darwin-arm64", "linux-arm64")
@@ -141,6 +141,134 @@ class NativeProviderSelection(unittest.TestCase):
             "--source-commit", source or self.commit
         ], capture_output=True, text=True, encoding="utf-8", timeout=30)
 
+    def select_tag_push(self, tag, *, annotated=False, target=None):
+        common = self.git("rev-parse", "--path-format=absolute", "--git-common-dir")
+        self.assertEqual(Path(common).resolve(), self.repo / ".git")
+        options = ("-m", "Release candidate") if annotated else ()
+        self.git("-c", "user.name=Evidence Fixture", "-c", "user.email=fixture@example.test",
+                 "tag", *options, tag, target or self.commit)
+        self.event_path = self.root / "push-event.json"
+        self.event = {"ref": "refs/tags/" + tag, "after": self.commit, "deleted": False,
+                      "repository": {"full_name": REPO, "id": REPOSITORY_ID, "fork": False}}
+        write(self.event_path, self.event)
+        self.selection.update(ref=self.event["ref"], push_event=archive_identity(self.event_path))
+        for row in self.rows:
+            row["workflow_run"]["head_branch"] = tag
+
+    def test_rc_push_binds_lightweight_and_annotated_tags_to_the_reviewed_commit(self):
+        self.fixture(typescript=True)
+        for tag, annotated in (("v1.0-rc1", False), ("v1.1.0-RC.2", True)):
+            with self.subTest(tag=tag):
+                self.select_tag_push(tag, annotated=annotated)
+                process = self.verify()
+                self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+                report = json.loads(process.stdout)
+                self.assertEqual(report["provider"]["ref"], self.event["ref"])
+                self.assertEqual(report["push_event"], archive_identity(self.event_path))
+                self.assertEqual(report["artifact_count"], 16)
+
+    def test_rc_requires_exact_local_tag_and_matching_commit(self):
+        self.fixture()
+        for tag in ("v1.0", "v1.0-Rc1", "release-rc", "v1/rc1"):
+            with self.subTest(tag=tag):
+                self.select_tag_push(tag)
+                self.write_selection()
+                with self.assertRaises(ValueError):
+                    verify_native_provider(self.manifest, self.repo, self.commit)
+        self.select_tag_push("v1.0-rc2", target=self.commit_tree("wrong target", self.commit))
+        self.rejects("tag")
+        self.git("branch", "refs/tags/v1.0-rc3", self.commit)
+        self.selection["ref"] = self.event["ref"] = "refs/tags/v1.0-rc3"
+        write(self.event_path, self.event)
+        self.selection["push_event"] = archive_identity(self.event_path)
+        for row in self.rows:
+            row["workflow_run"]["head_branch"] = "v1.0-rc3"
+        self.rejects("tag")
+
+    def test_rc_requires_original_same_repository_push_and_no_mixed_events(self):
+        self.fixture()
+        self.select_tag_push("v1.0-rc1")
+        original = self.selection.pop("push_event")
+        self.rejects("push_event")
+        for change in ({"path": self.event_path.name}, {"sha256": "0" * 64}, {"size_bytes": 1}):
+            with self.subTest(change=change):
+                self.selection["push_event"] = {**original, **change}
+                self.write_selection()
+                with self.assertRaises(ValueError):
+                    verify_native_provider(self.manifest, self.repo, self.commit)
+        self.selection["push_event"] = original
+        for change in ({"pull_request_event": original}, {"ref": REF}):
+            with self.subTest(change=change), patch.dict(self.selection, change):
+                self.rejects("Unexpected")
+        for item, change in (
+            (self.event, {"ref": "refs/tags/v1.0-RC1"}), (self.event, {"after": "0" * 40}),
+            (self.event, {"event": "pull_request"}), (self.event, {"run_attempt": 1}),
+            (self.event, {"deleted": True}), (self.event["repository"], {"fork": True}),
+            (self.event["repository"], {"id": float(REPOSITORY_ID)}),
+            (self.event["repository"], {"full_name": "other/qaplet"}),
+        ):
+            with self.subTest(change=change), patch.dict(item, change):
+                write(self.event_path, self.event)
+                self.selection["push_event"] = archive_identity(self.event_path)
+                self.write_selection()
+                with self.assertRaises(ValueError):
+                    verify_native_provider(self.manifest, self.repo, self.commit)
+
+    def test_rc_rejects_one_conflicting_catalogue_row_or_attempt(self):
+        self.fixture()
+        self.select_tag_push("v1.0-rc1")
+        row = self.rows[-1]
+        run = row["workflow_run"]
+        run.update(event="push", run_attempt=2)
+        self.write_selection()
+        verify_native_provider(self.manifest, self.repo, self.commit)
+        for item, change in (
+            (run, {"head_branch": self.event["ref"]}), (run, {"head_sha": "1" * 40}),
+            (run, {"head_repository_id": 1}), (run, {"event": "pull_request"}),
+            (run, {"run_attempt": 2.0}), (run, {"attempt": 1}), (row, {"run_attempt": True}),
+            (row, {"attempt": 3}), (row, {"event": "pull_request"}),
+        ):
+            with self.subTest(change=change), patch.dict(item, change):
+                self.write_selection()
+                with self.assertRaisesRegex(ValueError, "run/ref/source mismatch"):
+                    verify_native_provider(self.manifest, self.repo, self.commit)
+        self.selection["attempt"] = 3
+        self.rejects("complete reviewed workflow artifact set")
+
+    def test_branch_and_tag_still_reject_unrelated_repeats(self):
+        self.fixture()
+        self.rows.extend({"id": number, "name": "build-log", "workflow_run": {}} for number in (200, 201))
+        self.rejects("Duplicate or invalid provider catalogue identity")
+        self.select_tag_push("v1.0-rc1")
+        self.rejects("Duplicate or invalid provider catalogue identity")
+
+    def test_pr_allows_exact_repeats_outside_selected_names(self):
+        self.fixture(pull_request=True)
+        self.rows.extend([{"id": 200, "name": "build-log"}, {"id": 201, "name": "build-log"}])
+        self.write_selection()
+        report = verify_native_provider(self.manifest, self.repo, self.commit)
+        self.assertEqual(report["artifact_count"], len(self.artifacts))
+        reference = self.selection["provider_catalog"]
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            catalogue_rows(reference, self.root)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            catalogue_rows(reference, self.root, unique_names={"build-log"})
+        for change in ({"id": 200}, {"name": "Build-log"}, {"name": self.rows[0]["name"]},
+                       {"name": self.rows[0]["name"].upper()}):
+            with self.subTest(change=change), patch.dict(self.rows[-1], change):
+                self.write_selection()
+                with self.assertRaisesRegex(ValueError, "Duplicate"):
+                    verify_native_provider(self.manifest, self.repo, self.commit)
+
+    def test_shared_pr_attempt_checks_event_and_all_advertised_attempts(self):
+        run = {"event": "pull_request", "run_attempt": 2}
+        row = {"name": "selected", "workflow_run": run, "attempt": 2}
+        require_pr_attempt(row, 2)
+        for item, change in ((run, {"event": "push"}), (run, {"attempt": 1}), (row, {"run_attempt": 2.0}),
+                             (row, {"attempt": 3})):
+            with self.subTest(change=change), patch.dict(item, change), self.assertRaises(ValueError):
+                require_pr_attempt(row, 2)
+
     def test_pr_catalogue_tracks_head_but_all_uploads_use_the_tested_merge(self):
         self.fixture(pull_request=True, typescript=True)
         process = self.verify()
@@ -157,6 +285,8 @@ class NativeProviderSelection(unittest.TestCase):
     def test_pr_requires_exact_event_original_and_unambiguous_ref(self):
         self.fixture(pull_request=True)
         original = self.selection["pull_request_event"]
+        with patch.dict(self.selection, push_event=original):
+            self.rejects("Unexpected push_event")
         for reference in (None, {**original, "path": self.event_path.name}, {**original, "sha256": "0" * 64},
                           {**original, "size_bytes": original["size_bytes"] + 1}):
             with self.subTest(reference=reference):

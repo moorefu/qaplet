@@ -40,17 +40,21 @@ def positive(value):
     return type(value) is int and value > 0
 
 
-def reviewed_object(repository, kind, revision, error):
+def reviewed_git(repository, error, *arguments):
     require(not str(repository).replace("\\", "/").startswith("//"), "Reviewed Git repository must be local")
     repo = physical(repository)
     result = subprocess.run(
         ["git", "--no-replace-objects", "-c", "safe.directory=" + str(repo),
-         "-C", str(repo), "cat-file", kind, revision],
+         "-C", str(repo), *arguments],
         env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""},
         capture_output=True, timeout=30,
     )
     require(result.returncode == 0, error)
     return result.stdout
+
+
+def reviewed_object(repository, kind, revision, error):
+    return reviewed_git(repository, error, "cat-file", kind, revision)
 
 
 def workflow_roles(repository, commit):
@@ -139,7 +143,7 @@ def original_json(reference, base, label):
     return parse_evidence_json(raw), original
 
 
-def catalogue_rows(reference, base, *, allow_repeated_names=False):
+def catalogue_rows(reference, base, *, allow_repeated_names=False, unique_names=None):
     catalogue, original = original_json(reference, base, "catalogue")
     rows = catalogue["artifacts"]
     require(isinstance(rows, list) and type(catalogue["total_count"]) is int
@@ -150,26 +154,36 @@ def catalogue_rows(reference, base, *, allow_repeated_names=False):
         number, name = row["id"], row["name"]
         require(positive(number) and number not in ids and isinstance(name, str) and name, reason)
         folded = name.casefold()
-        require(folded not in names or (allow_repeated_names and names[folded] == name), reason)
+        if folded in names:
+            repeatable = allow_repeated_names if unique_names is None else name not in unique_names
+            require(repeatable and names[folded] == name, reason)
         ids[number] = row
         names[folded] = name
     return ids, original
 
 
-def pull_request_identity(reference, provider, number, repo):
-    """Bind the API head to the second parent of the exact tested merge."""
+def event_original(reference, label):
     require(isinstance(reference, dict) and set(reference) == {"path", "sha256", "size_bytes"}
             and isinstance(reference["path"], str) and Path(reference["path"]).is_absolute(),
-            "Expected an absolute pull_request_event original with SHA-256 and size")
-    event, original = original_json(reference, Path.cwd(), "pull_request_event")
+            f"Expected an absolute {label} original with SHA-256 and size")
+    return original_json(reference, Path.cwd(), label)
+
+
+def same_repository(repository, provider):
+    return (isinstance(repository, dict) and repository.get("full_name") == provider["repository"]
+            and positive(repository.get("id")) and repository["id"] == provider["repository_id"]
+            and repository.get("fork", False) is False)
+
+
+def pull_request_identity(reference, provider, number, repo):
+    """Bind the API head to the second parent of the exact tested merge."""
+    event, original = event_original(reference, "pull_request_event")
     pull = event["pull_request"]
     require(all(positive(value) and str(value) == number for value in (event["number"], pull["number"])),
             "Pull request number differs from the selected merge ref")
     base, head = pull["base"], pull["head"]
     for repository in (event["repository"], base["repo"], head["repo"]):
-        require(isinstance(repository, dict) and repository.get("full_name") == provider["repository"]
-                and positive(repository.get("id")) and repository["id"] == provider["repository_id"]
-                and repository.get("fork", False) is False, "Expected a same-repository pull request")
+        require(same_repository(repository, provider), "Expected a same-repository pull request")
     merge = provider["source_commit"]
     require(pull.get("merge_commit_sha") == merge and base["sha"] != head["sha"]
             and all(re.fullmatch(r"[0-9a-f]{40}", tip["sha"]) for tip in (base, head))
@@ -181,6 +195,38 @@ def pull_request_identity(reference, provider, number, repo):
     require(headers[0].startswith(b"tree ") and parents == [base["sha"].encode(), head["sha"].encode()],
             "Reviewed merge parents must be exactly the pull request base then head")
     return head["ref"], head["sha"], original
+
+
+def matches_event_attempt(record, event, attempt):
+    return (record.get("event", event) == event
+            and all(positive(record[key]) and record[key] == attempt
+                    for key in ("run_attempt", "attempt") if key in record))
+
+
+def tag_push_identity(reference, provider, repo):
+    event, original = event_original(reference, "push_event")
+    ref, commit = provider["ref"], provider["source_commit"]
+    require(event.get("ref") == ref and event.get("after") == commit and event.get("deleted", False) is False
+            and "pull_request" not in event and matches_event_attempt(event, "push", provider["attempt"])
+            and same_repository(event.get("repository"), provider),
+            "Expected a same-repository RC tag push for the reviewed commit")
+    error = "Expected an exact local RC tag pointing to the reviewed commit"
+    fields = reviewed_git(repo, error, "for-each-ref",
+                          "--format=%(refname) %(objectname) %(symref)", "--", ref).split()
+    require(len(fields) == 2 and fields[0] == ref.encode(), error)
+    peeled = reviewed_git(repo, error, "rev-parse", "--verify", fields[1].decode("ascii") + "^{commit}")
+    require(peeled.strip() == commit.encode(), error)
+    return original
+
+
+def require_run_attempt(row, attempt, event):
+    require(positive(attempt) and all(matches_event_attempt(item, event, attempt)
+                                      for item in (row, row["workflow_run"])),
+            f"Provider run/ref/source mismatch: {row.get('name', '')}")
+
+
+def require_pr_attempt(row, attempt):
+    require_run_attempt(row, attempt, "pull_request")
 
 
 def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_only=False):
@@ -198,15 +244,22 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
             and all(positive(provider[key]) for key in ("repository_id", "run_id", "attempt")),
             "Expected an explicit GitHub repository, run ID and attempt")
     pull_ref = re.fullmatch(r"refs/pull/([1-9][0-9]*)/merge", provider["ref"])
+    tag_ref = re.fullmatch(r"refs/tags/(v[^/]*(?:rc|RC)[^/]*)", provider["ref"])
+    require(pull_ref or "pull_request_event" not in selected, "Unexpected pull_request_event")
+    require(tag_ref or "push_event" not in selected, "Unexpected push_event")
+    events = {}
+    api_sha = source_commit
     if pull_ref:
-        branch, api_sha, event_identity = pull_request_identity(
+        branch, api_sha, events["pull_request_event"] = pull_request_identity(
             selected.get("pull_request_event"), provider, pull_ref[1], repo)
+    elif tag_ref:
+        branch = tag_ref[1]
+        events["push_event"] = tag_push_identity(selected.get("push_event"), provider, repo)
     else:
         branch = provider["ref"].removeprefix("refs/heads/")
-        require("pull_request_event" not in selected and provider["ref"] != branch
+        require(provider["ref"] != branch
                 and re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", branch),
                 "Expected an explicit GitHub branch ref, repository, run ID and attempt")
-        api_sha = source_commit
     supplies, workflow_sha, lock_uploaded = workflow_roles(repo, source_commit)
     suffix = f"-{source_commit}-{provider['attempt']}"
     pairs = {target: tuple(f"m3-native-{part}{target}{suffix}" for part in ("", "oracle-")) for target in TARGETS}
@@ -222,7 +275,8 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
     else:
         require(selected_names == names, "Native provider selection differs from the complete reviewed workflow artifact set")
 
-    catalogue, catalog_identity = catalogue_rows(selected["provider_catalog"], manifest.parent)
+    catalogue, catalog_identity = catalogue_rows(selected["provider_catalog"], manifest.parent,
+                                                unique_names=selected_names if pull_ref else None)
     run_id = provider["run_id"]
     repository_id = provider["repository_id"]
     expected_run = {"id": run_id, "repository_id": repository_id, "head_repository_id": repository_id,
@@ -236,10 +290,9 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
         require(all(actual_run.get(key) == value and type(actual_run[key]) is type(value)
                     for key, value in expected_run.items()), "Provider run/ref/source mismatch: " + name)
         if pull_ref:
-            require(actual_run.get("event", "pull_request") == "pull_request"
-                    and all(positive(item[key]) and item[key] == provider["attempt"]
-                            for item in (row, actual_run) for key in ("run_attempt", "attempt") if key in item),
-                    "Provider run/ref/source mismatch: " + name)
+            require_pr_attempt(row, provider["attempt"])
+        elif tag_ref:
+            require_run_attempt(row, provider["attempt"], "push")
         endpoint = f"https://api.github.com/repos/{provider['repository']}/actions/artifacts/{number}"
         require(row["expired"] is False and row["url"] == endpoint and row["archive_download_url"] == endpoint + "/zip",
                 "Expired provider original or wrong provider artifact path: " + name)
@@ -268,7 +321,7 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
     scope = "m3-local-useful-cli-provider-supplies" if local_useful_cli_only else "m3-native-provider-originals"
     return {"schema_version": 1, "scope": scope, "status": "verified",
             "provider": provider, "provider_catalog": catalog_identity, "selection": selection_identity,
-            **({"pull_request_event": event_identity} if pull_ref else {}),
+            **events,
             "workflow": {"path": WORKFLOW, "sha256": workflow_sha, "oracle_lock_uploaded": lock_uploaded},
             "artifact_count": len(verified),
             "supplies": [verified[name] for name in supply_names],
