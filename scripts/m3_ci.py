@@ -603,7 +603,7 @@ def run(args, *, group=None):
             script = str(ROOT / 'scripts/sdk_node_endurance.py')
             role = ['--platform'] if per_target else []
             if group is not None:
-                count = m3_groups.SHORT_COUNTS[args.lane]
+                count = m3_groups.SHORT_COUNTS[args.target][args.lane]
                 role = ['--short']
             result = output / 'run'
             result_path = result / 'report.json'

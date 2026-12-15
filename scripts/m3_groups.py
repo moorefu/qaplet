@@ -25,7 +25,12 @@ LANES = {
     'applications': ('commander', 'commander-host', 'clack'),
     'endurance': ('lifecycle', 'mixed'),
 }
-SHORT_COUNTS = {'lifecycle': 10, 'mixed': 9}
+# The Windows PowerShell sampler can start after a ten-cycle host has exited.
+# Keep native samples mandatory and give that host enough work to observe.
+SHORT_COUNTS = {
+    'linux-x64': {'lifecycle': 10, 'mixed': 9},
+    'win-x64': {'lifecycle': 100, 'mixed': 30},
+}
 
 
 def oracle_suite(name):

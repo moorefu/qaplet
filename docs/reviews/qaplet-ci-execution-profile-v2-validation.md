@@ -28,7 +28,7 @@
 
 Linux 为外部墙钟，Windows 为组计时。Files 覆盖 sync-files-c、async-files-c、files-c、path-url-c、path-url-intrinsics、oracle。各组报告保留选中、未选组及逐项 lane 原件。modules、buffer-stream、process、terminal、sdk、applications、endurance 未在本次组实测中完整运行。Windows Files 仅计该组，完整 Windows Cross 还须执行 Planner 选中的其他组和 M0。短测不签发五原生、实际 64 KiB、耐久或发行资格。
 
-热本地 Fast 超过 30–90 秒观察目标。[改造前样本](../plans/qaplet-ci-execution-profile-v2.md#2-调研事实与实际耗时基准) 中 M0 四次 39.3–102.9 分钟，单次 49411860268 约 61.6 Job 分钟。M3 49394159569 失败墙钟 101.9 分钟，同提交三次失败累计 950.4 Job 分钟。改造后 Actions 样本数为 0，排队、冷/热、Job 分钟和速度比均未知。未减少正式验收范围。定向仍使用既有整套供应，P1 去重待实测。
+热本地 Fast 超过 30–90 秒观察目标。[改造前样本](../plans/qaplet-ci-execution-profile-v2.md#2-调研事实与实际耗时基准) 中 M0 四次 39.3–102.9 分钟，单次 49411860268 约 61.6 Job 分钟。M3 49394159569 失败墙钟 101.9 分钟，同提交三次失败累计 950.4 Job 分钟。本地检查点没有改造后 Actions 样本。后续首次托管实测见文末。未减少正式验收范围。定向仍使用既有整套供应，P1 去重待实测。
 
 ## 调度与门禁
 
@@ -64,3 +64,10 @@ Linux 为外部墙钟，Windows 为组计时。Files 覆盖 sync-files-c、async
 - 普通分支 `80718ab60c6e16754255e2400b4ab9b8a83b253d` 只增加模块命名空间身份断言，双轴独立审查通过，Linux 和 Windows 使用上面的 `075ecc18` 供件实跑通过。两次 [P0 push](https://github.com/moorefu/qaplet/actions/runs/49572980763) 和 [夹具 push](https://github.com/moorefu/qaplet/actions/runs/49572981826) 选择 Fast、targeted 和待验 Full，未选扩展。两次 Linux Fast 作业通过，锁缓存均未命中。按该作业首末日志时间相差约 394 秒和 232 秒。此为单个作业观察，不代表工作流墙钟或稳定提速。
 - [#6](https://github.com/moorefu/qaplet/pull/6) 对远端 C 的 `4ec3f1e3`，受测 `74d4c710549263bee83e4104358afcd8ef1ab1c6`，[Full](https://github.com/moorefu/qaplet/actions/runs/49573147918) 选中双端耐久。[#7](https://github.com/moorefu/qaplet/pull/7) 对 `0669c52e`，受测 `5dd7e2080e49f6d35c5b4f30119ea96f97ab9e6c`，[Cross](https://github.com/moorefu/qaplet/actions/runs/49573173292) 选择五原生。D/r5-hosted-plans 保存八件原计划 ZIP 核验结果及离线复算。四对 M0/M3 计划均相符，两份真实合并对象的有序父提交与计划事件一致。
 - [#6 编译前失败](https://github.com/moorefu/qaplet/actions/runs/49573147918/job/152644012777) 和 [#7 编译前失败](https://github.com/moorefu/qaplet/actions/runs/49573173292/job/152644197500) 均为复制锁的本地授权正例继承了真实 PR 身份。缺少 SDK 和探针归档是下游结果。Ubuntu 带 PR 事件复现，隔离该测试的临时环境后分别用 PR 和 push 情境复测，均为 17 项中 15 通过、2 跳过。保留显式拒绝 PR、缺少授权分支及错误身份的断言，不改变生产校验及 C 锁。
+
+### 首次远端失败与修正
+
+- 两个 push 都通过了 Linux 的定向作业，Windows 定向的 lifecycle 与 package-cache-files 均失败。M3 最终门禁报告 `M3 job targeted must be success`，M0 build 拒绝缺少成功的同计划 M3。两次 push 均跳过了双端扩展。D/r5-push-gates 保存六个门禁与计时归档的核验结果。以两份原 API 快照分别复算，工作流观测跨度为 1250、1340 秒，执行累计 2256、2278 秒，排队累计 21、22 秒。统计时末尾观察作业尚未结束，不代表结算账单。
+- [Windows 定向记录](https://github.com/moorefu/qaplet/actions/runs/49572980763/job/152650702125)中，10 次生命周期进程约 2.17 秒就正常退出。PowerShell 采样时该 PID 已结束。提高 Windows 定向工作量到 100 次生命周期、30 次混合。使用 `075ecc18` 供件本地验证约 18.51 秒，分别取得 11、4 条原生采样，严格回读通过。此结果仅为灵敏度检查。
+- 同一记录中签名 Node 在两条权限用例的首次拒绝检查失败，未产生恢复标记。两份 PR 的 Windows 原生作业均通过。本地独立运行正常，未确认 shell 是唯一成因。定向入口改用和原生作业一致的默认 shell，保留真实拒绝、恢复标记及签名 Oracle 合同。须以新运行复验。
+- 两份 PR 的 macOS ARM64 原生作业 [#6](https://github.com/moorefu/qaplet/actions/runs/49573147918/job/152651878333) 与 [#7](https://github.com/moorefu/qaplet/actions/runs/49573173292/job/152653883789) 在未提供执行步骤的情况下被取消。保持原 runner 和五平台要求，不能从其它 run 或 attempt 借用。两个 push 和 #6 的 Foundation 亦出现临时锁环境继承问题。均保留为失败，`eeb27e94` 的本地修复已经通过双轴复审及 Ubuntu 1169 项回归（271 跳过）。

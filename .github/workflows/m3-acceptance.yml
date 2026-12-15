@@ -554,11 +554,10 @@
         {
           "name": "Run selected M3 groups",
           "if": "${{ success() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' && steps.download-typescript.outcome == 'success' && ((matrix.target == 'linux-x64' && matrix.runner == 'ubuntu-24.04') || (matrix.target == 'win-x64' && matrix.runner == 'windows-2022')) }}",
-          "shell": "bash",
           "env": {
             "M3_GROUPS": "${{ needs.m3-plan.outputs.m3_groups }}"
           },
-          "run": "python scripts/m3_ci.py groups --groups \"$M3_GROUPS\" --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json --npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json --typescript-archive .cache/typescript-m3/typescript-6.0.3.tgz --typescript-receipt out/m3-ci/typescript/acquisition.json"
+          "run": "python scripts/m3_ci.py groups --groups \"${{ runner.os == 'Windows' && '$env:M3_GROUPS' || '$M3_GROUPS' }}\" --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json --npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json --typescript-archive .cache/typescript-m3/typescript-6.0.3.tgz --typescript-receipt out/m3-ci/typescript/acquisition.json"
         },
         {
           "if": "${{ always() }}",

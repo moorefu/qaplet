@@ -757,9 +757,10 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual(job['strategy'], {'fail-fast': False, 'matrix': '${{ fromJSON(needs.m3-plan.outputs.m3_matrix) }}'})
         steps = job['steps']
         run, = (step for step in steps if 'run' in step)
-        self.assertEqual(run['shell'], 'bash')
+        self.assertNotIn('shell', run)
+        group_argument = "${{ runner.os == 'Windows' && '$env:M3_GROUPS' || '$M3_GROUPS' }}"
         self.assertEqual(run['env'], {'M3_GROUPS': '${{ needs.m3-plan.outputs.m3_groups }}'})
-        self.assertEqual(run['run'], 'python scripts/m3_ci.py groups --groups "$M3_GROUPS" --supply out/m3-ci/supply '
+        self.assertEqual(run['run'], 'python scripts/m3_ci.py groups --groups "' + group_argument + '" --supply out/m3-ci/supply '
                          '--commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} '
                          '--output out/m3-ci/results --oracle-cache .cache/node-oracle/v24.21.0 '
                          '--oracle-receipt out/m3-ci/oracle/acquisition.json --npm-cache .cache/npm-m3-02 '

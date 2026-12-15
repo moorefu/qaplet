@@ -105,6 +105,8 @@ python scripts/m3_ci.py groups --groups files --supply out/m3-ci/supply --commit
 
 命令按平台分别执行。事件文件取保留原件；`--changed-paths FILE` 是本地 string[] 诊断，不向实际门禁供证。组名可用逗号组合：engine、modules、files、buffer-stream、process、terminal、sdk、applications、endurance。由 Ubuntu 按 M3 supply 步骤封存 SDK、启动器、所选 C 消费者及适用长测 Host；输入来自 oracle-inputs。SDK 组另传 TypeScript、应用组传 npm，参数见 `groups --help`。使用新输出目录；`groups.json` 索引到各 `lane.json` 及原件。短测/部分矩阵永不作为正式资格。
 
+定向 endurance 在 Linux 运行 10 次生命周期和 9 次混合。Windows 分别运行 100 和 30 次，给独立进程采样器留出观测时间。Windows 和 Linux 都采用相应原生作业的默认 shell，从环境读取计划选组。签名 Node 仍须实测权限拒绝与恢复，采样器失败仍阻断。五原生每端 1000/100 和扩展 10000/1h 的合同保持原样。
+
 - Fast 的独立 Ubuntu job 只构建当前 SDK 并运行相关 Runtime/ESM/Promise/生命周期与最小公开 C 合同，不构建历史 M0/四类 OS probes或执行 offline pair。Cross/Full portable producer 一次供应，同字节给选中真实 native；测试宿主不重编译。
 - Full offline pair/refusal/seal 位于独立 `offline-rebuild`，和 native consumer 并行，Core仍等待其原件。Fast/Targeted 新提交取消同范围旧运行；Full/RC/手工证据运行使用独立 run ID，不能自动取消。
 - foundation、workflow-tools、SCM、Job 仍共享作用域决策。M0 无路径过滤，调用同提交的 M3 可复用工作流，不再另起一次 M3 push。定向阶段仍复用整套现有供件，尚未实施 P1 公共 Producer 去重。

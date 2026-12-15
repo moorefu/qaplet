@@ -138,15 +138,16 @@ class GroupContracts(unittest.TestCase):
                                                                  scope='sensitivity', count=counts[mode] - missing))
             return 0
 
-        counts = {'lifecycle': 10, 'mixed': 9}
         with patch.object(m3_ci, 'native_supply', self.native_supply):
-            for missing in (0, 1):
-                self.output = self.root / f'trial-{missing}'
-                with patch.object(m3_ci, 'invoke', side_effect=invoke):
-                    self.assertEqual(self.cli('groups', '--groups', 'endurance'), missing)
-                if not missing:
-                    for mode, count in counts.items():
-                        self.assertEqual(self.summary()['lanes']['endurance/' + mode]['workload']['count'], count)
+            for target, counts in (('win-x64', {'lifecycle': 100, 'mixed': 30}),
+                                   ('linux-x64', {'lifecycle': 10, 'mixed': 9})):
+                for missing in (0, 1):
+                    self.output = self.root / f'trial-{target}-{missing}'
+                    with patch.object(m3_ci, 'invoke', side_effect=invoke):
+                        self.assertEqual(self.cli('groups', '--groups', 'endurance', target=target), missing)
+                    if not missing:
+                        for mode, count in counts.items():
+                            self.assertEqual(self.summary()['lanes']['endurance/' + mode]['workload']['count'], count)
             for lane, count in [('lifecycle', 1000), ('mixed', 100), ('full-mixed', 10000), ('soak', 3600)]:
                 with patch.object(m3_ci, 'invoke', return_value=1) as child:
                     self.assertEqual(self.cli('run', '--lane', lane, output=self.root / lane), 1)
