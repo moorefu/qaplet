@@ -55,6 +55,13 @@ static int full_view(fixture *f,int buffer) {
   JSValue args[]={f->held[buffer],JS_UNDEFINED,JS_UNDEFINED};
   return hold(f,JS_NewTypedArray(f->ctx,3,args,JS_TYPED_ARRAY_UINT8));
 }
+static int view_length_is(fixture *f,int view,int expected) {
+  JSValue value=JS_GetPropertyStr(f->ctx,f->held[view],"byteLength");
+  int32_t n;
+  int matches_length=JS_IsNumber(value) && !JS_ToInt32(f->ctx,&n,value) && n==expected;
+  JS_FreeValue(f->ctx,value);
+  return matches_length;
+}
 static int aliases(void) {
   fixture f;int ok=1;REQUIRE(setup(&f));
   int b=expression(&f,"new ArrayBuffer(8)"); REQUIRE(!JS_IsException(f.held[b]) && observe(&f,b));
@@ -85,14 +92,11 @@ static int transfer(const char *name,int length,int immutable) {
   REQUIRE(!JS_IsException(f.held[b]) && observe(&f,b));
   int view=full_view(&f,b);
   REQUIRE(!JS_IsException(f.held[view]));
-  int initial=hold(&f,JS_GetPropertyStr(f.ctx,f.held[view],"byteLength"));
-  int n=-1;
-  REQUIRE(!JS_ToInt32(f.ctx,&n,f.held[initial]) && n==8);
+  REQUIRE(view_length_is(&f,view,8));
   int value=method(&f,b,name,length>=0,length);
   REQUIRE(!JS_IsException(f.held[value]) && matches(&f,value));
   REQUIRE(JS_IsImmutableArrayBuffer(f.held[value])==immutable);
-  int bytes=hold(&f,JS_GetPropertyStr(f.ctx,f.held[view],"byteLength"));
-  REQUIRE(!JS_ToInt32(f.ctx,&n,f.held[bytes]) && n==0);
+  REQUIRE(view_length_is(&f,view,0));
   drop(&f,view);
   REQUIRE(f.state.current>0 && !f.state.retired);
   drop(&f,b);REQUIRE(!f.state.retired && matches(&f,value));
@@ -115,6 +119,7 @@ done: finish(&f);return ok;
 static void external_free(JSRuntime *rt,void *opaque,void *data) {
   (void)rt;++*(int *)opaque;free(data);
 }
+enum { RELEASE_AFTER_OOM=-1 };
 static int external_transfer(int length,int borrowed) {
   fixture f;int ok=1,freed=0;REQUIRE(setup(&f));
   unsigned char local[8]={42};
@@ -126,8 +131,8 @@ static int external_transfer(int length,int borrowed) {
   int view=full_view(&f,b);
   REQUIRE(!JS_IsException(f.held[view]));
   /* The source and view fit, the 128 MiB destination exceeds the 64 MiB limit. */
-  int bad=method(&f,b,"transferToImmutable",1,128*1024*1024);
-  REQUIRE(JS_IsException(f.held[bad]));
+  int failed_transfer_result=method(&f,b,"transferToImmutable",1,128*1024*1024);
+  REQUIRE(JS_IsException(f.held[failed_transfer_result]));
   int error=hold(&f,JS_GetException(f.ctx));
   const char *message=JS_ToCString(f.ctx,f.held[error]);
   int oom=message && strstr(message,"out of memory");
@@ -136,8 +141,9 @@ static int external_transfer(int length,int borrowed) {
   REQUIRE(oom && !freed && JS_GetArrayBuffer(f.ctx,&size,f.held[b])==storage);
   REQUIRE(size==8 && storage[0]==42);
   REQUIRE(JS_SetPropertyUint32(f.ctx,f.held[view],1,JS_NewInt32(f.ctx,11))>0 && storage[1]==11);
-  drop(&f,view);
-  if(length<0){
+  REQUIRE(view_length_is(&f,view,8));
+  if(length==RELEASE_AFTER_OOM){
+    drop(&f,view);
     drop(&f,b);JS_RunGC(f.rt);
     REQUIRE(freed==!borrowed);
     goto done;
@@ -145,7 +151,11 @@ static int external_transfer(int length,int borrowed) {
   int target=method(&f,b,"transferToImmutable",1,length);
   REQUIRE(!JS_IsException(f.held[target]) && JS_IsImmutableArrayBuffer(f.held[target])==1);
   unsigned char *data=JS_GetArrayBuffer(f.ctx,&size,f.held[target]);
-  REQUIRE(data && size==(size_t)length && (!length || data[0]==42));
+  REQUIRE(data && size==(size_t)length && (!length || (data[0]==42 && data[1]==11)));
+  int detached=hold(&f,JS_GetPropertyStr(f.ctx,f.held[b],"detached"));
+  REQUIRE(JS_IsBool(f.held[detached]) && JS_ToBool(f.ctx,f.held[detached])==1);
+  REQUIRE(view_length_is(&f,view,0));
+  drop(&f,view);
   JS_DetachArrayBuffer(f.ctx,f.held[b]);
   drop(&f,b);JS_RunGC(f.rt);
   REQUIRE(freed==(!borrowed && length!=8));
@@ -203,7 +213,7 @@ int main(void) {
     for(unsigned j=0;j<3;j++)
       if(!transfer(modes[i].method,lengths[j],modes[i].immutable))return 1;
   for(int borrowed=0;borrowed<2;borrowed++)
-    if(!external_transfer(-1,borrowed) || !external_transfer(0,borrowed) || !external_transfer(8,borrowed) ||
+    if(!external_transfer(RELEASE_AFTER_OOM,borrowed) || !external_transfer(0,borrowed) || !external_transfer(8,borrowed) ||
        !external_transfer(16,borrowed))return 1;
   puts("controlled engine storage observer: 23 cases pass");return 0;
 }

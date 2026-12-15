@@ -95,8 +95,9 @@ int main(void) {
   JS_SetMemoryLimit(rt, 128 * 1024 * 1024);
   JS_RunGC(rt);
   ok &= evaluate(ctx, "after OOM",
-      "pushed>0 && retained.length===pushed && retained.every((v,i)=>v===i)"
-      " && retained.push(42)===pushed+1 && retained[pushed]", 42);
+      "(()=>{if(!pushed || retained.length!==pushed)return 0;"
+      "for(let i=0;i<pushed;i++)if(!Object.hasOwn(retained,i)||retained[i]!==i)return 0;"
+      "return retained.push(42)===pushed+1 && retained[pushed]})()", 42);
   /* Leave an asynchronous waiter outstanding through termination and teardown. */
   ok &= evaluate(ctx, "pending waiter",
       "Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)),0,0).async ? 42 : 0", 42);
