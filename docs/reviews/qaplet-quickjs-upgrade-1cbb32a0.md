@@ -69,15 +69,17 @@ C1 `17af0a1b` 的 [15 项清单](../../third_party/quickjs/patches.json) 仍按�
 | 补丁 | C1 决定 | 行为验证范围 |
 | --- | --- | --- |
 | 0001 | 移植宏条件，仍排除 AArch64 的 47 位 NaN boxing | 双架构编译通过。指针跨边界与页大小仍须实机确认 |
-| 0003 | 移植声明，切换只读时刷新已有视图，外部缓冲区复制成功后仅在有回调时释放旧存储 | 21 个 C 场景，Node 同步及异步文件读入拒绝只读目标，允许只读来源 |
+| 0003 | 移植声明，切换只读时刷新已有视图，外部缓冲区复制成功后仅在有回调时释放旧存储 | 23 个 C 场景（含转移分配失败后原存储和视图可用），Node 同步及异步文件读入拒绝只读目标，允许只读来源 |
 | 0004 | 保留上游 attributes 初始化和本地链接异常、推迟注册语义 | 两种模式中先导入普通模块，再用 text、bytes 或错误的 json 类型导入均拒绝，最后仍命中原身份 |
 | 0011 | 适配 attributes 字段与导出名数组扩容接口，保留独立 require namespace | CJS、互操作、NUL、JSON 定向 Oracle 均通过 |
 
 Ubuntu x64 冻结供应记录在 `out/m32/sdk-c1-r2/`。CLI SHA-256 为 `4d9b614f0ec4d4c62ddb25ef5915dc936e6954b5a2fde990bd3771eb288e59e0`。Linux Fast 241、包外 C SDK 112、Windows 本机 239 项通过。Windows 符号链接受环境限制，仍是正式必测项。固定 Node 的 10 套定向 Oracle 90 项及解析真实夹具后的强退出 16 项通过。首次直接传模板未执行用例。初次本地检查发现测试仍断言旧树，依据 Git 对象修正后 1120 项中 849 项执行通过、271 项条件跳过。以上均不计作五原生 Full。
 
-Ubuntu GCC 对同一补丁源码按引擎的 `-fwrapv` 使用 `-O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all` 和泄漏检查。分别链接 [存储](../../tests/native/engine_storage_observer.c) 与 [引擎](../../tests/native/engine_upgrade.c) 测试，在仓库根运行。未带 `-fwrapv` 的首次探测在 quickjs.c:37316 有符号左移报错，原始日志保留。直接 eval 的闭包测试需给两个调用帧留出 4 MiB 栈，之前先触发了独立栈限。修正后的 `out/m32/native-wrap-initial.log`、`native-wrap-iteration-r4.log` 覆盖弱键 GC、#638 恰好 100 次、Iterator、OOM 后恢复、作用域和闭包上限、长数组中断与残留等待者销毁。Linux 和 Windows APE 另跑集合、迭代和只读文件夹具。
+Ubuntu GCC 对同一补丁源码按引擎的 `-fwrapv` 使用 `-O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all` 和泄漏检查。分别链接 [存储](../../tests/native/engine_storage_observer.c) 与 [引擎](../../tests/native/engine_upgrade.c) 测试，在仓库根运行。未带 `-fwrapv` 的首次探测在 quickjs.c:37316 有符号左移报错，原始日志保留。直接 eval 的闭包测试需给两个调用帧留出 4 MiB 栈，之前先触发了独立栈限。修正后的 `out/m32/native-wrap-storage-r6.log`、`native-wrap-iteration-r6.log` 覆盖弱键 GC、#638 恰好 100 次、Iterator、OOM 后恢复、作用域和闭包上限、长数组中断与残留等待者销毁。新增断言发现旧 C 夹具传入单个对象参数，构造器还读取偏移和长度，导致空视图也能通过失效检查。现显式补齐两个 undefined 并检查转移前 8 字节、转移后零长度。扩容失败后原数组逐项校验并再次 push，终止时 catch、finally 和后续代码均未回调 C。Linux 和 Windows APE 另跑集合、迭代和只读文件夹具。
 
-Linux APE 两模式运行 [attributes.mjs](../../tests/fixtures/dependency-upgrade/attributes.mjs) 均成功。Iterator.zip、transferToImmutable 和 Atomics.waitAsync 可见，Intl、Temporal 未启用。等待值不匹配、零超时及同 Runtime notify 已核对。Qaplet 没有接入独立的 JS_AtomicsPollWaiters 定时轮询或跨线程唤醒，不承诺定时异步等待、worker_threads 或文本和字节资源加载。用户模块策略保持原边界。
+Linux 和 Windows（显式 stdin 管道）APE 两模式运行 [attributes.mjs](../../tests/fixtures/dependency-upgrade/attributes.mjs) 均成功。Iterator.zip、transferToImmutable 和 Atomics.waitAsync 可见，Intl、Temporal 未启用。等待值不匹配、零超时及同 Runtime notify 已核对。Qaplet 没有接入独立的 JS_AtomicsPollWaiters 定时轮询或跨线程唤醒，不承诺定时异步等待、worker_threads 或文本和字节资源加载。用户模块策略保持原边界。
+
+Windows Node 模式初试 NUL stdin 得到 code=6 UNSUPPORTED。相同入口只改成管道即通过。另用 ordinary.mjs 在 A、B、C1 逐一对照，NUL 输入均失败、管道输入均成功，见 `out/m32/win-c1-extra/stdio-comparison.json`。这是已有输入类型限制，独立于 setsid 后显式 CONOUT$ 的写入语义。
 
 A、B7、C1 实测在 `out/m32/abi-abc.json` 和 `abc-c1.json`。B7 CLI、库及头已与 B 正式供应复核同字节。三组头文件相同，x86_64、ARM64 各 404 个 qaplet_ 符号相同。Linux x64 八轮交错中位数如下，冷启动只控制加载器与 CLI 私有页，不控制宿主底层缓存。
 

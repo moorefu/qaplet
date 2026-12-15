@@ -51,11 +51,15 @@ static int method(fixture *f,int i,const char *name,int has_arg,int length) {
   JS_FreeValue(f->ctx,fn);JS_FreeValue(f->ctx,arg);return hold(f,result);
 }
 #define REQUIRE(c) do { if(!(c)){fprintf(stderr,"failed:%s:%d\n",__func__,__LINE__);ok=0;goto done;} }while(0)
+static int full_view(fixture *f,int buffer) {
+  JSValue args[]={f->held[buffer],JS_UNDEFINED,JS_UNDEFINED};
+  return hold(f,JS_NewTypedArray(f->ctx,3,args,JS_TYPED_ARRAY_UINT8));
+}
 static int aliases(void) {
   fixture f;int ok=1;REQUIRE(setup(&f));
   int b=expression(&f,"new ArrayBuffer(8)"); REQUIRE(!JS_IsException(f.held[b]) && observe(&f,b));
   int sibling=expression(&f,"new ArrayBuffer(8)");REQUIRE(!JS_IsException(f.held[sibling]));
-  int view=hold(&f,JS_NewTypedArray(f.ctx,1,&f.held[b],JS_TYPED_ARRAY_UINT8));
+  int view=full_view(&f,b);
   REQUIRE(!JS_IsException(f.held[view]));size_t capacity=f.state.current;
   drop(&f,b);JS_RunGC(f.rt);REQUIRE(f.state.current==capacity && !f.state.retired);
   drop(&f,view);JS_RunGC(f.rt);REQUIRE(!f.state.current && f.state.retired==1);
@@ -79,13 +83,15 @@ static int transfer(const char *name,int length,int immutable) {
   fixture f;int ok=1;REQUIRE(setup(&f));
   int b=expression(&f,"new ArrayBuffer(8,{maxByteLength:1024})");
   REQUIRE(!JS_IsException(f.held[b]) && observe(&f,b));
-  int view=hold(&f,JS_NewTypedArray(f.ctx,1,&f.held[b],JS_TYPED_ARRAY_UINT8));
+  int view=full_view(&f,b);
   REQUIRE(!JS_IsException(f.held[view]));
+  int initial=hold(&f,JS_GetPropertyStr(f.ctx,f.held[view],"byteLength"));
+  int n=-1;
+  REQUIRE(!JS_ToInt32(f.ctx,&n,f.held[initial]) && n==8);
   int value=method(&f,b,name,length>=0,length);
   REQUIRE(!JS_IsException(f.held[value]) && matches(&f,value));
   REQUIRE(JS_IsImmutableArrayBuffer(f.held[value])==immutable);
   int bytes=hold(&f,JS_GetPropertyStr(f.ctx,f.held[view],"byteLength"));
-  int n=-1;
   REQUIRE(!JS_ToInt32(f.ctx,&n,f.held[bytes]) && n==0);
   drop(&f,view);
   REQUIRE(f.state.current>0 && !f.state.retired);
@@ -117,9 +123,27 @@ static int external_transfer(int length,int borrowed) {
   storage[0]=42;
   int b=hold(&f,JS_NewArrayBuffer(f.ctx,storage,8,borrowed?NULL:external_free,&freed,0));
   REQUIRE(!JS_IsException(f.held[b]));
+  int view=full_view(&f,b);
+  REQUIRE(!JS_IsException(f.held[view]));
+  /* The source and view fit, the 128 MiB destination exceeds the 64 MiB limit. */
+  int bad=method(&f,b,"transferToImmutable",1,128*1024*1024);
+  REQUIRE(JS_IsException(f.held[bad]));
+  int error=hold(&f,JS_GetException(f.ctx));
+  const char *message=JS_ToCString(f.ctx,f.held[error]);
+  int oom=message && strstr(message,"out of memory");
+  JS_FreeCString(f.ctx,message);
+  size_t size;
+  REQUIRE(oom && !freed && JS_GetArrayBuffer(f.ctx,&size,f.held[b])==storage);
+  REQUIRE(size==8 && storage[0]==42);
+  REQUIRE(JS_SetPropertyUint32(f.ctx,f.held[view],1,JS_NewInt32(f.ctx,11))>0 && storage[1]==11);
+  drop(&f,view);
+  if(length<0){
+    drop(&f,b);JS_RunGC(f.rt);
+    REQUIRE(freed==!borrowed);
+    goto done;
+  }
   int target=method(&f,b,"transferToImmutable",1,length);
   REQUIRE(!JS_IsException(f.held[target]) && JS_IsImmutableArrayBuffer(f.held[target])==1);
-  size_t size;
   unsigned char *data=JS_GetArrayBuffer(f.ctx,&size,f.held[target]);
   REQUIRE(data && size==(size_t)length && (!length || data[0]==42));
   JS_DetachArrayBuffer(f.ctx,f.held[b]);
@@ -171,13 +195,15 @@ done: finish(&f);return ok && !f.state.current && f.state.retired==1;
 int main(void) {
   if(!aliases() || !resize_and_detach() || !failed_transfer() || !foreign_storage() ||
      !close_observed() || !immutable_view())return 1;
-  const char *names[]={"transfer","transferToFixedLength","transferToImmutable"};
+  const struct { const char *method; int immutable; } modes[]={
+    {"transfer",0},{"transferToFixedLength",0},{"transferToImmutable",1}
+  };
   const int lengths[]={-1,32,0};
   for(unsigned i=0;i<3;i++)
     for(unsigned j=0;j<3;j++)
-      if(!transfer(names[i],lengths[j],i==2))return 1;
+      if(!transfer(modes[i].method,lengths[j],modes[i].immutable))return 1;
   for(int borrowed=0;borrowed<2;borrowed++)
-    if(!external_transfer(0,borrowed) || !external_transfer(8,borrowed) ||
+    if(!external_transfer(-1,borrowed) || !external_transfer(0,borrowed) || !external_transfer(8,borrowed) ||
        !external_transfer(16,borrowed))return 1;
-  puts("controlled engine storage observer: 21 cases pass");return 0;
+  puts("controlled engine storage observer: 23 cases pass");return 0;
 }

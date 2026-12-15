@@ -10,6 +10,12 @@ static JSValue collect(JSContext *ctx, JSValueConst self, int argc, JSValueConst
   return JS_UNDEFINED;
 }
 
+static int resumed;
+static JSValue record_resume(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+  resumed++;
+  return JS_UNDEFINED;
+}
+
 static int interrupt(JSRuntime *rt, void *opaque) {
   int *polls = opaque;
   if (++*polls < 2) return 0;
@@ -70,6 +76,7 @@ int main(void) {
   if (!ctx) { JS_FreeRuntime(rt); return 1; }
   JSValue global = JS_GetGlobalObject(ctx);
   int ok = JS_SetPropertyStr(ctx, global, "collectForTest", JS_NewCFunction(ctx, collect, "collectForTest", 0)) >= 0;
+  ok &= JS_SetPropertyStr(ctx, global, "resumed", JS_NewCFunction(ctx, record_resume, "resumed", 0)) >= 0;
   JS_FreeValue(ctx, global);
   ok &= script(ctx, "tests/fixtures/dependency-upgrade/collections.js", 100);
   ok &= script(ctx, "tests/fixtures/dependency-upgrade/iteration.js", 42);
@@ -83,20 +90,25 @@ int main(void) {
       "Function('let '+a+';return ()=>{let '+b+';return eval(\"1\")}')()()})()", "too many closure variables");
   JS_RunGC(rt);
   JS_SetMemoryLimit(rt, 4 * 1024 * 1024);
-  ok &= must_throw(ctx, "array growth", "(()=>{const a=[];for(let i=0;i<2000000;i++)a.push(i)})()", "out of memory");
+  ok &= must_throw(ctx, "array growth",
+      "let retained=[], pushed=0; for(;pushed<2000000;pushed++)retained.push(pushed)", "out of memory");
   JS_SetMemoryLimit(rt, 128 * 1024 * 1024);
   JS_RunGC(rt);
-  ok &= evaluate(ctx, "after OOM", "[20,22].reduce((a,b)=>a+b)", 42);
+  ok &= evaluate(ctx, "after OOM",
+      "pushed>0 && retained.length===pushed && retained.every((v,i)=>v===i)"
+      " && retained.push(42)===pushed+1 && retained[pushed]", 42);
   /* Leave an asynchronous waiter outstanding through termination and teardown. */
   ok &= evaluate(ctx, "pending waiter",
       "Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)),0,0).async ? 42 : 0", 42);
   ok &= JS_AtomicsPollWaiters(ctx) > 0;
   int polls = 0;
   JS_SetInterruptHandler(rt, interrupt, &polls);
-  const char *code = "try { new Array(1500000).includes(42) } catch(e) { 1 }";
+  const char *code = "try { new Array(1500000).includes(42) }"
+                     " catch(e) { resumed() } finally { resumed() } resumed()";
   JSValue result = JS_Eval(ctx, code, strlen(code), "array interrupt", JS_EVAL_TYPE_GLOBAL);
   ok &= polls >= 2 && JS_IsException(result) && JS_GetTerminationReason(rt) == JS_TERMINATION_CORE;
-  printf("array interrupt polls=%d reason=%d\n", polls, JS_GetTerminationReason(rt));
+  ok &= !resumed;
+  printf("array interrupt polls=%d reason=%d resumed=%d\n", polls, JS_GetTerminationReason(rt), resumed);
   JS_FreeValue(ctx, result);
   if (JS_HasException(ctx)) JS_FreeValue(ctx, JS_GetException(ctx));
   JS_FreeContext(ctx);

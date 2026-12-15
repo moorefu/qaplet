@@ -35,8 +35,15 @@
     }});
     check([...proxy].join() === '1', 'proxy truncation');
     // A throwing next() propagates directly. A throwing consumer closes the iterator.
-    try { [...failing()]; throw Error('spread accepted throw'); }
+    let returned = 0;
+    const throwing = {
+        [Symbol.iterator]() { return this; },
+        next() { throw marker; },
+        return() { returned++; return {}; },
+    };
+    try { [...throwing]; throw Error('spread accepted throw'); }
     catch (e) { check(e === marker, 'spread exception'); }
+    check(returned === 0, 'throwing next must not call return');
     try { Array.from(first(), () => { throw marker; }); }
     catch (e) { check(e === marker, 'consumer exception'); }
     check(closed === 2, 'IteratorClose');
