@@ -202,6 +202,12 @@ def pull_request_identity(reference, provider, number, repo, *, load_merge_ref):
         require(event.get("action") in ("opened", "synchronize", "reopened") and pull.get("state") == "open",
                 "Unexpected event for an unresolved PR merge")
         ref, originals["pull_request_merge_ref"] = event_original(load_merge_ref(), "pull_request_merge_ref")
+        ref_original = originals["pull_request_merge_ref"]
+        require(not Path(original["path"]).samefile(ref_original["path"])
+                and original["sha256"] != ref_original["sha256"]
+                and set(ref) <= {"ref", "node_id", "url", "object"}
+                and set(ref["object"]) == {"type", "sha", "url"},
+                "Expected an independent GitHub PR merge ref original")
         api = f"https://api.github.com/repos/{provider['repository']}/git"
         expected = f"refs/pull/{number}/merge"
         obj = ref["object"]

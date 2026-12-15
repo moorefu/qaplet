@@ -319,6 +319,22 @@ class NativeProviderSelection(unittest.TestCase):
         self.selection["pull_request_event"] = archive_identity(self.event_path)
         self.rejects("Invalid pull request")
 
+    def test_event_and_merge_ref_cannot_share_a_document_or_a_copy(self):
+        self.fixture(pull_request=True)
+        self.event["action"] = "opened"
+        self.pull.update(merge_commit_sha=None, state="open")
+        git = f"https://api.github.com/repos/{REPO}/git"
+        self.event.update(ref="refs/pull/23/merge", url=f"{git}/refs/pull/23/merge",
+                          object={"type": "commit", "sha": self.commit, "url": f"{git}/commits/{self.commit}"})
+        write(self.event_path, self.event)
+        self.selection["pull_request_event"] = archive_identity(self.event_path)
+        duplicate = self.root / "copy.json"
+        for path, suffix in ((self.event_path, b""), (duplicate, b""), (duplicate, b"\n")):
+            with self.subTest(path=path, suffix=suffix):
+                path.write_bytes(self.event_path.read_bytes() + suffix)
+                self.selection["pull_request_merge_ref"] = archive_identity(path)
+                self.rejects("independent")
+
     def test_pr_requires_exact_event_original_and_unambiguous_ref(self):
         self.fixture(pull_request=True)
         original = self.selection["pull_request_event"]

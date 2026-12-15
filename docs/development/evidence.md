@@ -75,10 +75,19 @@ python3 scripts/evidence_store.py materialize --backup NEW --member relative/ori
 选择文件沿用 `ci_evidence.py` 的 `schema_version: 1` 和 `artifacts` 数组。每项包含
 `id`、`name` 和 `archive: {path, sha256, size_bytes}`，原件文件名为 `<id>-<name>.zip`。
 另提供 `repository`（`owner/name`）、`repository_id`、`run_id`、`attempt`、
-`ref`（完整分支 ref）、`source_commit` 和 `provider_catalog: {path, sha256, size_bytes}`。
+`ref`（完整 Git ref）、`source_commit` 和 `provider_catalog: {path, sha256, size_bytes}`。
 `provider_catalog` 指向已保存的 GitHub artifact API 响应；相对路径以选择文件为基准。
 读取器核对原目录的 run、ref、source、artifact ID、名称、采集时的 expiry 标志、SHA-256 和长度，
 并重新测量本地 ZIP 字节。逐个读取普通成员以核对 CRC 和解包长度。原件与目录必须是物理本地文件。
+
+同仓 PR 选择 `refs/pull/N/merge` 时，将测试合并提交作为 `source_commit`，保留本地 Git
+中的原合并对象及有序双亲。用 `pull_request_event` 指向 `pull-request-event.json`。
+当开放 PR 的 opened、reopened 或 synchronize 事件明确给出空的 `merge_commit_sha` 时，
+另用 `pull_request_merge_ref` 指向同仓 Git API 的 `pull-request-merge-ref.json` 原响应。
+这两个引用均为 `{path, sha256, size_bytes}`，路径必须为物理绝对路径。两份原件须为独立文件，
+摘要必须不同，不接受合并文档。其余事件不得附加 ref 原件。迁移时保留原选择和原件，
+另建选择调整本地路径，保持摘要、长度、run、attempt 和所有提交身份不变。
+线上归档目录的 head 是 PR 第二亲本，归档名与内容仍绑定测试合并 SHA。详见 [CI 入口](ci.md#fast--cross--full)。
 
 入口只读，在 stdout 输出 `m3-native-provider-originals` 验证结果。每个 `native` 成员
 可作为 `ci_evidence.py stage-m3-native` 的选择输入。原生用例、生命周期和原始日志

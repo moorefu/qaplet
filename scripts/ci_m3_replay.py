@@ -42,13 +42,18 @@ def actions_number(key):
     return int(value)
 
 
-def merge_reference(output, repository, number, token):
-    endpoint = f"{API}/{repository}/git/ref/pull/{number}/merge"
-    request = urllib.request.Request(endpoint, headers={"Authorization": "Bearer " + token,
-                                     "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
+def api_bytes(endpoint, token, limit):
+    headers = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28"}
+    request = urllib.request.Request(endpoint, headers=headers)
     with urllib.request.build_opener(NoRedirect()).open(request, timeout=60) as response:
-        raw = response.read(MAX_JSON + 1)
-    require(len(raw) <= MAX_JSON, "PR merge ref exceeds limit")
+        raw = response.read(limit + 1)
+    require(len(raw) <= limit, "GitHub response exceeds byte limit")
+    return raw
+
+
+def merge_reference(output, repository, number, token):
+    raw = api_bytes(f"{API}/{repository}/git/ref/pull/{number}/merge", token, MAX_JSON)
     path = output / "pull-request-merge-ref.json"
     path.write_bytes(raw)
     return identity(path)
@@ -83,16 +88,10 @@ def current_pr(output, token):
 
 def catalog(output, context, token, names):
     endpoint = f"{API}/{context['repository']}/actions/runs/{context['run_id']}/artifacts"
-    headers = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
-               "X-GitHub-Api-Version": "2022-11-28"}
-    opener = urllib.request.build_opener(NoRedirect())
     rows, remaining, total = [], MAX_JSON, None
     for page in range(1, MAX_ARTIFACTS // PAGE_SIZE + 1):
-        request = urllib.request.Request(f"{endpoint}?per_page={PAGE_SIZE}&page={page}", headers=headers)
-        with opener.open(request, timeout=60) as response:
-            raw = response.read(remaining + 1)
+        raw = api_bytes(f"{endpoint}?per_page={PAGE_SIZE}&page={page}", token, remaining)
         remaining -= len(raw)
-        require(remaining >= 0, "Artifact catalog exceeds byte limit")
         (output / f"catalog-page-{page}.json").write_bytes(raw)
         data = parse_evidence_json(raw)
         count, items = data["total_count"], data["artifacts"]
