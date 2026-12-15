@@ -1,5 +1,5 @@
 """Offline contracts for same-run PR collection and the strict M3 reader boundary."""
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -102,8 +102,10 @@ class M3PullReplay(unittest.TestCase):
         self.compiler = self.root / ".cache/downloads/cosmocc.zip"
         self.compiler.parent.mkdir(parents=True)
         self.compiler.write_bytes(b"compiler")
-        self.enterContext(patch.object(replay, "ROOT", self.root))
-        lock = self.enterContext(patch.object(replay, "InputLock"))
+        contexts = ExitStack()
+        self.addCleanup(contexts.close)
+        contexts.enter_context(patch.object(replay, "ROOT", self.root))
+        lock = contexts.enter_context(patch.object(replay, "InputLock"))
         lock.return_value.component.return_value = {"archive": identity(self.compiler)}
         self.rows, self.zips = [], {}
         for number, role in enumerate(ROLES, 1):
@@ -118,10 +120,10 @@ class M3PullReplay(unittest.TestCase):
         self.downloads = []
         self.reader_return = 0
         self.mutate = lambda report: None
-        self.enterContext(patch.object(replay, "git_read", side_effect=self.git))
-        self.enterContext(patch.object(replay.provider, "reviewed_object", side_effect=self.merge_object))
-        self.enterContext(patch.object(replay.urllib.request, "build_opener", side_effect=self.opener))
-        self.child = self.enterContext(patch.object(replay.subprocess, "run", side_effect=self.reader))
+        contexts.enter_context(patch.object(replay, "git_read", side_effect=self.git))
+        contexts.enter_context(patch.object(replay.provider, "reviewed_object", side_effect=self.merge_object))
+        contexts.enter_context(patch.object(replay.urllib.request, "build_opener", side_effect=self.opener))
+        self.child = contexts.enter_context(patch.object(replay.subprocess, "run", side_effect=self.reader))
 
     def set_archive(self, number, data):
         self.zips[number] = data

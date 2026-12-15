@@ -7,3 +7,5 @@ Status: ready-for-agent
 ## Comments
 
 2026-12-15：已开始，验证与恢复点按[父规格](../spec.md)记录。
+
+2026-12-15 同一 Ubuntu 供件已在 Linux Fast、Linux Engine/Files 与 Windows Files 实跑，完整集成待执行。

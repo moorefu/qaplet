@@ -2,6 +2,11 @@
   "schema_version": 1,
   "contexts": [
     {
+      "path": "docs/reviews/qaplet-ci-execution-profile-v2-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
       "path": "AGENTS.md",
       "audience": "common",
       "kind": "reference"
@@ -53,6 +58,21 @@
     },
     {
       "path": "scripts/m3_ci.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/evidence_m3_native_provider.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/evidence_m3_native.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/ci_m3_replay.py",
       "audience": "common",
       "kind": "reference"
     },

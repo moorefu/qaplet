@@ -2,7 +2,7 @@
 
 ## 开发、集成、候选晋级与发布分级实施任务书
 
-- 2026-12-15 已核对 [S0 基线与集成记录](qaplet-release-roadmap.md#s0)。CI01–CI04 优先实施，本文的目标仍待验证。当前入口见[现行 CI](../development/ci.md)。
+- 2026-12-15 已核对 [S0 基线与集成记录](qaplet-release-roadmap.md#s0)。CI01–CI04 已有[本地实现、实测与待验项](../reviews/qaplet-ci-execution-profile-v2-validation.md)，P0 仍待真实集成和固定候选验收。当前入口见[现行 CI](../development/ci.md)。
 - 适用仓库为 <https://github.com/moorefu/qaplet>。远端 main 为 `998e8a41`，远端 `codex/m3.1-cosmocc-5.1.0` 为受验 C `4ec3f1e3`。本地 `f49e1778` 晋级 C，`b4a4f44e` 仅追加 `AGENTS.md`。C 尚未合入 main。
 - [联合实施提示词](qaplet-ci-and-release-pstack-agent-prompt.md)规定工作顺序。[发行路线](qaplet-release-roadmap.md)、[v1.5 实施计划](qaplet-v1-implementation-plan-v1.5.md)、[现行执行优化](qaplet-v1.5-execution-optimization.md)、[输入锁](../development/input-lock.md)和[证据合同](../development/evidence.md)界定验证责任。
 - 优先减少重复执行和反馈等待。稳定候选仍须完成适用产品合同。

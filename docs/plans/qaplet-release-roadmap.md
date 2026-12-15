@@ -3,7 +3,8 @@
 | 文档属性 | 内容 |
 | --- | --- |
 | 文档路径 | `docs/plans/qaplet-release-roadmap.md` |
-| 文档版本 | v1.1（S0 更新） |
+| 文档版本 | v1.2（S0 与 S1 本地进度） |
+| CI 进度 | [P0 本地执行记录](../reviews/qaplet-ci-execution-profile-v2-validation.md)已有 Linux 和 Windows 实测。普通集成、固定候选和保护配置仍待核实，P1 与各产品线待 P0 验收。 |
 | 编制日期 | 2026-12-15 |
 | 评估基线 | 2026-12-15，M3 已合入 main。M3.1/B 与 M3.2/C 已验收，本地固定 C，远端集成待批准。 |
 | 适用范围 | Qaplet M3 后续实施、v0.1.0 至 v1.0.0 发行规划 |
