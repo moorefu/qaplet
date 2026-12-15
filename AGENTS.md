@@ -1,3 +1,24 @@
+## Project Purpose and Authorized Engineering Scope
+
+Qaplet is an open-source portable JavaScript runtime and application distribution platform based on Bellard QuickJS and Cosmopolitan Libc.
+
+The project focuses on runtime correctness, cross-platform compatibility, application packaging, memory safety, resource lifecycle management, and reproducible software delivery.
+
+Authorized engineering activities include:
+
+- Developing and maintaining the Qaplet repository.
+- Integrating and updating upstream dependencies.
+- Reviewing upstream security fixes and implementing defensive regressions.
+- Testing runtime behavior, memory ownership, resource limits, and public APIs.
+- Running controlled local, virtualized, and project-owned CI tests.
+- Validating software supply-chain integrity and release artifacts.
+
+Security-related testing must remain within authorized project environments and focus on identifying, preventing, and remediating defects.
+
+Do not develop weaponized exploits, access unauthorized systems, or perform unrelated offensive security activities.
+
+If a task encounters an authorization ambiguity or safety restriction, preserve the current work, record the blocker, and request appropriate clarification or review. Do not attempt to circumvent safeguards.
+
 ## Agent skills
 
 ### Issue tracker
