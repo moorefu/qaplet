@@ -1062,7 +1062,7 @@
         "extended-endurance"
       ],
       "if": "${{ always() && !cancelled() && github.event_name == 'pull_request' && needs.m3-plan.result == 'success' && needs.native.result == 'success' && ((needs.m3-plan.outputs.m3_mode == 'native' && needs.extended-endurance.result == 'skipped') || (needs.m3-plan.outputs.m3_mode == 'extended' && needs.extended-endurance.result == 'success')) }}",
-      "runs-on": "ubuntu-24.04",
+      "runs-on": "${{ needs.m3-plan.outputs.m3_mode == 'extended' && 'ubuntu-22.04' || 'ubuntu-24.04' }}",
       "timeout-minutes": 170,
       "permissions": {
         "contents": "read",

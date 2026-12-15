@@ -2,6 +2,16 @@
   "schema_version": 1,
   "contexts": [
     {
+      "path": "guests/arm64.lock.json",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/arm64_guest.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
       "path": "scripts/input_lock.py",
       "audience": "common",
       "kind": "reference"

@@ -1,6 +1,6 @@
 # CI Execution Profile V2 验证与恢复点
 
-2026-12-16，S0 已核对，S1 / P0 为 **partial**。R7 两次开发 push 通过，普通集成与 Full 均待复验，详见文末。P1、发行准备与后续产品线仍待 P0 验收。下表为推送前的本地检查点。已授权 P0 专用新分支、核验后的最小锁定数据分支、验证草稿 PR 与必要运行，未授权改动既有分支、调整保护、合入或发布。当前 `release_ready=false`。
+2026-12-16，S0 已核对，S1 / P0 为 **partial**。R11 开发 push 通过，普通集成受运行器容量影响，Full 的 M0 通过、M3 来宾因 QEMU 版本被阻断，详见文末。P1、发行准备与后续产品线仍待 P0 验收。下表为推送前的本地检查点。已授权 P0 专用新分支、核验后的最小锁定数据分支、验证草稿 PR 与必要运行，未授权改动既有分支、调整保护、合入或发布。当前 `release_ready=false`。
 
 ## 身份和范围
 
@@ -78,3 +78,12 @@ Linux 为外部墙钟，Windows 为组计时。Files 覆盖 sync-files-c、async
 - R7 [主候选](https://github.com/moorefu/qaplet/actions/runs/49582586768) `099b9e8f343829ff005ac20e17515ec9d4a4c9a9` 和[模块断言](https://github.com/moorefu/qaplet/actions/runs/49582586218) `f7e6b5b2141491aa9c3e673627d73fa1b15edd93` 两次冷输入 push 的 Linux Fast 作业为 170 / 180 秒。M3 的 Linux 与 Windows 定向日志每端均有九组 40 条通道通过。两次都保留独立 Fast 与 M3 供件，没有双端扩展。两对门禁通过且仍欠 full-qualification。快照跨度 1241 / 1245 秒，累计执行 2035 / 2042 秒、排队 23 / 22 秒。样本仅两次，观察作业尚未结束时采集，不能推断稳定提速或账单。
 - D/r7-hosted-plans 离线核实三对计划与合并双亲。D/r7-push-gates 与 D/r7-replay-push 复现四道门禁并拒绝 24 个负例。D/r7-targeted-logs.json 保留实际通道日志。连接器下载 Windows 大归档超时，未另行离线重验其中的全部原件。D/r7-local.json 记录 Ubuntu 回归 1169 项，271 跳过。
 - [#8 Cross](https://github.com/moorefu/qaplet/actions/runs/49582650143) 受测 `1978cc9b006f8c15fe7be9af9ab8bf7097352c20`。快照跨度 4096 秒、执行 10462 秒、排队 1001 秒。GitHub 报告 macOS ARM64 容量不足，M0 未领到该作业，启动和 SDK 矩阵各四端通过。M3 五原生作业通过，但严格回读在身份处拒绝。D/r7-cross-a1 复现两道拒绝。D/r7-pr-readback 中的原事件明确给出空的 merge_commit_sha。GitHub 只读 Git ref 原响应 D/pr8-merge-ref.json、检出日志及真实 Git 双亲均与受测提交一致。新路径仅在空值时要求此附加原件，详见 [CI 入口](../development/ci.md#fast--cross--full)。本地身份复验不能替代托管回读。保留原失败，在新候选上执行完整验证。
+
+### R11 执行与 64 KiB 诊断
+
+- 主候选 `ba5e556f8f25e7faf9c3f223aebefe650f50859d`，模块夹具 `4b989380b3f6b2489ddd044b496c48b38da693dd`。Ubuntu 检查 1174 项，903 通过、271 跳过，见 D/r11-local.json。R8–R10 的双轴发现促成分开核验事件与 ref、拒绝嵌套混用及独立测试负例。四轮审查原文见 D/reviews-r8.json 至 D/reviews-r11.json。R11 通过双轴审查。
+- [候选 push](https://github.com/moorefu/qaplet/actions/runs/49603236460) 与[夹具 push](https://github.com/moorefu/qaplet/actions/runs/49603236409) 的冷输入 Fast 作业为 118 / 137 秒。终态 Job 跨度 1240 / 1177 秒，累计执行 1967 / 1946 秒、排队 30 / 40 秒。主候选创建到更新为 1241 秒。夹具只取得终态 Job 和运行中 API 快照。详见 D/terminal-49603236460-a1-metrics.json 和 D/terminal-49603236409-a1-metrics.json。均保留独立构建、两端各 40 条定向通道、未启动双端长测，均欠 Full。D/r11-replay-push 精确复现四份收据并拒绝 24 个负例。
+- D/r11-fast 核实候选 Fast 的 ZIP 及 159 个通过的运行时用例。Ubuntu 22.04 与托管 24.04 的 30 项公开 C 系统输入不同或缺失，`ci_evidence.reuse` 拒绝本地复用。D/r11-fast/reuse-diagnosis.json 留存逐项差异，未修改原件。
+- [#9 Cross](https://github.com/moorefu/qaplet/actions/runs/49603294625) 受测 `e83fd3851fb4b3b85664767fc5b10f4a6e385372`。首次执行 M0 和 M3 的 macOS ARM64 未取得运行器。第 2 次仅重验 M0 缺失项及其下游，仍因容量不足取消。D/r11-cross-a1、D/r11-cross-a2 保留两次拒绝。第 3 次从 M3 计划重启全部所选 M3，D/r11-cross-plan-a3 的计划 ID 与首次相同。此检查点尚待最终回读。
+- [#10 Full](https://github.com/moorefu/qaplet/actions/runs/49608249312) 的 `61dc6ec2b1f6ae409fbbb399dcd6389849bf4559` 与主候选具有相同的 Git 树。D/r11-full-core/offline-1 以原 Core 读取器复验 13 件内层 ZIP、235 项、六个启动目标及 762 条证据索引，Core 通过。另有五个 SDK 原生目标和断网重建完成。M3 五原生作业及双端耐久均通过。D/r11-full-endurance 核实两端各 10000 mixed、浸泡各 2400 次，Linux 3601248 ms、Windows 3600392 ms。
+- [Full 严格回读](https://github.com/moorefu/qaplet/actions/runs/49608249312/job/152844952386) 成功补取 ref 并进入实际 64 KiB 执行。D/r11-pr-replay 保留九份导出清单和首次阻断。Ubuntu 24.04 安装的 QEMU 8.2.2 与 `guests/arm64.lock.json` 的 6.2.0 不符，首个来宾未启动。M3 和 build 均拒绝，D/r11-full-a1 可复现。Full 快照跨度 6311 秒，累计执行 23954 秒，排队 700 秒。后续仅扩展 PR 回读改用通过 M0 补测的 Ubuntu 22.04 和相同安装命令，保留锁及运行时版本检查。D/r11-local-qemu1、D/r11-local-qemu2 按 #10 清单核对本地输入摘要后诊断，含历史供件的等字节文件。不得转为托管成绩。

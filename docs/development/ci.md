@@ -117,6 +117,8 @@ M0 保留 `build` 作为 always 最终检查。M3 的 `m3-gate` 与 build 从实
 
 若打开、重新打开或同步中的开放 PR 事件明确给出 `merge_commit_sha: null`，通过同仓只读 Git API 获取 `git/ref/pull/N/merge`，逐字保留事件及 ref 响应。在线和离线都要求 ref 名、仓库 URL、commit 类型、对象 URL 与受测 SHA 完全相符，并验证双亲。ref 已移动、响应缺失、事件缺字段或非空值冲突时均阻断。分支和标签不接受此补件。
 
+M3 普通 PR 回读使用 Ubuntu 24.04。扩展 PR 回读沿用 M0 页大小补测的 Ubuntu 22.04 与同一 QEMU 安装命令。两处都按 `guests/arm64.lock.json` 校验实际 QEMU 6.2.0，版本不同即阻断。SDK 和原生供件的构建镜像不变。
+
 定向差分结果同时留存该目标的 Node 可执行文件。严格回读归档含目标选择、各矩阵报告、读取器双流及阶段收据。预检错误保留异常类型、源位置和适用的 HTTP 状态，不记录下载凭据。两份 64 KiB 选择及逐项原件按路径、摘要、长度和报告 ID 复核。
 
 两份计划在 `event_inputs` 中保留重算需要的差异端点、默认分支或调度输入。离线可直接将原计划 JSON 作为 `--event-json`，传相同 `--event-name`、`--ref` 及原 `--needs-json`。读取器用原提交重新计算摘要，Actions 门禁只接受实际事件。RC 的 M3 计划归档还保留原始 `push-event.json`，对标签回读另传 `push_event` 的绝对路径、长度和 SHA-256，并提供可按原名解引用的真实 Git 标签。只有 `v*rc*` 和 `v*RC*` 匹配的标签推送适用。分支原件仍使用原合同。同仓 PR 的独立严格路径绑定经授权的仓库身份，不接受 fork 或无有效双亲的提交。

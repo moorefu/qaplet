@@ -651,6 +651,17 @@ class M3WorkflowContract(unittest.TestCase):
                          f"(({native} && needs.extended-endurance.result == 'skipped') || "
                          f"({extended} && needs.extended-endurance.result == 'success'))" + " }}")
         self.assertCountEqual(replay['needs'], ['m3-plan', 'native', 'extended-endurance'])
+        # Use the proven M0 image and package source for locked full-system QEMU.
+        gaps = json.loads((ROOT / '.github/workflows/m0.yml').read_bytes())['jobs']['arm64-page-gaps']
+        self.assertEqual(gaps['runs-on'], 'ubuntu-22.04')
+        self.assertEqual(replay['runs-on'], '${{ ' + extended + " && 'ubuntu-22.04' || 'ubuntu-24.04' }}")
+
+        def qemu_install(job):
+            commands = [step['run'] for step in job['steps'] if 'install qemu-system-arm' in step.get('run', '')]
+            self.assertEqual(len(commands), 1)
+            return commands[0]
+
+        self.assertEqual(qemu_install(replay), qemu_install(gaps))
         self.assertEqual(replay['permissions'], {'contents': 'read', 'actions': 'read'})
         self.assertEqual(replay['outputs'], {'plan_id': '${{ steps.replay.outputs.plan_id }}',
                                              'mode': '${{ steps.replay.outputs.mode }}'})
@@ -741,6 +752,9 @@ class M3WorkflowContract(unittest.TestCase):
             ('native instead of targeted', jobs['native'], {'if': jobs['targeted']['if']}),
             ('targeted without input IDs', jobs['targeted'], {'if': "${{ needs.m3-plan.outputs.m3_mode == 'targeted' }}"}),
             ('branch soak', jobs['extended-endurance'], {'if': "${{ github.event_name == 'push' }}"}),
+            ('wrong QEMU for Full', jobs['pr-replay'], {'runs-on': 'ubuntu-24.04'}),
+            ('unnecessary native image change', jobs['pr-replay'], {'runs-on': 'ubuntu-22.04'}),
+            ('different QEMU source', jobs['pr-replay']['steps'][3], {'run': 'sudo apt-get install qemu-system-arm'}),
             ('missing targeted result', gate, {'needs': [job for job in gate['needs'] if job != 'targeted']}),
             ('skip on failure', gate, {'if': '${{ success() }}'}),
             ('tolerated gate', gate['steps'][2], {'continue-on-error': True}),
