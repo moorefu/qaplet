@@ -1,6 +1,6 @@
 # QuickJS 1cbb32a0 同步调查与补丁核对
 
-2026-12-14，U05 静态调查。U06–U08 等待 [B 正式验收](qaplet-cosmopolitan-5.1.0-upgrade.md)。A/B 仍使用 `2833510432045f72915919cef680ba59e5153b16`，Tree `b2763aa1a9395672adc131322f17d7fad7383053`。本次查询 [Bellard master](https://github.com/bellard/quickjs/commit/1cbb32a0b5d235b04cfffb55889958b4ea147fed) 指向指定的 2026-12-12 开发提交 `1cbb32a0b5d235b04cfffb55889958b4ea147fed`，Tree `d08f3db052d423cc263fb5509a2c78b7fe03920f`。两端 VERSION 同为 `2026-06-04`。后续只用完整提交，禁用跨源码、补丁、编译选项及表示的对象和字节码复用。
+2026-12-14，U05 静态调查。当时 U06–U08 等待 B 正式验收。[B 已于次日通过](qaplet-m31-full-validation.md)，文末另记 C1 实测。A/B 仍使用 `2833510432045f72915919cef680ba59e5153b16`，Tree `b2763aa1a9395672adc131322f17d7fad7383053`。本次查询 [Bellard master](https://github.com/bellard/quickjs/commit/1cbb32a0b5d235b04cfffb55889958b4ea147fed) 指向指定的 2026-12-12 开发提交 `1cbb32a0b5d235b04cfffb55889958b4ea147fed`，Tree `d08f3db052d423cc263fb5509a2c78b7fe03920f`。两端 VERSION 同为 `2026-06-04`。后续只用完整提交，禁用跨源码、补丁、编译选项及表示的对象和字节码复用。
 
 ## 上游变化及适用性
 
@@ -61,3 +61,34 @@
 4. 新轮询测试同步退出、长数组、native 返回、模块执行和 Promise Jobs。对齐固定 Node 的 nextTick、unhandledRejection、rejectionHandled、uncaughtException，核对内部 Promise、用户异常、核心终止和累计预算。
 5. [集合夹具](../../tests/fixtures/dependency-upgrade/collections.js) 保留 [#638](https://github.com/bellard/quickjs/issues/638) 的 100 次断言及双游标。C 另跑弱键 GC、Iterator.zip 抛错、getter 重入、OOM 和栈限。在 Ubuntu 原生 ASan/UBSan 与 APE 分开记分。
 6. C 首次构建后分别记录标准模式与 Node 模式实际可见的 JS 能力和限制。当前不承诺 text/bytes 资源接入、mmap 只读、worker_threads、Intl/Temporal 或网络 TLS。
+
+## 2026-12-15 U06 移植与 U07 本地实测
+
+C1 `17af0a1b` 的 [15 项清单](../../third_party/quickjs/patches.json) 仍按原顺序应用。上表是 U05 原件。除以下四项外，其余 11 项按各行理由保留原始字节，含两个不同的 0010。没有用上游近似行为替代宿主合同，也没有删除补丁。
+
+| 补丁 | C1 决定 | 行为验证范围 |
+| --- | --- | --- |
+| 0001 | 移植宏条件，仍排除 AArch64 的 47 位 NaN boxing | 双架构编译通过。指针跨边界与页大小仍须实机确认 |
+| 0003 | 移植声明，切换只读时刷新已有视图，外部缓冲区复制成功后仅在有回调时释放旧存储 | 21 个 C 场景，Node 同步及异步文件读入拒绝只读目标，允许只读来源 |
+| 0004 | 保留上游 attributes 初始化和本地链接异常、推迟注册语义 | 两种模式中先导入普通模块，再用 text、bytes 或错误的 json 类型导入均拒绝，最后仍命中原身份 |
+| 0011 | 适配 attributes 字段与导出名数组扩容接口，保留独立 require namespace | CJS、互操作、NUL、JSON 定向 Oracle 均通过 |
+
+Ubuntu x64 冻结供应记录在 `out/m32/sdk-c1-r2/`。CLI SHA-256 为 `4d9b614f0ec4d4c62ddb25ef5915dc936e6954b5a2fde990bd3771eb288e59e0`。Linux Fast 241、包外 C SDK 112、Windows 本机 239 项通过。Windows 符号链接受环境限制，仍是正式必测项。固定 Node 的 10 套定向 Oracle 90 项及解析真实夹具后的强退出 16 项通过。首次直接传模板未执行用例。初次本地检查发现测试仍断言旧树，依据 Git 对象修正后 1120 项中 849 项执行通过、271 项条件跳过。以上均不计作五原生 Full。
+
+Ubuntu GCC 对同一补丁源码按引擎的 `-fwrapv` 使用 `-O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all` 和泄漏检查。分别链接 [存储](../../tests/native/engine_storage_observer.c) 与 [引擎](../../tests/native/engine_upgrade.c) 测试，在仓库根运行。未带 `-fwrapv` 的首次探测在 quickjs.c:37316 有符号左移报错，原始日志保留。直接 eval 的闭包测试需给两个调用帧留出 4 MiB 栈，之前先触发了独立栈限。修正后的 `out/m32/native-wrap-initial.log`、`native-wrap-iteration-r4.log` 覆盖弱键 GC、#638 恰好 100 次、Iterator、OOM 后恢复、作用域和闭包上限、长数组中断与残留等待者销毁。Linux 和 Windows APE 另跑集合、迭代和只读文件夹具。
+
+Linux APE 两模式运行 [attributes.mjs](../../tests/fixtures/dependency-upgrade/attributes.mjs) 均成功。Iterator.zip、transferToImmutable 和 Atomics.waitAsync 可见，Intl、Temporal 未启用。等待值不匹配、零超时及同 Runtime notify 已核对。Qaplet 没有接入独立的 JS_AtomicsPollWaiters 定时轮询或跨线程唤醒，不承诺定时异步等待、worker_threads 或文本和字节资源加载。用户模块策略保持原边界。
+
+A、B7、C1 实测在 `out/m32/abi-abc.json` 和 `abc-c1.json`。B7 CLI、库及头已与 B 正式供应复核同字节。三组头文件相同，x86_64、ARM64 各 404 个 qaplet_ 符号相同。Linux x64 八轮交错中位数如下，冷启动只控制加载器与 CLI 私有页，不控制宿主底层缓存。
+
+| 毫秒，另注除外 | A | B | C1 |
+| --- | ---: | ---: | ---: |
+| 冷启动 | 9.33 | 9.25 | 9.20 |
+| 热启动 | 10.75 | 11.19 | 10.99 |
+| Node 工作负载 | 174.03 | 171.52 | 168.34 |
+| 算术 | 24.13 | 22.21 | 23.87 |
+| 集合 | 12.63 | 12.18 | 9.17 |
+| 空闲 RSS KiB | 1976 | 2224 | 2224 |
+| 空闲 CPU % | 0 | 0 | 0 |
+
+U08 严格判定待执行。跨提交复用以上对照需重新核对产品字节和适用合同。

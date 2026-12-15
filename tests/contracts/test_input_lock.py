@@ -87,7 +87,7 @@ class InputLockContract(unittest.TestCase):
         self.assertFalse(cosmocc["signed_attestation"])
         self.assertEqual(cosmocc["libc_source"]["status"], "unproven")
         self.assertEqual(report["selection"]["quickjs"]["git_tree_oid"],
-                         "b2763aa1a9395672adc131322f17d7fad7383053")
+                         "d08f3db052d423cc263fb5509a2c78b7fe03920f")
         self.assertFalse(report["release_ready"])
         self.assertEqual(report["commands"], [])
 
