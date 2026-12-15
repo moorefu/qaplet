@@ -311,15 +311,24 @@ class CLIWiringContract(unittest.TestCase):
     def test_required_gate_cannot_drop_cli_from_full(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as temp:
-            names = ('tier-plan', 'fast', 'portable-build', 'native-startup', 'page-plan', 'arm64-page-gaps',
+            names = ('tier-plan', 'm3', 'fast', 'portable-build', 'native-startup', 'page-plan', 'arm64-page-gaps',
                      'startup-matrix', 'full-core', 'offline-rebuild')
             results = {name: {'result': 'success'} for name in names}
-            results['tier-plan']['outputs'] = {'run_fast': 'false', 'run_cross': 'true', 'run_full': 'true', 'run_cli': 'false'}
+            event = Path(temp) / 'event.json'
+            event.write_text('{"inputs":{"tier":"full"}}', encoding='utf-8')
+            args = SimpleNamespace(needs_json=Path(temp) / 'needs.json', event_json=event,
+                                   event_name='workflow_dispatch', ref='refs/heads/topic', changed_paths=None)
+            plan = ci_tiers.plan(args)
+            results['tier-plan']['outputs'] = {key: ci_tiers.output_value(plan[key]) for key in ci_tiers.TIER_OUTPUTS}
+            results['m3']['outputs'] = {'plan_id': plan['plan_id']}
+            results['fast']['result'] = 'skipped'
             results['page-plan']['outputs'] = {'needs_guest': 'true'}
-            path = Path(temp) / 'needs.json'
-            path.write_text(json.dumps(results), encoding='utf-8')
-            with self.assertRaisesRegex(ValueError, 'Invalid selected tier'):
-                ci_tiers.required_gate(SimpleNamespace(needs_json=path))
+            args.needs_json.write_text(json.dumps(results), encoding='utf-8')
+            self.assertEqual(ci_tiers.required_gate(args)['status'], 'pass')
+            results['tier-plan']['outputs']['run_cli'] = 'false'
+            args.needs_json.write_text(json.dumps(results), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'inconsistent: run_cli'):
+                ci_tiers.required_gate(args)
 
     def test_cli_producer_consumer_and_failure_transport_cannot_be_missing_or_tolerated(self):
         original = json.loads((ROOT / '.github/workflows/m0.yml').read_text(encoding='utf-8'))

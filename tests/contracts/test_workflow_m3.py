@@ -630,7 +630,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertNotIn('concurrency', workflow)
         jobs = workflow['jobs']
         dependencies = ['m3-plan', 'supply', 'oracle-inputs']
-        required = [*dependencies, 'native', 'extended-endurance', 'targeted']
+        required = [*dependencies, 'native', 'extended-endurance', 'targeted', 'pr-replay']
         self.assertEqual(set(jobs), {*required, 'm3-gate'})
         self.assertNotIn('if', jobs['m3-plan'])
         self.assertNotIn('needs', jobs['m3-plan'])
@@ -645,6 +645,16 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertCountEqual(jobs['native']['needs'], dependencies)
         self.assertCountEqual(jobs['targeted']['needs'], dependencies)
         self.assertCountEqual(jobs['extended-endurance']['needs'], ['m3-plan', 'supply'])
+        replay = jobs['pr-replay']
+        self.assertEqual(replay['if'], "${{ github.event_name == 'pull_request' && " + extended + " }}")
+        self.assertCountEqual(replay['needs'], ['m3-plan', 'native', 'extended-endurance'])
+        self.assertEqual(replay['permissions'], {'contents': 'read', 'actions': 'read'})
+        self.assertEqual(replay['outputs'], {'plan_id': '${{ steps.replay.outputs.plan_id }}'})
+        reader = replay['steps'][3]
+        self.assertNotIn('if', reader)
+        self.assertEqual(reader['shell'], 'bash')
+        self.assertEqual(reader['run'].splitlines()[0], 'python scripts/ci_m3_replay.py --output-dir out/m3-replay')
+        self.assertEqual(reader['env']['PLAN_ID'], '${{ needs.m3-plan.outputs.plan_id }}')
         supply = " && ".join(f"needs.supply.outputs.{key} != ''"
                              for key in ('artifact-id', 'sdk-artifact-id', 'c-artifact-id'))
         inputs = " && ".join(f"needs.oracle-inputs.outputs.{key} != ''"
@@ -658,7 +668,7 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertNotIn('concurrency', job)
             self.assertNotIn('continue-on-error', job)
             checkout = {'persist-credentials': False}
-            if name in ('m3-plan', 'm3-gate'):
+            if name in ('m3-plan', 'm3-gate', 'pr-replay'):
                 checkout['fetch-depth'] = 0
             self.assertEqual(job['steps'][0], {'uses': 'actions/checkout@v7', 'with': checkout})
             self.assertEqual(job['steps'][1], {'uses': 'actions/setup-python@v7', 'with': {'python-version': '3.13'}})

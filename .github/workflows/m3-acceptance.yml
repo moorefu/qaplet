@@ -1050,8 +1050,65 @@
         }
       ]
     },
+    "pr-replay": {
+      "needs": [
+        "m3-plan",
+        "native",
+        "extended-endurance"
+      ],
+      "if": "${{ github.event_name == 'pull_request' && needs.m3-plan.outputs.m3_mode == 'extended' }}",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 60,
+      "permissions": {
+        "contents": "read",
+        "actions": "read"
+      },
+      "outputs": {
+        "plan_id": "${{ steps.replay.outputs.plan_id }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false,
+            "fetch-depth": 0
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "name": "Verify locked compiler archive",
+          "run": "python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/replay-input.json"
+        },
+        {
+          "id": "replay",
+          "name": "Read back the five native targets and both extended workloads",
+          "shell": "bash",
+          "env": {
+            "GITHUB_TOKEN": "${{ github.token }}",
+            "PLAN_ID": "${{ needs.m3-plan.outputs.plan_id }}"
+          },
+          "run": "python scripts/ci_m3_replay.py --output-dir out/m3-replay\nprintf 'plan_id=%s\\n' \"$PLAN_ID\" >> \"$GITHUB_OUTPUT\""
+        },
+        {
+          "if": "${{ always() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-pr-replay-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-replay/replay/native-evidence.json\nout/m3-replay/*.json\nout/replay-input.json",
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        }
+      ]
+    },
     "m3-gate": {
       "needs": [
+        "pr-replay",
         "m3-plan",
         "supply",
         "oracle-inputs",

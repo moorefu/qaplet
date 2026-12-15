@@ -47,15 +47,22 @@ class Profile(unittest.TestCase):
                 self.assertEqual((integration["tier"], integration["m3_mode"]), ("cross", "native"))
                 self.assertEqual(len(integration["m3_matrix"]["include"]), 5)
         for name in ("push", "pull_request"):
-            docs = self.select("README.md", name)
-            self.assertEqual(docs["m3_mode"], "none")
-            self.assertFalse(any(docs["workflow_scope"].values()))
+            for path in ("README.md", "docs/guides/intro.md", ".scratch/demo/issues/01-demo.md"):
+                docs = self.select(path, name)
+                self.assertEqual(docs["m3_mode"], "none")
+                self.assertFalse(any(docs["workflow_scope"].values()))
+        self.args.changed_paths.write_text(json.dumps(["src/values.c", "tests/native/sdk_process_winchild.c"]),
+                                           encoding="utf-8")
+        self.args.event_name = "push"
+        mixed = ci_tiers.plan(self.args)
+        self.assertEqual([row["target"] for row in mixed["m3_matrix"]["include"]], ["linux-x64", "win-x64"])
 
     def test_development_cannot_grant_qualification(self):
         for path in ("include/qaplet.h", "scripts/ci_tiers.py", "scripts/sdk.py", "src/loop.c", "src/process.c",
                      "src/work.c", "src/new.c", "toolchains/qaplet.lock.json", "third_party/quickjs/source.lock.json",
                      "docs/development/node-files.md", "docs/plans/qaplet-release-roadmap.md",
-                     "examples/SDK-README.md", "scripts/evidence_m3_native.py", ".github/workflows/m0.yml", None):
+                     "examples/SDK-README.md", "scripts/evidence_m3_native.py", "scripts/m2_process.py",
+                     ".github/workflows/m0.yml", None):
             with self.subTest(path=path):
                 feedback = self.select(path, ref="refs/heads/codex/m3.1-cosmocc-5.1.0")
                 self.assertEqual(feedback["m3_mode"], "targeted")
@@ -92,6 +99,15 @@ class Profile(unittest.TestCase):
                 self.assertEqual(result["deleted_paths"], ["contract.h"])
                 self.assertEqual(result["admission_tier"], "full")
             self.args.event_name = "push"
+            (directory / "src").mkdir()
+            (directory / "src/node_stream_new.c").write_text("new", encoding="utf-8")
+            git("add", "src/node_stream_new.c")
+            git("commit", "-qm", "add")
+            self.args.event_json.write_text(json.dumps({"before": head, "after": git("rev-parse", "HEAD")}),
+                                            encoding="utf-8")
+            added = ci_tiers.plan(self.args)
+            self.assertEqual(added["added_paths"], ["src/node_stream_new.c"])
+            self.assertEqual(added["admission_tier"], "full")
             for invalid in (None, "1" * 40, "--stat"):
                 self.args.event_json.write_text(json.dumps({"before": invalid, "after": head}), encoding="utf-8")
                 with self.assertRaises(ValueError):
@@ -102,9 +118,12 @@ class Profile(unittest.TestCase):
         jobs = {"m3-plan": {"result": "success", "outputs": outputs}}
         selected = {"none": [], "native": ["native"], "targeted": ["targeted"],
                     "extended": ["native", "extended-endurance"]}[selection["m3_mode"]]
-        for name in ("supply", "oracle-inputs", "targeted", "native", "extended-endurance"):
+        if selection["stage"] == "integration" and selection["m3_mode"] == "extended":
+            selected.append("pr-replay")
+        for name in ("supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"):
             run = name in selected or bool(selected) and name in ("supply", "oracle-inputs")
             jobs[name] = {"result": "success" if run else "skipped"}
+        jobs["pr-replay"]["outputs"] = {"plan_id": selection["plan_id"]}
         for name, prefixes, start in (("supply", ("", "sdk-", "c-"), 1), ("oracle-inputs", ("", "npm-", "typescript-"), 4)):
             jobs[name]["outputs"] = {key + "artifact-id": str(index) for index, key in enumerate(prefixes, start)}
         return jobs
@@ -118,6 +137,7 @@ class Profile(unittest.TestCase):
                 ("push", "README.md", "none", {}),
                 ("push", "src/node_files_windows.inc", "targeted", {}),
                 ("pull_request", "src/node_stream.js", "native", {}),
+                ("pull_request", "include/qaplet.h", "extended", {}),
                 ("workflow_dispatch", None, "native", {"workload": "native"}),
                 ("workflow_dispatch", None, "targeted", {"tier": "fast"}),
                 ("workflow_dispatch", None, "extended", {"workload": "native-and-soak"}),
@@ -127,7 +147,9 @@ class Profile(unittest.TestCase):
             selection = self.select(path, name, ref, **inputs)
             self.assertEqual(selection["m3_mode"], mode)
             if name == "workflow_dispatch" and mode != "extended":
-                self.assertEqual(selection["pending_required"], ["full-qualification"])
+                self.assertIn("full-qualification", selection["pending_required"])
+            if "workload" in inputs:
+                self.assertIn("m0-full", selection["pending_required"])
             result = self.gate(self.jobs(selection))
             self.assertFalse(result["release_ready"])
             for job in result["selected_jobs"]:
@@ -152,7 +174,17 @@ class Profile(unittest.TestCase):
                     self.gate(jobs)
 
     def test_build_rejects_successful_but_inconsistent_workflow(self):
+        self.args.commit = "a" * 40
         value = self.select("include/qaplet.h", "pull_request")
+        jobs = self.jobs(value)
+        self.assertEqual(self.gate(jobs)["plan_id"], value["plan_id"])
+        jobs["pr-replay"]["outputs"]["plan_id"] = "forged"
+        with self.assertRaisesRegex(ValueError, "strict PR replay"):
+            self.gate(jobs)
+        self.args.commit = "b" * 40
+        with self.assertRaisesRegex(ValueError, "plan_id"):
+            self.gate(self.jobs(value))
+        self.args.commit = value["commit"]
         outputs = {key: ci_tiers.output_value(value[key]) for key in ci_tiers.TIER_OUTPUTS}
         jobs = {name: {"result": "success"} for name in
                 ("tier-plan", "m3", "portable-build", "native-startup", "startup-matrix", "full-core",

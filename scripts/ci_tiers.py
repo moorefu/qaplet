@@ -82,8 +82,15 @@ WINDOWS_PATHS = {"tests/native/sdk_process_winchild.c", "scripts/m2_process_pe.p
 DOCUMENTATION = {"README.md", "docs/INDEX.md", "GLOSSARY.md", "AGENTS.md"}
 
 
+def documentation(path):
+    return (path in DOCUMENTATION or
+            re.fullmatch(r"\.scratch/[^/]+/(?:README|map|issues/[^/]+)\.md", path) is not None or
+            path.startswith(("docs/guides/", "docs/notes/")) and path.endswith(".md"))
+
+
 def changed_paths(args, event):
     deleted = []
+    added = []
     if args.changed_paths:
         paths = read_json(args.changed_paths)
     elif args.event_name == "pull_request" or (args.event_name == "push" and not args.ref.startswith("refs/tags/")):
@@ -96,29 +103,29 @@ def changed_paths(args, event):
                     for value in (before, after)), "Actual diff unavailable; refuse to downgrade unknown risk")
         if not pull and before == "0" * 40:
             paths = git_read(ROOT, "ls-tree", "-r", "--name-only", "-z", after).decode().split("\0")
+            added = [path for path in paths if path]
         else:
             revisions = [before + "..." + after] if pull else [before, after]
             raw = git_read(ROOT, "diff", "--no-renames", "--name-status", "-z", *revisions, "--")
             fields = raw.decode().split("\0")[:-1]
             paths = fields[1::2]
+            added = [path for status, path in zip(fields[::2], paths) if status == "A"]
             deleted = [path for status, path in zip(fields[::2], paths) if status not in ("A", "M")]
     else:
         paths = []
     require(isinstance(paths, list) and all(isinstance(path, str) for path in paths), "Changed paths must be a JSON string array")
     paths = sorted(set(path for path in paths if path))
     require(all(not path.startswith(("/", "\\")) and ".." not in path.replace("\\", "/").split("/") for path in paths), "Invalid changed path")
-    return paths, sorted(deleted)
+    return paths, sorted(deleted), sorted(added)
 
 
 def node_groups(path):
     if path.startswith(("src/node_path", "src/node_url", "src/node_file")):
         return {"files", "modules", "buffer-stream", "endurance"}
-    if path.startswith(("src/node_buffer", "src/node_stream")):
+    if path.startswith(("src/node_buffer", "src/node_stream", "src/node_child_process", "src/node_process")):
         return {"buffer-stream", "process", "terminal", "endurance"}
     if path.startswith(("src/node_readline", "src/cli_console")):
         return {"terminal", "process", "buffer-stream", "applications"}
-    if path.startswith(("src/node_child_process", "src/node_process")):
-        return {"process", "terminal", "buffer-stream", "endurance"}
     if path.startswith(("src/node_module", "src/node_package", "src/cjs", "tests/fixtures/modules/")):
         return {"modules", "files", "applications"}
     return set()
@@ -141,7 +148,7 @@ def classify(paths):
     native_sources = {"src/" + name for name in ("work.c", "values.c", "timers.c", "runtime_internal.h", "runtime.c",
         "process.c", "modules.c", "loop.c", "io_internal.h", "io.c", "host_module.c", "execution.c", "events.c", "cli.c")}
     for path in paths:
-        if path in DOCUMENTATION:
+        if documentation(path):
             continue
         windows_only &= path in WINDOWS_PATHS
         affected = node_groups(path)
@@ -179,7 +186,7 @@ def classify(paths):
             groups.update(("process", "sdk", "endurance"))
             rank = 3
             reasons.append("shared native resource ownership")
-        elif path in native_sources or ((path.startswith("tests/native/") or path.startswith("scripts/m2_")) and (ROOT / path).is_file()):
+        elif path in native_sources or (path.startswith("tests/native/") and (ROOT / path).is_file()):
             scopes["m0"] = True
             rank = max(rank, 2)
             reasons.append("native OS behavior")
@@ -204,15 +211,15 @@ def classify(paths):
 
 def plan(args):
     event = read_json(args.event_json)
-    paths, deleted = changed_paths(args, event)
-    sensitive = [path for path in paths if path not in DOCUMENTATION]
+    paths, deleted, added = changed_paths(args, event)
+    sensitive = [path for path in paths if not documentation(path)]
     name, ref = args.event_name, args.ref
     risk, scopes, risks, windows_only, groups = classify(paths)
     manual = name == "workflow_dispatch"
     tag = name == "push" and ref.startswith("refs/tags/")
-    if deleted or (not paths and name in ("push", "pull_request") and not tag):
+    if deleted or set(added).intersection(sensitive) or (not paths and name in ("push", "pull_request") and not tag):
         risk, scopes, windows_only = 3, dict.fromkeys(scopes, True), False
-        risks.append("deleted, renamed, type changed or empty diff")
+        risks.append("added, deleted, renamed, type changed or empty diff")
         groups.update(("sdk", "engine"))
     admission = "full" if risk == 3 else "cross" if scopes["m0"] else "none"
     reason = ", ".join(risks) or "ordinary scoped change"
@@ -229,7 +236,7 @@ def plan(args):
         mode = "extended" if risk == 3 else "native"
     elif name == "push":
         stage = "development"
-        tier = "cross" if windows_only else "fast"
+        tier = "cross" if scopes["m0"] and windows_only else "fast"
         mode = "targeted"
     elif manual:
         inputs = event.get("inputs", {})
@@ -255,13 +262,19 @@ def plan(args):
     targets = list(M3_TARGETS) if mode in ("native", "extended") else []
     if mode == "targeted":
         targets = [] if windows_only else ["linux-x64"]
-        if windows_only or "files" in groups:
+        if WINDOWS_PATHS.intersection(paths) or "files" in groups:
             targets.append("win-x64")
     pending = []
     if admission != "none" and (stage in ("development", "diagnostic") or mode != "extended" and admission == "full"):
         pending.append("full-qualification" if admission == "full" else "integration")
     if stage == "release":
         pending.append("independent-release-decision")
+    if manual and workload:
+        pending.append("m0-full")
+    if mode == "extended" and stage != "integration":
+        pending.append("independent-strict-replay")
+    commit = getattr(args, "commit", None) or os.environ.get("GITHUB_SHA")
+    require(not commit or re.fullmatch("[0-9a-f]{40}", commit), "Invalid tested commit")
     default = event.get("repository", {}).get("default_branch")
     trusted = name in ("push", "schedule", "workflow_dispatch") and bool(default) and ref == "refs/heads/" + default
     contracts = [{"id": "linux-engine", "state": "implemented", "stage": "M0-A", "required": scopes["m0"]},
@@ -279,14 +292,14 @@ def plan(args):
     run_cli = scopes['m0'] and tier in ('cross', 'full') and (tier == 'full' or cli_paths)
     result = {"schema_version": 1, "report_kind": "ci-tier-plan", "status": "pass",
             "stage": stage, "admission_tier": admission, "pending_required": pending,
-            "deleted_paths": deleted, "m3_mode": mode, "m3_groups": ",".join(sorted(groups)),
+            "deleted_paths": deleted, "added_paths": added, "m3_mode": mode, "m3_groups": ",".join(sorted(groups)),
             "m3_matrix": {"include": [{"target": target, "runner": row["runner"]}
                                       for target, row in zip(M3_TARGETS, NATIVE) if target in targets]},
             "planned_groups": ["network", "packaging", "large-assets"],
             "unselected_groups": sorted(set(M3_GROUPS) - groups),
             "extended_targets": ["linux-x64", "win-x64"] if mode == "extended" else [],
             "evidence_verified": False, "tier": tier, "reason": reason, "event": name, "ref": ref,
-            "commit": os.environ.get("GITHUB_SHA"), "changed_paths": paths, "sensitive_paths": sensitive,
+            "commit": commit, "changed_paths": paths, "sensitive_paths": sensitive,
             "run_fast": scopes["m0"] and tier == "fast",
             "run_cross": scopes["m0"] and tier in ("cross", "full"), "run_full": scopes["m0"] and tier == "full", "write_cache": trusted,
             "run_cli": run_cli,
@@ -682,19 +695,21 @@ def selected_plan(args, results, job, keys):
         args.event_name = os.environ["GITHUB_EVENT_NAME"]
         args.event_json = Path(os.environ["GITHUB_EVENT_PATH"])
         args.ref = os.environ["GITHUB_REF"]
-        require(not args.changed_paths and os.environ["GITHUB_SHA"] == git_read(ROOT, "rev-parse", "HEAD").decode().strip(),
+        require(not args.changed_paths and not args.commit and os.environ["GITHUB_SHA"] == git_read(ROOT, "rev-parse", "HEAD").decode().strip(),
                 "Gate requires the actual event and exact checked-out commit")
     require(args.event_name and args.event_json, "Gate replay requires the event used for selection")
     expected = plan(args)
     outputs = results[job].get("outputs", {})
     for key in keys:
+        if key == "m3_groups" and expected["m3_mode"] == "none" and key not in outputs:
+            continue
         require(outputs.get(key) == output_value(expected[key]), "Plan output missing or inconsistent: " + key)
     return expected
 
 
 def m3_gate(args):
     results = read_json(args.needs_json) if args.needs_json else json.loads(os.environ["CI_JOB_RESULTS"])
-    expected = {"m3-plan", "supply", "oracle-inputs", "targeted", "native", "extended-endurance"}
+    expected = {"m3-plan", "supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"}
     require(isinstance(results, dict) and set(results) == expected, "Incomplete M3 job results")
     selection = selected_plan(args, results, "m3-plan", M3_OUTPUTS)
     mode = selection["m3_mode"]
@@ -703,6 +718,10 @@ def m3_gate(args):
         selected.update(("supply", "oracle-inputs", "targeted" if mode == "targeted" else "native"))
         if mode == "extended":
             selected.add("extended-endurance")
+            if selection["stage"] == "integration":
+                selected.add("pr-replay")
+                require(results["pr-replay"].get("outputs", {}).get("plan_id") == selection["plan_id"],
+                        "Missing strict PR replay for this plan")
         supplies = [results[job].get("outputs", {}).get(prefix + "artifact-id")
                     for job, prefixes in (("supply", ("", "sdk-", "c-")),
                                           ("oracle-inputs", ("", "npm-", "typescript-")))
@@ -801,6 +820,12 @@ def main():
                                   f"admission: {result['admission_tier']}; pending: {result['pending_required']}\n")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         result = {"status": "fail", "reason": str(error), "evidence_verified": False}
+        if args.operation in ("gate", "m3-gate"):
+            result["release_ready"] = False
+            try:
+                result["job_results"] = read_json(args.needs_json) if args.needs_json else json.loads(os.environ.get("CI_JOB_RESULTS", "null"))
+            except (OSError, ValueError):
+                result["job_results"] = None
     write_json(args.report, result)
     print(json.dumps({key: result.get(key) for key in ("status", "tier", "reason")}))
     return 0 if result.get("status") == "pass" or result.get("profile") == "full" else 1
