@@ -1,6 +1,6 @@
 # CI P0 托管实测与恢复点
 
-2026-12-16，CI01–CI04 工作流验收完成。[C 输入与此前失败](qaplet-ci-execution-profile-v2-validation.md)保留原身份。D 为主工作区 `out/ci-p0`，下列相对路径以 D 为根。候选作者与提交者为 moorefu。开发、普通集成、Full 各自按原始提交验收，未向其他提交转移资格。
+2026-12-16，CI01–CI04 工作流验收完成。[C 输入与此前失败](qaplet-ci-execution-profile-v2-validation.md)保留原身份。D 为主工作区 `out/ci-p0`，下列相对路径以 D 为根。开发头作者与提交者均为 moorefu，#11 测试合并对象的提交者为 GitHub。开发、普通集成、Full 各自按原始提交验收，未向其他提交转移资格。
 
 | 真实事件 | 受测 Git 身份 | 选择及结果 |
 | --- | --- | --- |
@@ -14,9 +14,9 @@
 
 ## 失败与精确重验
 
-- 开发第 1 次 [Fast](https://github.com/moorefu/qaplet/actions/runs/49637756745/job/152876132987) 冷缓存获取及校验 Zig 507 秒，编译执行 66 秒。上传期间触及 10 分钟上限。即使归档 16925663004 有 159 例与公开 C 通过，作业结论仍为取消，build 拒绝。Linux 和 Windows 各 40 条 M3 定向通道均通过。见 `r12-fast-a1`、`r12-targeted-logs.json`、`r12-push-a1`。
+- 开发第 1 次 [Fast](https://github.com/moorefu/qaplet/actions/runs/49637756745/job/152876132987) 冷缓存获取及校验 Zig 507 秒，编译执行 66 秒。GitHub 明确报告超过 10 分钟上限，上传步骤成功。见 `r12-push-fast-cancelled-a1.json` 和 `r12-fast-a1/cancelled-observation.json`。即使归档 16925663004 有 159 例与公开 C 通过，作业结论仍为取消，build 拒绝。Linux 和 Windows 各 40 条 M3 定向通道均通过。见 `r12-fast-a1`、`r12-targeted-logs.json`、`r12-push-a1`。
 - 同一 run 第 2 次只重验 [Fast](https://github.com/moorefu/qaplet/actions/runs/49637756745/job/152891626880) 与下游。冷缓存作业 231 秒，首末日志约 227 秒，重新执行的 159 例及公开 C 通过，归档 16927323270。未重跑两端定向。`r12-fast-a2`、`r12-push-gates`、`r12-replay-push` 核实两份门禁与 12 个拒绝反例。第 1 次的离线诊断先误向无该输出的 targeted 插入 plan_id，修正为修改 m3-plan 的实际输出后，`gate-diagnostic-v2` 复现拒绝及 8 个负例。
-- #9 因 macOS ARM64 容量不足，前两次保留拒绝。第 3 次从 M3 计划起完整重验，16 个 M3 原件均为当次，目录总长 4,130,785,260 字节，五端和旧合同通过。M0 仍缺一端，build 拒绝。第 4 次仅执行缺失的 M0 作业、矩阵、build 及观察，沿用同提交已通过作业。未跨次拼接 M3。见 `r11-cross-a3/retained-envelope.json` 和 `r11-cross-a4`。两道门禁复现，拒绝 18 个负例。
+- #9 前两次未取得 macOS ARM64 运行器，GitHub 报告容量不足，见 `r11-macos-capacity-both.json` 和 `r11-macos-capacity-a2.json`。保留两次拒绝。第 3 次从 M3 计划起完整重验，16 个 M3 原件均为当次，目录总长 4,130,785,260 字节，五端和旧合同通过。M0 仍缺一端，build 拒绝。第 4 次仅执行缺失的 M0 作业、矩阵、build 及观察，沿用同提交已通过作业。未跨次拼接 M3。见 `r11-cross-a3/retained-envelope.json` 和 `r11-cross-a4`。两道门禁复现，拒绝 18 个负例。
 
 ## Full 的原件与覆盖
 
@@ -24,14 +24,19 @@
 2. `r12-full-core/offline-1/core.json` 在相同 Git 树下由原 Core 读取器复验 13 份内层 ZIP、235 项、762 条证据索引。报告 SHA-256 为 `dc65dd96857219eecee7701ac8899aaaafd836c8e896f7d465ec4c136f4ec709`。
 3. `r12-full-endurance/extended-readback/diagnostic.json` 核对归档 16934418052 与 16934663132。Linux、Windows 各 10000 次 mixed，分别耗时 1138632 和 1193142 毫秒。各 2400 次 soak，分别为 3601366 和 3600391 毫秒。
 4. [严格回读](https://github.com/moorefu/qaplet/actions/runs/49638892736/job/152943811844)完成托管原件校验。归档 16937578919 的原生报告 SHA-256 为 `2978527b32283d3972c38b547d97f2f61c1cce9d79dc510a886cc2876387076f`。SDK 配方为 `809562a958a94ba946f283a09ffe0e2d9cd154c6fe6d6158e72bd0c70388895c`，SDK 身份为 `cd355bbeb98c6ecc26fcfe5837576fb52913b502ff4110a0714d33568efea805`。
-5. 本地以 `r12-pr-replay/retained-envelope.json` 复核事件、ref、五原生与旧合同结果，16+2 份原件的 ID、名称、长度与 SHA 对应同一轮目录，共 4,133,075,296 字节。未在本机重新下载全部多 GB 原件。`retained-guests.json` 复核四组、九个独立报告和 141 个用例，public 在两个读取器共用同一原件，仅计一次。九次均为 emulated-system，未计入原生槽。
+5. 本地以 `r12-pr-replay/retained-envelope.json` 复核事件、ref 及托管读取器给出的五原生与旧合同结果，16+2 份原件的 ID、名称、长度与 SHA 对应同一轮目录，共 4,133,075,296 字节。未在本机重新下载全部多 GB 原件。`retained-guests.json` 复核四组、九个独立报告和 141 个用例，public 在两个读取器共用同一原件，仅计一次。九次均为 emulated-system，未计入原生槽。
 6. `r12-full-a1` 的 M3、build 归档分别为 16939665170、16937783355。离线复现两份通过，拒绝 18 个失败、缺件、错计划等反例。build 的 `admission_status=not_assessed`，证明范围限所选作业。产品结论取自各自原始报告。
 
 ## 同口径观察
 
+本地热输入样本使用 `075ecc18e0683b2a992994ee31264aade1f8f259`，与托管冷缓存分开。W 为用户目录下的 `.codex/worktrees`。供件身份 `33d9ba38704315117473e1b50b52a51f05eb59f072ca379e9cb65fb69e5265b0`。同一 SDK、同一配方，预先封存并从仓库缓存读取 Oracle。每项一次。
+
+- Ubuntu Fast 的 `W/p0-v/qaplet/out/fast-p0/workflow.json` 保留命令、缓存根与供件路径，`local-check.json` 记录 supplier 为 verified-reuse，旧执行结果未命中。外部墙钟约 295 秒，重新执行 159 例及公开 C。报告 SHA-256 为 `232f634b63ff2fb78a6eed6b6366e0859ab2d92327d79434f33b9345ff559edc`。
+- 定向 Cross 的 Files 组复用上述供件，Linux 墙钟 209.062 秒、Windows 组计时 38.683 秒，均执行六条通道。见 `W/p0-v/qaplet/out/linux-fs1/groups.json` 与 D 的 `win-fs1/groups.json`。只覆盖该组，不声称完整 Cross。托管 R11/R12 Fast 均未命中缓存，见 `r11-fast-samples.json`、`r12-fast-samples.json`。尚无托管热缓存样本。
+
 | 样本 | 作业跨度（秒） | 累计执行（秒） | 累计排队（秒） |
 | --- | ---: | ---: | ---: |
-| R11 两次开发，终态作业 | 1240 / 1177 | 1967 / 1946 | 30 / 40 |
+| R11 两次冷缓存开发，终态作业 | 1240 / 1177 | 1967 / 1946 | 30 / 40 |
 | R12 开发，首次 / 重验 | 1264 / 255 | 2374 / 246 | 24 / 8 |
 | #9 首次 / 第 2 次，终态作业 | 3944 / 967 | 9672 / 53 | 373 / 7 |
 | #9 第 3 / 4 次 | 5213 / 467 | 10489 / 451 | 39 / 14 |
