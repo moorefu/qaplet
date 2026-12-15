@@ -1,0 +1,230 @@
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts'))
+
+import m3_ci
+import m3_groups
+import m3_native_matrix as matrix
+from workflow_support import identity, read_json, write_json
+
+
+class GroupContracts(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.output = self.root / 'results'
+        self.supply = self.root / 'supply'
+        self.common = ['--supply', str(self.supply), '--commit', 'a' * 40, '--runner', 'test']
+        self.oracle = ['--oracle-cache', str(self.root / 'cache'), '--oracle-receipt', str(self.root / 'acquisition.json')]
+
+    def cli(self, *args, target='win-x64', output=None):
+        argv = ['m3_ci.py', *args, *self.common, '--target', target, '--output', str(output or self.output)]
+        with patch.object(sys, 'argv', argv), \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            return m3_ci.main()
+
+    def summary(self):
+        return read_json(self.output / 'groups.json')
+
+    def test_groups_explicit_bounded_and_separate_from_run(self):
+        for args in ([], ['--groups', ''], ['--groups', 'files,'], ['--groups', 'files,files'],
+                     ['--groups', 'engine,unknown'], ['--groups', 'soak'], ['--groups', 'full-mixed'],
+                     ['--groups', 'engine', '--lane', 'startup']):
+            with self.subTest(args=args), self.assertRaises(SystemExit) as failure:
+                self.cli('groups', *args)
+            self.assertEqual(failure.exception.code, 2)
+        with self.assertRaises(SystemExit):
+            self.cli('groups', '--groups', 'files', target='linux-arm64')
+        with self.assertRaises(SystemExit):
+            self.cli('run', '--lane', 'startup', '--groups', 'engine')
+        self.assertFalse(self.output.exists())
+
+    def test_all_groups_select_existing_native_routes_on_both_targets(self):
+        expected = {'engine', 'modules', 'files', 'buffer-stream', 'process', 'terminal', 'sdk',
+                    'applications', 'endurance'}
+        self.assertEqual(set(m3_groups.LANES), expected)
+        self.assertEqual({g for g, lanes in m3_groups.LANES.items() if 'oracle' in lanes}, m3_groups.SUITES.keys())
+        self.assertTrue({'files-c', 'sync-files-c', 'async-files-c', 'path-url-c', 'oracle'}
+                        <= set(m3_groups.LANES['files']))
+        self.assertEqual(m3_groups.LANES['endurance'], ('lifecycle', 'mixed'))
+        inputs = [*self.oracle, '--npm-cache', 'npm', '--npm-receipt', 'npm.json',
+                  '--typescript-archive', 'compiler.tgz', '--typescript-receipt', 'typescript.json']
+        for target in ('linux-x64', 'win-x64'):
+            applicable = set(matrix.current_ci_suites(target, matrix.catalog()))
+            for group, lanes in m3_groups.LANES.items():
+                with self.subTest(group=group, target=target), patch.object(m3_ci, 'run', return_value=0):
+                    self.assertTrue(lanes)
+                    self.assertFalse({'full-mixed', 'soak'} & set(lanes))
+                    for lane in lanes:
+                        self.assertEqual(self.cli('run', '--lane', lane, *inputs, target=target), 0)
+                    if 'oracle' in lanes:
+                        self.assertLess(set(m3_groups.oracle_suites(group, target)), applicable)
+
+    def test_missing_supply_and_missing_inputs_fail_and_keep_all_results(self):
+        command = [sys.executable, '-B', str(ROOT / 'scripts/m3_ci.py'), 'groups', '--groups', 'files,applications',
+                   *self.common, '--target', 'win-x64', '--output', str(self.output)]
+        self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
+        result = self.summary()
+        self.assertEqual(result['status'], 'fail')
+        self.assertIn('files/sync-files-c', result['failed_lanes'])
+        self.assertIn('files/sync-files-c', result['missing_lanes'])
+        self.assertEqual(Path(result['lanes']['files/sync-files-c']['missing_file']), self.supply / 'sdk/build.json')
+        self.assertIn('files/oracle', result['missing_lanes'])
+        self.assertIn('applications/commander-host', result['missing_lanes'])
+        self.assertIn('npm', result['lanes']['applications/commander-host']['reason'])
+        self.assertEqual(result['lanes']['files/oracle']['status'], 'not_run')
+        self.assertEqual(self.cli('groups', '--groups', 'sdk', *self.oracle, output=self.root / 'sdk'), 1)
+        row = read_json(self.root / 'sdk/groups.json')['lanes']['sdk/typed-capabilities']
+        self.assertIn('TypeScript', row['reason'])
+        with self.assertRaises(SystemExit):
+            self.cli('groups', '--groups', 'engine')
+        self.assertEqual(self.summary(), result)
+
+    def native_supply(self, args, report, output):
+        lineage = dict(workspace='/ubuntu', supplier={'path': '/ubuntu/out/m3-ci/supply/sdk/build.json'})
+        write_json(self.supply / 'lineage.json', lineage)
+        report.update(source=args.commit, recipe='b' * 64, sdk='c' * 64, lineage=identity(self.supply / 'lineage.json'))
+        return self.supply, lineage, []
+
+    def test_nonpassing_receipt_exit_timeout_missing_or_wrong_source_never_pass(self):
+        def run(args, *, group):
+            if args.lane == 'clack':
+                raise subprocess.TimeoutExpired('clack', 1)
+            if args.lane == 'commander-host':
+                return 0
+            receipt = dict(schema='qaplet-m3-ci-lane.v1', scope=args.lane, feedback_group=group,
+                           formal_m3=False, target=args.target, source=args.commit, status='pass',
+                           recipe='recipe', sdk='sdk', lineage={'sha256': 'b' * 64})
+            if args.lane == 'commander':
+                receipt['status'] = 'cancelled'
+            if args.lane == 'builtin-capabilities':
+                receipt['source'] = 'd' * 40
+            if args.lane == 'relocated':
+                receipt['status'] = 'skipped'
+            write_json(args.output / 'lane.json', receipt)
+            return int(args.lane == 'typed-capabilities')
+
+        with patch.object(m3_ci, 'run', side_effect=run):
+            self.assertEqual(self.cli('groups', '--groups', 'applications,sdk'), 1)
+        summary = self.summary()
+        self.assertEqual(summary['status'], 'fail')
+        self.assertEqual(len(summary['failed_lanes']), 6)
+        self.assertIn('applications/commander-host', summary['missing_lanes'])
+        self.assertEqual(summary['group_statuses'], {'applications': 'fail', 'sdk': 'fail'})
+
+    def test_short_cycles_are_replayed_and_counted_without_relaxing_formal_workloads(self):
+        def invoke(argv, report):
+            mode = report['scope']
+            if argv[2] == 'run':
+                self.assertIn('--short', argv)
+                self.assertNotIn('--platform', argv)
+                self.assertEqual(int(argv[argv.index('--count') + 1]), counts[mode])
+            else:
+                self.assertEqual(argv[2], 'verify-run')
+                self.assertIn('--allow-short', argv)
+                self.assertEqual(argv[argv.index('--expect-source') + 1], 'a' * 40)
+                write_json(argv[argv.index('--report') + 1], dict(status='pass', mode=mode,
+                                                                 scope='sensitivity', count=counts[mode] - missing))
+            return 0
+
+        counts = {'lifecycle': 10, 'mixed': 9}
+        with patch.object(m3_ci, 'native_supply', self.native_supply):
+            for missing in (0, 1):
+                self.output = self.root / f'trial-{missing}'
+                with patch.object(m3_ci, 'invoke', side_effect=invoke):
+                    self.assertEqual(self.cli('groups', '--groups', 'endurance'), missing)
+                if not missing:
+                    for mode, count in counts.items():
+                        self.assertEqual(self.summary()['lanes']['endurance/' + mode]['workload']['count'], count)
+            for lane, count in [('lifecycle', 1000), ('mixed', 100), ('full-mixed', 10000), ('soak', 3600)]:
+                with patch.object(m3_ci, 'invoke', return_value=1) as child:
+                    self.assertEqual(self.cli('run', '--lane', lane, output=self.root / lane), 1)
+                    command = child.call_args.args[0]
+                    self.assertNotIn('--short', command)
+                    self.assertEqual(command[command.index('--count') + 1], str(count))
+
+    def test_files_differential_uses_exact_applicable_suites_and_replays_originals(self):
+        target = 'win-x64'
+        logs = {name: {'path': f'/ubuntu/oracle/acquisition-raw/signature.{name}.log'}
+                for name in ('stdout', 'stderr')}
+        signature = dict(verification='verified', original={'path': '/ubuntu/cache/SHASUMS256.txt.sig'},
+                         keyring={'path': '/ubuntu/oracle/release-key.gpg'}, command={'logs': logs})
+        acquisition = dict(status='pass', signature=signature, checksums={'path': '/ubuntu/cache/SHASUMS256.txt'},
+                           lock={'path': '/ubuntu/toolchains/node-oracle.lock.json'},
+                           targets={target: {'status': 'verified'}})
+        write_json(self.root / 'acquisition.json', acquisition)
+        suites = set(m3_groups.oracle_suites('files', target))
+        self.assertTrue({matrix.m3_sync_files.SUITE, 'tests/fixtures/node-oracle/fs-async-suite.json',
+                         matrix.DIRECTORY_METADATA, matrix.DIRECTORY_MUTATIONS, matrix.PATH_URL} <= suites)
+        self.assertNotIn(matrix.PROMISE_HOOKS, suites)
+        self.assertIn(matrix.PROMISE_HOOKS, m3_groups.oracle_suites('files', 'linux-x64'))
+        expected = {name: case['route'] for name, case in matrix.catalog()['cases'].items()
+                    if target in case['applicable'] and case['route'] and case['route']['suite'] in suites}
+
+        def invoke(argv, report):
+            if argv[2] == 'oracle':
+                self.assertNotIn('--current-ci', argv)
+                self.assertNotIn('--controlled-probe', argv)
+                self.assertCountEqual([argv[i + 1] for i, arg in enumerate(argv) if arg == '--suite'], suites)
+                selected = suites - {matrix.PATH_URL} if fault == 'index' else suites
+                write_json(argv[argv.index('--output-dir') + 1] / 'index.json',
+                           dict(suites=dict.fromkeys(selected), suite_statuses=dict.fromkeys(selected, 'pass')))
+                return 0
+            self.assertEqual(argv[2], 'evaluate')
+            self.assertIn('/ubuntu/out/m3-ci/supply=' + self.supply.as_posix(), argv)
+            self.assertIn('/ubuntu/cache=' + (self.root / 'cache').as_posix(), argv)
+            self.assertIn('/ubuntu/oracle=' + self.root.as_posix(), argv)
+            cases = {name: {} for name in suites}
+            for route in expected.values():
+                cases[route['suite']].update(dict.fromkeys(route['cases'], 'pass'))
+            passed = sorted(expected.keys() - {matrix.m3_sync_files.WINDOWS_FILEMAP})
+            if fault == 'case':
+                passed.pop()
+            if fault == 'supplement':
+                del cases[matrix.m3_sync_files.SUITE][matrix.m3_sync_files.WINDOWS_FILEMAP]
+            if fault == 'skipped':
+                cases[matrix.PATH_URL]['08-path-resolution'] = 'not_run'
+            row = dict(target=target, oracle=dict(errors={}, replayed_suites=cases),
+                       cases={'pass': passed, 'nonpassing': {}})
+            write_json(argv[argv.index('--report') + 1], dict(scope='ci-partial', status='incomplete', native=[row]))
+            return 1
+
+        def public(output, supply, loader, report, lineage, originals):
+            report.update(status='pass', cases={'fixture': {}})
+
+        public_cases = {lane: SimpleNamespace(run=public) for lane in m3_groups.LANES['files'] if lane != 'oracle'}
+        with patch.object(m3_ci, 'native_supply', self.native_supply), patch.dict(m3_ci.NATIVE_PUBLIC_CASES, public_cases), \
+                patch.object(m3_ci, 'invoke', side_effect=invoke):
+            for fault in ('none', 'index', 'case', 'skipped', 'supplement'):
+                self.output = self.root / fault
+                with self.subTest(fault=fault):
+                    self.assertEqual(self.cli('groups', '--groups', 'files', *self.oracle), int(fault != 'none'))
+                    result = self.summary()
+                    self.assertEqual(result['status'], 'pass' if fault == 'none' else 'fail')
+                    self.assertEqual(result['selected_groups'], ['files'])
+                    self.assertEqual(set(result['not_selected_groups']), m3_groups.LANES.keys() - {'files'})
+                    self.assertEqual(result['qualification'], 'not_run')
+                    self.assertFalse(result['formal_m3'] or result['release_ready'])
+                    self.assertEqual(result['source'], 'a' * 40)
+                    self.assertEqual(result['lineage'], identity(self.supply / 'lineage.json'))
+                    self.assertGreaterEqual(result['elapsed_seconds'], sum(r['elapsed_seconds'] for r in result['lanes'].values()))
+                    self.assertEqual(result['failed_lanes'], [] if fault == 'none' else ['files/oracle'])
+                    if fault == 'supplement':
+                        self.assertEqual(result['lanes']['files/oracle']['missing_cases'], ['26-windows-filemap'])
+                    if fault == 'index':
+                        self.assertEqual(result['lanes']['files/oracle']['missing_suites'], [matrix.PATH_URL])
+            with patch.object(m3_ci, 'invoke', return_value=1) as child:
+                self.assertEqual(self.cli('run', '--lane', 'oracle', *self.oracle, output=self.root / 'formal'), 1)
+                self.assertIn('--current-ci', child.call_args.args[0])
+                self.assertNotIn('--suite', child.call_args.args[0])
