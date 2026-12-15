@@ -2,7 +2,7 @@
 
 ## 开发、集成、候选晋级与发布分级实施任务书
 
-- 2026-12-15 已核对 [S0 基线与集成记录](qaplet-release-roadmap.md#s0)。CI01–CI04 已有[本地实现、实测与待验项](../reviews/qaplet-ci-execution-profile-v2-validation.md)，P0 仍待真实集成和固定候选验收。当前入口见[现行 CI](../development/ci.md)。
+- 2026-12-16 [S0 基线](qaplet-release-roadmap.md#s0)保持 C。[CI01–CI04 托管验收](../reviews/qaplet-ci-p0-hosted.md)已完成。工作流门禁已验证，main 保护未确认，P1 另行验收。当前入口见[现行 CI](../development/ci.md)。
 - 适用仓库为 <https://github.com/moorefu/qaplet>。远端 main 为 `998e8a41`，远端 `codex/m3.1-cosmocc-5.1.0` 为受验 C `4ec3f1e3`。本地 `f49e1778` 晋级 C，`b4a4f44e` 仅追加 `AGENTS.md`。C 尚未合入 main。
 - [联合实施提示词](qaplet-ci-and-release-pstack-agent-prompt.md)规定工作顺序。[发行路线](qaplet-release-roadmap.md)、[v1.5 实施计划](qaplet-v1-implementation-plan-v1.5.md)、[现行执行优化](qaplet-v1.5-execution-optimization.md)、[输入锁](../development/input-lock.md)和[证据合同](../development/evidence.md)界定验证责任。
 - 优先减少重复执行和反馈等待。稳定候选仍须完成适用产品合同。
@@ -433,13 +433,13 @@ GateDecision
 
 ### 14.1 P0 功能验收
 
-- [ ] 对文档、JS 模块、Windows FS、共享 native、公共 ABI、toolchain、未知路径、删除/重命名、无 diff、CI 脚本建立真实计划与正负回归。
-- [ ] 普通 push 不触发 full-mixed/soak；L4/正式适用 Release 明确选择两端完整耐久。
-- [ ] 真实 Linux Fast、Windows FS 定向、普通集成和稳定候选各有实际执行证据，分别列出本地和远端未验项。
-- [ ] M3 使用统一选择且记录实际未执行范围；M4–M7 后续组可按规则接入。
-- [ ] 手工低等级、缺失/失败/取消/skip 必需项、伪造计划及证据均不能获得更高级别通过。
-- [ ] 既有 required check 保持有效，不误放行、不因全 workflow 被跳过无限 pending。
-- [ ] 更新说明与复验方式，确认 B/C 旧结论可追溯、新候选资格集合完整，完成独立审查。
+- [x] 对文档、JS 模块、Windows FS、共享 native、公共 ABI、toolchain、未知路径、删除/重命名、无 diff、CI 脚本建立真实计划与正负回归。
+- [x] 普通 push 不触发 full-mixed/soak；L4/正式适用 Release 明确选择两端完整耐久。
+- [x] 真实 Linux Fast、Windows FS 定向、普通集成和稳定候选各有实际执行证据，分别列出本地和远端未验项。
+- [x] M3 使用统一选择且记录实际未执行范围；M4–M7 后续组可按规则接入。
+- [x] 手工低等级、缺失/失败/取消/skip 必需项、伪造计划及证据均不能获得更高级别通过。
+- [x] 既有 required check 保持有效，不误放行、不因全 workflow 被跳过无限 pending。
+- [x] 更新说明与复验方式，确认 B/C 旧结论可追溯、新候选资格集合完整，完成独立审查。
 
 ### 14.2 P1 功能验收
 

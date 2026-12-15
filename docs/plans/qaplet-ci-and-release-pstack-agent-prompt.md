@@ -1,6 +1,6 @@
 # Qaplet：CI Execution Profile V2 与 Release Roadmap 联合实施提示词
 
-> 2026-12-15 S0 接续版。本文与两份计划配套使用。按实际授权和当前工作包执行，已有规格、验收合同和 AGENTS.md 继续适用。
+> 2026-12-16 S1 接续版。[P0 托管验收](../reviews/qaplet-ci-p0-hosted.md)已完成。从 S2 继续本地开发。已有规格、验收合同、AGENTS.md 与远端授权边界继续适用。
 
 ## 可直接交给开发 Agent 的主提示词
 
@@ -51,7 +51,7 @@
 
 ### 4. 阶段 S1：CI P0（CI01–CI04，首批优先实施）
 
-按照 CI Profile V2 §8、§14 逐项实施与验收。先核对[本地候选、实测与恢复点](../reviews/qaplet-ci-execution-profile-v2-validation.md)。接续时保留已有原件，优先补齐普通集成和固定候选的新证据。
+CI Profile V2 §8、§14 的 P0 实现和实测已完成。保留[历次失败与本地实测](../reviews/qaplet-ci-execution-profile-v2-validation.md)及[托管原件记录](../reviews/qaplet-ci-p0-hosted.md)。以下清单继续用于回归。
 
 1. 普通开发 push 不再默认触发 10,000 mixed 与 1h Soak；保留显式候选资格、适用发布与既有定时耐久门禁，不取消已选稳定候选。
 2. 演进现有 `scripts/ci_tiers.py` 统一 Planner，分开 Change Scope（测什么）和 Gate Level（何时必须通过）；复用 L0–L5、Fast/Cross/Full、现有 required checks。真实 diff、删除/改名、未知路径、缺失 base/head、共享 ABI/配方和验收器变更需要保守判定。区分反馈成功与准入成功。

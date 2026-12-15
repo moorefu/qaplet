@@ -1,6 +1,6 @@
 # Qaplet v1.5 执行与交付优化
 
-2026-12-15：[Profile V2](qaplet-ci-execution-profile-v2.md) P0 本地候选区分反馈与准入。开发 push 不再按分支自动扩展耐久，PR 高风险及显式完整候选保留 Full 与双端长测，RC 保留独立发行责任。使用[当前入口](../development/ci.md#fast--cross--full)和[验证记录](../reviews/qaplet-ci-execution-profile-v2-validation.md)。以下旧策略与耗时是历史对照，并非 P0 远端成绩。
+2026-12-16 [Profile V2](qaplet-ci-execution-profile-v2.md) 的 [P0 托管结果](../reviews/qaplet-ci-p0-hosted.md)已验证开发定向、普通集成和高风险 Full。保留[现行入口](../development/ci.md#fast--cross--full)、双端候选长测和独立 RC 责任。以下旧策略及耗时用于历史对照。
 
 [B](../reviews/qaplet-m31-full-validation.md) 和 [C](../reviews/qaplet-m32-full-validation.md) 已完成各自的依赖验收。M4–M8 从 C 开发，保留 A 和 B 回滚入口。继续按本地 Fast、受影响的 Cross 和稳定候选 Full 分层执行。
 

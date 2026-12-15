@@ -84,7 +84,7 @@ CLI 相关 Cross 和所有 Full 设置 run_cli：Ubuntu portable producer 执行
 选择层级，并输出可重放的 JSON 与 GitHub outputs；计划中的 `status=pass` 只表示选择有效，
 `execution_status=not_run` 和 `evidence_verified=false` 不表示执行通过。
 
-[Profile V2](../plans/qaplet-ci-execution-profile-v2.md) 本地候选的执行边界如下。实际运行见[复验记录](../reviews/qaplet-ci-execution-profile-v2-validation.md)，不表示默认分支已采用。
+[Profile V2](../plans/qaplet-ci-execution-profile-v2.md) 已在验证分支和草稿 PR [实跑](../reviews/qaplet-ci-p0-hosted.md)，未合入默认分支。执行边界如下。
 
 | 入口 | 本次执行 | 仍需证明 |
 | --- | --- | --- |
