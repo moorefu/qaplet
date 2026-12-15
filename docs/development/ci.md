@@ -10,7 +10,7 @@ python scripts/native_io.py windows-abi --controlled-probe --build-report out/io
 
 M3.1 候选的执行方式见[统一锁](input-lock.md)。M0、M3、SVC 使用同一 `fetch_locked_toolchain.py`，按锁选择精确的 Release asset 或 Actions artifact。保留原有工作流、缓存键和报告路径。Release 下载不发送认证头，Actions 原件仍需授权。`acquire-nightly.yml` 只做显式实验获取，不能作为正式缺件回退。
 
-B 和 C 完成各自验收后均撤下六个工作流的候选授权。仅在历史检出 `e71e35c2` 或 `4ec3f1e3` 使用对应的[独立授权](input-lock.md)。受验分支为 `codex/m3.1-cosmocc-5.1.0`。该分支推送同时触发 M3 原生和扩展长测。先固定待验提交、完成本地检查和独立审查，集中推送。Fast、Cross、Full、断网双构建和严格回读使用一致的输入身份。工作流不接纳探针证明。候选的晋级仍须评审并显式更新锁。
+B 和 C 完成各自验收后均撤下六个工作流的候选授权。仅在历史检出 `e71e35c2` 或 `4ec3f1e3` 使用对应的[独立授权](input-lock.md)。当时 `codex/m3.1-cosmocc-5.1.0` 推送会触发扩展长测。下述 P0 候选不追改这些运行。固定输入、回读、集中推送前的双轴审查和显式晋级要求不变。工作流不接纳探针证明。
 
 M3 回读时从固定提交提取 LF 快照，直接调用该快照的 `scripts/evidence_m3_native.py`，以 `--repo` 指定含 Git 对象的主工作区。来宾导出和执行使用同一源码根。在 Windows 混合检出中分别核对 TypeScript 夹具和无扩展名 companion 的字节，不能对原件或摘要做行尾归一化。
 
@@ -84,13 +84,31 @@ CLI 相关 Cross 和所有 Full 设置 run_cli：Ubuntu portable producer 执行
 选择层级，并输出可重放的 JSON 与 GitHub outputs；计划中的 `status=pass` 只表示选择有效，
 `execution_status=not_run` 和 `evidence_verified=false` 不表示执行通过。
 
-- 普通 Engine/JS/应用 push（包括 M2 integration）选择 Fast；一般共享原生 OS 改动选择 Cross，五个声明目标均保留；公开 SDK 头无法证明非 ABI 编辑时保守选择 Full，手工 Cross/Fast 不可降低，仍含五 native、实际 64K/offline/Core；Windows 专用 fixture 选择真实 Windows。工具链、CI 关键路径或未知风险升级 Full。实际 push before/after 与 PR merge-base diff 不可取得时失败，手工层级不可降低已知风险。
-- 每日 03:17 UTC、RC tag、显式 full 继续完整原生/实际 64K/Core；Release 加长测与发布合同单独判定。Node/soak/network 未实现项不冒称通过。
+[Profile V2](../plans/qaplet-ci-execution-profile-v2.md) 本地候选的执行边界如下。实际运行见[复验记录](../reviews/qaplet-ci-execution-profile-v2-validation.md)，不表示默认分支已采用。
+
+| 入口 | 本次执行 | 仍需证明 |
+| --- | --- | --- |
+| 普通 push | 纯说明（README、INDEX、GLOSSARY、AGENTS）只留作用域收据；产品默认 Fast + 定向 M3，Windows 专属改动选择 Windows Cross；Path/FS 补 Windows | `admission_tier` 和 `pending_required` 分别记录准入层级和欠项，反馈成功不能晋级 |
+| PR | 普通产品 Cross + M3 五原生（含每端 1000 生命周期、100 混合）；高风险 Full + 双端扩展 | 只判本次执行，不签发历史认证 |
+| 每日 03:17 UTC | M0 Full + M3 五原生 | 非扩展资格 |
+| M0 手工 fast / cross | 诊断，不能降低已知风险或签发 Full | 缺少真实差异时仍欠完整资格 |
+| M0 手工 full / RC tag | Full + M3 五原生、Linux/Windows x64 各 10000 mixed + 一小时 Soak | 固定提交、独立严格回读；发行另判，不能替代 M8 24 小时 |
+| M3 单独手工 native / native-and-soak | 仅 M3 原生 / 加双端扩展，保留原有手工入口 | 不能单独替代 M0 或授予资格 |
+
+以实际 push before/after 和 PR merge-base 取差异，禁用 rename 合并以保留旧路径。删除、类型变化、空差异、未知路径、公共 ABI、共享资源、配方与评估器要求 Full 准入。缺失提交拒绝计划。新分支用实际树；构建引用的文档、合同与发布政策不在轻量名单。M4–M7 仍为 planned，新增实现时同时登记路径、能力组、真实执行与失败用例。
+
+```sh
+python scripts/ci_tiers.py plan --event-name push --event-json out/event.json --ref refs/heads/topic --report out/plan.json
+python scripts/dev.py check-fast --profile all --output-dir out/fast
+python scripts/m3_ci.py groups --groups files --supply out/m3-ci/supply --commit FULL_SHA --target win-x64 --runner local-windows --output out/files --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json
+```
+
+命令按平台分别执行。事件文件取保留原件；`--changed-paths FILE` 是本地 string[] 诊断，不向实际门禁供证。组名可用逗号组合：engine、modules、files、buffer-stream、process、terminal、sdk、applications、endurance。由 Ubuntu 按 M3 supply 步骤封存 SDK、启动器、所选 C 消费者及适用长测 Host；输入来自 oracle-inputs。SDK 组另传 TypeScript、应用组传 npm，参数见 `groups --help`。使用新输出目录；`groups.json` 索引到各 `lane.json` 及原件。短测/部分矩阵永不作为正式资格。
 - Fast 的独立 Ubuntu job 只构建当前 SDK 并运行相关 Runtime/ESM/Promise/生命周期与最小公开 C 合同，不构建历史 M0/四类 OS probes或执行 offline pair。Cross/Full portable producer 一次供应，同字节给选中真实 native；测试宿主不重编译。
 - Full offline pair/refusal/seal 位于独立 `offline-rebuild`，和 native consumer 并行，Core仍等待其原件。Fast/Targeted 新提交取消同范围旧运行；Full/RC/手工证据运行使用独立 run ID，不能自动取消。
-- 既有五个 workflow 与检查 job 继续创建。统一 scope action 选择相关重作业，非相关范围只保留选择报告，不能把它当产品执行通过；SCM/Job按共享依赖传播。无需改变保护设置。详细规则、前后对照与复测命令见[当前执行优化](../plans/qaplet-v1.5-execution-optimization.md)。
+- foundation、workflow-tools、SCM、Job 仍共享作用域决策。M0 无路径过滤，调用同提交的 M3 可复用工作流，不再另起一次 M3 push。定向阶段仍复用整套现有供件，尚未实施 P1 公共 Producer 去重。
 
-M0保留原`build`作为always最终required gate，原producer改为`portable-build`。它核对计划和本次选中Fast/Cross/Full的真实job结果，任何必需作业failed/cancelled/skipped均失败（Full实际page-gap可skip，但Core必须成功）。这是为了兼容只要求旧build名称的保护配置，避免新Fast失败却旧build条件skip通过。效率观测job单独容许观测失败，不豁免产品门禁。
+M0 保留 `build` 作为 always 最终检查。M3 的 `m3-gate` 与 build 从实际事件、检出提交和锁重新计算选择，核对输出并传递同一 plan_id。选中 Job 非成功、缺少所需供应 ID、Full 缺离线或 Core 等均不通过；page-gap 按真实缺口判定。用 `ci_tiers.py gate` 或 `m3-gate` 加 `--needs-json FILE` 和相同事件参数离线复验，仅表示对所给数据的判定，不认证来源。计划与 Job 成功不能代替原 ZIP、逐项严格回读或发行授权。
 
 恢复输入缓存之后仍无条件执行原件 SHA/长度、源码、完整 toolchain tree 与 helper 验证。
 cache key 绑定统一锁原始字节，不使用宽松 restore prefix；只有可信默认分支的 push、schedule、
