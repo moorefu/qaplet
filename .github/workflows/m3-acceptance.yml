@@ -1,11 +1,13 @@
 {
   "name": "M3 acceptance evidence",
   "on": {
-    "push": {
-      "branches": [
-        "codex/m3-acceptance",
-        "codex/m3.1-cosmocc-5.1.0"
-      ]
+    "workflow_call": {
+      "outputs": {
+        "plan_id": {
+          "description": "Plan identity verified by the M3 gate",
+          "value": "${{ jobs.m3-gate.outputs.plan_id }}"
+        }
+      }
     },
     "workflow_dispatch": {
       "inputs": {
@@ -30,7 +32,54 @@
     "GIT_CONFIG_VALUE_0": "false"
   },
   "jobs": {
+    "m3-plan": {
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 5,
+      "outputs": {
+        "m3_mode": "${{ steps.plan.outputs.m3_mode }}",
+        "m3_groups": "${{ steps.plan.outputs.m3_groups }}",
+        "m3_matrix": "${{ steps.plan.outputs.m3_matrix }}",
+        "plan_id": "${{ steps.plan.outputs.plan_id }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false,
+            "fetch-depth": 0
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "id": "plan",
+          "name": "Select M3 work from the shared CI plan",
+          "shell": "bash",
+          "env": {
+            "CI_EVENT_NAME": "${{ github.event_name }}",
+            "CI_REF": "${{ github.ref }}"
+          },
+          "run": "python scripts/ci_tiers.py plan --event-name \"$CI_EVENT_NAME\" --event-json \"$GITHUB_EVENT_PATH\" --ref \"$CI_REF\" --github-output \"$GITHUB_OUTPUT\" --report out/m3-plan/plan.json"
+        },
+        {
+          "if": "${{ always() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-plan-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-plan/plan.json",
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        }
+      ]
+    },
     "supply": {
+      "needs": "m3-plan",
+      "if": "${{ needs.m3-plan.outputs.m3_mode == 'targeted' || needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'extended' }}",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 45,
       "outputs": {
@@ -326,7 +375,7 @@
           "with": {
             "name": "m3-ubuntu-failed-${{ github.sha }}-${{ github.run_attempt }}",
             "path": "out/m3-ci/",
-            "if-no-files-found": "warn",
+            "if-no-files-found": "error",
             "retention-days": 7,
             "include-hidden-files": true
           }
@@ -334,6 +383,8 @@
       ]
     },
     "oracle-inputs": {
+      "needs": "m3-plan",
+      "if": "${{ needs.m3-plan.outputs.m3_mode == 'targeted' || needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'extended' }}",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 25,
       "outputs": {
@@ -413,7 +464,104 @@
           "with": {
             "name": "m3-oracle-failed-${{ github.sha }}-${{ github.run_attempt }}",
             "path": "out/m3-ci/oracle/\nout/m3-ci/npm/\nout/m3-ci/typescript/",
-            "if-no-files-found": "warn",
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        }
+      ]
+    },
+    "targeted": {
+      "needs": [
+        "m3-plan",
+        "supply",
+        "oracle-inputs"
+      ],
+      "if": "${{ needs.m3-plan.outputs.m3_mode == 'targeted' && needs.m3-plan.outputs.m3_groups != '' && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' && needs.oracle-inputs.outputs.artifact-id != '' && needs.oracle-inputs.outputs.npm-artifact-id != '' && needs.oracle-inputs.outputs.typescript-artifact-id != '' }}",
+      "runs-on": "${{ matrix.runner }}",
+      "timeout-minutes": 70,
+      "strategy": {
+        "fail-fast": false,
+        "matrix": "${{ fromJSON(needs.m3-plan.outputs.m3_matrix) }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "id": "download-sdk",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.sdk-artifact-id }}",
+            "path": "out/m3-ci/supply/sdk"
+          }
+        },
+        {
+          "id": "download-c-supply",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.c-artifact-id }}",
+            "path": "out/m3-ci/supply"
+          }
+        },
+        {
+          "id": "download-supply",
+          "if": "${{ success() && steps.download-sdk.outcome == 'success' && steps.download-c-supply.outcome == 'success' }}",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.artifact-id }}",
+            "path": "out/m3-ci/supply"
+          }
+        },
+        {
+          "id": "download-oracle",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.oracle-inputs.outputs.artifact-id }}",
+            "path": "."
+          }
+        },
+        {
+          "id": "download-npm",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.oracle-inputs.outputs.npm-artifact-id }}",
+            "path": "."
+          }
+        },
+        {
+          "id": "download-typescript",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.oracle-inputs.outputs.typescript-artifact-id }}",
+            "path": "."
+          }
+        },
+        {
+          "name": "Run selected M3 groups",
+          "if": "${{ success() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' && steps.download-typescript.outcome == 'success' && ((matrix.target == 'linux-x64' && matrix.runner == 'ubuntu-24.04') || (matrix.target == 'win-x64' && matrix.runner == 'windows-2022')) }}",
+          "shell": "bash",
+          "env": {
+            "M3_GROUPS": "${{ needs.m3-plan.outputs.m3_groups }}"
+          },
+          "run": "python scripts/m3_ci.py groups --groups \"$M3_GROUPS\" --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json --npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json --typescript-archive .cache/typescript-m3/typescript-6.0.3.tgz --typescript-receipt out/m3-ci/typescript/acquisition.json"
+        },
+        {
+          "if": "${{ always() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-targeted-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/results/",
+            "include-hidden-files": true,
+            "if-no-files-found": "error",
             "retention-days": 7
           }
         }
@@ -421,10 +569,11 @@
     },
     "native": {
       "needs": [
+        "m3-plan",
         "supply",
         "oracle-inputs"
       ],
-      "if": "${{ always() && !cancelled() && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' }}",
+      "if": "${{ always() && !cancelled() && needs.m3-plan.result == 'success' && (needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'extended') && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' }}",
       "runs-on": "${{ matrix.runner }}",
       "timeout-minutes": "${{ matrix.runner == 'macos-15-intel' && 90 || 70 }}",
       "strategy": {
@@ -812,15 +961,18 @@
             "name": "m3-native-oracle-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
             "path": "out/m3-ci/results/package-cache-files/oracle/\nout/m3-ci/results/module-format-os/oracle/\nout/m3-ci/results/cjs-root-metadata/oracle/",
             "include-hidden-files": true,
-            "if-no-files-found": "warn",
+            "if-no-files-found": "error",
             "retention-days": 7
           }
         }
       ]
     },
     "extended-endurance": {
-      "needs": "supply",
-      "if": "${{ always() && !cancelled() && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' && ((github.event_name == 'workflow_dispatch' && inputs.workload == 'native-and-soak') || (github.event_name == 'push' && github.ref == 'refs/heads/codex/m3.1-cosmocc-5.1.0')) }}",
+      "needs": [
+        "m3-plan",
+        "supply"
+      ],
+      "if": "${{ always() && !cancelled() && needs.m3-plan.result == 'success' && needs.m3-plan.outputs.m3_mode == 'extended' && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' }}",
       "runs-on": "${{ matrix.runner }}",
       "timeout-minutes": 145,
       "strategy": {
@@ -892,6 +1044,56 @@
           "with": {
             "name": "m3-soak-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
             "path": "out/m3-ci/results/",
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        }
+      ]
+    },
+    "m3-gate": {
+      "needs": [
+        "m3-plan",
+        "supply",
+        "oracle-inputs",
+        "native",
+        "extended-endurance",
+        "targeted"
+      ],
+      "if": "${{ always() }}",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 5,
+      "outputs": {
+        "plan_id": "${{ steps.gate.outputs.plan_id }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false,
+            "fetch-depth": 0
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "id": "gate",
+          "name": "Check all selected M3 job results against the plan",
+          "shell": "bash",
+          "env": {
+            "CI_JOB_RESULTS": "${{ toJSON(needs) }}"
+          },
+          "run": "python scripts/ci_tiers.py m3-gate --github-output \"$GITHUB_OUTPUT\" --report out/m3-gate/gate.json"
+        },
+        {
+          "if": "${{ always() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-gate-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-gate/gate.json",
             "if-no-files-found": "error",
             "retention-days": 7
           }

@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
-NATIVE_ARTIFACT_SUFFIX = '-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}'
+ARTIFACT_SUFFIX = '-${{ github.sha }}-${{ github.run_attempt }}'
+NATIVE_ARTIFACT_SUFFIX = '-${{ matrix.target }}' + ARTIFACT_SUFFIX
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 import m3_ci
@@ -554,7 +555,7 @@ class M3WorkflowContract(unittest.TestCase):
                     'include-hidden-files': True,
                 })
 
-        for name in ('native', 'extended-endurance'):
+        for name in ('native', 'extended-endurance', 'targeted'):
             with self.subTest(job=name):
                 job = jobs[name]
                 self.assertIn("needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != ''"
@@ -594,9 +595,9 @@ class M3WorkflowContract(unittest.TestCase):
                         *(f'!{path}**' for path in oracle_roots),
                         *(f'!{owned_root}/{side}/{suffix}' for side in ('product', 'oracle')
                           for suffix in ('System/Library/dyld/**', 'usr/lib/dyld'))]
-        for upload, artifact, paths, missing in (
-            (oracle, 'm3-native-oracle', oracle_roots, 'warn'),
-            (native, 'm3-native', native_paths, 'error'),
+        for upload, artifact, paths in (
+            (oracle, 'm3-native-oracle', oracle_roots),
+            (native, 'm3-native', native_paths),
         ):
             with self.subTest(artifact=artifact):
                 self.assertEqual(upload['uses'], 'actions/upload-artifact@v7')
@@ -605,7 +606,7 @@ class M3WorkflowContract(unittest.TestCase):
                     'name': artifact + NATIVE_ARTIFACT_SUFFIX,
                     'path': '\n'.join(paths),
                     'include-hidden-files': True,
-                    'if-no-files-found': missing,
+                    'if-no-files-found': 'error',
                     'retention-days': 7,
                 })
         for lane in lanes:
@@ -617,10 +618,144 @@ class M3WorkflowContract(unittest.TestCase):
                              "steps.download-oracle.outcome == 'success' }}")
             self.assertIn(f' --output {root}/{lane} ', route['run'])
 
+    def check_m3_routing(self, workflow):
+        self.assertEqual(set(workflow['on']), {'workflow_call', 'workflow_dispatch'})
+        call = workflow['on']['workflow_call']
+        self.assertNotIn('inputs', call)
+        self.assertEqual(call['outputs']['plan_id']['value'], '${{ jobs.m3-gate.outputs.plan_id }}')
+        workload = workflow['on']['workflow_dispatch']['inputs']['workload']
+        self.assertEqual(workload['type'], 'choice')
+        self.assertEqual(workload['default'], 'native')
+        self.assertEqual(workload['options'], ['native', 'native-and-soak'])
+        self.assertNotIn('concurrency', workflow)
+        jobs = workflow['jobs']
+        dependencies = ['m3-plan', 'supply', 'oracle-inputs']
+        required = [*dependencies, 'native', 'extended-endurance', 'targeted']
+        self.assertEqual(set(jobs), {*required, 'm3-gate'})
+        self.assertNotIn('if', jobs['m3-plan'])
+        self.assertNotIn('needs', jobs['m3-plan'])
+        self.assertCountEqual(jobs['m3-gate']['needs'], required)
+        self.assertEqual(jobs['m3-gate']['if'], '${{ always() }}')
+        self.assertEqual(jobs['m3-gate']['outputs'], {'plan_id': '${{ steps.gate.outputs.plan_id }}'})
+        targeted, native, extended = (f"needs.m3-plan.outputs.m3_mode == '{mode}'"
+                                      for mode in ('targeted', 'native', 'extended'))
+        for name in ('supply', 'oracle-inputs'):
+            self.assertEqual(jobs[name]['needs'], 'm3-plan')
+            self.assertEqual(jobs[name]['if'], '${{ ' + f'{targeted} || {native} || {extended}' + ' }}')
+        self.assertCountEqual(jobs['native']['needs'], dependencies)
+        self.assertCountEqual(jobs['targeted']['needs'], dependencies)
+        self.assertCountEqual(jobs['extended-endurance']['needs'], ['m3-plan', 'supply'])
+        supply = " && ".join(f"needs.supply.outputs.{key} != ''"
+                             for key in ('artifact-id', 'sdk-artifact-id', 'c-artifact-id'))
+        inputs = " && ".join(f"needs.oracle-inputs.outputs.{key} != ''"
+                             for key in ('artifact-id', 'npm-artifact-id', 'typescript-artifact-id'))
+        planned = "${{ always() && !cancelled() && needs.m3-plan.result == 'success' && "
+        self.assertEqual(jobs['native']['if'], planned + f'({native} || {extended}) && {supply}' + ' }}')
+        self.assertEqual(jobs['extended-endurance']['if'], planned + f'{extended} && {supply}' + ' }}')
+        self.assertEqual(jobs['targeted']['if'], '${{ ' + f"{targeted} && needs.m3-plan.outputs.m3_groups != '' "
+                         f"&& {supply} && {inputs}" + ' }}')
+        for name, job in jobs.items():
+            self.assertNotIn('concurrency', job)
+            self.assertNotIn('continue-on-error', job)
+            checkout = {'persist-credentials': False}
+            if name in ('m3-plan', 'm3-gate'):
+                checkout['fetch-depth'] = 0
+            self.assertEqual(job['steps'][0], {'uses': 'actions/checkout@v7', 'with': checkout})
+            self.assertEqual(job['steps'][1], {'uses': 'actions/setup-python@v7', 'with': {'python-version': '3.13'}})
+            for step in job['steps']:
+                self.assertNotIn('continue-on-error', step)
+                if step.get('uses', '').startswith('actions/upload-artifact@'):
+                    self.assertEqual(step['with']['if-no-files-found'], 'error')
+
+    def test_only_the_shared_plan_selects_work_and_the_gate_reports_its_identity(self):
+        workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
+        self.check_m3_routing(workflow)
+        jobs = workflow['jobs']
+        self.assertEqual(jobs['m3-plan']['outputs'], {
+            key: '${{ steps.plan.outputs.' + key + ' }}' for key in ('m3_mode', 'm3_groups', 'm3_matrix', 'plan_id')
+        })
+        for step_id, command, env in (
+            ('plan', 'plan --event-name "$CI_EVENT_NAME" --event-json "$GITHUB_EVENT_PATH" --ref "$CI_REF"',
+             {'CI_EVENT_NAME': '${{ github.event_name }}', 'CI_REF': '${{ github.ref }}'}),
+            ('gate', 'm3-gate', {'CI_JOB_RESULTS': '${{ toJSON(needs) }}'}),
+        ):
+            name = 'm3-' + step_id
+            report = f'out/{name}/{step_id}.json'
+            job = jobs[name]
+            self.assertEqual(job['runs-on'], 'ubuntu-24.04')
+            run, upload = job['steps'][2:]
+            self.assertNotIn('if', run)
+            self.assertEqual(run['id'], step_id)
+            self.assertEqual(run['env'], env)
+            self.assertEqual(run['shell'], 'bash')
+            self.assertEqual(run['run'], f'python scripts/ci_tiers.py {command} --github-output "$GITHUB_OUTPUT" '
+                             f'--report {report}')
+            self.assertEqual(upload['uses'], 'actions/upload-artifact@v7')
+            self.assertEqual(upload['if'], '${{ always() }}')
+            self.assertEqual(upload['with']['name'], name + ARTIFACT_SUFFIX)
+            self.assertEqual(upload['with']['path'], report)
+
+    def test_routing_rejects_unplanned_work_and_bypassed_gate_or_missing_receipts(self):
+        workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
+        jobs = workflow['jobs']
+        gate = jobs['m3-gate']
+        for label, node, change in (
+            ('independent push', workflow['on'], {'push': {}}),
+            ('cancel candidate', workflow, {'concurrency': {'cancel-in-progress': True}}),
+            ('shallow plan', jobs['m3-plan']['steps'][0]['with'], {'fetch-depth': 1}),
+            ('unconditional supply', jobs['supply'], {'if': '${{ always() }}'}),
+            ('native instead of targeted', jobs['native'], {'if': jobs['targeted']['if']}),
+            ('targeted without input IDs', jobs['targeted'], {'if': "${{ needs.m3-plan.outputs.m3_mode == 'targeted' }}"}),
+            ('branch soak', jobs['extended-endurance'], {'if': "${{ github.event_name == 'push' }}"}),
+            ('missing targeted result', gate, {'needs': [job for job in gate['needs'] if job != 'targeted']}),
+            ('skip on failure', gate, {'if': '${{ success() }}'}),
+            ('tolerated gate', gate['steps'][2], {'continue-on-error': True}),
+            ('unchecked identity', gate['outputs'], {'plan_id': '${{ needs.m3-plan.outputs.plan_id }}'}),
+            ('empty targeted upload', jobs['targeted']['steps'][-1]['with'], {'if-no-files-found': 'warn'}),
+        ):
+            with self.subTest(label=label), patch.dict(node, change), self.assertRaises(AssertionError):
+                self.check_m3_routing(workflow)
+
+    def test_targeted_matrix_runs_groups_with_all_original_inputs_and_uploads_only_results(self):
+        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
+        job = jobs['targeted']
+        self.assertEqual(job['runs-on'], '${{ matrix.runner }}')
+        self.assertEqual(job['strategy'], {'fail-fast': False, 'matrix': '${{ fromJSON(needs.m3-plan.outputs.m3_matrix) }}'})
+        steps = job['steps']
+        run, = (step for step in steps if 'run' in step)
+        self.assertEqual(run['shell'], 'bash')
+        self.assertEqual(run['env'], {'M3_GROUPS': '${{ needs.m3-plan.outputs.m3_groups }}'})
+        self.assertEqual(run['run'], 'python scripts/m3_ci.py groups --groups "$M3_GROUPS" --supply out/m3-ci/supply '
+                         '--commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} '
+                         '--output out/m3-ci/results --oracle-cache .cache/node-oracle/v24.21.0 '
+                         '--oracle-receipt out/m3-ci/oracle/acquisition.json --npm-cache .cache/npm-m3-02 '
+                         '--npm-receipt out/m3-ci/npm/acquisition.json '
+                         '--typescript-archive .cache/typescript-m3/typescript-6.0.3.tgz '
+                         '--typescript-receipt out/m3-ci/typescript/acquisition.json')
+        self.assertEqual(run['if'], "${{ success() && steps.download-supply.outcome == 'success' && "
+                         "steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' && "
+                         "steps.download-typescript.outcome == 'success' && ((matrix.target == 'linux-x64' && "
+                         "matrix.runner == 'ubuntu-24.04') || (matrix.target == 'win-x64' && matrix.runner == 'windows-2022')) }}")
+        for kind, output in (('oracle', 'artifact-id'), ('npm', 'npm-artifact-id'),
+                             ('typescript', 'typescript-artifact-id')):
+            self.assertEqual(jobs['oracle-inputs']['outputs'][output], '${{ steps.upload-' + kind + '.outputs.artifact-id }}')
+            download, = (step for step in steps if step.get('id') == 'download-' + kind)
+            self.assertLess(steps.index(download), steps.index(run))
+            self.assertNotIn('if', download)
+            self.assertEqual(download['uses'], 'actions/download-artifact@v8')
+            self.assertEqual(download['with'], {'artifact-ids': '${{ needs.oracle-inputs.outputs.' + output + ' }}',
+                                                'path': '.'})
+        upload = steps[-1]
+        self.assertEqual(upload['uses'], 'actions/upload-artifact@v7')
+        self.assertEqual(upload['if'], '${{ always() }}')
+        self.assertEqual(upload['with'], {'name': 'm3-targeted' + NATIVE_ARTIFACT_SUFFIX, 'path': 'out/m3-ci/results/',
+                                         'include-hidden-files': True, 'if-no-files-found': 'error', 'retention-days': 7})
+
     def test_five_native_targets_consume_exact_ubuntu_supply(self):
         workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
-        self.assertEqual(workflow['on']['push']['branches'], ['codex/m3-acceptance', 'codex/m3.1-cosmocc-5.1.0'])
         self.assertEqual(workflow['permissions'], {'contents': 'read'})
+        self.assertEqual(workflow['env']['GIT_CONFIG_COUNT'], '1')
+        self.assertEqual(workflow['env']['GIT_CONFIG_KEY_0'], 'core.autocrlf')
         self.assertEqual(workflow['env']['GIT_CONFIG_VALUE_0'], 'false')
         jobs = workflow['jobs']
         self.assertEqual(jobs['supply']['runs-on'], 'ubuntu-24.04')
@@ -638,13 +773,24 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual(set(targets), set(m3_ci.TARGETS))
         self.assertEqual({m3_ci.TARGETS[target]: runner for target, runner in targets.items()},
                          {(row['os'], row['arch']): row['runner'] for row in NATIVE})
+        endurance = jobs['extended-endurance']
+        self.assertEqual(endurance['timeout-minutes'], 145)
+        self.assertCountEqual(endurance['strategy']['matrix']['include'],
+                              [row for row in matrix if row['target'] in ('linux-x64', 'win-x64')])
         for name in ('native', 'extended-endurance'):
+            self.assertIs(jobs[name]['strategy']['fail-fast'], False)
+            self.assertEqual(jobs[name]['runs-on'], '${{ matrix.runner }}')
             steps = jobs[name]['steps']
+            prefix = 'python scripts/m3_ci.py run --lane '
+            lanes = [step['run'][len(prefix):].split()[0] for step in steps if step.get('run', '').startswith(prefix)]
             self.assertTrue(steps[-1]['uses'].startswith('actions/upload-artifact@'))
             self.assertEqual(steps[-1]['if'], '${{ always() }}')
             self.assertTrue(all('continue-on-error' not in step for step in steps))
             other = [step for step in steps if 'run' in step and not step['run'].startswith('python scripts/m3_ci.py run ')]
             if name == 'native':
+                self.assertCountEqual(lanes, [*m3_ci.NATIVE_PUBLIC_CASES, 'startup', 'legacy', 'lifecycle', 'mixed',
+                                              'oracle', 'numeric-nan-profile', 'commander', 'clack', 'signals-cli',
+                                              'm2-c9', 'typed-capabilities'])
                 control, diagnostic = other
                 self.assertEqual(control['run'],
                                  'python -B -m unittest discover -s tests/contracts -p test_node_oracle.py -k darwin_process_group')
@@ -665,10 +811,15 @@ class M3WorkflowContract(unittest.TestCase):
                 self.assertIn('out/m3-ci/results/\n', primary['with']['path'])
             else:
                 self.assertEqual(other, [])
-        self.assertEqual(workflow['on']['workflow_dispatch']['inputs']['workload']['default'], 'native')
-        self.assertIn("inputs.workload == 'native-and-soak'", jobs['extended-endurance']['if'])
-        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/codex/m3.1-cosmocc-5.1.0'",
-                      jobs['extended-endurance']['if'])
+                self.assertEqual(lanes, ['full-mixed', 'soak'])
+                self.assertEqual(steps[-1]['with']['name'], 'm3-soak' + NATIVE_ARTIFACT_SUFFIX)
+                self.assertEqual(steps[-1]['with']['path'], 'out/m3-ci/results/')
+                for lane in lanes:
+                    route, = (step for step in steps if step.get('run', '').startswith(prefix + lane + ' '))
+                    self.assertEqual(route['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
+                    self.assertEqual(route['run'], prefix + lane + ' --supply out/m3-ci/supply --commit ${{ github.sha }} '
+                                     '--target ${{ matrix.target }} --runner ${{ matrix.runner }} '
+                                     '--output out/m3-ci/results/' + lane)
 
     def test_zero_child_exit_without_raw_receipt_cannot_pass(self):
         with tempfile.TemporaryDirectory() as directory:
