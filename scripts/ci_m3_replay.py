@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
 """Collect one same-repository PR attempt and invoke the offline M3 evidence reader."""
 import argparse
 import os
@@ -47,28 +45,16 @@ def current_pr(output):
         raw = stream.read(MAX_JSON + 1)
     require(len(raw) <= MAX_JSON, "PR event exceeds limit")
     event_path.write_bytes(raw)
-    event = parse_evidence_json(raw)
-    pr = event["pull_request"]
-    head, base = pr["head"], pr["base"]
-    for repo in (event["repository"], head["repo"], base["repo"]):
-        require(repo["full_name"] == repository and type(repo["id"]) is int and repo["id"] == repo_id,
-                "Same-repository PR required")
-    number = event["number"]
     ref, commit = os.environ["GITHUB_REF"], os.environ["GITHUB_SHA"]
-    require(provider.positive(number) and type(pr["number"]) is int and pr["number"] == number
-            and ref == f"refs/pull/{number}/merge" and isinstance(head["ref"], str) and head["ref"],
-            "Invalid PR merge ref")
-    require(all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (commit, base["sha"], head["sha"]))
-            and pr.get("merge_commit_sha") in (None, commit)
+    pull_ref = re.fullmatch(r"refs/pull/([1-9][0-9]*)/merge", ref)
+    require(pull_ref and re.fullmatch(r"[0-9a-f]{40}", commit)
             and git_read(ROOT, "--no-replace-objects", "rev-parse", "HEAD").decode("ascii").strip() == commit,
             "Checkout differs from the submitted merge")
-    # Read the object itself, including both parent headers even on a depth-one checkout.
-    header = git_read(ROOT, "--no-replace-objects", "cat-file", "commit", commit).split(b"\n\n", 1)[0]
-    parents = [line[7:].decode("ascii") for line in header.splitlines() if line.startswith(b"parent ")]
-    require(parents == [base["sha"], head["sha"]], "Merge parents differ from PR base/head")
-    return {"repository": repository, "repository_id": repo_id, "run_id": actions_number("GITHUB_RUN_ID"),
-            "attempt": actions_number("GITHUB_RUN_ATTEMPT"), "ref": ref, "source_commit": commit,
-            "pull_request_event": identity(event_path)}, head
+    context = {"repository": repository, "repository_id": repo_id, "run_id": actions_number("GITHUB_RUN_ID"),
+               "attempt": actions_number("GITHUB_RUN_ATTEMPT"), "ref": ref, "source_commit": commit,
+               "pull_request_event": identity(event_path)}
+    branch, head, _ = provider.pull_request_identity(context["pull_request_event"], context, pull_ref[1], ROOT)
+    return context, {"ref": branch, "sha": head}
 
 
 def catalog(output, context, token):
@@ -117,8 +103,9 @@ def select(context, head, rows):
         row = by_name[name]
         run = row["workflow_run"]
         require(all(type(run[key]) is type(value) and run[key] == value for key, value in expected.items())
-                and all(type(item.get("run_attempt", attempt)) is int and item.get("run_attempt", attempt) == attempt
-                        for item in (row, run)), "Artifact belongs to another run or attempt")
+                and run.get("event", "pull_request") == "pull_request"
+                and all(provider.positive(item[key]) and item[key] == attempt
+                        for item in (row, run) for key in ("run_attempt", "attempt") if key in item), "Artifact belongs to another run or attempt")
         endpoint = f"{API}/{context['repository']}/actions/artifacts/{row['id']}"
         require(row["expired"] is False and row["url"] == endpoint and row["archive_download_url"] == endpoint + "/zip"
                 and re.fullmatch(r"sha256:[a-f0-9]{64}", row["digest"]), "Invalid provider metadata")
@@ -130,7 +117,6 @@ def select(context, head, rows):
 def download(output, selected, token):
     directory = output / "archives"
     originals = []
-    # Only the shared reference resolver needs the ambient token. It opens signed URLs separately.
     os.environ["GITHUB_TOKEN"] = token
     try:
         for item in selected:
@@ -172,8 +158,6 @@ def full_lane(directory, context, target, lane_name, mappings, supply):
             and all(verified[key] == run[key] == lane[key] for key in ("source", "sdk", "recipe"))
             and verified["producer"] == run["producer"] and same_bytes(lane["lineage"], run["handoff"]),
             "Extended readback contradicts its lane or original")
-    # The Ubuntu producer and the consumer can have different absolute workspaces.
-    # The reader stages the authenticated SDK under its m3-ubuntu-supply directory.
     producer = native.workspace(run["handoff"]["path"])
     local = f"{prefix}/{native.SUPPLY}"
     hosted = f"{producer}/{native.SUPPLY}"
@@ -216,6 +200,7 @@ def check_verdict(path, context, manifest, runs, toolchain):
             and report["release_ready"] is False and report["product"]["source"] == context["source_commit"]
             and report["product"]["toolchain_archive"] == toolchain
             and verified["status"] == "verified" and verified["selection"] == identity(manifest)
+            and verified["pull_request_event"] == context["pull_request_event"] == identity(manifest.parent / "pull-request-event.json")
             and verified["artifact_count"] == 16 and verified["provider_catalog"] == identity(manifest.parent / "provider-catalog.json")
             and report["legacy_continuity"]["source"] == context["source_commit"]
             and report["native_evidence"]["status"] == "replayed" and report["native_acceptance"]["status"] == "pass"
@@ -274,7 +259,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
     output = parser.parse_args().output_dir.absolute()
-    # Never expose the read token to Git, the offline reader, or its descendants.
     token = os.environ.pop("GITHUB_TOKEN", "")
     os.environ.pop("GH_TOKEN", None)
     try:
@@ -286,10 +270,9 @@ def main():
     receipt = {"schema_version": 1, "report_kind": "ci-m3-pr-replay", "status": "fail", "stage": "identity",
                "release_ready": False}
     try:
-        require(token and token.isascii() and not any(c.isspace() for c in token), "Invalid Actions read token")
+        require(token and token.isascii() and not any(char.isspace() for char in token), "Invalid Actions read token")
         replay(output, receipt, token)
     except Exception as error:
-        # Provider exceptions can contain signed URLs or untrusted event text.
         receipt["error_type"] = type(error).__name__
     write_json(output / "receipt.json", receipt, exclusive=True)
     print(f"M3 PR replay {receipt['status']} at {receipt['stage']}")

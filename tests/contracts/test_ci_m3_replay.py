@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: MIT
 """Offline contracts for same-run PR collection and the strict M3 reader boundary."""
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
@@ -120,6 +119,7 @@ class M3PullReplay(unittest.TestCase):
         self.reader_return = 0
         self.mutate = lambda report: None
         self.enterContext(patch.object(replay, "git_read", side_effect=self.git))
+        self.enterContext(patch.object(replay.provider, "reviewed_object", side_effect=self.merge_object))
         self.enterContext(patch.object(replay.urllib.request, "build_opener", side_effect=self.opener))
         self.child = self.enterContext(patch.object(replay.subprocess, "run", side_effect=self.reader))
 
@@ -131,15 +131,17 @@ class M3PullReplay(unittest.TestCase):
         self.assertNotIn("GITHUB_TOKEN", os.environ)
         self.assertNotIn("GH_TOKEN", os.environ)
         self.assertEqual(option, "--no-replace-objects")
-        if command == "rev-parse":
-            return MERGE.encode("ascii")
-        self.assertEqual((command, *args), ("cat-file", "commit", MERGE))
+        self.assertEqual((command, *args), ("rev-parse", "HEAD"))
+        return MERGE.encode("ascii")
+
+    def merge_object(self, repo, kind, revision, error):
+        self.assertNotIn("GITHUB_TOKEN", os.environ)
+        self.assertEqual((repo, kind, revision), (self.root, "commit", MERGE))
         return f"tree tree\nparent {BASE}\nparent {HEAD}\n\nmessage".encode("ascii")
 
     def opener(self, handler):
         def fetch(request, timeout):
             if isinstance(handler, replay.ci_evidence.CheckedRedirect):
-                # No Request object or authentication headers cross the signed-download boundary.
                 self.assertIsInstance(request, str)
                 self.assertTrue(request.startswith(SIGNED))
                 number = int(request.removeprefix(SIGNED))
@@ -174,11 +176,11 @@ class M3PullReplay(unittest.TestCase):
                   "product": {"source": MERGE, "toolchain_archive": identity(self.compiler)},
                   "provider": {"status": "verified", "provider": selection, "selection": identity(manifest),
                                "provider_catalog": selection["provider_catalog"],
+                               "pull_request_event": selection["pull_request_event"],
                                "artifact_count": len(selection["artifacts"])},
                   "native_evidence": {"status": "replayed", "targets": targets},
                   "native_acceptance": {"status": "pass"},
                   "legacy_continuity": {"status": "pass", "source": MERGE, "targets": targets}}
-        # Keep the supplement loader, path resolver and four-run selection real.
         supply = output / "m3-ubuntu-supply"
         (supply / "endurance").mkdir(parents=True)
         (supply / "lineage.json").write_bytes(b"{}")
@@ -247,16 +249,16 @@ class M3PullReplay(unittest.TestCase):
 
     def test_rejects_non_pr_fork_wrong_checkout_and_changed_merge_parents_before_network(self):
         pr = self.payload["pull_request"]
-        for i, (obj, updates) in enumerate((
+        for index, (obj, updates) in enumerate((
             (self.env, {"GITHUB_EVENT_NAME": "push"}), (self.env, {"GITHUB_REF": "refs/heads/feature/ci"}),
             (self.env, {"GITHUB_REPOSITORY_ID": "92"}), (self.env, {"GITHUB_SHA": HEAD}),
             (self.env, {"GITHUB_TOKEN": ""}), (self.env, {"GITHUB_RUN_ATTEMPT": "0"}),
             (pr["head"], {"repo": {"id": 91, "full_name": "fork/project"}}),
             (pr["base"], {"sha": HEAD}), (pr["head"], {"sha": BASE}), (pr, {"merge_commit_sha": BASE}),
         )):
-            with self.subTest(case=i), patch.dict(obj, updates):
+            with self.subTest(case=index), patch.dict(obj, updates):
                 self.event.write_bytes(encode(self.payload))
-                self.invoke(1, "identity", f"bad-pr-{i}")
+                self.invoke(1, "identity", f"bad-pr-{index}")
         self.assertFalse(self.pages)
         self.child.assert_not_called()
 
@@ -268,38 +270,38 @@ class M3PullReplay(unittest.TestCase):
     def test_provider_identity_does_not_fall_back_to_other_attempts_or_download_urls(self):
         row = self.rows[-1]
         run = row["workflow_run"]
-        for i, (obj, updates) in enumerate((
+        for index, (obj, updates) in enumerate((
             (row, {"name": row["name"][:-1] + "1"}), (row, {"name": self.rows[0]["name"]}),
             (row, {"id": 1}), (row, {"id": True}), (row, {"expired": True}), (row, {"digest": ""}),
             (row, {"size_in_bytes": 0}), (row, {"archive_download_url": SIGNED}), (row, {"url": SIGNED}),
             (run, {"id": 999}), (run, {"head_sha": MERGE}), (run, {"head_repository_id": 92}),
-            (run, {"head_branch": "another"}), (run, {"run_attempt": 1}),
+            (run, {"event": "push"}), (row, {"attempt": 1}), (run, {"head_branch": "another"}), (run, {"run_attempt": 1}),
         )):
-            with self.subTest(case=i), patch.dict(obj, updates):
+            with self.subTest(case=index), patch.dict(obj, updates):
                 self.pages.clear()
-                self.invoke(1, "catalog", f"bad-provider-{i}")
+                self.invoke(1, "catalog", f"bad-provider-{index}")
         self.assertFalse(self.downloads)
         self.child.assert_not_called()
 
     def test_partial_oversized_or_duplicate_catalog_is_rejected(self):
-        for i, data in enumerate((
+        for index, data in enumerate((
             encode({"total_count": 19, "artifacts": self.rows}),
             encode({"total_count": 1001, "artifacts": []}),
             b'{"total_count":1,"total_count":0,"artifacts":[]}',
             b"x" * 8193,
         )):
-            with self.subTest(case=i), patch.object(replay, "MAX_JSON", 8192), \
+            with self.subTest(case=index), patch.object(replay, "MAX_JSON", 8192), \
                     patch.object(replay.urllib.request, "build_opener", return_value=SimpleNamespace(
                         open=lambda *args, **kwargs: io.BytesIO(data))):
-                self.invoke(1, "catalog", f"catalog-{i}")
+                self.invoke(1, "catalog", f"catalog-{index}")
         self.assertFalse(self.downloads)
         self.child.assert_not_called()
 
     def test_download_digest_and_length_are_mandatory(self):
-        for i, change in enumerate(({"digest": "sha256:" + "0" * 64}, {"size_in_bytes": 1})):
-            with self.subTest(case=i), patch.dict(self.rows[0], change):
+        for index, change in enumerate(({"digest": "sha256:" + "0" * 64}, {"size_in_bytes": 1})):
+            with self.subTest(case=index), patch.dict(self.rows[0], change):
                 self.pages.clear()
-                self.invoke(1, "download", f"bad-zip-{i}")
+                self.invoke(1, "download", f"bad-zip-{index}")
         self.child.assert_not_called()
 
     def test_network_error_does_not_disclose_credentials_or_download_reference(self):
@@ -308,7 +310,7 @@ class M3PullReplay(unittest.TestCase):
         self.child.assert_not_called()
 
     def test_corrupt_extended_original_or_wrong_attempt_blocks_reader(self):
-        for i, data in enumerate((
+        for index, data in enumerate((
             b"broken zip", archive({"soak/lane.json": b"{}"}),
             extended("win-x64", lambda lane, verified, run: lane["ci"].update(run_attempt="1")),
             extended("win-x64", lambda lane, verified, run: lane.update(status="fail")),
@@ -316,10 +318,10 @@ class M3PullReplay(unittest.TestCase):
             extended("win-x64", lambda lane, verified, run: verified.update(status="invalid")),
             extended("linux-x64"),
         )):
-            with self.subTest(case=i):
+            with self.subTest(case=index):
                 self.pages.clear()
                 self.set_archive(18, data)
-                self.invoke(1, "extended", f"extended-{i}")
+                self.invoke(1, "extended", f"extended-{index}")
         self.child.assert_not_called()
 
     def test_nonzero_reader_exit_overrules_passing_json(self):
@@ -328,23 +330,24 @@ class M3PullReplay(unittest.TestCase):
         self.child.assert_called_once()
 
     def test_zero_reader_exit_cannot_hide_incomplete_or_unrelated_results(self):
-        for i, mutate in enumerate((
-            lambda r: r.update(status="incomplete"),
-            lambda r: r["product"].update(source=HEAD),
-            lambda r: r["provider"]["provider"].update(attempt=1),
-            lambda r: r["native_acceptance"].update(status="incomplete"),
-            lambda r: r["native_evidence"]["targets"].pop(),
-            lambda r: r["legacy_continuity"].update(status="invalid"),
-            lambda r: r["linux_windows_full"].update(status="not_evaluated"),
-            lambda r: r["linux_windows_full"]["workloads"].pop(),
-            lambda r: r["linux_windows_full"]["workloads"].append(dict(r["linux_windows_full"]["workloads"][0], run=None)),
-            lambda r: r["linux_windows_full"]["workloads"][0].update(status="fail"),
+        for index, mutate in enumerate((
+            lambda report: report.update(status="incomplete"),
+            lambda report: report["product"].update(source=HEAD),
+            lambda report: report["provider"]["provider"].update(attempt=1),
+            lambda report: report["provider"].pop("pull_request_event"),
+            lambda report: report["native_acceptance"].update(status="incomplete"),
+            lambda report: report["native_evidence"]["targets"].pop(),
+            lambda report: report["legacy_continuity"].update(status="invalid"),
+            lambda report: report["linux_windows_full"].update(status="not_evaluated"),
+            lambda report: report["linux_windows_full"]["workloads"].pop(),
+            lambda report: report["linux_windows_full"]["workloads"].append(dict(report["linux_windows_full"]["workloads"][0], run=None)),
+            lambda report: report["linux_windows_full"]["workloads"][0].update(status="fail"),
         )):
-            with self.subTest(case=i):
+            with self.subTest(case=index):
                 self.pages.clear()
                 self.mutate = mutate
-                self.invoke(1, "verdict", f"verdict-{i}")
-        self.assertEqual(self.child.call_count, i + 1)
+                self.invoke(1, "verdict", f"verdict-{index}")
+        self.assertEqual(self.child.call_count, index + 1)
 
     def test_existing_output_and_non_out_paths_are_preserved(self):
         self.output.mkdir(parents=True)

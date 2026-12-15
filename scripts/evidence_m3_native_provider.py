@@ -175,8 +175,7 @@ def pull_request_identity(reference, provider, number, repo):
             and all(re.fullmatch(r"[0-9a-f]{40}", tip["sha"]) for tip in (base, head))
             and re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", head["ref"]),
             "Invalid pull request merge, base or head identity")
-    # Read the stored headers, not a traversal affected by shallow boundaries or grafts.
-    raw = reviewed_object(repo, "-p", merge, "Reviewed pull request merge is absent from local Git")
+    raw = reviewed_object(repo, "commit", merge, "Reviewed pull request merge is absent from local Git")
     headers = raw.partition(b"\n\n")[0].split(b"\n")
     parents = [line[7:] for line in headers if line.startswith(b"parent ")]
     require(headers[0].startswith(b"tree ") and parents == [base["sha"].encode(), head["sha"].encode()],
@@ -236,11 +235,10 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
         actual_run = row["workflow_run"]
         require(all(actual_run.get(key) == value and type(actual_run[key]) is type(value)
                     for key, value in expected_run.items()), "Provider run/ref/source mismatch: " + name)
-        # The artifact API normally exposes the attempt only in the exact upload name.
         if pull_ref:
             require(actual_run.get("event", "pull_request") == "pull_request"
-                    and all(positive(actual_run[key]) and actual_run[key] == provider["attempt"]
-                            for key in ("run_attempt", "attempt") if key in actual_run),
+                    and all(positive(item[key]) and item[key] == provider["attempt"]
+                            for item in (row, actual_run) for key in ("run_attempt", "attempt") if key in item),
                     "Provider run/ref/source mismatch: " + name)
         endpoint = f"https://api.github.com/repos/{provider['repository']}/actions/artifacts/{number}"
         require(row["expired"] is False and row["url"] == endpoint and row["archive_download_url"] == endpoint + "/zip",

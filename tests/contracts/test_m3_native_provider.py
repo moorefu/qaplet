@@ -117,7 +117,6 @@ class NativeProviderSelection(unittest.TestCase):
                         *(arg for parent in parents for arg in ("-p", parent)))
 
     def create_pull_request(self):
-        # Build divergent tips and a real two-parent commit without checking out the merge.
         self.base = self.commit_tree("base", self.commit)
         self.head = self.commit_tree("head", self.commit)
         self.commit = self.commit_tree("test merge", self.base, self.head)
