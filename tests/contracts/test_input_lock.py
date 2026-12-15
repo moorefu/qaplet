@@ -17,7 +17,11 @@ CLI = ROOT / "scripts/input_lock.py"
 
 class InputLockContract(unittest.TestCase):
     def test_full_validation_is_explicit_digest_bound_and_distinct_from_probe(self):
-        with tempfile.TemporaryDirectory(prefix="qaplet-validation-") as temp:
+        with tempfile.TemporaryDirectory(prefix="qaplet-validation-") as temp, patch.dict(os.environ):
+            # This copied candidate first models local approval. Test hosted contexts
+            # separately so the parent job cannot grant or deny the fixture's approval.
+            for variable in ("GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_REF", "QAPLET_VALIDATION_REF"):
+                os.environ.pop(variable, None)
             repo = Path(temp)
             self.copied_repo(repo)
             path = repo / "toolchains/qaplet.lock.json"
@@ -36,9 +40,13 @@ class InputLockContract(unittest.TestCase):
                 self.assertEqual(checked["input_lock"]["validation_scope"], "candidate")
                 self.assertFalse(checked["release_ready"])
                 ref = "refs/heads/codex/approved"
+                with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_REF=ref, GITHUB_EVENT_NAME="push"):
+                    result, refused = self.run_cli("--lock", path)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("exact approved branch and event", refused["reason"])
                 for actual, event, success in ((ref, "push", True), (ref, "workflow_dispatch", True),
                                                (ref.upper(), "push", False), ("", "push", False),
-                                               (ref, "pull_request", False)):
+                                               (ref, "pull_request", False), ("refs/pull/7/merge", "pull_request", False)):
                     with self.subTest(actual=actual, event=event), patch.dict(
                             os.environ, GITHUB_ACTIONS="true", QAPLET_VALIDATION_REF=ref,
                             GITHUB_REF=actual, GITHUB_EVENT_NAME=event):

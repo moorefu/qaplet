@@ -2,6 +2,21 @@
   "schema_version": 1,
   "contexts": [
     {
+      "path": "scripts/input_lock.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "tests/contracts/test_input_lock.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/evidence_m3_actual64k.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
       "path": "docs/reviews/qaplet-ci-execution-profile-v2-validation.md",
       "audience": "aggregate",
       "kind": "report"

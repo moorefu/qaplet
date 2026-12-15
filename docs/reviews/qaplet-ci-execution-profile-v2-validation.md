@@ -1,6 +1,6 @@
-# CI Execution Profile V2 本地验证与恢复点
+# CI Execution Profile V2 验证与恢复点
 
-2026-12-15，S0 已核对，S1 / P0 为 **partial**。真实普通集成和固定候选未运行。P1、发行准备与后续产品线仍待 P0 验收。下表为推送前的本地检查点。已授权 P0 专用新分支、核验后的最小锁定数据分支、验证草稿 PR 与必要运行，未授权改动既有分支、调整保护、合入或发布。当前 `release_ready=false`。
+2026-12-15，S0 已核对，S1 / P0 为 **partial**。两次开发 push 和两次 PR 均已启动，首轮两次 PR 在 M0 的临时锁测试失败。P1、发行准备与后续产品线仍待 P0 验收。下表为推送前的本地检查点。已授权 P0 专用新分支、核验后的最小锁定数据分支、验证草稿 PR 与必要运行，未授权改动既有分支、调整保护、合入或发布。当前 `release_ready=false`。
 
 ## 身份和范围
 
@@ -55,3 +55,12 @@ Linux 为外部墙钟，Windows 为组计时。Files 覆盖 sync-files-c、async
 - p0-r3 按两轴意见补齐 RC 原标签路径、原计划事件摘要、非选中历史重名兼容、耐久实际计数、四组 64 KiB 证明及说明。依据用户授权保持 PR 同仓要求，新增路径与既有分支合同相互独立。旧 RC 计划步骤数断言和 Windows 对 POSIX 输入路径的识别均已修复。新的四组合同测试共 60 项通过。
 - 数据分支 `codex/ci-p0-arm64-inputs` 独立根提交 `d656f4423fc8db0e676cbac9d3a95d7a84b1860b` 只包含现有锁指定的 20 件补充原件，共 22204234 字节。Ubuntu 签名、原索引、DEB 来源、629 个 Python 成员和 5 个库字节核验通过。D/arm64-data-verified.json 的 SHA-256 为 `1157140b4ae972bc95cd64234112bfac2c3b4f6d5bc2aff5605888a804e3ce07`。原件中的生产路径和历史脚本保持不变。
 - D/exports-1.log 记录本地核对助手把合法空夹具当作非空归档拒绝。修正助手后，对 `4ec3f1e3` 原供应实测导出 9 条来宾轨迹、141 条命令，逐件核对文件长度和摘要。D/exports-2/export-check.json 的 SHA-256 为 `68058c462ff28c8b50ec424b4faafe12afe70a1ec06336f726f0a93d28baa06a`。未重跑历史来宾。当前提交须在新的托管运行以本次产品和真实测试合并 SHA 验证。
+
+## 托管验证第一轮
+
+本节记录 2026-12-15 首轮检查点。P0 专用分支及数据提交已推送，两个 PR 均为草稿。既有分支未改动。GitHub 公开分支接口在本次查询返回 main 的 `protected=false`。专用 required checks 接口需要认证，规则接口受限。实际工作流结论不等同于 main 已配置强制保护。
+
+- `0669c52ec4bdd2390a6313a5d05f036f132fdd36` 对 `bdbebc66` 的双轴增量复审通过。Ubuntu 完整检查 1169 项，898 通过、271 跳过。W/p0-check/qaplet/out/check-r5/workflow.json 的 SHA-256 为 `c7b8d9b1f42bc4b86648920020b73660b5545c8300d863c287523490a7cec871`。Windows 额外归档测试拒绝了 11 月缓存的同名模拟件。旧件不动，隔离的同提交快照和 Ubuntu 均复验通过。详见 D/r5-local.json。
+- 普通分支 `80718ab60c6e16754255e2400b4ab9b8a83b253d` 只增加模块命名空间身份断言，双轴独立审查通过，Linux 和 Windows 使用上面的 `075ecc18` 供件实跑通过。两次 [P0 push](https://github.com/moorefu/qaplet/actions/runs/49572980763) 和 [夹具 push](https://github.com/moorefu/qaplet/actions/runs/49572981826) 选择 Fast、targeted 和待验 Full，未选扩展。两次 Linux Fast 作业通过，锁缓存均未命中。按该作业首末日志时间相差约 394 秒和 232 秒。此为单个作业观察，不代表工作流墙钟或稳定提速。
+- [#6](https://github.com/moorefu/qaplet/pull/6) 对远端 C 的 `4ec3f1e3`，受测 `74d4c710549263bee83e4104358afcd8ef1ab1c6`，[Full](https://github.com/moorefu/qaplet/actions/runs/49573147918) 选中双端耐久。[#7](https://github.com/moorefu/qaplet/pull/7) 对 `0669c52e`，受测 `5dd7e2080e49f6d35c5b4f30119ea96f97ab9e6c`，[Cross](https://github.com/moorefu/qaplet/actions/runs/49573173292) 选择五原生。D/r5-hosted-plans 保存八件原计划 ZIP 核验结果及离线复算。四对 M0/M3 计划均相符，两份真实合并对象的有序父提交与计划事件一致。
+- [#6 编译前失败](https://github.com/moorefu/qaplet/actions/runs/49573147918/job/152644012777) 和 [#7 编译前失败](https://github.com/moorefu/qaplet/actions/runs/49573173292/job/152644197500) 均为复制锁的本地授权正例继承了真实 PR 身份。缺少 SDK 和探针归档是下游结果。Ubuntu 带 PR 事件复现，隔离该测试的临时环境后分别用 PR 和 push 情境复测，均为 17 项中 15 通过、2 跳过。保留显式拒绝 PR、缺少授权分支及错误身份的断言，不改变生产校验及 C 锁。
