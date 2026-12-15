@@ -2,6 +2,8 @@
 
 从 [PR #5](https://github.com/moorefu/qaplet/pull/5) 合入的 `998e8a41` 出发。每组按自己的提交、统一锁、配方、归档及报告回读。五目标消费同一份 Ubuntu 供应，Node v24.21.0、npm、应用夹具、公开 ABI、预算与生命周期不随组别调整。
 
+2026-12-15，[U04](../reviews/qaplet-m31-full-validation.md) 与 [U08](../reviews/qaplet-m32-full-validation.md) 已完成。以下保留实施时的分包与风险约束。
+
 | 包 | 工作与退出条件 |
 | --- | --- |
 | U01 | A 对照使用 Actions 41169443573 / 13031425078、QuickJS 28335104 和 15 个补丁。核对合入、原件和未关闭项，重测本地供应。 |

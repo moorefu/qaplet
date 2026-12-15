@@ -1,18 +1,18 @@
 # 统一 v3 构建输入锁
 
-## M3.1 分支的固定来源
+## M3.1 与 M3.2 的固定来源
 
 重发的 5.1.0 固定在提交 `3b5cef4ad7a0c6b5e7517491d97eaeae9565278c` 和资产 `880037446`。归档使用原始 Unix 权限及包内工具别名。原版资产 `877709509` 独有的 44 项权限修复和派生链接仅适用于[旧归档](../../toolchains/history/m31-877709509-cosmocc.lock.json)。原始 ZIP 不改写。归档或配方不符时拒绝使用缓存。
 
 组件清单分别记录 `bin/ape-aarch64.elf` 的链接文本和 `bin/ape-arm64.elf` 的文件内容。分发时保留 aarch64 文件名，按目标文件核验原版加载器。64 KiB 路径继续绑定另行构建的加载器。Apple Silicon 的 SYSLIB 11、四项 pthread TLS 接口与源码绑定独立于 ZIP 权限策略。
 
-本分支的唯一当前入口仍为 `toolchains/qaplet.lock.json`。B 在 `ebf883f3` 的状态为 `pinned`。锁内 `selection.cosmocc` 只取两种来源之一。历史 Actions 使用 `run`，含仓库、工作流、Run、Artifact 和 HEAD。正式发行包使用 `release`，含仓库、tag、commit、Release ID、asset ID、名称、字节数和 SHA-256。两者都绑定原始 ZIP、组件清单和 acquisition 原件。tag、Workflow HEAD、GitHub digest 各有其证明范围。两组的完整 libc 源码映射均为 unproven，签名证明均为 false。
+本分支的唯一当前入口仍为 `toolchains/qaplet.lock.json`。当前 C 已 `pinned`，固定 QuickJS `1cbb32a0b5d235b04cfffb55889958b4ea147fed`。B 在 `ebf883f3` 保留。锁内 `selection.cosmocc` 只取两种来源之一。历史 Actions 使用 `run`，含仓库、工作流、Run、Artifact 和 HEAD。正式发行包使用 `release`，含仓库、tag、commit、Release ID、asset ID、名称、字节数和 SHA-256。两者都绑定原始 ZIP、组件清单和 acquisition 原件。tag、Workflow HEAD、GitHub digest 各有其证明范围。两组的完整 libc 源码映射均为 unproven，签名证明均为 false。
 
 依照[固定来源决策](../adr/0013-cosmocc-release-candidates.md)，后续优先选明确批准的 Release。Nightly 只用于定向调查，不能自动晋级或回退。新 Release 在 Ubuntu 上用 `nightly_toolchain.py select-release` 显式传入原件、元数据、独立批准的 SHA 和 tag commit，仅向 `out/` 新路径写候选。重新检查 loader 和 helper 绑定、必要配方后使用原迁移入口。旧锁、回滚提交和实测见[升级记录](../reviews/qaplet-cosmopolitan-5.1.0-upgrade.md)。
 
 ### C1 候选校验
 
-C1 保持 `selected_pending_validation`。限 Ubuntu 当前候选的独立子进程，执行以下命令。授权只适用于[已核对的 C1 锁](../../toolchains/m32-1cbb32a0-c1.lock.json)，不得从待验证文件派生。变更输入需另行核准。CI 还逐字校验事件与分支。正式基线禁止传候选授权。
+仅在历史提交 `4ec3f1e3` 回放。该检出的 C1 保持 `selected_pending_validation`。限 Ubuntu 该检出的独立子进程，执行以下命令。授权只适用于[已核对的 C1 锁](../../toolchains/m32-1cbb32a0-c1.lock.json)，不得从待验证文件派生。变更输入需另行核准。CI 还逐字校验事件与分支。正式基线禁止传候选授权。
 
 ```sh
 (

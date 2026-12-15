@@ -1,6 +1,6 @@
 # Qaplet v1.5 执行与交付优化
 
-本次固定目标已调整到 [5.1.0](../reviews/qaplet-cosmopolitan-5.1.0-upgrade.md)。5.0.0 只保留为定位实际回归的对照。B 的 QuickJS 保持原提交和补丁。U04 通过后再启动 C 的移植和构建。
+[B](../reviews/qaplet-m31-full-validation.md) 和 [C](../reviews/qaplet-m32-full-validation.md) 已完成各自的依赖验收。M4–M8 从 C 开发，保留 A 和 B 回滚入口。继续按本地 Fast、受影响的 Cross 和稳定候选 Full 分层执行。
 
 2026-12-14 补充。M3 已提交正式原件并合入，下面关于早期 CI 暂停的记载仅描述当时状态。[两次升级](qaplet-m3-dependency-upgrade-plan.md)各自冻结输入和 Ubuntu 供应，优先本地热缓存及同字节定向验证。选定候选后再做五原生、64 KiB、离线、长测、严格回读和审查。组内变更配方必须另记身份。缺少原生结果保留 blocked，不以旧 CI 或来宾替代。
 

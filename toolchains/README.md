@@ -1,7 +1,7 @@
 # Fixed cosmocc inputs
 
 This branch selects the [5.1.0 Release](https://github.com/jart/cosmopolitan/releases/tag/5.1.0)
-as development baseline B. The selected archive has 443,880,999 bytes and SHA-256
+for [development baseline C](../docs/reviews/qaplet-m32-full-validation.md) with QuickJS `1cbb32a0b5d235b04cfffb55889958b4ea147fed`. The selected archive has 443,880,999 bytes and SHA-256
 `5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69`.
 The [receipt](cosmocc.acquisition.json) records the release, asset and tag commit.
 The [component manifest](cosmocc.lock.json) binds the measured ZIP contents.

@@ -2,7 +2,7 @@
 
 Cosmopolitan 5.1.0 采用[上游 Windows 10 最低版本](https://github.com/jart/cosmopolitan/blob/3b5cef4ad7a0c6b5e7517491d97eaeae9565278c/README.md)。本次在 Windows x64 内核 10.0.22000 和 Windows Server 2022 CI 上验证。未逐版验证 Windows 10 或更早的 Windows Server。
 
-M3 于 2026-12-04 通过 [PR #5](https://github.com/moorefu/qaplet/pull/5) 合入。M3.1 已在升级分支固定 [Cosmopolitan 5.1.0 基线 B](docs/reviews/qaplet-m31-full-validation.md)。CLI 仍报告 `qaplet 0.1.0 (Embed SDK ABI 1)`，QuickJS 28335104 和 [Node 能力矩阵](compat/README.md)保持 M3 基线。[普通构建输入](docs/development/input-lock.md)无需候选授权。
+M3 于 2026-12-04 通过 [PR #5](https://github.com/moorefu/qaplet/pull/5) 合入。升级分支的 [M4–M8 开发基线 C](docs/reviews/qaplet-m32-full-validation.md) 固定 Cosmopolitan 5.1.0 重发包及 QuickJS 1cbb32a0。CLI 仍报告 `qaplet 0.1.0 (Embed SDK ABI 1)`。公开范围见 [Node 能力矩阵](compat/README.md)。[固定构建输入](docs/development/input-lock.md) 无需候选授权。
 
 可移植 JavaScript 应用运行时与应用交付平台。当前路线见[文档入口](docs/INDEX.md)和 [v1.5 执行计划](docs/plans/qaplet-v1-implementation-plan-v1.5.md)。既有 v1.4 M0 已完成固定输入、Ubuntu fat APE、六目标启动/I/O、ARM64 64K 和断网合同；原结论由 [Core gate](.scratch/qaplet-m0/core-evidence-gate-validation.md) 保留。
 

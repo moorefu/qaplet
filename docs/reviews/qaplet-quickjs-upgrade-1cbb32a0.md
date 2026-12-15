@@ -4,7 +4,7 @@
 
 ## 上游变化及适用性
 
-在隔离 Git 库 `.cache/quickjs/m32-audit.git` 核对 [完整差异](https://github.com/bellard/quickjs/compare/2833510432045f72915919cef680ba59e5153b16...1cbb32a0b5d235b04cfffb55889958b4ea147fed)，共 76 个提交、30 个文件、增加 2,260 行、删除 1,499 行。可用 `git log --reverse --oneline 28335104..1cbb32a0` 和 `git show <提交>` 复查。下表按影响分组，每个提交列一次。所有 C 行为测试均为 `not_run`。
+在隔离 Git 库 `.cache/quickjs/m32-audit.git` 核对 [完整差异](https://github.com/bellard/quickjs/compare/2833510432045f72915919cef680ba59e5153b16...1cbb32a0b5d235b04cfffb55889958b4ea147fed)，共 76 个提交、30 个文件、增加 2,260 行、删除 1,499 行。可用 `git log --reverse --oneline 28335104..1cbb32a0` 和 `git show <提交>` 复查。下表按影响分组，每个提交列一次。U05 记录时 C 行为测试均为 `not_run`。后续实测及 U08 判定见文末。
 
 | 提交 | 变化 | Qaplet 对应检查 |
 | --- | --- | --- |
@@ -68,12 +68,12 @@ C1 `17af0a1b` 的 [15 项清单](../../third_party/quickjs/patches.json) 仍按�
 
 | 补丁 | C1 决定 | 行为验证范围 |
 | --- | --- | --- |
-| 0001 | 移植宏条件，仍排除 AArch64 的 47 位 NaN boxing | 双架构编译通过。指针跨边界与页大小仍须实机确认 |
+| 0001 | 移植宏条件，仍排除 AArch64 的 47 位 NaN boxing | 双架构编译通过。U08 已在两台原生和 64 KiB 全系统来宾验证高位指针往返 |
 | 0003 | 移植声明，切换只读时刷新已有视图，外部缓冲区复制成功后仅在有回调时释放旧存储 | 23 个 C 场景（含转移分配失败后原存储和视图可用），Node 同步及异步文件读入拒绝只读目标，允许只读来源 |
 | 0004 | 保留上游 attributes 初始化和本地链接异常、推迟注册语义 | 两种模式中先导入普通模块，再用 text、bytes 或错误的 json 类型导入均拒绝，最后仍命中原身份 |
 | 0011 | 适配 attributes 字段与导出名数组扩容接口，保留独立 require namespace | CJS、互操作、NUL、JSON 定向 Oracle 均通过 |
 
-Ubuntu x64 冻结供应记录在 `out/m32/sdk-c1-r2/`。CLI SHA-256 为 `4d9b614f0ec4d4c62ddb25ef5915dc936e6954b5a2fde990bd3771eb288e59e0`。Linux Fast 241、包外 C SDK 112、Windows 本机 239 项通过。Windows 符号链接受环境限制，仍是正式必测项。固定 Node 的 10 套定向 Oracle 90 项及解析真实夹具后的强退出 16 项通过。首次直接传模板未执行用例。初次本地检查发现测试仍断言旧树，依据 Git 对象修正后 1120 项中 849 项执行通过、271 项条件跳过。以上均不计作五原生 Full。
+Ubuntu x64 冻结供应记录在 `out/m32/sdk-c1-r2/`。CLI SHA-256 为 `4d9b614f0ec4d4c62ddb25ef5915dc936e6954b5a2fde990bd3771eb288e59e0`。Linux Fast 241、包外 C SDK 112、Windows 本机 239 项通过。Windows 符号链接在本机受限。该平台按合同可选，U08 托管环境实测通过。固定 Node 的 10 套定向 Oracle 90 项及解析真实夹具后的强退出 16 项通过。首次直接传模板未执行用例。初次本地检查发现测试仍断言旧树，依据 Git 对象修正后 1120 项中 849 项执行通过、271 项条件跳过。以上均不计作五原生 Full。
 
 Ubuntu GCC 对同一补丁源码按引擎的 `-fwrapv` 使用 `-O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all` 和泄漏检查。分别链接 [存储](../../tests/native/engine_storage_observer.c) 与 [引擎](../../tests/native/engine_upgrade.c) 测试，在仓库根运行。未带 `-fwrapv` 的首次探测在 quickjs.c:37316 有符号左移报错，原始日志保留。直接 eval 的闭包测试需给两个调用帧留出 4 MiB 栈，之前先触发了独立栈限。修正后的 `out/m32/native-wrap-storage-r6.log`、`native-wrap-iteration-r6.log` 覆盖弱键 GC、#638 恰好 100 次、Iterator、OOM 后恢复、作用域和闭包上限、长数组中断与残留等待者销毁。新增断言发现旧 C 夹具传入单个对象参数，构造器还读取偏移和长度，导致空视图也能通过失效检查。现显式补齐两个 undefined 并检查转移前 8 字节、转移后零长度。扩容失败后原数组逐项校验并再次 push，终止时 catch、finally 和后续代码均未回调 C。Linux 和 Windows APE 另跑集合、迭代和只读文件夹具。
 
@@ -89,8 +89,12 @@ A、B7、C1 实测在 `out/m32/abi-abc.json` 和 `abc-c1.json`。B7 CLI、库及
 | 热启动 | 10.75 | 11.19 | 10.99 |
 | Node 工作负载 | 174.03 | 171.52 | 168.34 |
 | 算术 | 24.13 | 22.21 | 23.87 |
+| 10 万个对象分批分配 | 12.79 | 13.27 | 13.19 |
 | 集合 | 12.63 | 12.18 | 9.17 |
+| Buffer 与 TypedArray | 2.21 | 2.29 | 2.19 |
+| 1,000 次 setImmediate | 5.41 | 5.64 | 5.30 |
+| 12 次 1 ms 定时器 | 12.86 | 12.91 | 12.78 |
 | 空闲 RSS KiB | 1976 | 2224 | 2224 |
 | 空闲 CPU % | 0 | 0 | 0 |
 
-U08 严格判定待执行。跨提交复用以上对照需重新核对产品字节和适用合同。
+U08 于 2026-12-15 [通过严格回读](qaplet-m32-full-validation.md)。`4ec3f1e3` 的两份独立 Ubuntu 供应与本地 C1 的 CLI、公开头和双架构静态库相同。跨提交复用以上对照仍需重新核对产品字节和适用合同。
