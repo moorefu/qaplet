@@ -16,6 +16,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import evidence_m3_native
+from evidence_m3_native_provider import verify_native_provider
 from evidence_m3_actual64k import read_lanes
 
 PLATFORMS = ("linux-x64", "win-x64", "darwin-x64", "darwin-arm64", "linux-arm64")
@@ -50,7 +51,7 @@ class NativeProviderSelection(unittest.TestCase):
         return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True,
                               text=True, encoding="utf-8").stdout.strip()
 
-    def fixture(self, *, typescript=False, lock_upload=False, lock_bytes=None):
+    def fixture(self, *, typescript=False, lock_upload=False, lock_bytes=None, pull_request=False):
         suffix = "-${{ github.sha }}-${{ github.run_attempt }}"
 
         def upload(name):
@@ -76,6 +77,8 @@ class NativeProviderSelection(unittest.TestCase):
         self.git("-c", "user.name=Evidence Fixture", "-c", "user.email=fixture@example.test",
                  "commit", "-qm", "Reviewed source workflow")
         self.commit = self.git("rev-parse", "HEAD")
+        if pull_request:
+            self.create_pull_request()
         names = [*SUPPLIES, *(["typescript-inputs"] if typescript else [])]
         names.extend(f"native-{part}{target}" for target in PLATFORMS for part in ("", "oracle-"))
         self.rows, self.artifacts = [], []
@@ -103,16 +106,138 @@ class NativeProviderSelection(unittest.TestCase):
         self.selection = {"schema_version": 1, "repository": REPO, "repository_id": REPOSITORY_ID,
                           "run_id": RUN, "attempt": 2, "ref": REF, "source_commit": self.commit,
                           "artifacts": self.artifacts}
+        if pull_request:
+            self.selection.update(ref="refs/pull/23/merge", pull_request_event=archive_identity(self.event_path))
+            for row in self.rows:
+                row["workflow_run"].update(head_branch=self.pull["head"]["ref"], head_sha=self.head)
 
-    def verify(self, source=None):
+    def commit_tree(self, message, *parents):
+        return self.git("-c", "user.name=Evidence Fixture", "-c", "user.email=fixture@example.test",
+                        "commit-tree", "HEAD^{tree}", "-m", message,
+                        *(arg for parent in parents for arg in ("-p", parent)))
+
+    def create_pull_request(self):
+        # Build divergent tips and a real two-parent commit without checking out the merge.
+        self.base = self.commit_tree("base", self.commit)
+        self.head = self.commit_tree("head", self.commit)
+        self.commit = self.commit_tree("test merge", self.base, self.head)
+        repository = {"full_name": REPO, "id": REPOSITORY_ID, "fork": False}
+        self.pull = {"number": 23, "merge_commit_sha": self.commit,
+                     "base": {"ref": "main", "sha": self.base, "repo": repository.copy()},
+                     "head": {"ref": "codex/provider", "sha": self.head, "repo": repository.copy()}}
+        self.event = {"number": 23, "repository": repository, "pull_request": self.pull}
+        self.event_path = self.root / "event.json"
+        write(self.event_path, self.event)
+
+    def write_selection(self):
         write(self.catalogue, {"total_count": len(self.rows), "artifacts": self.rows})
         self.selection["provider_catalog"] = archive_identity(self.catalogue)
         write(self.manifest, self.selection)
+
+    def verify(self, source=None):
+        self.write_selection()
         return subprocess.run([
             sys.executable, "-B", str(ROOT / "scripts/evidence_m3_native_provider.py"),
             "--repo", str(self.repo), "--manifest", str(self.manifest),
             "--source-commit", source or self.commit
         ], capture_output=True, text=True, encoding="utf-8", timeout=30)
+
+    def test_pr_catalogue_tracks_head_but_all_uploads_use_the_tested_merge(self):
+        self.fixture(pull_request=True, typescript=True)
+        process = self.verify()
+        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+        report = json.loads(process.stdout)
+        self.assertEqual(report["provider"]["ref"], "refs/pull/23/merge")
+        self.assertEqual(report["provider"]["source_commit"], self.commit)
+        self.assertEqual(report["pull_request_event"], archive_identity(self.event_path))
+        self.assertEqual(report["artifact_count"], 16)
+        self.assertEqual(len(report["native"]), 5)
+        self.assertEqual(verify_native_provider(self.manifest, self.repo, self.commit,
+                                               local_useful_cli_only=True)["artifact_count"], 4)
+
+    def test_pr_requires_exact_event_original_and_unambiguous_ref(self):
+        self.fixture(pull_request=True)
+        original = self.selection["pull_request_event"]
+        for reference in (None, {**original, "path": self.event_path.name}, {**original, "sha256": "0" * 64},
+                          {**original, "size_bytes": original["size_bytes"] + 1}):
+            with self.subTest(reference=reference):
+                self.selection["pull_request_event"] = reference
+                self.write_selection()
+                with self.assertRaises(ValueError):
+                    verify_native_provider(self.manifest, self.repo, self.commit)
+        self.selection["pull_request_event"] = original
+        for ref in ("refs/pull/23/head", "refs/pull/023/merge", "refs/pull/24/merge", REF):
+            with self.subTest(ref=ref):
+                self.selection["ref"] = ref
+                self.write_selection()
+                with self.assertRaises(ValueError):
+                    verify_native_provider(self.manifest, self.repo, self.commit)
+        self.selection["ref"] = "refs/pull/23/merge"
+        self.event_path.write_bytes(b'{"number":23,"number":23}')
+        self.selection["pull_request_event"] = archive_identity(self.event_path)
+        self.rejects("Duplicate JSON key")
+        del self.selection["pull_request_event"]
+        self.rejects("pull_request_event")
+
+    def test_pr_rejects_rehashed_foreign_event_and_wrong_ordered_parents(self):
+        self.fixture(pull_request=True)
+        for key, value in (
+            ("number", 24), ("pull_request.number", 23.0), ("pull_request.merge_commit_sha", self.head),
+            ("repository.full_name", "other/qaplet"), ("repository.id", REPOSITORY_ID + 1),
+            ("pull_request.base.repo.full_name", "other/qaplet"), ("pull_request.base.repo.id", False),
+            ("pull_request.head.repo.full_name", "other/qaplet"), ("pull_request.head.repo.id", REPOSITORY_ID + 1),
+            ("pull_request.head.repo.fork", True), ("pull_request.head.ref", "other"),
+            ("pull_request.base.sha", "1" * 40), ("pull_request.head.sha", "2" * 40),
+        ):
+            with self.subTest(field=key):
+                event = copy.deepcopy(self.event)
+                fields = key.split(".")
+                item = event
+                for field in fields[:-1]:
+                    item = item[field]
+                item[fields[-1]] = value
+                write(self.event_path, event)
+                self.selection["pull_request_event"] = archive_identity(self.event_path)
+                self.write_selection()
+                with self.assertRaises(ValueError):
+                    verify_native_provider(self.manifest, self.repo, self.commit)
+        self.pull["base"]["sha"], self.pull["head"]["sha"] = self.head, self.base
+        for row in self.rows:
+            row["workflow_run"]["head_sha"] = self.base
+        write(self.event_path, self.event)
+        self.selection["pull_request_event"] = archive_identity(self.event_path)
+        self.rejects("parents")
+
+    def test_pr_rejects_single_parent_and_octopus_even_with_matching_event_sha(self):
+        self.fixture(pull_request=True)
+        third = self.commit_tree("third tip", self.git("rev-parse", "HEAD"))
+        for parents in ((self.base,), (self.base, self.head, third)):
+            with self.subTest(parents=parents):
+                source = self.commit_tree("wrong parents", *parents)
+                self.pull["merge_commit_sha"] = source
+                write(self.event_path, self.event)
+                self.selection.update(source_commit=source, pull_request_event=archive_identity(self.event_path))
+                self.rejects("parents", source=source)
+
+    def test_pr_rejects_one_mixed_row_attempt_or_head_named_upload(self):
+        self.fixture(pull_request=True)
+        run = self.rows[-1]["workflow_run"]
+        for change in (dict(id=RUN + 1), dict(repository_id=1), dict(head_repository_id=1),
+                       dict(head_branch="refs/pull/23/merge"), dict(head_sha=self.commit),
+                       dict(head_sha=self.base), dict(run_attempt=1), dict(run_attempt=2.0),
+                       dict(attempt=3), dict(event="push")):
+            with self.subTest(change=change):
+                self.rows[-1]["workflow_run"] = {**run, **change}
+                self.write_selection()
+                with self.assertRaisesRegex(ValueError, "run/ref/source mismatch"):
+                    verify_native_provider(self.manifest, self.repo, self.commit)
+        self.rows[-1]["workflow_run"] = run
+        self.selection["attempt"] = 3
+        self.rejects("complete reviewed workflow artifact set")
+        self.selection["attempt"] = 2
+        name = self.rows[-1]["name"].replace(self.commit, self.head)
+        self.rows[-1]["name"] = self.artifacts[-1]["name"] = name
+        self.rejects("complete reviewed workflow artifact set")
 
     def test_complete_native_provider_selection_yields_five_stageable_pairs(self):
         self.fixture()
