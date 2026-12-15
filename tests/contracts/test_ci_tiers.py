@@ -34,7 +34,7 @@ class CITiersContract(unittest.TestCase):
                     self.assertEqual(workflow["env"][ref_key], "refs/heads/codex/m3.1-cosmocc-5.1.0")
                 for job in workflow["jobs"].values():
                     self.assertFalse({key, ref_key}.intersection(job.get("env", {})))
-                    for step in job["steps"]:
+                    for step in job.get("steps", []):
                         self.assertFalse({key, ref_key}.intersection(step.get("env", {})))
                         if "scripts/offline_integrity.py run" in step.get("run", ""):
                             sudo = shlex.split(step["run"].splitlines()[-1])
@@ -158,7 +158,8 @@ class CITiersContract(unittest.TestCase):
             value = json.loads((ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8"))
             # This removes the SDK increment while preserving every original M0 job.
             for job in value["jobs"].values():
-                job["steps"] = [step for step in job["steps"] if "scripts/sdk.py" not in step.get("run", "")]
+                if "steps" in job:
+                    job["steps"] = [step for step in job["steps"] if "scripts/sdk.py" not in step.get("run", "")]
             path = work / "workflow.json"
             path.write_text(json.dumps(value), encoding="utf-8")
             result = subprocess.run([sys.executable, str(ROOT / "scripts/build_ape.py"), "check-ci",
@@ -364,7 +365,8 @@ class CITiersContract(unittest.TestCase):
                     self.assertEqual(value["tier"], expected)
                     self.assertEqual(value["write_cache"], save)
                     catalog = {item["id"]: item for item in value["contracts"]}
-                    self.assertEqual(catalog["node-compatibility"]["state"], "not_implemented")
+                    self.assertEqual(catalog["node-compatibility"]["state"], "implemented")
+                    self.assertEqual(catalog["runtime-soak"]["state"], "implemented")
                     self.assertEqual(catalog["original-archive-retention"]["state"], "missing_resource")
                     self.assertFalse(value["release_ready"])
 

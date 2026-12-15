@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "contexts": [
+    {
+      "path": "AGENTS.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/development.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/agents/review.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/development/ci.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/development/evidence.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/development/input-lock.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/plans/qaplet-ci-execution-profile-v2.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/plans/qaplet-ci-and-release-pstack-agent-prompt.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-ci-p0/spec.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/ci_tiers.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/m3_ci.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/m3_groups.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": ".github/workflows/m0.yml",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": ".github/workflows/m3-acceptance.yml",
+      "audience": "common",
+      "kind": "reference"
+    }
+  ]
+}

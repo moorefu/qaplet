@@ -1,0 +1,9 @@
+# CI03 真实能力组
+
+Status: ready-for-agent
+
+沿用 CI02 组名与同一供应身份。复用 M3 lane、SDK 和 Oracle。Linux Fast、Windows FS 应有真实收据，局部结果不是资格。
+
+## Comments
+
+2026-12-15：已开始，验证与恢复点按[父规格](../spec.md)记录。

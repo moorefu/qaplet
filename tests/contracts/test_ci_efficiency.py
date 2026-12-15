@@ -49,7 +49,9 @@ class EfficiencyContract(unittest.TestCase):
                            ("toolchains/qaplet.lock.json", "full")):
             with self.subTest(path=path):
                 value = self.plan([path])
-                self.assertEqual(value["tier"], tier)
+                self.assertEqual(value["admission_tier"], tier)
+                self.assertEqual(value["pending_required"], ["full-qualification"])
+                self.assertEqual(value["tier"], "fast")
                 self.assertEqual(len(value["native_matrix"]["include"]), 5)
         forced = self.plan(["toolchains/qaplet.lock.json"], "workflow_dispatch", inputs={"tier": "fast"})
         self.assertEqual(forced["tier"], "full")
@@ -69,13 +71,13 @@ class EfficiencyContract(unittest.TestCase):
         for path in ("src/svc_scm.c", "unknown/svc-job.c", "apps/svc/probes/unknown_svc_scm.c"):
             with self.subTest(path=path):
                 self.assertTrue(self.plan([path])["workflow_scope"]["m0"])
-                self.assertEqual(self.plan([path])["tier"], "full")
+                self.assertEqual(self.plan([path])["admission_tier"], "full")
         fake_source = ROOT / 'src/svc_scm.c'
         self.assertFalse(fake_source.exists())
         try:
             fake_source.write_text('/* unknown Runtime source with service-looking name */\n', encoding='utf-8', newline='\n')
             value = self.plan(['src/svc_scm.c'])
-            self.assertEqual(value['tier'], 'full')
+            self.assertEqual(value['admission_tier'], 'full')
             self.assertTrue(all(value['workflow_scope'].values()))
         finally:
             fake_source.unlink(missing_ok=True)
@@ -86,9 +88,11 @@ class EfficiencyContract(unittest.TestCase):
     def test_public_header_requires_full_for_push_pr_and_manual_lowering(self):
         for event in ("push", "pull_request", "workflow_dispatch"):
             value = self.plan(["include/qaplet.h"], event, inputs={"tier": "cross"})
-            self.assertTrue(value["run_full"])
+            self.assertEqual(value["admission_tier"], "full")
+            self.assertEqual(value["run_full"], event != "push")
             self.assertEqual(len(value["native_matrix"]["include"]), 5)
-            self.assertTrue(all(row["required"] for row in value["contracts"][:4]))
+            if event != "push":
+                self.assertTrue(all(row["required"] for row in value["contracts"][:4]))
 
     def test_manual_fast_cross_and_full_are_isolated_in_every_workflow_job(self):
         workflow = json.loads((ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8"))
@@ -177,7 +181,20 @@ class RequiredGateContract(unittest.TestCase):
                 with self.subTest(mode=mode):
                     results = {name: {"result": "skipped"} for name in ("fast", "portable-build", "native-startup", "page-plan",
                         "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild")}
-                    outputs = {"run_fast": "true", "run_cross": "false", "run_full": "false", "run_cli": "false"}
+                    event, changed, output = work / "event.json", work / "paths.json", work / "outputs"
+                    event.write_text("{}", encoding="utf-8")
+                    source = "docs/INDEX.md" if mode == "docs" else "src/values.c"
+                    if mode.startswith("full-"):
+                        source = "include/qaplet.h"
+                    changed.write_text(json.dumps([source]), encoding="utf-8")
+                    event_name = "pull_request" if mode.startswith(("cross-", "full-")) else "push"
+                    context = ["--event-name", event_name, "--event-json", str(event), "--changed-paths", str(changed)]
+                    output.write_text("", encoding="utf-8")
+                    subprocess.run([sys.executable, str(ROOT / "scripts/ci_tiers.py"), "plan", *context,
+                                    "--github-output", str(output), "--report", str(work / "plan.json")],
+                                   capture_output=True, check=True, timeout=20)
+                    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                    results["m3"] = {"result": "success", "outputs": {"plan_id": outputs["plan_id"]}}
                     results["tier-plan"] = {"result": "success", "outputs": outputs}
                     results["fast"]["result"] = "success"
                     if mode == "fast-fail": results["fast"]["result"] = "failure"
@@ -200,7 +217,7 @@ class RequiredGateContract(unittest.TestCase):
                     path = work / (mode + ".json")
                     path.write_text(json.dumps(results), encoding="utf-8")
                     result = subprocess.run([sys.executable, str(ROOT / "scripts/ci_tiers.py"), "gate",
-                        "--needs-json", str(path), "--report", str(work / (mode + "-report.json"))], capture_output=True, text=True, timeout=20)
+                        *context, "--needs-json", str(path), "--report", str(work / (mode + "-report.json"))], capture_output=True, text=True, timeout=20)
                     self.assertEqual(result.returncode, 0 if mode in ("fast-pass", "docs", "cross-pass", "full-pass", "full-native-pass") else 1, result.stdout + result.stderr)
 
 

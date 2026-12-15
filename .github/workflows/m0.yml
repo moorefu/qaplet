@@ -41,6 +41,7 @@
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 5,
       "outputs": {
+        "plan_id": "${{ steps.plan.outputs.plan_id }}",
         "tier": "${{ steps.plan.outputs.tier }}",
         "run_cross": "${{ steps.plan.outputs.run_cross }}",
         "run_cli": "${{ steps.plan.outputs.run_cli }}",
@@ -1054,8 +1055,12 @@
         "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
       }
     },
+    "m3": {
+      "uses": "./.github/workflows/m3-acceptance.yml"
+    },
     "build": {
       "needs": [
+        "m3",
         "tier-plan",
         "fast",
         "portable-build",
@@ -1077,7 +1082,8 @@
         {
           "uses": "actions/checkout@v7",
           "with": {
-            "persist-credentials": false
+              "persist-credentials": false,
+              "fetch-depth": 0
           }
         },
         {
