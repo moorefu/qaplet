@@ -1,8 +1,4 @@
 {
-  "env": {
-    "QAPLET_VALIDATION_REF": "refs/heads/codex/m3.1-cosmocc-5.1.0",
-    "QAPLET_VALIDATION_LOCK_SHA256": "${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/codex/m3.1-cosmocc-5.1.0' && '28773cd64c323663a459f4c718fbef5760423c632659799a842a914e193a510d' || '' }}"
-  },
   "name": "M0-SVC private SCM ABI",
   "on": {
     "push": {},

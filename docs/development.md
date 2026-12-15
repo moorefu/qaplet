@@ -1,6 +1,6 @@
 # 开发与验证入口
 
-截至 2026-12-14，M3 已通过 [PR #5](https://github.com/moorefu/qaplet/pull/5) 合入 `998e8a41`。该提交保留已验收的 A 组。M3.1 分支正在验证 Cosmopolitan 5.1.0，当前[统一 v3 锁](development/input-lock.md)为 `selected_pending_validation`，允许显式探针或[经批准摘要限定的候选验收](reviews/qaplet-m31-full-validation.md)。未授权的普通构建及 `make check` 会拒绝该锁。构建前请确认所在提交及对应的[升级记录](reviews/qaplet-cosmopolitan-5.1.0-upgrade.md)。M3.2 还未切换引擎。产品版本和能力声明以各供应的实际输出为准。
+M3 已通过 [PR #5](https://github.com/moorefu/qaplet/pull/5) 合入 `998e8a41`，保留为 A。2026-12-15 的 M3.1 开发基线 B 使用 Cosmopolitan 5.1.0 资产 880037446 与 QuickJS 28335104。[统一 v3 锁](development/input-lock.md) 已晋级，普通构建和 `make check` 不传候选授权。详见[验收与回滚](reviews/qaplet-m31-full-validation.md)。
 
 历史入口保留在[文档索引](INDEX.md)、[M1 最终集成](../.scratch/qaplet-m1/final-review-validation.md)、[M1 严格回读](development/evidence.md#正式-m1-严格入口)和 [M2 父规格](../.scratch/qaplet-m2/spec.md)。旧成绩仅限各自配方。M2 欠项、原件不可变镜像与 M8 发布长测独立跟踪，`release_ready=false`。
 

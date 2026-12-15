@@ -6,11 +6,13 @@
 
 组件清单分别记录 `bin/ape-aarch64.elf` 的链接文本和 `bin/ape-arm64.elf` 的文件内容。分发时保留 aarch64 文件名，按目标文件核验原版加载器。64 KiB 路径继续绑定另行构建的加载器。Apple Silicon 的 SYSLIB 11、四项 pthread TLS 接口与源码绑定独立于 ZIP 权限策略。
 
-本分支的唯一当前入口仍为 `toolchains/qaplet.lock.json`，状态为 `selected_pending_validation`。锁内 `selection.cosmocc` 只取两种来源之一。历史 Actions 使用 `run`，含仓库、工作流、Run、Artifact 和 HEAD。正式发行包使用 `release`，含仓库、tag、commit、Release ID、asset ID、名称、字节数和 SHA-256。两者都绑定原始 ZIP、组件清单和 acquisition 原件。tag、Workflow HEAD、GitHub digest 各有其证明范围。两组的完整 libc 源码映射均为 unproven，签名证明均为 false。
+本分支的唯一当前入口仍为 `toolchains/qaplet.lock.json`，状态为 `pinned`。日常运行 `python3 scripts/input_lock.py audit --purpose build --report out/b-audit.json` 和 `make check` 无需临时授权。锁内 `selection.cosmocc` 只取两种来源之一。历史 Actions 使用 `run`，含仓库、工作流、Run、Artifact 和 HEAD。正式发行包使用 `release`，含仓库、tag、commit、Release ID、asset ID、名称、字节数和 SHA-256。两者都绑定原始 ZIP、组件清单和 acquisition 原件。tag、Workflow HEAD、GitHub digest 各有其证明范围。两组的完整 libc 源码映射均为 unproven，签名证明均为 false。
 
 依照[固定来源决策](../adr/0013-cosmocc-release-candidates.md)，后续优先选明确批准的 Release。Nightly 只用于定向调查，不能自动晋级或回退。新 Release 在 Ubuntu 上用 `nightly_toolchain.py select-release` 显式传入原件、元数据、独立批准的 SHA 和 tag commit，仅向 `out/` 新路径写候选。重新检查 loader 和 helper 绑定、必要配方后使用原迁移入口。旧锁、回滚提交和实测见[升级记录](../reviews/qaplet-cosmopolitan-5.1.0-upgrade.md)。
 
-B5 验收在 Ubuntu 仓库根运行。仅在本次验收进程中传入下面独立核对过的字面值，不要从待验文件自动取值。使用普通构建和严格回读路径，包含候选身份 `validation_scope=candidate`，不得与轻量探针混用。改动锁后需重新核准。已晋级输入的 build 路径拒绝非空的候选授权。
+### 历史候选回放
+
+以下命令只适用于 `e71e35c2` 的 B5 输入锁候选快照。请在该提交的 Ubuntu 仓库根运行。仅在本次验收进程中传入下面独立核对过的字面值，不要从待验文件自动取值。使用普通构建和严格回读路径，包含候选身份 `validation_scope=candidate`，不得与轻量探针混用。改动锁后需重新核准。已晋级输入的 build 路径拒绝非空的候选授权。
 
 ```sh
 (

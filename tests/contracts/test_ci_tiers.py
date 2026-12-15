@@ -20,14 +20,18 @@ class CITiersContract(unittest.TestCase):
         digest = hashlib.sha256(lock.read_bytes()).hexdigest()
         expected = ("${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') "
                     "&& github.ref == 'refs/heads/codex/m3.1-cosmocc-5.1.0' && '" + digest + "' || '' }}")
-        self.assertEqual(json.loads(lock.read_bytes())["lock_state"], "selected_pending_validation")
+        state = json.loads(lock.read_bytes())["lock_state"]
+        self.assertIn(state, ("selected_pending_validation", "pinned"))
         key = "QAPLET_VALIDATION_LOCK_SHA256"
         ref_key = "QAPLET_VALIDATION_REF"
         for name in ("foundation", "workflow-tools", "m0", "m3-acceptance", "svc-scm", "svc-job"):
             workflow = json.loads((ROOT / ".github/workflows" / (name + ".yml")).read_bytes())
             with self.subTest(workflow=name):
-                self.assertEqual(workflow["env"][key], expected)
-                self.assertEqual(workflow["env"][ref_key], "refs/heads/codex/m3.1-cosmocc-5.1.0")
+                if state == "pinned":
+                    self.assertFalse({key, ref_key}.intersection(workflow.get("env", {})))
+                else:
+                    self.assertEqual(workflow["env"][key], expected)
+                    self.assertEqual(workflow["env"][ref_key], "refs/heads/codex/m3.1-cosmocc-5.1.0")
                 for job in workflow["jobs"].values():
                     self.assertFalse({key, ref_key}.intersection(job.get("env", {})))
                     for step in job["steps"]:
