@@ -1,6 +1,6 @@
 # CI Execution Profile V2 本地验证与恢复点
 
-2026-12-15，S0 已核对，S1 / P0 为 **partial**。真实普通集成和固定候选未运行。P1、发行准备与后续产品线仍待 P0 验收。没有推送、开 PR、调度远端、调整保护、合入、打包发行或发布。当前 `release_ready=false`。
+2026-12-15，S0 已核对，S1 / P0 为 **partial**。真实普通集成和固定候选未运行。P1、发行准备与后续产品线仍待 P0 验收。下表为推送前的本地检查点。已授权 P0 专用新分支、核验后的最小锁定数据分支、验证草稿 PR 与必要运行，未授权改动既有分支、调整保护、合入或发布。当前 `release_ready=false`。
 
 ## 身份和范围
 
@@ -44,6 +44,14 @@ Linux 为外部墙钟，Windows 为组计时。Files 覆盖 sync-files-c、async
 - D/base-fast 为主树混合行尾的诊断，配方不同，未计入。首次预检的显式编码问题已修复。Windows 缺供件时停在准备阶段，封存后完成。诊断输入列表误作事件的失败也保留，已更正为显式路径输入。
 - V/p0-check/native-check.stderr.log 保留首次完整检查 1134 项、271 跳过、1 失败。旧负例缺少 M3，提前在完整性检查失败。已改为由真实选择构造完整结果，再篡改 CLI。D/retained-1 保留当前锁拒绝历史候选供应记录，独立历史快照复验见 retained-2、retained-3。
 - 固定提交审查按[双轴流程](../agents/review.md)执行。包在候选的 `out/reviews` 按轮次存放。首轮上下文分类不足时未派发。p0-r2 的发现已推动补强新增文件和评估器风险、混合平台选择、离线复验、手动欠项以及高风险 PR 原件校验。后续使用最新固定 SHA 与新目录分别生成、验证、派发，保留完整报告与差异。
-- 主分支保护和适用 required checks 待核实，匿名查询受限。远端写入及调度授权为 blocked，实际开发 push、普通集成、稳定资格和远端保护行为为 not_run。取得授权后先核对 main、PR 基点、分支保护和实际受测提交，再依次取普通开发、普通集成与稳定候选的运行、任务明细、目录和原 ZIP。检查未选组、两个 always 门禁、五原生、断网、实际页大小、完整耐久及独立严格回读。按实际 run 留存 efficiency 观察，缺少任一必需项继续阻断。
+- 主分支保护和适用 required checks 待核实，匿名查询受限。本地检查点时实际开发 push、普通集成、稳定资格和远端保护行为为 not_run。执行前核对 main、PR 基点、分支保护和实际受测提交，再依次取普通开发、普通集成与稳定候选的运行、任务明细、目录和原 ZIP。检查未选组、两个 always 门禁、五原生、断网、实际页大小、完整耐久及独立严格回读。按实际 run 留存 efficiency 观察，缺少任一必需项继续阻断。
 - 需要撤回 CI 策略时以 `b4a4f44e` 配套脚本和工作流另起隔离复验，保留 C 和所有历史失败。禁止跨头改签或用绿色作业替代原件。
-- W/p0-check/qaplet/out/check-p0-check 的 8a212dce 完整检查保留 1150 项、271 跳过、11 个初始化错误。Windows 可用的 unittest.enterContext 在 Ubuntu 22.04 默认 Python 不可用。改用标准库 ExitStack 管理相同替身，不删断言。后续轮次使用新的输出目录，保留 workflow.json、source-snapshot.json 及 native-check 日志。
+- W/p0-check/qaplet/out/check-p0-check 的 8a212dce 完整检查保留 1150 项、271 跳过、11 个初始化错误。Windows 可用的 unittest.TestCase.enterContext 在 Ubuntu 22.04 默认 Python 不可用。改用标准库 ExitStack 管理相同替身，不删断言。后续轮次使用新的输出目录，保留 workflow.json、source-snapshot.json 及 native-check 日志。
+
+## 补充验证与固定输入
+
+- `ead743335bf63b86af6b779a8f04bc91640474bb` 的 Ubuntu `make check` 通过，1150 项中 879 通过、271 跳过，墙钟 170.600 秒。W/p0-check/qaplet/out/check-r3/workflow.json SHA-256 为 `73fd5e921e30feaeb2e976152ce20304b54440b1494d75e3ba67532827de4f3f`。D/gates-ead74333 的三类正常与九类缺失、取消、跳过结果均符合预期，只是离线门禁夹具。
+- 仍以 `075ecc18` 的上述 SDK 补建短测 Host，Linux 与 Windows 分别实跑 10 次生命周期和 9 次混合并读回。V/linux-short1/groups.json 和 D/win-short1/groups.json 均通过，分别用时 12.271 秒（墙钟）和 5.517 秒（组计时）。各自 SHA-256 为 `cb46069d62582b62f86073276530771b43602988cdb844a021e068b762563de5`、`79fbb35e9551cea2115c9c32b28df483b0173d82d003151a518c5d48b53cf514`。完整耐久仍欠新候选双端证明。
+- p0-r3 按两轴意见补齐 RC 原标签路径、原计划事件摘要、非选中历史重名兼容、耐久实际计数、四组 64 KiB 证明及说明。依据用户授权保持 PR 同仓要求，新增路径与既有分支合同相互独立。旧 RC 计划步骤数断言和 Windows 对 POSIX 输入路径的识别均已修复。新的四组合同测试共 60 项通过。
+- 数据分支 `codex/ci-p0-arm64-inputs` 独立根提交 `d656f4423fc8db0e676cbac9d3a95d7a84b1860b` 只包含现有锁指定的 20 件补充原件，共 22204234 字节。Ubuntu 签名、原索引、DEB 来源、629 个 Python 成员和 5 个库字节核验通过。D/arm64-data-verified.json 的 SHA-256 为 `1157140b4ae972bc95cd64234112bfac2c3b4f6d5bc2aff5605888a804e3ce07`。原件中的生产路径和历史脚本保持不变。
+- D/exports-1.log 记录本地核对助手把合法空夹具当作非空归档拒绝。修正助手后，对 `4ec3f1e3` 原供应实测导出 9 条来宾轨迹、141 条命令，逐件核对文件长度和摘要。D/exports-2/export-check.json 的 SHA-256 为 `68058c462ff28c8b50ec424b4faafe12afe70a1ec06336f726f0a93d28baa06a`。未重跑历史来宾。当前提交须在新的托管运行以本次产品和真实测试合并 SHA 验证。

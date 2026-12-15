@@ -113,6 +113,12 @@ M0 保留 `build` 作为 always 最终检查。M3 的 `m3-gate` 与 build 从实
 
 高风险 PR 的 `pr-replay` 使用只读 Actions 权限和 `ci_m3_replay.py`。只接受同仓库的 `refs/pull/N/merge`，核对受测 Git 对象的两个有序父提交、事件、PR head、run 和 attempt。分支路径仍要求 catalog 与受测提交完全一致。收集 6 件供应与输入、5 对原生结果和 2 件扩展归档，核对 provider、摘要与长度，调用原 `evidence_m3_native.py` 复验五原生和双端各两项耐久。缺原件、错父提交、过期、fork、错 attempt 或任一读回失败均阻断。手工 M3 仍欠 M0，手工完整资格和 RC 仍须独立回读。计划与 Job 成功不能代替原 ZIP、逐项严格回读或发行授权。
 
+两份计划在 `event_inputs` 中保留重算需要的差异端点、默认分支或调度输入。离线可直接将原计划 JSON 作为 `--event-json`，传相同 `--event-name`、`--ref` 及原 `--needs-json`。读取器用原提交重新计算摘要，Actions 门禁只接受实际事件。RC 的 M3 计划归档还保留原始 `push-event.json`，对标签回读另传 `push_event` 的绝对路径、长度和 SHA-256，并提供可按原名解引用的真实 Git 标签。只有 `v*rc*` 和 `v*RC*` 匹配的标签推送适用。分支原件仍使用原合同。同仓 PR 的独立严格路径绑定经授权的仓库身份，不接受 fork 或无有效双亲的提交。
+
+高风险 PR 使用现有 QEMU、`guests/ci-inputs.json` 和补充数据提交 `d656f4423fc8db0e676cbac9d3a95d7a84b1860b`。后者只含 20 件 ARM64 观察器与库的锁定输入，复用基础提交的 libc 和更新索引。两个现行 [Python](../../guests/arm64-m3-python.lock.json) 与 [Oracle](../../guests/arm64-m3-oracle-libraries.lock.json) 锁保持不变。原脚本作为来源核对，不在宿主执行。新选择在 `guest-support` 下按原摘要物化，`guest-bindings.json` 记录与只读原件的对应。全部来宾及严格回读在同一 Ubuntu 文件系统执行。
+
+`ci_m3_replay.py --output-dir out/m3-replay --run-actual-64k` 验证同次供件，在同提交 LF 快照中调用 `m3_ci_guest.py`。九条轨迹包括单进程生命周期、混合、公开合同、checkpoint、mixed-c、TTY、两侧应用和签名 Node。公开轨迹在公开合同与差分中复用同一原件。两份来宾清单、双端耐久、五原生与原有 M0 Full 全部适用。未选择、缺件、读回矛盾、错误身份或报告 ID 冲突均不能通过。M0 的实际 64 KiB 结果不能代替这四组 M3 补充。手工回放入口和原件格式见[证据合同](evidence.md)。
+
 恢复输入缓存之后仍无条件执行原件 SHA/长度、源码、完整 toolchain tree 与 helper 验证。
 cache key 绑定统一锁原始字节，不使用宽松 restore prefix；只有可信默认分支的 push、schedule、
 manual run 且所有验证成功才可 save。PR（包括同仓库 PR）不能写可信 cache。fork PR 只使用
@@ -125,7 +131,7 @@ consumer 判定；startup Cross aggregate 不等于完整 Core。
 
 ## M3 分支验收
 
-`m3-acceptance.yml` 在 `codex/m3-acceptance` 分支推送时运行。Ubuntu x64 为同一提交构建一份
+`m3-acceptance.yml` 由 M0 按当前事件调用，也支持手工选择。选中产品验证时，Ubuntu x64 为同一提交构建一份
 SDK、M0 探针、原生加载器和包外 Node 耐久 Host。供应拆为三个独立归档。
 `m3-ubuntu-sdk` 包含 `sdk/` 内的文件。`m3-ubuntu-c-supply` 包含 `execution-c/`、`exit-finish-c/`、
 `process-diagnostics/` 和 `util-console-c/`。`m3-ubuntu-supply` 包含其余供应文件。原生目标与扩展耐久
@@ -227,7 +233,7 @@ Host 同时验证用户回调抑制和 Runtime 关闭、静止及销毁。
 并影响使用该读取器的消费者源身份。旧 Ubuntu SDK 与夹具的本地复验保留其原供件提交和配方。
 GitHub 同运行复验须使用新提交的 Ubuntu 供件和对应的原生作业。
 
-独立分支推送执行原生矩阵。`native-and-soak` 的 GitHub 手动输入在工作流进入默认分支后可用。
+分支推送根据共享计划选择定向反馈。`native-and-soak` 的 GitHub 手动输入在工作流进入默认分支后可用。
 [GitHub 手动运行条件](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 
 Full 的 `seal-offline` 在实际 pair 成功后重新核对 recipe 与 helper 原字节，保留四个 helper 比较

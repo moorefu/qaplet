@@ -1,7 +1,7 @@
 """Collect one same-repository PR attempt and invoke the offline M3 evidence reader."""
 import argparse
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
@@ -25,6 +25,12 @@ PAGE_SIZE = 100
 MAX_ARTIFACTS = 1000
 FULL_TARGETS = ("linux-x64", "win-x64")
 FULL_LANES = {"full-mixed": ("mixed", 10000), "soak": ("soak", 3600)}
+GUEST_SCOPES = {
+    "actual_64k_endurance": {"single-lifecycle", "mixed"},
+    "actual_64k_public": {"public", "checkpoint", "mixed-c"},
+    "actual_64k_platform": {"tty", "platform-product", "platform-oracle"},
+    "actual_64k_differential": {"public", "signed-node"},
+}
 
 
 def actions_number(key):
@@ -84,28 +90,30 @@ def catalog(output, context, token):
         path.write_bytes(raw)
     else:
         write_json(path, {"total_count": total, "artifacts": rows}, exclusive=True)
-    return provider.catalogue_rows(identity(path), output)
+    return provider.catalogue_rows(identity(path), output, unique_names=set(required_names(context)))
 
 
-def select(context, head, rows):
+def required_names(context):
     commit, attempt = context["source_commit"], context["attempt"]
     suffix = f"-{commit}-{attempt}"
     roles = [*provider.SUPPLIES, *provider.INPUTS, provider.TYPESCRIPT]
     roles.extend(prefix + target for target in provider.TARGETS for prefix in ("m3-native-", "m3-native-oracle-"))
     roles.extend("m3-soak-" + target for target in FULL_TARGETS)
+    return [role + suffix for role in roles]
+
+
+def select(context, head, rows):
     by_name = {row["name"]: row for row in rows.values()}
     expected = {"id": context["run_id"], "repository_id": context["repository_id"],
                 "head_repository_id": context["repository_id"], "head_branch": head["ref"], "head_sha": head["sha"]}
     selected = []
-    for role in roles:
-        name = role + suffix
+    for name in required_names(context):
         require(name in by_name, "Missing current-attempt original")
         row = by_name[name]
         run = row["workflow_run"]
-        require(all(type(run[key]) is type(value) and run[key] == value for key, value in expected.items())
-                and run.get("event", "pull_request") == "pull_request"
-                and all(provider.positive(item[key]) and item[key] == attempt
-                        for item in (row, run) for key in ("run_attempt", "attempt") if key in item), "Artifact belongs to another run or attempt")
+        require(all(type(run[key]) is type(value) and run[key] == value for key, value in expected.items()),
+                "Artifact belongs to another run")
+        provider.require_pr_attempt(row, context["attempt"])
         endpoint = f"{API}/{context['repository']}/actions/artifacts/{row['id']}"
         require(row["expired"] is False and row["url"] == endpoint and row["archive_download_url"] == endpoint + "/zip"
                 and re.fullmatch(r"sha256:[a-f0-9]{64}", row["digest"]), "Invalid provider metadata")
@@ -154,6 +162,8 @@ def full_lane(directory, context, target, lane_name, mappings, supply):
             and run["scope"] == verified["scope"] == "local" and verified["status"] == "pass"
             and run["mode"] == verified["mode"] == mode and type(run["requested"]) is int
             and run["requested"] == requested and verified["host"] == run["host"]
+            and provider.positive(verified["count"]) and provider.positive(verified["measured_ms"])
+            and (verified["count"] == requested if mode == "mixed" else verified["measured_ms"] >= requested * 1000)
             and all(lane["host"][key] == run["host"][key] for key in facts)
             and all(verified[key] == run[key] == lane[key] for key in ("source", "sdk", "recipe"))
             and verified["producer"] == run["producer"] and same_bytes(lane["lineage"], run["handoff"]),
@@ -172,7 +182,7 @@ def full_lane(directory, context, target, lane_name, mappings, supply):
             if record is not None:
                 require(normalized_evidence_path(record["path"]).startswith(root + "/"),
                         "Extended original outside the selected run or supply")
-    return identity(path)
+    return {"run": identity(path), "count": verified["count"], "measured_ms": verified["measured_ms"]}
 
 
 def supplement(output, context, extended):
@@ -185,10 +195,26 @@ def supplement(output, context, extended):
         for lane, (mode, _) in FULL_LANES.items():
             slot = (provider.TARGETS[target][0], mode)
             runs[slot] = full_lane(directory / lane, context, target, lane, mappings, output / "replay/m3-ubuntu-supply")
-    selection = {"schema_version": 1, "runs": list(runs.values()),
+    selection = {"schema_version": 1, "runs": [entry["run"] for entry in runs.values()],
                  "path_mappings": [{"source": key, "root": str(value)} for key, value in mappings.items()]}
     write_json(output / "local-full.json", selection, exclusive=True)
     return runs
+
+
+def check_guest_verdict(report):
+    originals = {}
+    for name, expected in GUEST_SCOPES.items():
+        section = report[name]
+        require(section["status"] == "pass" and section["evidence_verified"] is True
+                and section["execution_mode"] == "emulated-system" and section["native_arm64_slot"] is False
+                and section["provider"] == report["provider"]["provider"]
+                and all(section[key] == report["product"][key] for key in ("source", "recipe", "sdk"))
+                and set(section["lanes"]) == expected, "Missing or inconsistent actual 64 KiB results: " + name)
+        for lane, row in section["lanes"].items():
+            record = {key: row[key] for key in ("report_id", "manifest", "guest_report")}
+            require(record["report_id"] and originals.setdefault(lane, record) == record,
+                    "Different public guest originals across the two readers")
+    require(len({row["report_id"] for row in originals.values()}) == 9, "Missing distinct 64 KiB guest executions")
 
 
 def check_verdict(path, context, manifest, runs, toolchain):
@@ -217,11 +243,59 @@ def check_verdict(path, context, manifest, runs, toolchain):
     for item in workloads:
         slot = (item["host"]["os"], item["mode"])
         require(item["status"] == "pass" and item["scope"] == "local" and item["source"] == context["source_commit"]
-                and slot in remaining and item["run"] == remaining.pop(slot),
+                and slot in remaining and provider.positive(item["count"]) and provider.positive(item["measured_ms"])
+                and {key: item[key] for key in ("run", "count", "measured_ms")} == remaining.pop(slot),
                 "Wrong extended replay original")
+    check_guest_verdict(report)
 
 
-def replay(output, receipt, token):
+def guest_support(output, cache, originals):
+    """Materialize checked local selections without changing the transport receipts."""
+    support = output / "guest-support"
+    support.mkdir()
+    runtime_file = originals / "45-arm64-python-v2.json"
+    libraries_file = originals / "45-arm64-oracle-libraries.json"
+    runtime = read_json(runtime_file)
+    libraries = read_json(libraries_file)
+    source = originals / "45-arm64-python.py"
+    provider.checked_identity(source, runtime["source"])
+    local_source = support / source.name
+    with local_source.open("xb") as target:
+        target.write(source.read_bytes())
+    runtime["source"] = provider.checked_identity(local_source, runtime["source"])
+    records = [runtime["bundle"], *runtime["packages"], *libraries["members"],
+               *(package["archive"] for package in libraries["packages"].values())]
+    for metadata in (*runtime["metadata"], libraries["metadata"]):
+        records.extend((metadata["release"], metadata["index"]))
+    for record in records:
+        previous = PurePosixPath(record["path"])
+        require(previous.is_absolute() and ".." not in previous.parts
+                and previous.parent.parent.parts[-2:] == (".cache", "guests"), "Invalid observer input role")
+        local = cache / previous.parent.name / previous.name
+        require(physical(local) == local and local.is_file(), "Missing physical observer input")
+        record.update(provider.checked_identity(local, record))
+    bindings = []
+    for path, selection in ((runtime_file, runtime), (libraries_file, libraries)):
+        materialized = support / path.name
+        write_json(materialized, selection, exclusive=True)
+        bindings.append({"original": identity(path), "selection": identity(materialized)})
+    write_json(output / "guest-bindings.json", {"bindings": bindings}, exclusive=True)
+    return support
+
+
+def run_guests(output, manifest, context):
+    from m3_ci_guest import execute
+
+    staged = output / "staged"
+    verified = provider.verify_native_provider(manifest, ROOT, context["source_commit"])
+    native.stage_supplies(verified, staged)
+    cache = ROOT / ".cache/guests"
+    source = provider.freeze_source(ROOT, context["source_commit"], staged)
+    support = guest_support(output, cache, cache / "support")
+    return execute(source, staged, cache, support, output / "guests")
+
+
+def replay(output, receipt, token, actual, cases, run_actual):
     context, head = current_pr(output)
     receipt.update(source_commit=context["source_commit"], run_id=context["run_id"], attempt=context["attempt"])
     receipt["stage"] = "toolchain"
@@ -232,25 +306,39 @@ def replay(output, receipt, token):
     selected = select(context, head, rows)
     receipt["stage"] = "download"
     originals = download(output, selected, token)
+    extended = [item for item in originals if item["name"].startswith("m3-soak-")]
+    native_inputs = [item for item in originals if not item["name"].startswith("m3-soak-")]
     manifest = output / "provider.json"
     write_json(manifest, {"schema_version": 1, **context, "provider_catalog": catalog_ref,
-                          "artifacts": originals[:-2]}, exclusive=True)
+                          "artifacts": native_inputs}, exclusive=True)
     write_json(output / "extended.json", {"schema_version": 1, **context, "provider_catalog": catalog_ref,
-                                         "artifacts": originals[-2:]}, exclusive=True)
+                                         "artifacts": extended}, exclusive=True)
     receipt["stage"] = "extended"
-    runs = supplement(output, context, originals[-2:])
+    runs = supplement(output, context, extended)
+    if run_actual:
+        receipt["stage"] = "actual-64k-execution"
+        require(not actual and not cases, "Select one source for 64 KiB evidence")
+        actual, cases = run_guests(output, manifest, context)
+        receipt["guest_manifests"] = [identity(actual), identity(cases)]
     receipt["stage"] = "reader"
     destination = output / "replay"
+    guest_args = []
+    if actual and cases:
+        guest_args = ["--actual-64k-manifest", str(actual), "--actual-64k-cases-manifest", str(cases)]
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "scripts/evidence_m3_native.py"), "--repo", str(ROOT),
          "--manifest", str(manifest), "--source-commit", context["source_commit"], "--toolchain-archive", str(archive),
-         "--local-full-manifest", str(output / "local-full.json"), "--output-dir", str(destination)],
+         "--local-full-manifest", str(output / "local-full.json"), *guest_args, "--output-dir", str(destination)],
         cwd=ROOT, env={key: value for key, value in os.environ.items() if key not in ("GITHUB_TOKEN", "GH_TOKEN")},
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
     receipt["reader_exit_code"] = result.returncode
     require(result.returncode == 0, "Strict M3 replay failed")
     receipt["stage"] = "verdict"
     verdict = destination / "native-evidence.json"
+    if not guest_args:
+        receipt.update(status="blocked", stage="actual-64k", pending_required=sorted(GUEST_SCOPES),
+                       native_evidence=identity(verdict))
+        return
     check_verdict(verdict, context, manifest, runs, toolchain)
     receipt.update(status="pass", native_evidence=identity(verdict))
 
@@ -258,7 +346,11 @@ def replay(output, receipt, token):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
-    output = parser.parse_args().output_dir.absolute()
+    parser.add_argument("--actual-64k-manifest", type=Path)
+    parser.add_argument("--actual-64k-cases-manifest", type=Path)
+    parser.add_argument("--run-actual-64k", action="store_true")
+    args = parser.parse_args()
+    output = args.output_dir.absolute()
     token = os.environ.pop("GITHUB_TOKEN", "")
     os.environ.pop("GH_TOKEN", None)
     try:
@@ -271,7 +363,7 @@ def main():
                "release_ready": False}
     try:
         require(token and token.isascii() and not any(char.isspace() for char in token), "Invalid Actions read token")
-        replay(output, receipt, token)
+        replay(output, receipt, token, args.actual_64k_manifest, args.actual_64k_cases_manifest, args.run_actual_64k)
     except Exception as error:
         receipt["error_type"] = type(error).__name__
     write_json(output / "receipt.json", receipt, exclusive=True)

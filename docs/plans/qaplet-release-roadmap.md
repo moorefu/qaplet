@@ -6,7 +6,7 @@
 | 文档版本 | v1.2（S0 与 S1 本地进度） |
 | CI 进度 | [P0 本地执行记录](../reviews/qaplet-ci-execution-profile-v2-validation.md)已有 Linux 和 Windows 实测。普通集成、固定候选和保护配置仍待核实，P1 与各产品线待 P0 验收。 |
 | 编制日期 | 2026-12-15 |
-| 评估基线 | 2026-12-15，M3 已合入 main。M3.1/B 与 M3.2/C 已验收，本地固定 C，远端集成待批准。 |
+| 评估基线 | 2026-12-15，M3 已合入 main。M3.1/B 与 M3.2/C 已验收，本地固定 C，已授权 P0 远端验证，合入待批准。 |
 | 适用范围 | Qaplet M3 后续实施、v0.1.0 至 v1.0.0 发行规划 |
 | 上位文档 | [Qaplet v1.5 总体实施计划](qaplet-v1-implementation-plan-v1.5.md) |
 | 配套文档 | [联合实施提示词](qaplet-ci-and-release-pstack-agent-prompt.md)、[CI 执行分级 v2](qaplet-ci-execution-profile-v2.md)、[v1.5 执行优化](qaplet-v1.5-execution-optimization.md)、[npm 兼容路线](qaplet-npm-compatibility-roadmap.md) |
@@ -151,7 +151,7 @@ S0 对主仓 `.cache/downloads/m31-5.1.0/asset-880037446.zip` 重算长度与摘
 #### 集成与回退
 
 - 本地 S0 文档在 `codex/ci-s0`（`C:/Users/moorefu/.codex/worktrees/ci-s0/qaplet`）。独立改造候选 `codex/ci-p0` 与定向分支 `codex/ci-routing`、`codex/ci-groups` 均从上述 `b4a4f44e` 起步。分别固定审查 head，保留原有 B/C、失败与授权记录。
-- 先独立审查 C 晋级差异，再按 [CI P0 验收清单](qaplet-ci-execution-profile-v2.md#14-必需验收清单)验证改造候选。远端推送、调度、开 PR 和合入均待授权。获准后重核目标引用、真实差异、保护规则和各自所需门禁，按准确 head 验收。若基线漂移，重新判定受影响范围。S0 没有新 CI 样本或提速结论。
+- 先独立审查 C 晋级差异，再按 [CI P0 验收清单](qaplet-ci-execution-profile-v2.md#14-必需验收清单)验证改造候选。后续已授权 P0 专用新分支、锁定原件专用数据分支、验证草稿 PR 与必要的 Actions，合入和发布仍待批准。执行前重核目标引用、真实差异、保护规则和各自所需门禁，按准确 head 验收。若基线漂移，重新判定受影响范围。S0 没有新 CI 样本或提速结论。
 - CI 回退使用改造前 `b4a4f44e` 的工作流和对应脚本，保留 C。引擎回退使用完整 B，双依赖回退使用完整 A。按[回滚合同](../reviews/qaplet-m32-full-validation.md#严格判定与回滚)核验对应锁、原件、配方并重建，禁止混用引擎对象、字节码或 SDK。
 
 ### 2.3 当前真实能力与缺口

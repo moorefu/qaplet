@@ -66,11 +66,17 @@
           "run": "python scripts/ci_tiers.py plan --event-name \"$CI_EVENT_NAME\" --event-json \"$GITHUB_EVENT_PATH\" --ref \"$CI_REF\" --github-output \"$GITHUB_OUTPUT\" --report out/m3-plan/plan.json"
         },
         {
+          "name": "Retain the original RC push event for independent tag verification",
+          "if": "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}",
+          "shell": "bash",
+          "run": "cp \"$GITHUB_EVENT_PATH\" out/m3-plan/push-event.json"
+        },
+        {
           "if": "${{ always() }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-plan-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-plan/plan.json",
+            "path": "out/m3-plan/",
             "if-no-files-found": "error",
             "retention-days": 7
           }
@@ -1058,7 +1064,7 @@
       ],
       "if": "${{ github.event_name == 'pull_request' && needs.m3-plan.outputs.m3_mode == 'extended' }}",
       "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 60,
+      "timeout-minutes": 170,
       "permissions": {
         "contents": "read",
         "actions": "read"
@@ -1085,21 +1091,62 @@
           "run": "python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/replay-input.json"
         },
         {
+          "name": "Install the locked QEMU major/minor runtime with repository caches",
+          "run": "mkdir -p .cache/apt/cache/archives/partial .cache/apt/lists/partial\nsudo apt-get -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" update\nsudo apt-get -y --no-install-recommends -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" install qemu-system-arm"
+        },
+        {
+          "name": "Select the fixed same-repository guest input supply",
+          "id": "guest-input-plan",
+          "run": "python scripts/guest_inputs.py plan --config guests/ci-inputs.json --github-output \"$GITHUB_OUTPUT\" --report out/guest-inputs/supply-plan.json"
+        },
+        {
+          "name": "Read the pinned guest input commit from this repository",
+          "id": "guest-input-checkout",
+          "uses": "actions/checkout@v7",
+          "with": {
+            "repository": "${{ github.repository }}",
+            "ref": "${{ steps.guest-input-plan.outputs.source_commit }}",
+            "path": ".cache/guest-base",
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Read the locked M3 observer and Oracle inputs",
+          "uses": "actions/checkout@v7",
+          "with": {
+            "repository": "${{ github.repository }}",
+            "ref": "d656f4423fc8db0e676cbac9d3a95d7a84b1860b",
+            "path": ".cache/guests",
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Verify and explicitly import the complete locked guest profile",
+          "env": {
+            "CI_GUEST_INPUT_COMMIT": "${{ steps.guest-input-plan.outputs.source_commit }}"
+          },
+          "run": "python scripts/guest_inputs.py import --source-dir .cache/guest-base --source-commit \"$CI_GUEST_INPUT_COMMIT\" --cache .cache/guests --page-size 65536 --report out/guest-inputs/supply-import.json"
+        },
+        {
+          "name": "Prepare verified guest kernel and userland offline",
+          "run": "python scripts/arm64_guest.py prepare --cache .cache/guests --page-size 65536 --report out/guest-inputs/prepared.json"
+        },
+        {
           "id": "replay",
-          "name": "Read back the five native targets and both extended workloads",
+          "name": "Replay native and extended originals and run all nine actual ARM64 64 KiB lanes",
           "shell": "bash",
           "env": {
             "GITHUB_TOKEN": "${{ github.token }}",
             "PLAN_ID": "${{ needs.m3-plan.outputs.plan_id }}"
           },
-          "run": "python scripts/ci_m3_replay.py --output-dir out/m3-replay\nprintf 'plan_id=%s\\n' \"$PLAN_ID\" >> \"$GITHUB_OUTPUT\""
+          "run": "python scripts/ci_m3_replay.py --output-dir out/m3-replay --run-actual-64k\nprintf 'plan_id=%s\\n' \"$PLAN_ID\" >> \"$GITHUB_OUTPUT\""
         },
         {
           "if": "${{ always() }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-pr-replay-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-replay/replay/native-evidence.json\nout/m3-replay/*.json\nout/replay-input.json",
+            "path": "out/m3-replay/replay/native-evidence.json\nout/m3-replay/*.json\nout/replay-input.json\nout/guest-inputs/\nout/m3-replay/guest-support/\nout/m3-replay/guests/",
             "if-no-files-found": "error",
             "retention-days": 7
           }

@@ -650,10 +650,16 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertCountEqual(replay['needs'], ['m3-plan', 'native', 'extended-endurance'])
         self.assertEqual(replay['permissions'], {'contents': 'read', 'actions': 'read'})
         self.assertEqual(replay['outputs'], {'plan_id': '${{ steps.replay.outputs.plan_id }}'})
-        reader = replay['steps'][3]
+        reader = next(step for step in replay['steps'] if step.get('id') == 'replay')
+        checkouts = [step['with'] for step in replay['steps'][1:] if step.get('uses') == 'actions/checkout@v7']
+        self.assertEqual([step['path'] for step in checkouts], ['.cache/guest-base', '.cache/guests'])
+        self.assertTrue(all(step['persist-credentials'] is False for step in checkouts))
+        self.assertRegex(checkouts[1]['ref'], '^[0-9a-f]{40}$')
+        self.assertTrue(any('arm64_guest.py prepare' in step.get('run', '') for step in replay['steps']))
         self.assertNotIn('if', reader)
         self.assertEqual(reader['shell'], 'bash')
-        self.assertEqual(reader['run'].splitlines()[0], 'python scripts/ci_m3_replay.py --output-dir out/m3-replay')
+        self.assertEqual(reader['run'].splitlines()[0],
+                         'python scripts/ci_m3_replay.py --output-dir out/m3-replay --run-actual-64k')
         self.assertEqual(reader['env']['PLAN_ID'], '${{ needs.m3-plan.outputs.plan_id }}')
         supply = " && ".join(f"needs.supply.outputs.{key} != ''"
                              for key in ('artifact-id', 'sdk-artifact-id', 'c-artifact-id'))
@@ -693,7 +699,13 @@ class M3WorkflowContract(unittest.TestCase):
             report = f'out/{name}/{step_id}.json'
             job = jobs[name]
             self.assertEqual(job['runs-on'], 'ubuntu-24.04')
-            run, upload = job['steps'][2:]
+            run, *retained, upload = job['steps'][2:]
+            if step_id == 'plan':
+                event, = retained
+                self.assertEqual(event['if'], "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}")
+                self.assertEqual(event['run'], 'cp "$GITHUB_EVENT_PATH" out/m3-plan/push-event.json')
+            else:
+                self.assertEqual(retained, [])
             self.assertNotIn('if', run)
             self.assertEqual(run['id'], step_id)
             self.assertEqual(run['env'], env)
@@ -703,7 +715,7 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertEqual(upload['uses'], 'actions/upload-artifact@v7')
             self.assertEqual(upload['if'], '${{ always() }}')
             self.assertEqual(upload['with']['name'], name + ARTIFACT_SUFFIX)
-            self.assertEqual(upload['with']['path'], report)
+            self.assertEqual(upload['with']['path'], 'out/m3-plan/' if step_id == 'plan' else report)
 
     def test_routing_rejects_unplanned_work_and_bypassed_gate_or_missing_receipts(self):
         workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())

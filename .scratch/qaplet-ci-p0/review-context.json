@@ -77,6 +77,31 @@
       "kind": "reference"
     },
     {
+      "path": "guests/arm64-m3-python.lock.json",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "guests/arm64-m3-oracle-libraries.lock.json",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/m3_ci_guest.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/evidence_m3_actual64k_platform.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/evidence_m3_actual64k_differential.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
       "path": "scripts/m3_groups.py",
       "audience": "common",
       "kind": "reference"

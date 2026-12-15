@@ -71,13 +71,15 @@ def extended(target, change=None):
                    loader=None if win else ref(supply + "/loaders/loader", b"loader"))
         for key in ("fixture", "host_source", "host_artifact"):
             run[key] = ref(supply + "/endurance/" + key, b"fixture")
-        verified = dict(common, status="pass", run=ref(cwd + "/report.json", encode(run)))
+        verified = dict(common, status="pass", run=ref(cwd + "/report.json", encode(run)),
+                        count=10000 if mode == "mixed" else 2400, measured_ms=3601000)
         lane = dict(PRODUCT, schema="qaplet-m3-ci-lane.v1", status="pass", host=host, scope=lane_name, target=target,
                     ci={"run_id": "123", "run_attempt": "2", "commit": MERGE}, exit_code=0, formal_m3=False,
                     invocations=[{"exit_code": 0}, {"exit_code": 0}], lineage=ref(supply + "/lineage.json", b"{}"),
                     result=ref(lane_root + "/verified.json", encode(verified)))
         if change and lane_name == "full-mixed":
             change(lane, verified, run)
+            lane["result"] = ref(lane_root + "/verified.json", encode(verified))
         for name, data in (("lane.json", encode(lane)), ("verified.json", encode(verified)),
                            ("run/report.json", encode(run)), ("run/stdout", b"ok"),
                            ("run/input.bin", b"seed"), ("run/run-driver.py", b"driver")):
@@ -119,6 +121,8 @@ class M3PullReplay(unittest.TestCase):
         self.pages = []
         self.downloads = []
         self.reader_return = 0
+        self.guest_inputs = ["--actual-64k-manifest", str(self.root / "endurance.json"),
+                             "--actual-64k-cases-manifest", str(self.root / "cases.json")]
         self.mutate = lambda report: None
         contexts.enter_context(patch.object(replay, "git_read", side_effect=self.git))
         contexts.enter_context(patch.object(replay.provider, "reviewed_object", side_effect=self.merge_object))
@@ -175,7 +179,7 @@ class M3PullReplay(unittest.TestCase):
         output = Path(options["--output-dir"])
         targets = [{"target": target, "status": "pass"} for target in TARGETS]
         report = {"schema": "qaplet-m3-strict-native-evidence.v1", "status": "pass", "release_ready": False,
-                  "product": {"source": MERGE, "toolchain_archive": identity(self.compiler)},
+                  "product": {**PRODUCT, "toolchain_archive": identity(self.compiler)},
                   "provider": {"status": "verified", "provider": selection, "selection": identity(manifest),
                                "provider_catalog": selection["provider_catalog"],
                                "pull_request_event": selection["pull_request_event"],
@@ -183,6 +187,13 @@ class M3PullReplay(unittest.TestCase):
                   "native_evidence": {"status": "replayed", "targets": targets},
                   "native_acceptance": {"status": "pass"},
                   "legacy_continuity": {"status": "pass", "source": MERGE, "targets": targets}}
+        if self.guest_inputs:
+            for key, value in zip(self.guest_inputs[::2], self.guest_inputs[1::2]):
+                self.assertEqual(options[key], value)
+            for scope, names in replay.GUEST_SCOPES.items():
+                report[scope] = dict(PRODUCT, provider=selection, status="pass", evidence_verified=True,
+                                     execution_mode="emulated-system", native_arm64_slot=False,
+                                     lanes={name: dict(report_id=name, manifest=name, guest_report=name) for name in names})
         supply = output / "m3-ubuntu-supply"
         (supply / "endurance").mkdir(parents=True)
         (supply / "lineage.json").write_bytes(b"{}")
@@ -208,12 +219,14 @@ class M3PullReplay(unittest.TestCase):
         supply = self.output / "replay/m3-ubuntu-supply"
         self.assertEqual(resolve(run["handoff"]["path"]), supply / "lineage.json")
         self.assertEqual(resolve(run["producer"]["path"]), supply / "endurance/report.json")
-        return dict(status="pass", scope="local", mode=run["mode"], source=MERGE, host=run["host"], run=identity(path))
+        return dict(status="pass", scope="local", mode=run["mode"], source=MERGE, host=run["host"], run=identity(path),
+                    count=10000 if run["mode"] == "mixed" else 2400, measured_ms=3601000)
 
     def invoke(self, expected, stage, name="m3-replay"):
         self.output = self.root / "out" / name
         stream = io.StringIO()
-        with patch.dict(os.environ, self.env), patch.object(sys, "argv", ["replay", "--output-dir", str(self.output)]), \
+        argv = ["replay", "--output-dir", str(self.output), *self.guest_inputs]
+        with patch.dict(os.environ, self.env), patch.object(sys, "argv", argv), \
                 redirect_stdout(stream):
             code = replay.main()
         receipt = self.output / "receipt.json"
@@ -221,10 +234,50 @@ class M3PullReplay(unittest.TestCase):
             self.assertNotIn(TOKEN, value)
             self.assertNotIn(SIGNED, value)
         self.assertEqual((code, read_json(receipt)["stage"]), (expected, stage), read_json(receipt))
-        self.assertEqual(read_json(receipt)["status"], "fail" if expected else "pass")
+        status = "blocked" if stage == "actual-64k" else "fail" if expected else "pass"
+        self.assertEqual(read_json(receipt)["status"], status)
+
+    def test_native_success_without_supplements_does_not_grant_pr_admission(self):
+        self.guest_inputs = []
+        self.invoke(1, "actual-64k")
+        self.assertEqual(set(read_json(self.output / "receipt.json")["pending_required"]), set(replay.GUEST_SCOPES))
+
+    def test_run_actual_requires_real_supplements_before_readback(self):
+        self.guest_inputs = ["--run-actual-64k"]
+        with patch.object(replay, "run_guests", side_effect=ValueError("missing observer")):
+            self.invoke(1, "actual-64k-execution")
+        self.child.assert_not_called()
+
+    def test_materialized_support_preserves_receipts_and_binds_local_bytes(self):
+        cache = self.root / ".cache/guests"
+        originals = cache / "support"
+        originals.mkdir(parents=True)
+        source = originals / "45-arm64-python.py"
+        source.write_bytes(b"locked source")
+        bundle = cache / "python/bundle.tar.gz"
+        bundle.parent.mkdir()
+        bundle.write_bytes(b"locked archive")
+        recorded = dict(identity(bundle), path="/original/.cache/guests/python/bundle.tar.gz")
+        receipt = originals / "45-arm64-python-v2.json"
+        write_json(receipt, dict(source=identity(source), bundle=recorded, packages=[], metadata=[]))
+        write_json(originals / "45-arm64-oracle-libraries.json", dict(packages={}, members=[],
+                     metadata=dict(index=recorded, release=recorded)))
+        previous = identity(receipt)
+        output = self.root / "valid"
+        output.mkdir()
+        result = replay.guest_support(output, cache, originals)
+        self.assertEqual(identity(receipt), previous)
+        self.assertEqual(read_json(result / receipt.name)["bundle"], identity(bundle))
+        bundle.write_bytes(b"edited archive")
+        invalid = self.root / "invalid"
+        invalid.mkdir()
+        with self.assertRaises(ValueError):
+            replay.guest_support(invalid, cache, originals)
+        self.assertFalse((invalid / "guest-bindings.json").exists())
 
     def test_current_pr_uses_exact_originals_and_replays_all_four_extended_runs(self):
         self.rows.append({"id": 99, "name": "unrelated"})
+        self.rows.append({"id": 100, "name": "unrelated"})
         with patch.object(replay, "PAGE_SIZE", 10):
             self.invoke(0, "verdict")
         self.assertEqual(len(self.pages), 2)
@@ -318,6 +371,8 @@ class M3PullReplay(unittest.TestCase):
             extended("win-x64", lambda lane, verified, run: lane.update(status="fail")),
             extended("win-x64", lambda lane, verified, run: run.update(requested=100)),
             extended("win-x64", lambda lane, verified, run: verified.update(status="invalid")),
+            extended("win-x64", lambda lane, verified, run: verified.update(count=9999)),
+            extended("win-x64", lambda lane, verified, run: verified.pop("count")),
             extended("linux-x64"),
         )):
             with self.subTest(case=index):
@@ -344,6 +399,14 @@ class M3PullReplay(unittest.TestCase):
             lambda report: report["linux_windows_full"]["workloads"].pop(),
             lambda report: report["linux_windows_full"]["workloads"].append(dict(report["linux_windows_full"]["workloads"][0], run=None)),
             lambda report: report["linux_windows_full"]["workloads"][0].update(status="fail"),
+            lambda report: report["linux_windows_full"]["workloads"][1].update(count=1),
+            lambda report: report["linux_windows_full"]["workloads"][1].update(measured_ms=100),
+            lambda report: report.pop("actual_64k_endurance"),
+            lambda report: report["actual_64k_public"].update(status="not_evaluated"),
+            lambda report: report["actual_64k_differential"].update(evidence_verified=False),
+            lambda report: report["actual_64k_platform"]["lanes"].pop("tty"),
+            lambda report: report["actual_64k_platform"].update(source=HEAD),
+            lambda report: report["actual_64k_public"]["lanes"]["public"].update(guest_report="another"),
         )):
             with self.subTest(case=index):
                 self.pages.clear()
