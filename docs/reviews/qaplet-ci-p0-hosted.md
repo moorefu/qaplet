@@ -43,7 +43,7 @@
 | #10 Full，失败 | 6311 | 23954 | 700 |
 | #11 Full，成功 | 8186 | 25877 | 388 |
 
-表中工作流结论以 `r12-workflow-conclusions.json` 留存的 GitHub 按提交和事件查询结果为准，#9、#11 和 R12 开发最终均为 completed / success。未标终态的计时为效率作业结束前 API 快照，按 `ci_evidence.py efficiency` 复算，不重复计入继承执行。`samples-r12-full.json` 按 runner 保存累计值。#11 的 Ubuntu 24 x64、Ubuntu 24 ARM、Windows、Intel Mac、ARM Mac、Ubuntu 22 x64 分别为 8065、1210、6219、3987、2185、4211 秒。创建至最后观察日志，R12 开发含重验约 1567 秒，#9 含间隔约 10895 秒，#11 约 8204 秒。终态 API 限流，未推定精确完结时刻或账单。
+表中工作流结论以 `r12-workflow-conclusions.json` 留存的 GitHub 按提交和事件查询结果为准，#9、#11 和 R12 开发最终均为 completed / success。仅 R11 开发两次和 #9 前两次使用终态作业计时。R12 开发两次、#9 后两次、#10 与 #11 的计时均取自效率作业结束前的 API 快照，按 `ci_evidence.py efficiency` 复算，不重复计入继承执行。`samples-r12-full.json` 按 runner 保存累计值。#11 的 Ubuntu 24 x64、Ubuntu 24 ARM、Windows、Intel Mac、ARM Mac、Ubuntu 22 x64 分别为 8065、1210、6219、3987、2185、4211 秒。创建至最后观察日志，R12 开发含重验约 1567 秒，#9 含间隔约 10895 秒，#11 约 8204 秒。终态 API 限流，未推定精确完结时刻或账单。
 
 [改造前](../plans/qaplet-ci-execution-profile-v2.md#2-调研事实与实际耗时基准)有 M0 四次 39.3–102.9 分钟及 M3 三轮失败累计 950.4 作业分钟。本轮开发没有双端长测，Full 每端各一套。#11 的 portable-build 与 M3 supply 各执行一次，离线双构建继续独立。#10 与 #11 提交不同，未借用上次耐久结果。#11 耐久较慢一端 4833 秒，随后严格回读 2788 秒。完整候选和普通集成均超观察目标，不能从这些样本推算稳定提速率。
 
