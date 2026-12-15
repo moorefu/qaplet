@@ -175,10 +175,40 @@ def same_repository(repository, provider):
             and repository.get("fork", False) is False)
 
 
+def check_event_document(event):
+    """Do not accept a Git ref response embedded as structured event data."""
+    pending = [event]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            require("pull_request_merge_ref" not in value and not {"ref", "object"} <= value.keys(),
+                    "Expected an independent PR event without a Git ref object")
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+
+
+def check_merge_ref(ref, ref_original, event_original_id, provider, number):
+    require(not Path(event_original_id["path"]).samefile(ref_original["path"]),
+            "PR event and merge ref use the same file")
+    require(event_original_id["sha256"] != ref_original["sha256"], "PR event and merge ref have the same digest")
+    require(isinstance(ref, dict) and {"ref", "url", "object"} <= ref.keys() <= {"ref", "node_id", "url", "object"}
+            and ("node_id" not in ref or isinstance(ref["node_id"], str) and bool(ref["node_id"]))
+            and isinstance(ref["object"], dict) and set(ref["object"]) == {"type", "sha", "url"},
+            "Expected an independent GitHub PR merge ref original")
+    api = f"https://api.github.com/repos/{provider['repository']}/git"
+    expected = f"refs/pull/{number}/merge"
+    merge = provider["source_commit"]
+    obj = ref["object"]
+    require(ref["ref"] == provider["ref"] == expected and ref["url"] == f"{api}/{expected}"
+            and obj["type"] == "commit" and obj["sha"] == merge and obj["url"] == f"{api}/commits/{merge}",
+            "GitHub PR merge ref differs from the tested merge")
+
+
 def pull_request_identity(reference, provider, number, repo, *, load_merge_ref):
     """Bind the API head to the second parent of the exact tested merge."""
     event, original = event_original(reference, "pull_request_event")
-    require("object" not in event, "Expected an independent PR event without a Git ref object")
+    check_event_document(event)
     require(matches_event_attempt(event, "pull_request", provider["attempt"]),
             "Pull request event or attempt differs from provider")
     pull = event["pull_request"]
@@ -203,18 +233,7 @@ def pull_request_identity(reference, provider, number, repo, *, load_merge_ref):
         require(event.get("action") in ("opened", "synchronize", "reopened") and pull.get("state") == "open",
                 "Unexpected event for an unresolved PR merge")
         ref, originals["pull_request_merge_ref"] = event_original(load_merge_ref(), "pull_request_merge_ref")
-        ref_original = originals["pull_request_merge_ref"]
-        require(not Path(original["path"]).samefile(ref_original["path"])
-                and original["sha256"] != ref_original["sha256"]
-                and set(ref) <= {"ref", "node_id", "url", "object"}
-                and set(ref["object"]) == {"type", "sha", "url"},
-                "Expected an independent GitHub PR merge ref original")
-        api = f"https://api.github.com/repos/{provider['repository']}/git"
-        expected = f"refs/pull/{number}/merge"
-        obj = ref["object"]
-        require(ref["ref"] == provider["ref"] == expected and ref["url"] == f"{api}/{expected}"
-                and obj["type"] == "commit" and obj["sha"] == merge and obj["url"] == f"{api}/commits/{merge}",
-                "GitHub PR merge ref differs from the tested merge")
+        check_merge_ref(ref, originals["pull_request_merge_ref"], original, provider, number)
     else:
         require(pull["merge_commit_sha"] == merge, "Invalid pull request merge SHA")
     return head["ref"], head["sha"], originals

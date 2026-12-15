@@ -323,23 +323,38 @@ class NativeProviderSelection(unittest.TestCase):
         self.selection["pull_request_event"] = archive_identity(self.event_path)
         self.rejects("Invalid pull request")
 
-    def test_event_and_merge_ref_cannot_share_a_document_or_a_copy(self):
+    def test_branch_and_rc_reject_pr_merge_ref_supplement(self):
+        self.fixture(typescript=True)
+        self.selection["pull_request_merge_ref"] = archive_identity(self.workflow)
+        self.rejects("Unexpected pull_request_merge_ref")
+        self.select_tag_push("v1.0-rc1")
+        self.rejects("Unexpected pull_request_merge_ref")
+
+    def test_event_and_merge_ref_reject_combined_documents_in_both_directions(self):
         doc = self.unresolved_pull_request()
-        combined = {**self.event, **doc}
         duplicate = self.root / "copy.json"
-        write(duplicate, combined)
-        self.selection["pull_request_merge_ref"] = archive_identity(duplicate)
-        self.rejects("independent")
-        write(self.event_path, combined)
-        self.selection["pull_request_event"] = archive_identity(self.event_path)
-        write(duplicate, doc)
-        self.selection["pull_request_merge_ref"] = archive_identity(duplicate)
-        self.rejects("independent")
-        for path, suffix in ((self.event_path, b""), (duplicate, b""), (duplicate, b"\n")):
-            with self.subTest(path=path, suffix=suffix):
-                path.write_bytes(self.event_path.read_bytes() + suffix)
-                self.selection["pull_request_merge_ref"] = archive_identity(path)
+        for index, (event, ref) in enumerate((
+                (self.event, {**doc, **self.event}), ({**self.event, **doc}, doc),
+                ({**self.event, "pull_request_merge_ref": doc}, doc), ({**self.event, "nested": [doc]}, doc),
+                (self.event, {**doc, "node_id": self.event}))):
+            with self.subTest(case=index):
+                write(self.event_path, event)
+                write(duplicate, ref)
+                self.selection.update(pull_request_event=archive_identity(self.event_path),
+                                      pull_request_merge_ref=archive_identity(duplicate))
                 self.rejects("independent")
+
+    def test_event_and_merge_ref_cannot_share_a_file_or_a_copy(self):
+        self.unresolved_pull_request()
+        duplicate = self.root / "copy.json"
+        duplicate.write_bytes(self.event_path.read_bytes())
+        for path, reason in ((self.event_path, "same file"), (duplicate, "same digest")):
+            with self.subTest(path=path):
+                self.selection["pull_request_merge_ref"] = archive_identity(path)
+                self.rejects(reason)
+        duplicate.write_bytes(self.event_path.read_bytes() + b"\n")
+        self.selection["pull_request_merge_ref"] = archive_identity(duplicate)
+        self.rejects("independent")
 
     def test_pr_requires_exact_event_original_and_unambiguous_ref(self):
         self.fixture(pull_request=True)

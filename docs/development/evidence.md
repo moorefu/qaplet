@@ -85,7 +85,9 @@ python3 scripts/evidence_store.py materialize --backup NEW --member relative/ori
 当开放 PR 的 opened、reopened 或 synchronize 事件明确给出空的 `merge_commit_sha` 时，
 另用 `pull_request_merge_ref` 指向同仓 Git API 的 `pull-request-merge-ref.json` 原响应。
 这两个引用均为 `{path, sha256, size_bytes}`，路径必须为物理绝对路径。两份原件须为独立文件，
-摘要必须不同，不接受合并文档。其余事件不得附加 ref 原件。迁移时保留原选择和原件，
+摘要必须不同。事件中不能嵌入带 `ref` 与 `object` 的响应对象或 `pull_request_merge_ref` 字段。
+ref 原响应只接受 `ref`、`url`、`object` 及可选的非空字符串 `node_id`。
+其余事件不得附加 ref 原件。迁移时保留原选择和原件，
 另建选择调整本地路径，保持摘要、长度、run、attempt 和所有提交身份不变。
 线上归档目录的 head 是 PR 第二亲本，归档名与内容仍绑定测试合并 SHA。详见 [CI 入口](ci.md#fast--cross--full)。
 
