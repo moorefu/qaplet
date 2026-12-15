@@ -23,8 +23,8 @@ class Profile(unittest.TestCase):
 
     def select(self, path, name="push", ref="refs/heads/topic", **inputs):
         self.args.event_name, self.args.ref = name, ref
-        self.args.event_json.write_text(json.dumps({"inputs": inputs}))
-        self.args.changed_paths.write_text(json.dumps([path] if path else []))
+        self.args.event_json.write_text(json.dumps({"inputs": inputs}), encoding="utf-8")
+        self.args.changed_paths.write_text(json.dumps([path] if path else []), encoding="utf-8")
         return ci_tiers.plan(self.args)
 
     def test_scope_and_dependencies(self):
@@ -73,7 +73,7 @@ class Profile(unittest.TestCase):
             return subprocess.check_output(["git", "-c", "user.name=CI", "-c", "user.email=ci@localhost",
                                             *args], cwd=directory, text=True).strip()
         git("init", "-q")
-        (directory / "contract.h").write_text("public")
+        (directory / "contract.h").write_text("public", encoding="utf-8")
         git("add", "contract.h")
         git("commit", "-qm", "base")
         base = git("rev-parse", "HEAD")
@@ -86,14 +86,14 @@ class Profile(unittest.TestCase):
             for name, payload in (("push", {"before": base, "after": head}),
                                   ("pull_request", {"pull_request": {"base": {"sha": base}, "head": {"sha": head}}})):
                 self.args.event_name = name
-                self.args.event_json.write_text(json.dumps(payload))
+                self.args.event_json.write_text(json.dumps(payload), encoding="utf-8")
                 result = ci_tiers.plan(self.args)
                 self.assertEqual(result["changed_paths"], ["README.md", "contract.h"])
                 self.assertEqual(result["deleted_paths"], ["contract.h"])
                 self.assertEqual(result["admission_tier"], "full")
             self.args.event_name = "push"
             for invalid in (None, "1" * 40, "--stat"):
-                self.args.event_json.write_text(json.dumps({"before": invalid, "after": head}))
+                self.args.event_json.write_text(json.dumps({"before": invalid, "after": head}), encoding="utf-8")
                 with self.assertRaises(ValueError):
                     ci_tiers.plan(self.args)
 
@@ -110,7 +110,7 @@ class Profile(unittest.TestCase):
         return jobs
 
     def gate(self, jobs):
-        self.args.needs_json.write_text(json.dumps(jobs))
+        self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
         return ci_tiers.m3_gate(self.args)
 
     def test_gate_requires_exact_jobs_artifacts_and_plan(self):
@@ -161,15 +161,15 @@ class Profile(unittest.TestCase):
         jobs["tier-plan"]["outputs"] = outputs
         jobs["page-plan"]["outputs"] = {"needs_guest": "true"}
         jobs["m3"]["outputs"] = {"plan_id": value["plan_id"]}
-        self.args.needs_json.write_text(json.dumps(jobs))
+        self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
         self.assertFalse(ci_tiers.required_gate(self.args)["evidence_verified"])
         for job, key in (("m3", "plan_id"), ("tier-plan", "native_matrix"), ("tier-plan", "run_full")):
             previous = jobs[job]["outputs"].pop(key)
-            self.args.needs_json.write_text(json.dumps(jobs))
+            self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
             with self.assertRaises(ValueError):
                 ci_tiers.required_gate(self.args)
             jobs[job]["outputs"][key] = previous
         jobs["m3"]["result"] = "skipped"
-        self.args.needs_json.write_text(json.dumps(jobs))
+        self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
         with self.assertRaises(ValueError):
             ci_tiers.required_gate(self.args)

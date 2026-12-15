@@ -13,7 +13,7 @@
     },
     {
       "path": "docs/agents/review.md",
-      "audience": "common",
+      "audience": "standards",
       "kind": "reference"
     },
     {
@@ -43,7 +43,7 @@
     },
     {
       "path": ".scratch/qaplet-ci-p0/spec.md",
-      "audience": "common",
+      "audience": "spec",
       "kind": "reference"
     },
     {

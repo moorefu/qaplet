@@ -193,7 +193,7 @@ class RequiredGateContract(unittest.TestCase):
                     subprocess.run([sys.executable, str(ROOT / "scripts/ci_tiers.py"), "plan", *context,
                                     "--github-output", str(output), "--report", str(work / "plan.json")],
                                    capture_output=True, check=True, timeout=20)
-                    outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                    outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
                     results["m3"] = {"result": "success", "outputs": {"plan_id": outputs["plan_id"]}}
                     results["tier-plan"] = {"result": "success", "outputs": outputs}
                     results["fast"]["result"] = "success"
