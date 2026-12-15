@@ -282,6 +282,43 @@ class NativeProviderSelection(unittest.TestCase):
         self.assertEqual(verify_native_provider(self.manifest, self.repo, self.commit,
                                                local_useful_cli_only=True)["artifact_count"], 4)
 
+    def test_null_merge_needs_immutable_same_repository_git_ref_for_the_tested_commit(self):
+        self.fixture(pull_request=True, typescript=True)
+        self.event["action"] = "opened"
+        self.pull.update(merge_commit_sha=None, state="open")
+        write(self.event_path, self.event)
+        self.selection["pull_request_event"] = archive_identity(self.event_path)
+        self.rejects("pull_request_merge_ref")
+        path = self.root / "merge-ref.json"
+        git = f"https://api.github.com/repos/{REPO}/git"
+        obj = {"type": "commit", "sha": self.commit, "url": f"{git}/commits/{self.commit}"}
+        doc = {"ref": "refs/pull/23/merge", "url": f"{git}/refs/pull/23/merge", "object": obj}
+        write(path, doc)
+        self.selection["pull_request_merge_ref"] = archive_identity(path)
+        self.write_selection()
+        report = verify_native_provider(self.manifest, self.repo, self.commit)
+        self.assertEqual(report["pull_request_merge_ref"], archive_identity(path))
+        self.assertEqual(report["artifact_count"], 16)
+        path.write_bytes(path.read_bytes() + b" ")
+        self.rejects("size mismatch")
+        for item, changes in (
+                (obj, dict(sha=self.head)), (obj, dict(type="tag")), (obj, dict(url=f"{git}/commits/{self.head}")),
+                (doc, dict(ref="refs/pull/24/merge")), (doc, dict(url="https://api.github.com/repos/a/b/git/refs/pull/23/merge")),
+                (self.event, dict(action="closed")), (self.pull, dict(state="closed")),
+                (self.pull, dict(merge_commit_sha=self.head)), (self.pull, dict(merge_commit_sha=self.commit))):
+            with self.subTest(changes=changes), patch.dict(item, changes):
+                write(self.event_path, self.event)
+                write(path, doc)
+                self.selection.update(pull_request_event=archive_identity(self.event_path),
+                                      pull_request_merge_ref=archive_identity(path))
+                self.write_selection()
+                with self.assertRaises(ValueError):
+                    verify_native_provider(self.manifest, self.repo, self.commit)
+        del self.pull["merge_commit_sha"]
+        write(self.event_path, self.event)
+        self.selection["pull_request_event"] = archive_identity(self.event_path)
+        self.rejects("Invalid pull request")
+
     def test_pr_requires_exact_event_original_and_unambiguous_ref(self):
         self.fixture(pull_request=True)
         original = self.selection["pull_request_event"]

@@ -175,7 +175,7 @@ def same_repository(repository, provider):
             and repository.get("fork", False) is False)
 
 
-def pull_request_identity(reference, provider, number, repo):
+def pull_request_identity(reference, provider, number, repo, *, load_merge_ref):
     """Bind the API head to the second parent of the exact tested merge."""
     event, original = event_original(reference, "pull_request_event")
     require(matches_event_attempt(event, "pull_request", provider["attempt"]),
@@ -187,7 +187,7 @@ def pull_request_identity(reference, provider, number, repo):
     for repository in (event["repository"], base["repo"], head["repo"]):
         require(same_repository(repository, provider), "Expected a same-repository pull request")
     merge = provider["source_commit"]
-    require(pull.get("merge_commit_sha") == merge and base["sha"] != head["sha"]
+    require("merge_commit_sha" in pull and base["sha"] != head["sha"]
             and all(re.fullmatch(r"[0-9a-f]{40}", tip["sha"]) for tip in (base, head))
             and re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", head["ref"]),
             "Invalid pull request merge, base or head identity")
@@ -196,7 +196,21 @@ def pull_request_identity(reference, provider, number, repo):
     parents = [line[7:] for line in headers if line.startswith(b"parent ")]
     require(headers[0].startswith(b"tree ") and parents == [base["sha"].encode(), head["sha"].encode()],
             "Reviewed merge parents must be exactly the pull request base then head")
-    return head["ref"], head["sha"], original
+    originals = {"pull_request_event": original}
+    if pull["merge_commit_sha"] is None:
+        # The webhook can predate computation of the test merge. Never infer its SHA from the head.
+        require(event.get("action") in ("opened", "synchronize", "reopened") and pull.get("state") == "open",
+                "Unexpected event for an unresolved PR merge")
+        ref, originals["pull_request_merge_ref"] = event_original(load_merge_ref(), "pull_request_merge_ref")
+        api = f"https://api.github.com/repos/{provider['repository']}/git"
+        expected = f"refs/pull/{number}/merge"
+        obj = ref["object"]
+        require(ref["ref"] == provider["ref"] == expected and ref["url"] == f"{api}/{expected}"
+                and obj["type"] == "commit" and obj["sha"] == merge and obj["url"] == f"{api}/commits/{merge}",
+                "GitHub PR merge ref differs from the tested merge")
+    else:
+        require(pull["merge_commit_sha"] == merge, "Invalid pull request merge SHA")
+    return head["ref"], head["sha"], originals
 
 
 def matches_event_attempt(record, event, attempt):
@@ -252,8 +266,9 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
     events = {}
     api_sha = source_commit
     if pull_ref:
-        branch, api_sha, events["pull_request_event"] = pull_request_identity(
-            selected.get("pull_request_event"), provider, pull_ref[1], repo)
+        branch, api_sha, events = pull_request_identity(
+            selected.get("pull_request_event"), provider, pull_ref[1], repo,
+            load_merge_ref=lambda: selected.get("pull_request_merge_ref"))
     elif tag_ref:
         branch = tag_ref[1]
         events["push_event"] = tag_push_identity(selected.get("push_event"), provider, repo)
@@ -262,6 +277,8 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
         require(provider["ref"] != branch
                 and re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", branch),
                 "Expected an explicit GitHub branch ref, repository, run ID and attempt")
+    require("pull_request_merge_ref" not in selected or "pull_request_merge_ref" in events,
+            "Unexpected pull_request_merge_ref")
     supplies, workflow_sha, lock_uploaded = workflow_roles(repo, source_commit)
     suffix = f"-{source_commit}-{provider['attempt']}"
     pairs = {target: tuple(f"m3-native-{part}{target}{suffix}" for part in ("", "oracle-")) for target in TARGETS}

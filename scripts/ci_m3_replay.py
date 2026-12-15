@@ -42,7 +42,19 @@ def actions_number(key):
     return int(value)
 
 
-def current_pr(output):
+def merge_reference(output, repository, number, token):
+    endpoint = f"{API}/{repository}/git/ref/pull/{number}/merge"
+    request = urllib.request.Request(endpoint, headers={"Authorization": "Bearer " + token,
+                                     "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
+    with urllib.request.build_opener(NoRedirect()).open(request, timeout=60) as response:
+        raw = response.read(MAX_JSON + 1)
+    require(len(raw) <= MAX_JSON, "PR merge ref exceeds limit")
+    path = output / "pull-request-merge-ref.json"
+    path.write_bytes(raw)
+    return identity(path)
+
+
+def current_pr(output, token):
     require(os.environ["GITHUB_ACTIONS"] == "true" and os.environ["GITHUB_EVENT_NAME"] == "pull_request",
             "Only Actions pull_request runs can collect M3 originals")
     repository = os.environ["GITHUB_REPOSITORY"]
@@ -62,7 +74,10 @@ def current_pr(output):
     context = {"repository": repository, "repository_id": repo_id, "run_id": actions_number("GITHUB_RUN_ID"),
                "attempt": actions_number("GITHUB_RUN_ATTEMPT"), "ref": ref, "source_commit": commit,
                "pull_request_event": identity(event_path)}
-    branch, head, _ = provider.pull_request_identity(context["pull_request_event"], context, pull_ref[1], ROOT)
+    branch, head, originals = provider.pull_request_identity(
+        context["pull_request_event"], context, pull_ref[1], ROOT,
+        load_merge_ref=lambda: merge_reference(output, repository, pull_ref[1], token))
+    context.update(originals)
     return context, {"ref": branch, "sha": head}
 
 
@@ -235,6 +250,9 @@ def check_native_verdict(path, context, manifest, toolchain):
     verified = report["provider"]
     for key in ("repository", "repository_id", "ref", "run_id", "attempt", "source_commit"):
         require(verified["provider"][key] == context[key], "Unrelated M3 provider")
+    if "pull_request_merge_ref" in context or "pull_request_merge_ref" in verified:
+        require(verified["pull_request_merge_ref"] == context["pull_request_merge_ref"]
+                == identity(manifest.parent / "pull-request-merge-ref.json"), "Changed PR merge ref")
     require(report["schema"] == "qaplet-m3-strict-native-evidence.v1" and report["status"] == "pass"
             and report["release_ready"] is False and report["product"]["source"] == context["source_commit"]
             and report["product"]["toolchain_archive"] == toolchain
@@ -309,7 +327,7 @@ def run_guests(output, manifest, context):
 
 
 def replay(output, receipt, token, actual, cases, run_actual, mode):
-    context, head = current_pr(output)
+    context, head = current_pr(output, token)
     receipt.update(source_commit=context["source_commit"], run_id=context["run_id"], attempt=context["attempt"], mode=mode)
     require(mode == "extended" or not (actual or cases or run_actual), "Native replay excludes Full supplements")
     receipt["stage"] = "toolchain"

@@ -176,6 +176,8 @@ class M3PullReplay(unittest.TestCase):
             self.assertEqual(request.get_header("Authorization"), "Bearer " + TOKEN)
             url = request.full_url
             if isinstance(handler, replay.NoRedirect):
+                if url == "https://api.github.com/repos/example/project/git/ref/pull/35/merge":
+                    return io.BytesIO(self.merge_ref_bytes)
                 self.pages.append(url)
                 self.assertEqual(url, f"{API}/runs/123/artifacts?per_page={replay.PAGE_SIZE}&page={len(self.pages)}")
                 start = (len(self.pages) - 1) * replay.PAGE_SIZE
@@ -209,6 +211,8 @@ class M3PullReplay(unittest.TestCase):
                   "native_evidence": {"status": "replayed", "targets": targets},
                   "native_acceptance": {"status": "pass"},
                   "legacy_continuity": {"status": "pass", "source": MERGE, "targets": targets}}
+        if "pull_request_merge_ref" in selection:
+            report["provider"]["pull_request_merge_ref"] = selection["pull_request_merge_ref"]
         if self.guest_inputs:
             for key, value in zip(self.guest_inputs[::2], self.guest_inputs[1::2]):
                 self.assertEqual(options[key], value)
@@ -346,6 +350,30 @@ class M3PullReplay(unittest.TestCase):
             self.assertEqual(path.read_bytes(), self.zips[number])
         self.assertEqual(read_json(self.output / "receipt.json")["native_evidence"],
                          identity(self.output / "replay/native-evidence.json"))
+
+    def test_unresolved_open_event_preserves_both_originals_and_rejects_moved_ref(self):
+        self.payload["action"] = "opened"
+        self.payload["pull_request"].update(merge_commit_sha=None, state="open")
+        self.event.write_bytes(encode(self.payload))
+        git = "https://api.github.com/repos/example/project/git"
+        obj = {"type": "commit", "sha": MERGE, "url": f"{git}/commits/{MERGE}"}
+        doc = {"ref": "refs/pull/35/merge", "url": f"{git}/refs/pull/35/merge", "object": obj}
+        with patch.dict(obj, sha=HEAD, url=f"{git}/commits/{HEAD}"):
+            self.merge_ref_bytes = encode(doc)
+            self.invoke(1, "identity", "moved")
+        self.assertFalse(self.pages)
+        self.assertFalse(self.downloads)
+        self.merge_ref_bytes = encode(doc) + b"\r\n"
+        self.invoke(0, "verdict")
+        path = self.output / "pull-request-merge-ref.json"
+        self.assertEqual(path.read_bytes(), self.merge_ref_bytes)
+        for name in ("provider.json", "extended.json"):
+            manifest = read_json(self.output / name)
+            self.assertEqual(manifest["pull_request_merge_ref"], identity(path))
+            self.assertEqual(manifest["pull_request_event"], identity(self.output / "pull-request-event.json"))
+        self.mutate = lambda report: report["provider"].pop("pull_request_merge_ref")
+        self.pages.clear()
+        self.invoke(1, "verdict", "missing-merge-original")
 
     def test_rejects_non_pr_fork_wrong_checkout_and_changed_merge_parents_before_network(self):
         pr = self.payload["pull_request"]

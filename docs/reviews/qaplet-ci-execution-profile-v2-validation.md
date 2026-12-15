@@ -1,6 +1,6 @@
 # CI Execution Profile V2 验证与恢复点
 
-2026-12-15，S0 已核对，S1 / P0 为 **partial**。两次开发 push 和两次 PR 均已启动，首轮两次 PR 在 M0 的临时锁测试失败。P1、发行准备与后续产品线仍待 P0 验收。下表为推送前的本地检查点。已授权 P0 专用新分支、核验后的最小锁定数据分支、验证草稿 PR 与必要运行，未授权改动既有分支、调整保护、合入或发布。当前 `release_ready=false`。
+2026-12-16，S0 已核对，S1 / P0 为 **partial**。R7 两次开发 push 通过，普通集成与 Full 均待复验，详见文末。P1、发行准备与后续产品线仍待 P0 验收。下表为推送前的本地检查点。已授权 P0 专用新分支、核验后的最小锁定数据分支、验证草稿 PR 与必要运行，未授权改动既有分支、调整保护、合入或发布。当前 `release_ready=false`。
 
 ## 身份和范围
 
@@ -71,3 +71,10 @@ Linux 为外部墙钟，Windows 为组计时。Files 覆盖 sync-files-c、async
 - [Windows 定向记录](https://github.com/moorefu/qaplet/actions/runs/49572980763/job/152650702125)中，10 次生命周期进程约 2.17 秒就正常退出。PowerShell 采样时该 PID 已结束。提高 Windows 定向工作量到 100 次生命周期、30 次混合。使用 `075ecc18` 供件本地验证约 18.51 秒，分别取得 11、4 条原生采样，严格回读通过。此结果仅为灵敏度检查。
 - 同一记录中签名 Node 在两条权限用例的首次拒绝检查失败，未产生恢复标记。两份 PR 的 Windows 原生作业均通过。本地独立运行正常，未确认 shell 是唯一成因。定向入口改用和原生作业一致的默认 shell，保留真实拒绝、恢复标记及签名 Oracle 合同。须以新运行复验。
 - 两份 PR 的 macOS ARM64 原生作业 [#6](https://github.com/moorefu/qaplet/actions/runs/49573147918/job/152651878333) 与 [#7](https://github.com/moorefu/qaplet/actions/runs/49573173292/job/152653883789) 在未提供执行步骤的情况下被取消。保持原 runner 和五平台要求，不能从其它 run 或 attempt 借用。两个 push 和 #6 的 Foundation 亦出现临时锁环境继承问题。均保留为失败，`eeb27e94` 的本地修复已经通过双轴复审及 Ubuntu 1169 项回归（271 跳过）。
+
+### R7 开发通过与 PR 身份复验
+
+- 早先的 [#6 Full](https://github.com/moorefu/qaplet/actions/runs/49573147918) 仍失败。D/r5-full-gates 保存两道拒绝和耐久原件。对照同次 lane、verified 和 run，Linux / Windows 各 10000 mixed，Soak 各 2400 次、3601303 / 3600405 毫秒。不能补给其它提交。效率快照跨度 5845 秒、累计执行 18059 秒、排队 53 秒。[#7 Cross](https://github.com/moorefu/qaplet/actions/runs/49573173292) 同样失败。
+- R7 [主候选](https://github.com/moorefu/qaplet/actions/runs/49582586768) `099b9e8f343829ff005ac20e17515ec9d4a4c9a9` 和[模块断言](https://github.com/moorefu/qaplet/actions/runs/49582586218) `f7e6b5b2141491aa9c3e673627d73fa1b15edd93` 两次冷输入 push 的 Linux Fast 作业为 170 / 180 秒。M3 的 Linux 与 Windows 定向日志每端均有九组 40 条通道通过。两次都保留独立 Fast 与 M3 供件，没有双端扩展。两对门禁通过且仍欠 full-qualification。快照跨度 1241 / 1245 秒，累计执行 2035 / 2042 秒、排队 23 / 22 秒。样本仅两次，观察作业尚未结束时采集，不能推断稳定提速或账单。
+- D/r7-hosted-plans 离线核实三对计划与合并双亲。D/r7-push-gates 与 D/r7-replay-push 复现四道门禁并拒绝 24 个负例。D/r7-targeted-logs.json 保留实际通道日志。连接器下载 Windows 大归档超时，未另行离线重验其中的全部原件。D/r7-local.json 记录 Ubuntu 回归 1169 项，271 跳过。
+- [#8 Cross](https://github.com/moorefu/qaplet/actions/runs/49582650143) 受测 `1978cc9b006f8c15fe7be9af9ab8bf7097352c20`。快照跨度 4096 秒、执行 10462 秒、排队 1001 秒。GitHub 报告 macOS ARM64 容量不足，M0 未领到该作业，启动和 SDK 矩阵各四端通过。M3 五原生作业通过，但严格回读在身份处拒绝。D/r7-cross-a1 复现两道拒绝。D/r7-pr-readback 中的原事件明确给出空的 merge_commit_sha。GitHub 只读 Git ref 原响应 D/pr8-merge-ref.json、检出日志及真实 Git 双亲均与受测提交一致。新路径仅在空值时要求此附加原件，详见 [CI 入口](../development/ci.md#fast--cross--full)。本地身份复验不能替代托管回读。保留原失败，在新候选上执行完整验证。
