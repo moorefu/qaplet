@@ -32,7 +32,7 @@
 本地热输入样本使用 `075ecc18e0683b2a992994ee31264aade1f8f259`，与托管冷缓存分开。W 为用户目录下的 `.codex/worktrees`。供件身份 `33d9ba38704315117473e1b50b52a51f05eb59f072ca379e9cb65fb69e5265b0`。同一 SDK、同一配方，预先封存并从仓库缓存读取 Oracle。每项一次。
 
 - Ubuntu Fast 的 `W/p0-v/qaplet/out/fast-p0/workflow.json` 保留命令、缓存根与供件路径，`local-check.json` 记录 supplier 为 verified-reuse，旧执行结果未命中。外部墙钟约 295 秒，重新执行 159 例及公开 C。报告 SHA-256 为 `232f634b63ff2fb78a6eed6b6366e0859ab2d92327d79434f33b9345ff559edc`。
-- 定向 Cross 的 Files 组复用上述供件，Linux 墙钟 209.062 秒、Windows 组计时 38.683 秒，均执行六条通道。见 `W/p0-v/qaplet/out/linux-fs1/groups.json` 与 D 的 `win-fs1/groups.json`。只覆盖该组，不声称完整 Cross。托管 R11/R12 Fast 均未命中缓存，见 `r11-fast-samples.json`、`r12-fast-samples.json`。尚无托管热缓存样本。
+- 定向 Cross 的 Files 组复用上述供件，Linux 报告起止跨度 206.443 秒、组计时 193.463 秒，Windows 组计时 38.683 秒，均执行六条通道。见 `W/p0-v/qaplet/out/linux-fs1/groups.json` 与 D 的 `win-fs1/groups.json`。只覆盖该组，不声称完整 Cross。托管 R11/R12 Fast 均未命中缓存，见 `r11-fast-samples.json`、`r12-fast-samples.json`。尚无托管热缓存样本。
 
 | 样本 | 作业跨度（秒） | 累计执行（秒） | 累计排队（秒） |
 | --- | ---: | ---: | ---: |
@@ -43,7 +43,7 @@
 | #10 Full，失败 | 6311 | 23954 | 700 |
 | #11 Full，成功 | 8186 | 25877 | 388 |
 
-未标终态的为效率作业结束前 API 快照，按 `ci_evidence.py efficiency` 复算，不重复计入继承执行。`samples-r12-full.json` 按 runner 保存累计值。#11 的 Ubuntu 24 x64、Ubuntu 24 ARM、Windows、Intel Mac、ARM Mac、Ubuntu 22 x64 分别为 8065、1210、6219、3987、2185、4211 秒。创建至最后观察日志，R12 开发含重验约 1567 秒，#9 含间隔约 10895 秒，#11 约 8204 秒。终态 API 限流，未推定精确完结时刻或账单。
+表中工作流结论以 `r12-workflow-conclusions.json` 留存的 GitHub 按提交和事件查询结果为准，#9、#11 和 R12 开发最终均为 completed / success。未标终态的计时为效率作业结束前 API 快照，按 `ci_evidence.py efficiency` 复算，不重复计入继承执行。`samples-r12-full.json` 按 runner 保存累计值。#11 的 Ubuntu 24 x64、Ubuntu 24 ARM、Windows、Intel Mac、ARM Mac、Ubuntu 22 x64 分别为 8065、1210、6219、3987、2185、4211 秒。创建至最后观察日志，R12 开发含重验约 1567 秒，#9 含间隔约 10895 秒，#11 约 8204 秒。终态 API 限流，未推定精确完结时刻或账单。
 
 [改造前](../plans/qaplet-ci-execution-profile-v2.md#2-调研事实与实际耗时基准)有 M0 四次 39.3–102.9 分钟及 M3 三轮失败累计 950.4 作业分钟。本轮开发没有双端长测，Full 每端各一套。#11 的 portable-build 与 M3 supply 各执行一次，离线双构建继续独立。#10 与 #11 提交不同，未借用上次耐久结果。#11 耐久较慢一端 4833 秒，随后严格回读 2788 秒。完整候选和普通集成均超观察目标，不能从这些样本推算稳定提速率。
 

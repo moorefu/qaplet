@@ -22,11 +22,11 @@
 | 独立实测，各 n=1 | 耗时 | 结果及原件 | 报告 SHA-256 |
 | --- | ---: | --- | --- |
 | Ubuntu Fast，显式热供件，实际执行 | 295.017 s | Host 139、CLI 17、示例 3、公开 C 通过。V/fast-p0/local-check.json | `232f634b63ff2fb78a6eed6b6366e0859ab2d92327d79434f33b9345ff559edc` |
-| Ubuntu Files | 209.062 s | 6 条通道及 7 个适用 Oracle 套件通过。V/linux-fs1/groups.json | `bee41d82f61e37958dda15c44cd24a81cadaff3de7d7bcf9f05d757ab42d0b4c` |
+| Ubuntu Files | 193.463 s（组） | 6 条通道及 7 个适用 Oracle 套件通过。V/linux-fs1/groups.json | `bee41d82f61e37958dda15c44cd24a81cadaff3de7d7bcf9f05d757ab42d0b4c` |
 | Windows x64 Files，原 SDK 字节 | 38.683 s | 6 条通道及 6 个适用 Oracle 套件通过。D/win-fs1/groups.json | `081dd80f996a4ae4309d0cdfb365c4ee6f0d4b648c76d02a5edf7f75e1b55b14` |
 | Ubuntu Engine | 92.115 s | 4 条通道通过，含 17 个启动用例、checkpoint、abort 及两个 Oracle 套件。V/linux-eng1/groups.json | `fe8d0fbd51a1cc7412aee50dafce4682e2ab7e4e8b2be9580329220068114102` |
 
-Linux 为外部墙钟，Windows 为组计时。Files 覆盖 sync-files-c、async-files-c、files-c、path-url-c、path-url-intrinsics、oracle。各组报告保留选中、未选组及逐项 lane 原件。modules、buffer-stream、process、terminal、sdk、applications、endurance 未在本次组实测中完整运行。Windows Files 仅计该组，完整 Windows Cross 还须执行 Planner 选中的其他组和 M0。短测不签发五原生、实际 64 KiB、耐久或发行资格。
+Linux Files 与 Windows Files 使用组计时。前者报告起止跨度 206.443 秒。早期外部观察值 209.062 秒没有独立计时原件，不再作为对照。其余 Linux 行为外部墙钟。Files 覆盖 sync-files-c、async-files-c、files-c、path-url-c、path-url-intrinsics、oracle。各组报告保留选中、未选组及逐项 lane 原件。modules、buffer-stream、process、terminal、sdk、applications、endurance 未在本次组实测中完整运行。Windows Files 仅计该组，完整 Windows Cross 还须执行 Planner 选中的其他组和 M0。短测不签发五原生、实际 64 KiB、耐久或发行资格。
 
 热本地 Fast 超过 30–90 秒观察目标。[改造前样本](../plans/qaplet-ci-execution-profile-v2.md#2-调研事实与实际耗时基准) 中 M0 四次 39.3–102.9 分钟，单次 49411860268 约 61.6 Job 分钟。M3 49394159569 失败墙钟 101.9 分钟，同提交三次失败累计 950.4 Job 分钟。本地检查点没有改造后 Actions 样本。后续首次托管实测见文末。未减少正式验收范围。定向仍使用既有整套供应，P1 去重待实测。
 
