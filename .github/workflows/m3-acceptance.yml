@@ -25,6 +25,8 @@
     "contents": "read"
   },
   "env": {
+    "QAPLET_VALIDATION_REF": "refs/heads/codex/m3.1-cosmocc-5.1.0",
+    "QAPLET_VALIDATION_LOCK_SHA256": "${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/codex/m3.1-cosmocc-5.1.0' && '6d6e12c4f782ead33a40891b783b3da8f0e2e5f82967f0392ae10aa6be4e822b' || '' }}",
     "GIT_CONFIG_COUNT": "1",
     "GIT_CONFIG_KEY_0": "core.autocrlf",
     "GIT_CONFIG_VALUE_0": "false"

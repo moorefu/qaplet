@@ -3,9 +3,9 @@
   "patches": [
     {
       "path": "patches/0001-arm64-full-pointer-values.patch",
-      "sha256": "6197ebf127147d917470759f603ff614f6eff68fe581a43f2a5dd37a2be26eff",
+      "sha256": "7551d9b77c181b70004b9c2dc19de2493f697e0371638f03e9d4c82eb1b1dbe0",
       "origin": "Qaplet M0 actual ARM64 64K failure at pinned Bellard commit; project-owned portability overlay",
-      "reason": "ARM64 malloc returns valid 48-bit pointers; upstream 47-bit NaN boxing truncates bit47 and crashes JS_NewContextRaw. Select the existing full-pointer JSValue representation for ARM64; upstream commit and original tree remain unchanged."
+      "reason": "Keep full pointers for every ARM64 translation unit, including Apple builds. The Linux 64 KiB guest needs bit 47 and one APE slice must use one JSValue ABI across hosts. Upstream only disables boxing on non-Apple ARM64."
     },
     {
       "path": "patches/0002-module-name-no-nul.patch",
@@ -15,13 +15,13 @@
     },
     {
       "path": "patches/0003-array-buffer-storage-observer.patch",
-      "sha256": "62b60a0fa687d8a15dda56c2ad504bdb5d6a36c3271476c172feda8619ced613",
+      "sha256": "ac70bd70a4d5ab93565b141487f22a78f29280addb6873cfaa7253a24a3180aa",
       "origin": "Qaplet M3 Buffer actual backing lifetime; project-owned storage boundary overlay",
-      "reason": "Expose precise engine-owned ArrayBuffer storage capacity and observer ownership through resize/transfer/detach/final free; internal arena suballocations cannot be adopted through the outer allocator alone. Existing public APIs and upstream Commit/Tree remain unchanged."
+      "reason": "Expose precise engine-owned ArrayBuffer storage capacity and observer ownership through resize/transfer/detach/final free; internal arena suballocations cannot be adopted through the outer allocator alone. Existing public APIs and upstream Commit/Tree remain unchanged. Refresh existing view flags on C immutability changes and respect externally owned storage without a release callback on transfer."
     },
     {
       "path": "patches/0004-module-compile-boundaries.patch",
-      "sha256": "be1621ad785934af8fa55fc10da91ecd7bd065674dd49d3d87e72ebd266ef7af",
+      "sha256": "e8ce48fd668fe5f3df972e367d8df0bae7367283645e82ca3c74ffc8c0d9dd2b",
       "origin": "Qaplet M3 exact Node file-format selection and ESM failure boundary; project-owned compiler overlay",
       "reason": "Compile original FunctionBody grammar with explicit bindings and exact EOF; syntax-only unregistered ESM with typed compiler/resource provenance; opt-in Node load retry and sticky link failure policy. No user source execution or private product field inspection. Mark only the evaluator-owned synchronous bytecode runner Promise handled after consuming its rejection; public module jobs and ordinary user Promises remain observable."
     },
@@ -63,7 +63,7 @@
     },
     {
       "path": "patches/0011-node-require-namespace.patch",
-      "sha256": "2ab34f442038e9e3480bbda8bf7c52892ecdf4c720c773d5391b255da58630c1",
+      "sha256": "44bcb23f422d55222a6480cf57ab6979e2be6dae9277f98cf332a60803cab623",
       "origin": "Qaplet M3 actual public default-export require facade red against fixed Node; project-owned namespace overlay",
       "reason": "Preserve separate cached require namespace with a sorted synthetic __esModule true slot and shared live ESM var refs. Normal import namespace and explicit __esModule exports remain intact; all additional values and var refs are engine heap and module-GC owned."
     },

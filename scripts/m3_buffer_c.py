@@ -20,7 +20,7 @@ CASE_IDS = ('09-buffer-public-c', '10-numeric-public-c')
 REVIEWED_HOST_SHA256 = '17480b351f7fdcd4f97a102fd7e85ea2a1432c72a35c4d80d0e78d1f1afb9800'
 # The host uses backing.mjs as its entry and opens these five siblings itself.
 REVIEWED_FIXTURES = {
-    'backing.mjs': '5a993d2ee69927985fecb18d968a2765056945613fda7f5ad0a2a81b66c5a706',
+    'backing.mjs': '5f225d3a406c589022128f9aaefdcfc70d7165457c07d88aee3f891cb7b6f06b',
     'stop.mjs': '3379b0bab46ae300db4158d72d15ac3995f3c15ca6c16690c42f0bc0d8fd101c',
     'heap.mjs': 'aea8eb2b6cb0c3304ca8df4ba69165d7fed1aeaf116cf11d9c33d00f86ca3a11',
     'metadata-budget.mjs': '801bda946bfb9242a421a7a5b532d397a7fde1a46b281745ce4b8df6cc3da4f9',

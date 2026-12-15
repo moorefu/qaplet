@@ -76,7 +76,7 @@ class InputLockContract(unittest.TestCase):
         result, report = self.run_cli("--purpose", "probe")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(report["selection"]["quickjs"]["commit"],
-                         "2833510432045f72915919cef680ba59e5153b16")
+                         "1cbb32a0b5d235b04cfffb55889958b4ea147fed")
         self.assertEqual(report["selection"]["cosmocc"]["archive"]["sha256"],
                          "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69")
         cosmocc = report["selection"]["cosmocc"]

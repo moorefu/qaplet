@@ -70,7 +70,7 @@
  {
      JSModuleDef *m;
      m = js_mallocz(ctx, sizeof(*m));
-@@ -30630,13 +30640,20 @@
+@@ -30630,14 +30640,21 @@
      m->module_ns = JS_UNDEFINED;
      m->func_obj = JS_UNDEFINED;
      m->eval_exception = JS_UNDEFINED;
@@ -80,6 +80,7 @@
      m->resolving_funcs[0] = JS_UNDEFINED;
      m->resolving_funcs[1] = JS_UNDEFINED;
      m->private_value = JS_UNDEFINED;
+     m->attributes = JS_UNDEFINED;
 -    list_add_tail(&m->link, &ctx->loaded_modules);
 +    if (publish)
 +        list_add_tail(&m->link, &ctx->loaded_modules);

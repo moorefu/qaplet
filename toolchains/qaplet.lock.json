@@ -1,11 +1,11 @@
 {
   "schema": "qaplet.toolchain-lock.v3",
-  "lock_state": "pinned",
+  "lock_state": "selected_pending_validation",
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
-      "sha256": "8aeae3c89f7c314b7149da4af5d538739cd887af4f53974033156123cc43bec0",
-      "size_bytes": 44356
+      "sha256": "6d641909d40de234d412cc1eaa74c62956202427b0ae285436f0c7f5998cd768",
+      "size_bytes": 44471
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
@@ -46,13 +46,13 @@
     },
     {
       "path": "third_party/quickjs/patches.json",
-      "sha256": "95573f1db7fcdafac709b8c3e8ecc4e556adfc0d46bd2eb5bbc4ce12a2902b2f",
-      "size_bytes": 8541
+      "sha256": "d4542e593d011451d6d95b634193aac02f7aecb82cbfd7b7fadd5937d2a9906d",
+      "size_bytes": 8656
     },
     {
       "path": "third_party/quickjs/patches/0001-arm64-full-pointer-values.patch",
-      "sha256": "6197ebf127147d917470759f603ff614f6eff68fe581a43f2a5dd37a2be26eff",
-      "size_bytes": 345
+      "sha256": "7551d9b77c181b70004b9c2dc19de2493f697e0371638f03e9d4c82eb1b1dbe0",
+      "size_bytes": 369
     },
     {
       "path": "third_party/quickjs/patches/0002-module-name-no-nul.patch",
@@ -61,13 +61,13 @@
     },
     {
       "path": "third_party/quickjs/patches/0003-array-buffer-storage-observer.patch",
-      "sha256": "62b60a0fa687d8a15dda56c2ad504bdb5d6a36c3271476c172feda8619ced613",
-      "size_bytes": 7014
+      "sha256": "ac70bd70a4d5ab93565b141487f22a78f29280addb6873cfaa7253a24a3180aa",
+      "size_bytes": 7765
     },
     {
       "path": "third_party/quickjs/patches/0004-module-compile-boundaries.patch",
-      "sha256": "be1621ad785934af8fa55fc10da91ecd7bd065674dd49d3d87e72ebd266ef7af",
-      "size_bytes": 13752
+      "sha256": "e8ce48fd668fe5f3df972e367d8df0bae7367283645e82ca3c74ffc8c0d9dd2b",
+      "size_bytes": 13787
     },
     {
       "path": "third_party/quickjs/patches/0005-node-rejection-candidates.patch",
@@ -106,8 +106,8 @@
     },
     {
       "path": "third_party/quickjs/patches/0011-node-require-namespace.patch",
-      "sha256": "2ab34f442038e9e3480bbda8bf7c52892ecdf4c720c773d5391b255da58630c1",
-      "size_bytes": 5194
+      "sha256": "44bcb23f422d55222a6480cf57ab6979e2be6dae9277f98cf332a60803cab623",
+      "size_bytes": 5150
     },
     {
       "path": "third_party/quickjs/patches/0012-node-rejection-batches.patch",
@@ -200,12 +200,12 @@
   "selection": {
     "quickjs": {
       "repository": "https://github.com/bellard/quickjs.git",
-      "commit": "2833510432045f72915919cef680ba59e5153b16",
-      "git_tree_oid": "b2763aa1a9395672adc131322f17d7fad7383053",
+      "commit": "1cbb32a0b5d235b04cfffb55889958b4ea147fed",
+      "git_tree_oid": "d08f3db052d423cc263fb5509a2c78b7fe03920f",
       "version_file": "2026-06-04",
-      "upstream_sha256": "8afcc7e394aae1ddae380ed63a1ca329d2bbeeb5c9ffdc08b50e0c65e111ac8f",
-      "source_sha256": "11e0d82686086530e3e878943500fad89c9ac7528490f1ce33e08bdce9660023",
-      "patchset_sha256": "95573f1db7fcdafac709b8c3e8ecc4e556adfc0d46bd2eb5bbc4ce12a2902b2f"
+      "upstream_sha256": "8405811aca0f30c098898fc092cee9207337ed36350b9d0d775708431785ecbd",
+      "source_sha256": "259c6c547e305772b6871537df258681661680b01aae43f792ef4dba2aa3d03e",
+      "patchset_sha256": "d4542e593d011451d6d95b634193aac02f7aecb82cbfd7b7fadd5937d2a9906d"
     },
     "cosmocc": {
       "archive": {

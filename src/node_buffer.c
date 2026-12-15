@@ -104,6 +104,7 @@ static JSValue guard(JSContext *c,JSValueConst self,int argc,JSValueConst *argv,
     if(!JS_GetArrayBuffer(c,&length,self))return JS_EXCEPTION;requested=length;
   }else if(JS_ToIndex(c,&requested,argc ? argv[0] : JS_UNDEFINED))return JS_EXCEPTION;
   if(!admission(c,r))return JS_EXCEPTION;
+  if(JS_IsImmutableArrayBuffer(self)==1)return JS_ThrowTypeError(c,"ArrayBuffer is immutable");
   void *pointer=JS_GetArrayBuffer(c,&length,self);if(!pointer)return JS_EXCEPTION;
   qaplet_code code=qaplet_engine_backing(r,pointer,requested ? requested : 1,0);
   if(code==QAPLET_UNSUPPORTED){
@@ -145,15 +146,15 @@ qaplet_code qaplet_node_buffer_init(qaplet_runtime *r){
   r->node_buffer_stream=JS_UNDEFINED;
   r->node_buffer_initialized=1;
   JSValue proto=JS_GetPropertyStr(c,r->node_buffer_arraybuffer,"prototype");
-  const char *names[]={"resize","transfer","transferToFixedLength"};
+  const char *names[]={"resize","transfer","transferToFixedLength","transferToImmutable"};
   JSPropertyDescriptor descriptor={0,JS_UNDEFINED,JS_UNDEFINED,JS_UNDEFINED};
   JSAtom atom=JS_NewAtom(c,"resizable");
   int failed=!atom || JS_GetOwnProperty(c,&descriptor,proto,atom)!=1;
   JS_FreeAtom(c,atom);JS_FreeValue(c,descriptor.value);JS_FreeValue(c,descriptor.setter);
-  for(int i=0;i<3 && !failed;++i){
+  for(size_t i=0;i<sizeof(names)/sizeof(names[0]) && !failed;++i){
     JSValue original=JS_GetPropertyStr(c,proto,names[i]);
     JSValue data[]={original,descriptor.getter};
-    JSValue wrapped=JS_NewCFunctionData(c,guard,1,i!=0,2,data);JS_FreeValue(c,original);
+    JSValue wrapped=JS_NewCFunctionData(c,guard,i ? 0 : 1,i!=0,2,data);JS_FreeValue(c,original);
     if(JS_IsException(wrapped) || JS_DefinePropertyValueStr(c,proto,names[i],wrapped,JS_PROP_WRITABLE|JS_PROP_CONFIGURABLE)<0)failed=1;
   }
   JS_FreeValue(c,descriptor.getter);JS_FreeValue(c,proto);JS_FreeValue(c,global);

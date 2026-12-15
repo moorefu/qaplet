@@ -310,12 +310,17 @@ typedef struct {
   size_t offset,length,transferred;
 } file_io_request;
 
-static unsigned char *file_span(qaplet_runtime *r,JSValueConst value,size_t offset,size_t length,JSValue *backing){
+static unsigned char *file_span(qaplet_runtime *r,JSValueConst value,size_t offset,size_t length,JSValue *backing,int destination){
   if(JS_IsNull(value) && !length)return NULL;
   JSContext *c=r->context;
   size_t base,bytes,element,storage=0;
   *backing=JS_GetTypedArrayBuffer(c,value,&base,&bytes,&element);
   if(JS_IsException(*backing))return NULL;
+  /* Native reads bypass JS element setters. Check both before submission
+   * and when copying a completed asynchronous read into its destination. */
+  if(destination && JS_IsImmutableArrayBuffer(*backing)==1){
+    bad(c,"ERR_INVALID_ARG_VALUE",0);return NULL;
+  }
   JSValue size=JS_Call(c,r->typed_array_byte_length,value,0,NULL);
   double actual;
   if(JS_IsException(size) || JS_ToFloat64(c,&actual,size)){JS_FreeValue(c,size);return NULL;}
@@ -397,7 +402,7 @@ static int file_io_result(qaplet_runtime *r,void *payload,JSValueConst destinati
   JSContext *c=r->context;
   if(request->operation==FILE_READ && request->transferred){
     JSValue backing=JS_UNDEFINED;
-    unsigned char *target=file_span(r,destination,request->offset,request->transferred,&backing);
+    unsigned char *target=file_span(r,destination,request->offset,request->transferred,&backing,1);
     if(target)memcpy(target,request+1,request->transferred);
     JS_FreeValue(c,backing);
   }
@@ -626,7 +631,7 @@ static int whole_file_result(qaplet_runtime *r,void *payload,JSValueConst owner_
     JS_FreeValue(c,alloc);
     if(!JS_IsException(target) && request->used){
       JSValue backing=JS_UNDEFINED;
-      unsigned char *bytes=file_span(r,target,0,request->used,&backing);
+      unsigned char *bytes=file_span(r,target,0,request->used,&backing,1);
       if(bytes)memcpy(bytes,request->output,request->used);
       JS_FreeValue(c,backing);
     }
@@ -648,7 +653,7 @@ static JSValue submit_whole(qaplet_runtime *r,int operation,JSValueConst *argv){
     uint64_t length;
     if(JS_ToIndex(c,&length,argv[6]))return JS_EXCEPTION;
     if(length>r->node_resource_limits.whole_file_bytes)return qaplet_node_limit_error(c);
-    input.bytes=file_span(r,argv[5],0,length,&backing);
+    input.bytes=file_span(r,argv[5],0,length,&backing,0);
     if(JS_HasException(c)){JS_FreeValue(c,backing);return JS_EXCEPTION;}
     request.input_length=input.length=length;
   }
@@ -808,7 +813,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   JSValue ab=JS_UNDEFINED;
   /* An empty write still validates the owned file/OS access mode. Detached
    * zero-byte views need no backing pointer and cannot authorize any bytes. */
-  unsigned char *data=transfer_data ? file_span(r,argv[2],start,length,&ab) : NULL;
+  unsigned char *data=transfer_data ? file_span(r,argv[2],start,length,&ab,operation==FILE_READ) : NULL;
   if(JS_HasException(c)){JS_FreeValue(c,ab);return JS_EXCEPTION;}
   if(asynchronous){
     JSValueConst callback=transfer_data ? argv[6] : argv[2];

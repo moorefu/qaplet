@@ -52,6 +52,13 @@
      js_array_buffer_update_typed_arrays(abuf);
  }
  
+@@ -60810,5 +60827,6 @@
+     if (!abuf)
+         return -1;
+     abuf->immutable = (immutable != 0);
++    js_array_buffer_update_typed_arrays(abuf);
+     return 0;
+ }
 @@ -60834,6 +60851,59 @@
   fail:
      *psize = 0;
@@ -132,6 +139,16 @@
      } else {
          uint64_t old_len;
          
+@@ -60903,7 +60984,8 @@
+                     return res;
+                 new_abuf = JS_GetOpaque2(ctx, res, JS_CLASS_ARRAY_BUFFER);
+                 memcpy(new_abuf->data, abuf->data, min_int(old_len, new_len));
+-                abuf->free_func(ctx->rt, abuf->opaque, abuf->data);
++                if (abuf->free_func)
++                    abuf->free_func(ctx->rt, abuf->opaque, abuf->data);
+             } else {
+                 JSArrayBuffer *new_abuf;
+                 uint8_t *new_bs;
 @@ -60931,6 +61012,16 @@
              if (JS_IsException(res))
                  return res;
@@ -179,6 +196,6 @@
 +                               JSArrayBufferStorageInfo *info);
 +int JS_ObserveArrayBufferStorage(JSContext *ctx, JSValueConst obj,
 +                                JSArrayBufferStorageObserver *observer, void *opaque);
- 
- typedef enum JSTypedArrayEnum {
-     JS_TYPED_ARRAY_UINT8C = 0,
+ JS_BOOL JS_IsArrayBuffer(JSValueConst obj);
+ // returns true or false if obj is an ArrayBuffer, -1 otherwise
+ int JS_IsImmutableArrayBuffer(JSValueConst obj);
