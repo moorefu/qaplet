@@ -1,0 +1,111 @@
+{
+  "status": "pass",
+  "snapshot": "20261031T234300Z",
+  "metadata": {
+    "release": {
+      "path": "/mnt/d/Workspace/dairn/qaplet/.cache/guests/inputs/noble-updates-InRelease",
+      "sha256": "8eb1e59e1d6bea248c204a9d43920aef4263891fa47e4881695a384ef46b0c79",
+      "size_bytes": 126125
+    },
+    "index": {
+      "path": "/mnt/d/Workspace/dairn/qaplet/.cache/guests/inputs/noble-updates-main-arm64-Packages.xz",
+      "sha256": "080189be0ca7d2d305d5fb0a5db5f988177e339055d974a934000e1627cbb711",
+      "size_bytes": 1461744
+    }
+  },
+  "signature_stdout": "[GNUPG:] NEWSIG\n[GNUPG:] KEY_CONSIDERED F6ECB3762474EDA9D21B7022871920D1991BC93C 0\n[GNUPG:] SIG_ID k+oSPithGvuSoAEi3nnWuGLwKEM 2026-10-31 1793474187\n[GNUPG:] GOODSIG 871920D1991BC93C Ubuntu Archive Automatic Signing Key (2018) <ftpmaster@ubuntu.com>\n[GNUPG:] VALIDSIG F6ECB3762474EDA9D21B7022871920D1991BC93C 2026-10-31 1793474187 0 4 0 1 10 01 F6ECB3762474EDA9D21B7022871920D1991BC93C\n[GNUPG:] VERIFICATION_COMPLIANCE_MODE 23\n",
+  "signature_stderr": "gpgv: Signature made Sun Nov  1 03:16:27 2026 CST\ngpgv:                using RSA key F6ECB3762474EDA9D21B7022871920D1991BC93C\ngpgv: Good signature from \"Ubuntu Archive Automatic Signing Key (2018) <ftpmaster@ubuntu.com>\"\n",
+  "packages": {
+    "libc6": {
+      "version": "2.39-0ubuntu8.9",
+      "archive_path": "pool/main/g/glibc/libc6_2.39-0ubuntu8.9_arm64.deb",
+      "expected": {
+        "sha256": "ad109797c5f78a5eeb6d4c296bfbaae68b239111a0c9ac0eb97b8d430284ac45",
+        "size_bytes": 2776414
+      },
+      "retrieval": [],
+      "archive": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/guests/inputs/libc6_2.39-0ubuntu8.9_arm64.deb",
+        "sha256": "ad109797c5f78a5eeb6d4c296bfbaae68b239111a0c9ac0eb97b8d430284ac45",
+        "size_bytes": 2776414
+      }
+    },
+    "libstdc++6": {
+      "version": "14.2.0-4ubuntu2~24.04.1",
+      "archive_path": "pool/main/g/gcc-14/libstdc++6_14.2.0-4ubuntu2~24.04.1_arm64.deb",
+      "expected": {
+        "sha256": "f84a05ac45a6884109b6527e911081a38263b89e042fc94a338cf975f61a330c",
+        "size_bytes": 750976
+      },
+      "retrieval": [
+        {
+          "url": "https://snapshot.ubuntu.com/ubuntu/20261031T234300Z/pool/main/g/gcc-14/libstdc++6_14.2.0-4ubuntu2~24.04.1_arm64.deb",
+          "final_url": "https://snapshot.ubuntu.com/ubuntu/20261031T234300Z/pool/main/g/gcc-14/libstdc++6_14.2.0-4ubuntu2~24.04.1_arm64.deb",
+          "status": "verified"
+        }
+      ],
+      "archive": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/guests/node-oracle-arm64-20261031/libstdc++6_14.2.0-4ubuntu2~24.04.1_arm64.deb",
+        "sha256": "f84a05ac45a6884109b6527e911081a38263b89e042fc94a338cf975f61a330c",
+        "size_bytes": 750976
+      }
+    },
+    "libgcc-s1": {
+      "version": "14.2.0-4ubuntu2~24.04.1",
+      "archive_path": "pool/main/g/gcc-14/libgcc-s1_14.2.0-4ubuntu2~24.04.1_arm64.deb",
+      "expected": {
+        "sha256": "5b191f79ad985a9a653dbba45214619f729f9178a9bdf92f7c68db06c50d070b",
+        "size_bytes": 61884
+      },
+      "retrieval": [
+        {
+          "url": "https://snapshot.ubuntu.com/ubuntu/20261031T234300Z/pool/main/g/gcc-14/libgcc-s1_14.2.0-4ubuntu2~24.04.1_arm64.deb",
+          "final_url": "https://snapshot.ubuntu.com/ubuntu/20261031T234300Z/pool/main/g/gcc-14/libgcc-s1_14.2.0-4ubuntu2~24.04.1_arm64.deb",
+          "status": "verified"
+        }
+      ],
+      "archive": {
+        "path": "/mnt/d/Workspace/dairn/qaplet/.cache/guests/node-oracle-arm64-20261031/libgcc-s1_14.2.0-4ubuntu2~24.04.1_arm64.deb",
+        "sha256": "5b191f79ad985a9a653dbba45214619f729f9178a9bdf92f7c68db06c50d070b",
+        "size_bytes": 61884
+      }
+    }
+  },
+  "members": [
+    {
+      "package": "libc6",
+      "member": "./usr/lib/aarch64-linux-gnu/libm.so.6",
+      "path": "/mnt/d/Workspace/dairn/qaplet/.cache/guests/node-oracle-arm64-20261031/libm.so.6",
+      "sha256": "5e0391562de36de323fb9cb0f2c1b6bd6d034c840b1dac018499f5fe4ded1b4a",
+      "size_bytes": 591800
+    },
+    {
+      "package": "libc6",
+      "member": "./usr/lib/aarch64-linux-gnu/libdl.so.2",
+      "path": "/mnt/d/Workspace/dairn/qaplet/.cache/guests/node-oracle-arm64-20261031/libdl.so.2",
+      "sha256": "1c16b2692a155191c97d7fdc5ce937d37c242435f05745046a794a9832b16af4",
+      "size_bytes": 67440
+    },
+    {
+      "package": "libc6",
+      "member": "./usr/lib/aarch64-linux-gnu/libpthread.so.0",
+      "path": "/mnt/d/Workspace/dairn/qaplet/.cache/guests/node-oracle-arm64-20261031/libpthread.so.0",
+      "sha256": "6f1ab9e7d7de142dc5e2feaf6d19faceff0a0f40d5e225c922899f5362b8c353",
+      "size_bytes": 67440
+    },
+    {
+      "package": "libstdc++6",
+      "member": "./usr/lib/aarch64-linux-gnu/libstdc++.so.6",
+      "path": "/mnt/d/Workspace/dairn/qaplet/.cache/guests/node-oracle-arm64-20261031/libstdc++.so.6",
+      "sha256": "6e3112d35cfc86db7ee85b27e1746f67408e2837ff8628b46386c3eabd5682a4",
+      "size_bytes": 2633224
+    },
+    {
+      "package": "libgcc-s1",
+      "member": "./usr/lib/aarch64-linux-gnu/libgcc_s.so.1",
+      "path": "/mnt/d/Workspace/dairn/qaplet/.cache/guests/node-oracle-arm64-20261031/libgcc_s.so.1",
+      "sha256": "f2d3ad2bf0b61f6bc944cc37d7b6ab7f88d2582b41ff989ca164803f56cc5f20",
+      "size_bytes": 133696
+    }
+  ]
+}
