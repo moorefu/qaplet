@@ -1,5 +1,6 @@
 """Execution Profile V2: feedback is not a candidate qualification."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -89,15 +90,33 @@ class Profile(unittest.TestCase):
         head = git("rev-parse", "HEAD")
         self.args.changed_paths = None
         self.args.ref = "refs/heads/topic"
-        with patch.object(ci_tiers, "ROOT", directory), patch.object(ci_tiers, "identity", return_value={"sha256": "lock"}):
+        environment = dict(os.environ, GITHUB_ACTIONS="false")
+        with patch.object(ci_tiers, "ROOT", directory), patch.object(ci_tiers, "identity", return_value={"sha256": "lock"}), \
+                patch.object(os, "environ", environment):
             for name, payload in (("push", {"before": base, "after": head}),
                                   ("pull_request", {"pull_request": {"base": {"sha": base}, "head": {"sha": head}}})):
                 self.args.event_name = name
-                self.args.event_json.write_text(json.dumps(payload), encoding="utf-8")
+                tested = head if name == "push" else "a" * 40
+                environment["GITHUB_SHA"] = tested
+                event = dict(payload, repository={"default_branch": "main", "token": "private"}, commits=["private"])
+                if name == "pull_request":
+                    event["pull_request"] = dict(payload["pull_request"], body="private")
+                self.args.event_json.write_text(json.dumps(event), encoding="utf-8")
                 result = ci_tiers.plan(self.args)
+                self.assertEqual(result["event_inputs"], dict(payload, repository={"default_branch": "main"}))
+                self.assertNotIn("private", json.dumps(result))
+                self.assertEqual(result["commit"], tested)
                 self.assertEqual(result["changed_paths"], ["README.md", "contract.h"])
                 self.assertEqual(result["deleted_paths"], ["contract.h"])
                 self.assertEqual(result["admission_tier"], "full")
+                jobs = self.jobs(result)
+                self.args.event_json.write_text(json.dumps(result), encoding="utf-8")
+                del environment["GITHUB_SHA"]
+                self.assertEqual(self.gate(jobs)["plan_id"], result["plan_id"])
+                result["event_inputs"]["repository"]["default_branch"] = "other"
+                self.args.event_json.write_text(json.dumps(result), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "plan_id"):
+                    self.gate(jobs)
             self.args.event_name = "push"
             (directory / "src").mkdir()
             (directory / "src/node_stream_new.c").write_text("new", encoding="utf-8")
@@ -112,6 +131,50 @@ class Profile(unittest.TestCase):
                 self.args.event_json.write_text(json.dumps({"before": invalid, "after": head}), encoding="utf-8")
                 with self.assertRaises(ValueError):
                     ci_tiers.plan(self.args)
+
+    def test_local_plan_replays_only_validated_dispatch_inputs(self):
+        directory = self.args.event_json.parent
+        retained = directory / "plan.json"
+        replayed = directory / "replayed.json"
+        command = [sys.executable, str(ROOT / "scripts/ci_tiers.py"), "plan", "--event-name", "workflow_dispatch",
+                   "--ref", "refs/heads/main", "--event-json"]
+        environment = dict(os.environ, GITHUB_ACTIONS="false", GITHUB_SHA="a" * 40)
+        for inputs in ({"tier": "full"}, {"workload": "native-and-soak"}):
+            event = {"inputs": dict(inputs, token="private"), "repository": {"default_branch": "main", "url": "private"}}
+            self.args.event_json.write_text(json.dumps(event), encoding="utf-8")
+            subprocess.run([*command, self.args.event_json, "--report", retained], env=environment, check=True,
+                           capture_output=True, timeout=20)
+            original = json.loads(retained.read_text(encoding="utf-8"))
+            self.assertEqual(original["event_inputs"], {"inputs": inputs, "repository": {"default_branch": "main"}})
+            self.assertTrue(original["write_cache"])
+            self.assertNotIn("private", json.dumps(original))
+            subprocess.run([*command, retained, "--commit", original["commit"], "--report", replayed],
+                           env=dict(environment, GITHUB_SHA="b" * 40), check=True, capture_output=True, timeout=20)
+            self.assertEqual(json.loads(replayed.read_text(encoding="utf-8"))["plan_id"], original["plan_id"])
+
+    def test_actions_gate_requires_runner_event_even_for_a_matching_retained_plan(self):
+        tested = "a" * 40
+        runner_event = self.args.event_json
+        self.args.changed_paths = self.args.needs_json = self.args.commit = None
+        self.args.event_name, self.args.ref = "workflow_dispatch", "refs/heads/main"
+        runner_event.write_text('{"inputs":{"tier":"full"}}', encoding="utf-8")
+        runner = dict(os.environ, GITHUB_ACTIONS="true", GITHUB_SHA=tested, GITHUB_REF=self.args.ref,
+                      GITHUB_EVENT_NAME=self.args.event_name, GITHUB_EVENT_PATH=str(runner_event))
+        with patch.object(os, "environ", runner), \
+                patch.object(ci_tiers, "git_read", return_value=tested.encode()):
+            original = ci_tiers.plan(self.args)
+            runner["CI_JOB_RESULTS"] = json.dumps(self.jobs(original))
+            retained = runner_event.with_name("plan.json")
+            retained.write_text(json.dumps(original), encoding="utf-8")
+            self.args.event_json = retained
+            self.assertEqual(ci_tiers.m3_gate(self.args)["plan_id"], original["plan_id"])
+            runner["GITHUB_EVENT_PATH"] = str(retained)
+            with self.assertRaisesRegex(ValueError, "local replay"):
+                ci_tiers.m3_gate(self.args)
+            self.args.needs_json = runner_event.with_name("unused.json")
+            for gate in (ci_tiers.m3_gate, ci_tiers.required_gate):
+                with self.assertRaisesRegex(ValueError, "actual job results"):
+                    gate(self.args)
 
     def jobs(self, selection):
         outputs = {key: ci_tiers.output_value(selection[key]) for key in ci_tiers.M3_OUTPUTS}

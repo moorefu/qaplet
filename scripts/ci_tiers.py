@@ -88,6 +88,32 @@ def documentation(path):
             path.startswith(("docs/guides/", "docs/notes/")) and path.endswith(".md"))
 
 
+def event_inputs(args, payload):
+    def revision(value):
+        require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value),
+                "Actual diff unavailable; refuse to downgrade unknown risk")
+        return value
+
+    event = {}
+    default = payload.get("repository", {}).get("default_branch")
+    if default is not None:
+        require(isinstance(default, str), "Invalid repository default branch")
+        event["repository"] = {"default_branch": default}
+    if args.event_name == "workflow_dispatch":
+        inputs = payload.get("inputs", {})
+        require(isinstance(inputs, dict), "Invalid workflow inputs")
+        require(inputs.get("workload") in (None, "native", "native-and-soak"), "Unknown M3 workload")
+        require(inputs.get("tier", "cross") in ("fast", "cross", "full"), "Manual tier must be fast, cross or full")
+        event["inputs"] = {key: inputs[key] for key in ("tier", "workload") if inputs.get(key) is not None}
+    elif not args.changed_paths and args.event_name == "pull_request":
+        event["pull_request"] = {side: {"sha": revision(payload["pull_request"][side]["sha"])}
+                                 for side in ("base", "head")}
+    elif not args.changed_paths and args.event_name == "push":
+        if not args.ref.startswith("refs/tags/") or "before" in payload or "after" in payload:
+            event.update({key: revision(payload.get(key)) for key in ("before", "after")})
+    return event
+
+
 def changed_paths(args, event):
     deleted = []
     added = []
@@ -98,9 +124,7 @@ def changed_paths(args, event):
         if pull:
             before, after = (event["pull_request"][side]["sha"] for side in ("base", "head"))
         else:
-            before, after = event.get("before"), event.get("after")
-        require(all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value)
-                    for value in (before, after)), "Actual diff unavailable; refuse to downgrade unknown risk")
+            before, after = event["before"], event["after"]
         if not pull and before == "0" * 40:
             paths = git_read(ROOT, "ls-tree", "-r", "--name-only", "-z", after).decode().split("\0")
             added = [path for path in paths if path]
@@ -209,11 +233,22 @@ def classify(paths):
     return rank, scopes, sorted(set(reasons)), windows_only, groups
 
 
-def plan(args):
-    event = read_json(args.event_json)
+def plan(args, *, allow_replay=False):
+    name, ref = args.event_name, args.ref
+    commit = getattr(args, "commit", None) or os.environ.get("GITHUB_SHA")
+    source = read_json(args.event_json)
+    retained = source.get("report_kind") == "ci-tier-plan"
+    if retained:
+        require(allow_replay and os.environ.get("GITHUB_ACTIONS") != "true",
+                "Retained plans are only valid for local replay")
+        require(source.get("status") == "pass" and source.get("event") == name and source.get("ref") == ref
+                and isinstance(source.get("event_inputs"), dict), "Matching original plan with event inputs required")
+        commit = commit or source["commit"]
+        require(commit == source["commit"], "Retained plan commit mismatch")
+    require(commit is None or isinstance(commit, str) and re.fullmatch("[0-9a-f]{40}", commit), "Invalid tested commit")
+    event = event_inputs(args, source["event_inputs"] if retained else source)
     paths, deleted, added = changed_paths(args, event)
     sensitive = [path for path in paths if not documentation(path)]
-    name, ref = args.event_name, args.ref
     risk, scopes, risks, windows_only, groups = classify(paths)
     manual = name == "workflow_dispatch"
     tag = name == "push" and ref.startswith("refs/tags/")
@@ -239,11 +274,9 @@ def plan(args):
         tier = "cross" if scopes["m0"] and windows_only else "fast"
         mode = "targeted"
     elif manual:
-        inputs = event.get("inputs", {})
+        inputs = event["inputs"]
         workload = inputs.get("workload")
-        require(workload in (None, "native", "native-and-soak"), "Unknown M3 workload")
         requested = inputs.get("tier", "cross")
-        require(requested in ("fast", "cross", "full"), "Manual tier must be fast, cross or full")
         candidate = workload == "native-and-soak" or requested == "full"
         stage = "candidate" if candidate else "diagnostic"
         tier = "full" if candidate or risk == 3 else requested
@@ -273,8 +306,6 @@ def plan(args):
         pending.append("m0-full")
     if mode == "extended" and stage != "integration":
         pending.append("independent-strict-replay")
-    commit = getattr(args, "commit", None) or os.environ.get("GITHUB_SHA")
-    require(not commit or re.fullmatch("[0-9a-f]{40}", commit), "Invalid tested commit")
     default = event.get("repository", {}).get("default_branch")
     trusted = name in ("push", "schedule", "workflow_dispatch") and bool(default) and ref == "refs/heads/" + default
     contracts = [{"id": "linux-engine", "state": "implemented", "stage": "M0-A", "required": scopes["m0"]},
@@ -299,7 +330,7 @@ def plan(args):
             "unselected_groups": sorted(set(M3_GROUPS) - groups),
             "extended_targets": ["linux-x64", "win-x64"] if mode == "extended" else [],
             "evidence_verified": False, "tier": tier, "reason": reason, "event": name, "ref": ref,
-            "commit": commit, "changed_paths": paths, "sensitive_paths": sensitive,
+            "commit": commit, "event_inputs": event, "changed_paths": paths, "sensitive_paths": sensitive,
             "run_fast": scopes["m0"] and tier == "fast",
             "run_cross": scopes["m0"] and tier in ("cross", "full"), "run_full": scopes["m0"] and tier == "full", "write_cache": trusted,
             "run_cli": run_cli,
@@ -308,6 +339,8 @@ def plan(args):
             "release_ready": False, "execution_status": "not_run",
             "cache_key": "locked-inputs-v1-" + identity(ROOT / "toolchains/qaplet.lock.json")["sha256"]}
     result["plan_id"] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+    if retained:
+        require(result["plan_id"] == source.get("plan_id"), "Recomputed plan_id differs from retained plan")
     result["planned_at"] = now()
     return result
 
@@ -689,6 +722,13 @@ def output_value(value):
     return value if isinstance(value, str) else json.dumps(value, separators=(",", ":"))
 
 
+def job_results(args):
+    if args.needs_json:
+        require("CI_JOB_RESULTS" not in os.environ, "Actions gate requires actual job results")
+        return read_json(args.needs_json)
+    return json.loads(os.environ.get("CI_JOB_RESULTS", "null"))
+
+
 def selected_plan(args, results, job, keys):
     require(results[job].get("result") == "success", "Selection failed: " + job)
     if not args.needs_json:
@@ -698,7 +738,7 @@ def selected_plan(args, results, job, keys):
         require(not args.changed_paths and not args.commit and os.environ["GITHUB_SHA"] == git_read(ROOT, "rev-parse", "HEAD").decode().strip(),
                 "Gate requires the actual event and exact checked-out commit")
     require(args.event_name and args.event_json, "Gate replay requires the event used for selection")
-    expected = plan(args)
+    expected = plan(args, allow_replay=bool(args.needs_json))
     outputs = results[job].get("outputs", {})
     for key in keys:
         if key == "m3_groups" and expected["m3_mode"] == "none" and key not in outputs:
@@ -708,7 +748,7 @@ def selected_plan(args, results, job, keys):
 
 
 def m3_gate(args):
-    results = read_json(args.needs_json) if args.needs_json else json.loads(os.environ["CI_JOB_RESULTS"])
+    results = job_results(args)
     expected = {"m3-plan", "supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"}
     require(isinstance(results, dict) and set(results) == expected, "Incomplete M3 job results")
     selection = selected_plan(args, results, "m3-plan", M3_OUTPUTS)
@@ -737,7 +777,7 @@ def m3_gate(args):
 
 
 def required_gate(args):
-    results = read_json(args.needs_json) if args.needs_json else json.loads(os.environ.get("CI_JOB_RESULTS", "null"))
+    results = job_results(args)
     expected = {"tier-plan", "m3", "fast", "portable-build", "native-startup", "page-plan", "arm64-page-gaps",
                 "startup-matrix", "full-core", "offline-rebuild"}
     require(isinstance(results, dict) and set(results) == expected, "Complete actual job results required")
@@ -788,7 +828,7 @@ def main():
     try:
         if args.operation == "plan":
             require(args.event_name and args.event_json, "Tier plan requires event name and payload")
-            result = plan(args)
+            result = plan(args, allow_replay=not args.github_output)
         elif args.operation == "gate":
             result = required_gate(args)
         elif args.operation == "m3-gate":
@@ -823,7 +863,7 @@ def main():
         if args.operation in ("gate", "m3-gate"):
             result["release_ready"] = False
             try:
-                result["job_results"] = read_json(args.needs_json) if args.needs_json else json.loads(os.environ.get("CI_JOB_RESULTS", "null"))
+                result["job_results"] = job_results(args)
             except (OSError, ValueError):
                 result["job_results"] = None
     write_json(args.report, result)
