@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import urllib.error
+import uuid
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -123,6 +124,25 @@ class M3PullReplay(unittest.TestCase):
         self.reader_return = 0
         self.guest_inputs = ["--actual-64k-manifest", str(self.root / "endurance.json"),
                              "--actual-64k-cases-manifest", str(self.root / "cases.json")]
+        self.mode = "extended"
+        self.guests = {}
+        for lane in set().union(*replay.GUEST_SCOPES.values()):
+            folder = self.root / lane
+            folder.mkdir()
+            report_id = str(uuid.uuid4())
+            write_json(folder / "manifest.json", {"lane": lane})
+            write_json(folder / "guest.json", {"report_id": report_id})
+            self.guests[lane] = dict(report_id=report_id, manifest=identity(folder / "manifest.json"),
+                                     guest_report=identity(folder / "guest.json"))
+
+        def selection(scope):
+            lanes = {lane: {key: self.guests[lane][key] for key in ("manifest", "guest_report")}
+                     for lane in replay.GUEST_SCOPES[scope]}
+            return {"lanes": lanes}
+
+        write_json(self.root / "endurance.json", dict(schema_version=1, **selection("actual_64k_endurance")))
+        write_json(self.root / "cases.json", {"schema_version": 1, **{
+            key: selection(scope) for key, scope in replay.native.ACTUAL_64K_CASE_SCOPES.items()}})
         self.mutate = lambda report: None
         contexts.enter_context(patch.object(replay, "git_read", side_effect=self.git))
         contexts.enter_context(patch.object(replay.provider, "reviewed_object", side_effect=self.merge_object))
@@ -168,6 +188,8 @@ class M3PullReplay(unittest.TestCase):
         return SimpleNamespace(open=fetch)
 
     def reader(self, argv, **kwargs):
+        kwargs["stdout"].write(b"reader output")
+        kwargs["stderr"].write(b"reader diagnostics")
         self.assertNotIn("GITHUB_TOKEN", os.environ)
         self.assertFalse({"GITHUB_TOKEN", "GH_TOKEN"} & kwargs["env"].keys())
         self.assertEqual(argv[2], str(self.root / "scripts/evidence_m3_native.py"))
@@ -193,7 +215,14 @@ class M3PullReplay(unittest.TestCase):
             for scope, names in replay.GUEST_SCOPES.items():
                 report[scope] = dict(PRODUCT, provider=selection, status="pass", evidence_verified=True,
                                      execution_mode="emulated-system", native_arm64_slot=False,
-                                     lanes={name: dict(report_id=name, manifest=name, guest_report=name) for name in names})
+                                     lanes={name: dict(self.guests[name]) for name in names})
+        if self.mode == "native":
+            self.assertNotIn("--local-full-manifest", options)
+            self.assertNotIn("--actual-64k-manifest", options)
+            output.mkdir()
+            self.mutate(report)
+            write_json(output / "native-evidence.json", report)
+            return SimpleNamespace(returncode=self.reader_return)
         supply = output / "m3-ubuntu-supply"
         (supply / "endurance").mkdir(parents=True)
         (supply / "lineage.json").write_bytes(b"{}")
@@ -225,7 +254,7 @@ class M3PullReplay(unittest.TestCase):
     def invoke(self, expected, stage, name="m3-replay"):
         self.output = self.root / "out" / name
         stream = io.StringIO()
-        argv = ["replay", "--output-dir", str(self.output), *self.guest_inputs]
+        argv = ["replay", "--output-dir", str(self.output), "--mode", self.mode, *self.guest_inputs]
         with patch.dict(os.environ, self.env), patch.object(sys, "argv", argv), \
                 redirect_stdout(stream):
             code = replay.main()
@@ -237,7 +266,23 @@ class M3PullReplay(unittest.TestCase):
         status = "blocked" if stage == "actual-64k" else "fail" if expected else "pass"
         self.assertEqual(read_json(receipt)["status"], status)
 
-    def test_native_success_without_supplements_does_not_grant_pr_admission(self):
+    def test_ordinary_pr_requires_all_native_originals_and_targets_without_extended(self):
+        self.mode, self.guest_inputs = "native", []
+        self.rows = self.rows[:16]
+        self.invoke(0, "verdict")
+        self.assertCountEqual(self.downloads, range(1, 17))
+        self.assertFalse((self.output / "extended.json").exists())
+        self.assertEqual(read_json(self.output / "receipt.json")["mode"], "native")
+        self.mutate = lambda report: report["native_evidence"]["targets"].pop()
+        self.pages.clear()
+        self.invoke(1, "verdict", "incomplete-target")
+        self.pages.clear()
+        self.rows.pop()
+        self.invoke(1, "catalog", "missing-archive")
+        self.assertIn("failure", read_json(self.output / "receipt.json"))
+        self.assertEqual(self.child.call_count, 2)
+
+    def test_native_success_without_supplements_does_not_grant_full_pr_admission(self):
         self.guest_inputs = []
         self.invoke(1, "actual-64k")
         self.assertEqual(set(read_json(self.output / "receipt.json")["pending_required"]), set(replay.GUEST_SCOPES))
@@ -308,6 +353,8 @@ class M3PullReplay(unittest.TestCase):
             (self.env, {"GITHUB_EVENT_NAME": "push"}), (self.env, {"GITHUB_REF": "refs/heads/feature/ci"}),
             (self.env, {"GITHUB_REPOSITORY_ID": "92"}), (self.env, {"GITHUB_SHA": HEAD}),
             (self.env, {"GITHUB_TOKEN": ""}), (self.env, {"GITHUB_RUN_ATTEMPT": "0"}),
+            (self.payload, {"event": "push"}), (self.payload, {"run_attempt": 1}),
+            (self.payload, {"attempt": "2"}),
             (pr["head"], {"repo": {"id": 91, "full_name": "fork/project"}}),
             (pr["base"], {"sha": HEAD}), (pr["head"], {"sha": BASE}), (pr, {"merge_commit_sha": BASE}),
         )):
@@ -385,6 +432,8 @@ class M3PullReplay(unittest.TestCase):
         self.reader_return = 1
         self.invoke(1, "reader")
         self.child.assert_called_once()
+        self.assertEqual((self.output / "reader.stdout.log").read_bytes(), b"reader output")
+        self.assertEqual((self.output / "reader.stderr.log").read_bytes(), b"reader diagnostics")
 
     def test_zero_reader_exit_cannot_hide_incomplete_or_unrelated_results(self):
         for index, mutate in enumerate((
@@ -407,6 +456,10 @@ class M3PullReplay(unittest.TestCase):
             lambda report: report["actual_64k_platform"]["lanes"].pop("tty"),
             lambda report: report["actual_64k_platform"].update(source=HEAD),
             lambda report: report["actual_64k_public"]["lanes"]["public"].update(guest_report="another"),
+            lambda report: report["actual_64k_platform"]["lanes"]["tty"].update(report_id=str(uuid.uuid4())),
+            lambda report: report["actual_64k_endurance"]["lanes"]["mixed"].update(manifest=self.guests["tty"]["manifest"]),
+            lambda report: report["actual_64k_differential"]["lanes"]["signed-node"].update(guest_report="other"),
+            lambda report: (self.root / "tty/guest.json").write_bytes(b"changed"),
         )):
             with self.subTest(case=index):
                 self.pages.clear()

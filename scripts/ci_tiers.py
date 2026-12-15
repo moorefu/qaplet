@@ -84,7 +84,7 @@ DOCUMENTATION = {"README.md", "docs/INDEX.md", "GLOSSARY.md", "AGENTS.md"}
 
 def documentation(path):
     return (path in DOCUMENTATION or
-            re.fullmatch(r"\.scratch/[^/]+/(?:README|map|issues/[^/]+)\.md", path) is not None or
+            re.fullmatch(r"\.scratch/[^/]+/(?:README|map)\.md", path) is not None or
             path.startswith(("docs/guides/", "docs/notes/")) and path.endswith(".md"))
 
 
@@ -215,6 +215,8 @@ def classify(paths):
             rank = max(rank, 2)
             reasons.append("native OS behavior")
             groups.update(("process", "sdk", "endurance"))
+            if path in ("src/modules.c", "src/host_module.c"):
+                groups.update(("modules", "files", "applications"))
         elif path.startswith(("examples/", "tests/fixtures/modules/")):
             scopes["m0"] = True
             groups.update(("modules", "applications"))
@@ -758,10 +760,11 @@ def m3_gate(args):
         selected.update(("supply", "oracle-inputs", "targeted" if mode == "targeted" else "native"))
         if mode == "extended":
             selected.add("extended-endurance")
-            if selection["stage"] == "integration":
-                selected.add("pr-replay")
-                require(results["pr-replay"].get("outputs", {}).get("plan_id") == selection["plan_id"],
-                        "Missing strict PR replay for this plan")
+        if selection["stage"] == "integration":
+            selected.add("pr-replay")
+            replay = results["pr-replay"].get("outputs", {})
+            require(replay.get("plan_id") == selection["plan_id"] and replay.get("mode") == mode,
+                    "Missing strict PR replay for this plan and mode")
         supplies = [results[job].get("outputs", {}).get(prefix + "artifact-id")
                     for job, prefixes in (("supply", ("", "sdk-", "c-")),
                                           ("oracle-inputs", ("", "npm-", "typescript-")))

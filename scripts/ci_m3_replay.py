@@ -5,15 +5,18 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 
 import ci_evidence
 from ci_full import NoRedirect, require
+from evidence_m3_actual64k import read_lanes
 from evidence_m3_local_full import same_bytes
 import evidence_m3_native as native
 import evidence_m3_native_provider as provider
 from evidence_store import physical
 from input_lock import InputLock
+from m3_ci_guest import observer_inputs
 from node_oracle import require_native_host
 from workflow_support import git_read, identity, normalized_evidence_path, parse_evidence_json, read_json, write_json
 
@@ -63,7 +66,7 @@ def current_pr(output):
     return context, {"ref": branch, "sha": head}
 
 
-def catalog(output, context, token):
+def catalog(output, context, token, names):
     endpoint = f"{API}/{context['repository']}/actions/runs/{context['run_id']}/artifacts"
     headers = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json",
                "X-GitHub-Api-Version": "2022-11-28"}
@@ -90,25 +93,26 @@ def catalog(output, context, token):
         path.write_bytes(raw)
     else:
         write_json(path, {"total_count": total, "artifacts": rows}, exclusive=True)
-    return provider.catalogue_rows(identity(path), output, unique_names=set(required_names(context)))
+    return provider.catalogue_rows(identity(path), output, unique_names=set(names))
 
 
-def required_names(context):
+def required_names(context, mode):
     commit, attempt = context["source_commit"], context["attempt"]
     suffix = f"-{commit}-{attempt}"
     roles = [*provider.SUPPLIES, *provider.INPUTS, provider.TYPESCRIPT]
     roles.extend(prefix + target for target in provider.TARGETS for prefix in ("m3-native-", "m3-native-oracle-"))
-    roles.extend("m3-soak-" + target for target in FULL_TARGETS)
+    if mode == "extended":
+        roles.extend("m3-soak-" + target for target in FULL_TARGETS)
     return [role + suffix for role in roles]
 
 
-def select(context, head, rows):
+def select(context, head, rows, names):
     by_name = {row["name"]: row for row in rows.values()}
     expected = {"id": context["run_id"], "repository_id": context["repository_id"],
                 "head_repository_id": context["repository_id"], "head_branch": head["ref"], "head_sha": head["sha"]}
     selected = []
-    for name in required_names(context):
-        require(name in by_name, "Missing current-attempt original")
+    for name in names:
+        require(name in by_name, "Missing current-attempt original " + name)
         row = by_name[name]
         run = row["workflow_run"]
         require(all(type(run[key]) is type(value) and run[key] == value for key, value in expected.items()),
@@ -201,9 +205,15 @@ def supplement(output, context, extended):
     return runs
 
 
-def check_guest_verdict(report):
+def check_guest_verdict(report, actual, cases, references):
+    require([identity(actual), identity(cases)] == references, "Guest selection changed during replay")
+    endurance, first = native.supplement_manifest(actual, {"lanes"})
+    selections, second = native.supplement_manifest(cases, native.ACTUAL_64K_CASE_SCOPES.keys())
     originals = {}
     for name, expected in GUEST_SCOPES.items():
+        selection, root = ((endurance, first) if name == "actual_64k_endurance"
+                           else (selections[name.removeprefix("actual_64k_")], second))
+        selected = read_lanes(selection["lanes"], root, expected, name)
         section = report[name]
         require(section["status"] == "pass" and section["evidence_verified"] is True
                 and section["execution_mode"] == "emulated-system" and section["native_arm64_slot"] is False
@@ -212,12 +222,15 @@ def check_guest_verdict(report):
                 and set(section["lanes"]) == expected, "Missing or inconsistent actual 64 KiB results: " + name)
         for lane, row in section["lanes"].items():
             record = {key: row[key] for key in ("report_id", "manifest", "guest_report")}
+            manifest_ref, guest_ref, _, guest = selected[lane]
+            require(record == {"report_id": guest["report_id"], "manifest": manifest_ref, "guest_report": guest_ref},
+                    "Replayed guest differs from selected original: " + lane)
             require(record["report_id"] and originals.setdefault(lane, record) == record,
                     "Different public guest originals across the two readers")
     require(len({row["report_id"] for row in originals.values()}) == 9, "Missing distinct 64 KiB guest executions")
 
 
-def check_verdict(path, context, manifest, runs, toolchain):
+def check_native_verdict(path, context, manifest, toolchain):
     report = read_json(path)
     verified = report["provider"]
     for key in ("repository", "repository_id", "ref", "run_id", "attempt", "source_commit"):
@@ -230,13 +243,18 @@ def check_verdict(path, context, manifest, runs, toolchain):
             and verified["artifact_count"] == 16 and verified["provider_catalog"] == identity(manifest.parent / "provider-catalog.json")
             and report["legacy_continuity"]["source"] == context["source_commit"]
             and report["native_evidence"]["status"] == "replayed" and report["native_acceptance"]["status"] == "pass"
-            and report["legacy_continuity"]["status"] == report["linux_windows_full"]["status"] == "pass",
+            and report["legacy_continuity"]["status"] == "pass",
             "Strict M3 verdict incomplete or unrelated")
     for section in ("native_evidence", "legacy_continuity"):
         rows = report[section]["targets"]
         require(len(rows) == len(provider.TARGETS) and {row["target"] for row in rows} == set(provider.TARGETS)
                 and all(row["status"] == "pass" and not row.get("replay_errors") for row in rows),
                 "Incomplete native target coverage")
+    return report
+
+
+def check_extended_verdict(report, context, runs):
+    require(report["linux_windows_full"]["status"] == "pass", "Extended replay failed")
     workloads = report["linux_windows_full"]["workloads"]
     require(len(workloads) == len(runs) == 4, "Incomplete extended workload coverage")
     remaining = runs.copy()
@@ -246,7 +264,6 @@ def check_verdict(path, context, manifest, runs, toolchain):
                 and slot in remaining and provider.positive(item["count"]) and provider.positive(item["measured_ms"])
                 and {key: item[key] for key in ("run", "count", "measured_ms")} == remaining.pop(slot),
                 "Wrong extended replay original")
-    check_guest_verdict(report)
 
 
 def guest_support(output, cache, originals):
@@ -263,11 +280,7 @@ def guest_support(output, cache, originals):
     with local_source.open("xb") as target:
         target.write(source.read_bytes())
     runtime["source"] = provider.checked_identity(local_source, runtime["source"])
-    records = [runtime["bundle"], *runtime["packages"], *libraries["members"],
-               *(package["archive"] for package in libraries["packages"].values())]
-    for metadata in (*runtime["metadata"], libraries["metadata"]):
-        records.extend((metadata["release"], metadata["index"]))
-    for record in records:
+    for record in observer_inputs(runtime, libraries):
         previous = PurePosixPath(record["path"])
         require(previous.is_absolute() and ".." not in previous.parts
                 and previous.parent.parent.parts[-2:] == (".cache", "guests"), "Invalid observer input role")
@@ -295,15 +308,17 @@ def run_guests(output, manifest, context):
     return execute(source, staged, cache, support, output / "guests")
 
 
-def replay(output, receipt, token, actual, cases, run_actual):
+def replay(output, receipt, token, actual, cases, run_actual, mode):
     context, head = current_pr(output)
-    receipt.update(source_commit=context["source_commit"], run_id=context["run_id"], attempt=context["attempt"])
+    receipt.update(source_commit=context["source_commit"], run_id=context["run_id"], attempt=context["attempt"], mode=mode)
+    require(mode == "extended" or not (actual or cases or run_actual), "Native replay excludes Full supplements")
     receipt["stage"] = "toolchain"
     archive = provider.selected_file(str(ROOT / ".cache/downloads/cosmocc.zip"), ROOT)
     toolchain = provider.checked_identity(archive, InputLock().component("cosmocc")["archive"])
     receipt["stage"] = "catalog"
-    rows, catalog_ref = catalog(output, context, token)
-    selected = select(context, head, rows)
+    names = required_names(context, mode)
+    rows, catalog_ref = catalog(output, context, token, names)
+    selected = select(context, head, rows, names)
     receipt["stage"] = "download"
     originals = download(output, selected, token)
     extended = [item for item in originals if item["name"].startswith("m3-soak-")]
@@ -311,35 +326,41 @@ def replay(output, receipt, token, actual, cases, run_actual):
     manifest = output / "provider.json"
     write_json(manifest, {"schema_version": 1, **context, "provider_catalog": catalog_ref,
                           "artifacts": native_inputs}, exclusive=True)
-    write_json(output / "extended.json", {"schema_version": 1, **context, "provider_catalog": catalog_ref,
-                                         "artifacts": extended}, exclusive=True)
-    receipt["stage"] = "extended"
-    runs = supplement(output, context, extended)
+    supplements = []
+    if mode == "extended":
+        write_json(output / "extended.json", {"schema_version": 1, **context, "provider_catalog": catalog_ref,
+                                             "artifacts": extended}, exclusive=True)
+        receipt["stage"] = "extended"
+        runs = supplement(output, context, extended)
+        supplements.extend(("--local-full-manifest", str(output / "local-full.json")))
     if run_actual:
         receipt["stage"] = "actual-64k-execution"
         require(not actual and not cases, "Select one source for 64 KiB evidence")
         actual, cases = run_guests(output, manifest, context)
-        receipt["guest_manifests"] = [identity(actual), identity(cases)]
     receipt["stage"] = "reader"
     destination = output / "replay"
-    guest_args = []
     if actual and cases:
-        guest_args = ["--actual-64k-manifest", str(actual), "--actual-64k-cases-manifest", str(cases)]
-    result = subprocess.run(
-        [sys.executable, "-B", str(ROOT / "scripts/evidence_m3_native.py"), "--repo", str(ROOT),
-         "--manifest", str(manifest), "--source-commit", context["source_commit"], "--toolchain-archive", str(archive),
-         "--local-full-manifest", str(output / "local-full.json"), *guest_args, "--output-dir", str(destination)],
-        cwd=ROOT, env={key: value for key, value in os.environ.items() if key not in ("GITHUB_TOKEN", "GH_TOKEN")},
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        receipt["guest_manifests"] = [identity(actual), identity(cases)]
+        supplements.extend(("--actual-64k-manifest", str(actual), "--actual-64k-cases-manifest", str(cases)))
+    with (output / "reader.stdout.log").open("xb") as stdout, (output / "reader.stderr.log").open("xb") as stderr:
+        result = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "scripts/evidence_m3_native.py"), "--repo", str(ROOT),
+             "--manifest", str(manifest), "--source-commit", context["source_commit"], "--toolchain-archive", str(archive),
+             *supplements, "--output-dir", str(destination)],
+            cwd=ROOT, env={key: value for key, value in os.environ.items() if key not in ("GITHUB_TOKEN", "GH_TOKEN")},
+            stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr, check=False)
     receipt["reader_exit_code"] = result.returncode
     require(result.returncode == 0, "Strict M3 replay failed")
     receipt["stage"] = "verdict"
     verdict = destination / "native-evidence.json"
-    if not guest_args:
-        receipt.update(status="blocked", stage="actual-64k", pending_required=sorted(GUEST_SCOPES),
-                       native_evidence=identity(verdict))
-        return
-    check_verdict(verdict, context, manifest, runs, toolchain)
+    report = check_native_verdict(verdict, context, manifest, toolchain)
+    if mode == "extended":
+        check_extended_verdict(report, context, runs)
+        if not actual or not cases:
+            receipt.update(status="blocked", stage="actual-64k", pending_required=sorted(GUEST_SCOPES),
+                           native_evidence=identity(verdict))
+            return
+        check_guest_verdict(report, actual, cases, receipt["guest_manifests"])
     receipt.update(status="pass", native_evidence=identity(verdict))
 
 
@@ -349,6 +370,7 @@ def main():
     parser.add_argument("--actual-64k-manifest", type=Path)
     parser.add_argument("--actual-64k-cases-manifest", type=Path)
     parser.add_argument("--run-actual-64k", action="store_true")
+    parser.add_argument("--mode", choices=("native", "extended"), default="extended")
     args = parser.parse_args()
     output = args.output_dir.absolute()
     token = os.environ.pop("GITHUB_TOKEN", "")
@@ -363,9 +385,18 @@ def main():
                "release_ready": False}
     try:
         require(token and token.isascii() and not any(char.isspace() for char in token), "Invalid Actions read token")
-        replay(output, receipt, token, args.actual_64k_manifest, args.actual_64k_cases_manifest, args.run_actual_64k)
+        replay(output, receipt, token, args.actual_64k_manifest, args.actual_64k_cases_manifest,
+               args.run_actual_64k, args.mode)
     except Exception as error:
         receipt["error_type"] = type(error).__name__
+        # Preserve the failing check without recording signed URLs or request headers.
+        trace = error.__traceback__
+        while trace.tb_next and Path(trace.tb_next.tb_frame.f_code.co_filename).parent == Path(__file__).parent:
+            trace = trace.tb_next
+        receipt["failure"] = {"file": Path(trace.tb_frame.f_code.co_filename).name,
+                              "function": trace.tb_frame.f_code.co_name, "line": trace.tb_lineno}
+        if isinstance(error, urllib.error.HTTPError):
+            receipt["http_status"] = error.code
     write_json(output / "receipt.json", receipt, exclusive=True)
     print(f"M3 PR replay {receipt['status']} at {receipt['stage']}")
     return int(receipt["status"] != "pass")

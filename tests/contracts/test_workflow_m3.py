@@ -646,10 +646,14 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertCountEqual(jobs['targeted']['needs'], dependencies)
         self.assertCountEqual(jobs['extended-endurance']['needs'], ['m3-plan', 'supply'])
         replay = jobs['pr-replay']
-        self.assertEqual(replay['if'], "${{ github.event_name == 'pull_request' && " + extended + " }}")
+        self.assertEqual(replay['if'], "${{ always() && !cancelled() && github.event_name == 'pull_request' && "
+                         "needs.m3-plan.result == 'success' && needs.native.result == 'success' && "
+                         f"(({native} && needs.extended-endurance.result == 'skipped') || "
+                         f"({extended} && needs.extended-endurance.result == 'success'))" + " }}")
         self.assertCountEqual(replay['needs'], ['m3-plan', 'native', 'extended-endurance'])
         self.assertEqual(replay['permissions'], {'contents': 'read', 'actions': 'read'})
-        self.assertEqual(replay['outputs'], {'plan_id': '${{ steps.replay.outputs.plan_id }}'})
+        self.assertEqual(replay['outputs'], {'plan_id': '${{ steps.replay.outputs.plan_id }}',
+                                             'mode': '${{ steps.replay.outputs.mode }}'})
         reader = next(step for step in replay['steps'] if step.get('id') == 'replay')
         checkouts = [step['with'] for step in replay['steps'][1:] if step.get('uses') == 'actions/checkout@v7']
         self.assertEqual([step['path'] for step in checkouts], ['.cache/guest-base', '.cache/guests'])
@@ -658,8 +662,16 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertTrue(any('arm64_guest.py prepare' in step.get('run', '') for step in replay['steps']))
         self.assertNotIn('if', reader)
         self.assertEqual(reader['shell'], 'bash')
-        self.assertEqual(reader['run'].splitlines()[0],
-                         'python scripts/ci_m3_replay.py --output-dir out/m3-replay --run-actual-64k')
+        self.assertTrue(all(step.get('if') == '${{ ' + extended + ' }}' for step in replay['steps'][3:-2]))
+        self.assertEqual(reader['env']['M3_MODE'], '${{ needs.m3-plan.outputs.m3_mode }}')
+        self.assertEqual(reader['run'].splitlines(), [
+            "args=(--mode \"$M3_MODE\")",
+            "if [[ \"$M3_MODE\" == extended ]]; then args+=(--run-actual-64k); fi",
+            "python scripts/ci_m3_replay.py --output-dir out/m3-replay \"${args[@]}\"",
+            "printf 'plan_id=%s\\nmode=%s\\n' \"$PLAN_ID\" \"$M3_MODE\" >> \"$GITHUB_OUTPUT\""])
+        retained = replay['steps'][-1]['with']['path'].splitlines()
+        self.assertIn('out/m3-replay/replay/*.json', retained)
+        self.assertIn('out/m3-replay/reader.*.log', retained)
         self.assertEqual(reader['env']['PLAN_ID'], '${{ needs.m3-plan.outputs.plan_id }}')
         supply = " && ".join(f"needs.supply.outputs.{key} != ''"
                              for key in ('artifact-id', 'sdk-artifact-id', 'c-artifact-id'))
@@ -738,7 +750,7 @@ class M3WorkflowContract(unittest.TestCase):
             with self.subTest(label=label), patch.dict(node, change), self.assertRaises(AssertionError):
                 self.check_m3_routing(workflow)
 
-    def test_targeted_matrix_runs_groups_with_all_original_inputs_and_uploads_only_results(self):
+    def test_targeted_matrix_uploads_results_and_the_actual_oracle_executables(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         job = jobs['targeted']
         self.assertEqual(job['runs-on'], '${{ matrix.runner }}')
@@ -770,7 +782,8 @@ class M3WorkflowContract(unittest.TestCase):
         upload = steps[-1]
         self.assertEqual(upload['uses'], 'actions/upload-artifact@v7')
         self.assertEqual(upload['if'], '${{ always() }}')
-        self.assertEqual(upload['with'], {'name': 'm3-targeted' + NATIVE_ARTIFACT_SUFFIX, 'path': 'out/m3-ci/results/',
+        self.assertEqual(upload['with'], {'name': 'm3-targeted' + NATIVE_ARTIFACT_SUFFIX,
+                                         'path': 'out/m3-ci/results/\n.cache/node-oracle/v24.21.0/executables/${{ matrix.target }}/',
                                          'include-hidden-files': True, 'if-no-files-found': 'error', 'retention-days': 7})
 
     def test_five_native_targets_consume_exact_ubuntu_supply(self):

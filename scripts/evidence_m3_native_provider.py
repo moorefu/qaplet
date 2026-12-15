@@ -178,6 +178,8 @@ def same_repository(repository, provider):
 def pull_request_identity(reference, provider, number, repo):
     """Bind the API head to the second parent of the exact tested merge."""
     event, original = event_original(reference, "pull_request_event")
+    require(matches_event_attempt(event, "pull_request", provider["attempt"]),
+            "Pull request event or attempt differs from provider")
     pull = event["pull_request"]
     require(all(positive(value) and str(value) == number for value in (event["number"], pull["number"])),
             "Pull request number differs from the selected merge ref")

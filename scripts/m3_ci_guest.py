@@ -62,6 +62,17 @@ def oracle_inputs(root, staged, output, acquisition):
     return cache
 
 
+def observer_inputs(runtime, libraries):
+    yield runtime["bundle"]
+    yield from runtime["packages"]
+    yield from libraries["members"]
+    for package in libraries["packages"].values():
+        yield package["archive"]
+    for metadata in (*runtime["metadata"], libraries["metadata"]):
+        yield metadata["release"]
+        yield metadata["index"]
+
+
 def path_mappings(cache, support, oracle, acquisition, runtime, libraries):
     script = PurePosixPath(runtime["source"]["path"])
     require(script.name == "45-arm64-python.py", "Invalid Python observer source")
@@ -75,11 +86,7 @@ def path_mappings(cache, support, oracle, acquisition, runtime, libraries):
     bind(script.parent, support)
     for record in (acquisition["checksums"], acquisition["signature"]["original"]):
         bind(PurePosixPath(record["path"]).parent, oracle)
-    records = [runtime["bundle"], *runtime["packages"], *libraries["members"],
-               *(package["archive"] for package in libraries["packages"].values())]
-    for metadata in (*runtime["metadata"], libraries["metadata"]):
-        records.extend((metadata["release"], metadata["index"]))
-    for record in records:
+    for record in observer_inputs(runtime, libraries):
         original = PurePosixPath(record["path"])
         prefix = original.parent.parent
         require(".." not in original.parts and prefix.parts[-2:] == (".cache", "guests"),

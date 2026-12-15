@@ -95,7 +95,7 @@ CLI 相关 Cross 和所有 Full 设置 run_cli：Ubuntu portable producer 执行
 | M0 手工 full / RC tag | Full + M3 五原生、Linux/Windows x64 各 10000 mixed + 一小时 Soak | 固定提交、独立严格回读；发行另判，不能替代 M8 24 小时 |
 | M3 单独手工 native / native-and-soak | 仅 M3 原生 / 加双端扩展，保留原有手工入口 | 不能单独替代 M0 或授予资格 |
 
-以实际 push before/after 和 PR merge-base 取差异，禁用 rename 合并以保留旧路径。新增非说明文件、删除、类型变化、空差异、未知路径、公共 ABI、共享资源、配方与评估器要求 Full 准入。缺失提交拒绝计划。新分支用实际树。轻量名单还包括 docs/guides 和 docs/notes 下的 Markdown 以及任务说明和票据。构建输入、合同与发布政策须单独核对。M4–M7 仍为 planned，新增实现时同时登记路径、能力组、真实执行与失败用例。
+以实际 push before/after 和 PR merge-base 取差异，禁用 rename 合并以保留旧路径。新增非说明文件、删除、类型变化、空差异、未知路径、公共 ABI、共享资源、配方与评估器要求 Full 准入。缺失提交拒绝计划。新分支用实际树。轻量名单还包括 docs/guides 和 docs/notes 下的 Markdown 以及 .scratch 下各任务的 README 与 map。问题票据可能定义验收合同，按未知风险保守处理。构建输入、合同与发布政策须单独核对。M4–M7 仍为 planned，新增实现时同时登记路径、能力组、真实执行与失败用例。
 
 ```sh
 python scripts/ci_tiers.py plan --event-name push --event-json out/event.json --ref refs/heads/topic --report out/plan.json
@@ -111,7 +111,9 @@ python scripts/m3_ci.py groups --groups files --supply out/m3-ci/supply --commit
 
 M0 保留 `build` 作为 always 最终检查。M3 的 `m3-gate` 与 build 从实际事件、检出提交和锁重新计算选择，核对输出并传递同一 plan_id。选中 Job 非成功、缺少所需供应 ID、Full 缺离线或 Core 等均不通过。page-gap 按真实缺口判定。用 `ci_tiers.py gate` 或 `m3-gate` 加 `--needs-json FILE --commit TESTED_SHA` 和相同事件参数离线复验。使用原检出和原事件，PR 传被测合并 SHA。复验只判给定数据，不认证来源。
 
-高风险 PR 的 `pr-replay` 使用只读 Actions 权限和 `ci_m3_replay.py`。只接受同仓库的 `refs/pull/N/merge`，核对受测 Git 对象的两个有序父提交、事件、PR head、run 和 attempt。分支路径仍要求 catalog 与受测提交完全一致。收集 6 件供应与输入、5 对原生结果和 2 件扩展归档，核对 provider、摘要与长度，调用原 `evidence_m3_native.py` 复验五原生和双端各两项耐久。缺原件、错父提交、过期、fork、错 attempt 或任一读回失败均阻断。手工 M3 仍欠 M0，手工完整资格和 RC 仍须独立回读。计划与 Job 成功不能代替原 ZIP、逐项严格回读或发行授权。
+选中 M3 的 PR 的 `pr-replay` 使用只读 Actions 权限和 `ci_m3_replay.py`。只接受同仓库的 `refs/pull/N/merge`，核对受测 Git 对象的两个有序父提交、事件、PR head、run 和 attempt。分支路径仍要求 catalog 与受测提交完全一致。普通 PR 核对 6 件供应与输入及 5 对原生归档的 provider、摘要和长度，调用原 `evidence_m3_native.py` 逐项复验五原生和连续性。高风险 PR 另需 2 件扩展归档和双端各两项耐久，以及下列真实来宾。门禁同时核对计划和实际回读模式。缺原件、错父提交、过期、fork、错 attempt 或任一读回失败均阻断。手工 M3 仍欠 M0，手工完整资格和 RC 仍须独立回读。计划与 Job 成功不能代替原 ZIP、逐项严格回读或发行授权。
+
+定向差分结果同时留存该目标的 Node 可执行文件。严格回读归档含目标选择、各矩阵报告、读取器双流及阶段收据。预检错误保留异常类型、源位置和适用的 HTTP 状态，不记录下载凭据。两份 64 KiB 选择及逐项原件按路径、摘要、长度和报告 ID 复核。
 
 两份计划在 `event_inputs` 中保留重算需要的差异端点、默认分支或调度输入。离线可直接将原计划 JSON 作为 `--event-json`，传相同 `--event-name`、`--ref` 及原 `--needs-json`。读取器用原提交重新计算摘要，Actions 门禁只接受实际事件。RC 的 M3 计划归档还保留原始 `push-event.json`，对标签回读另传 `push_event` 的绝对路径、长度和 SHA-256，并提供可按原名解引用的真实 Git 标签。只有 `v*rc*` 和 `v*RC*` 匹配的标签推送适用。分支原件仍使用原合同。同仓 PR 的独立严格路径绑定经授权的仓库身份，不接受 fork 或无有效双亲的提交。
 
