@@ -79,7 +79,7 @@ def dual_channel_source(childargs, controlled_read=False):
 
 
 def execute(args, report, directory, name, argv, code, expected, stderr=b"", data=b"", pipes=False, error_contains=False,
-            output_fault=None, null_stdin=False):
+            output_fault=None, null_stdin=False, drive_entry=False):
     work=directory/name;work.mkdir()
     if not null_stdin:(work/"stdin.bin").write_bytes(data)
     started=now(); timed_out=False; flags=[]; threads=[]; failure=None
@@ -142,10 +142,24 @@ def execute(args, report, directory, name, argv, code, expected, stderr=b"", dat
         if null_stdin:native["stdin"]="Windows NUL"
     else:
         with (work/"stdin.bin").open("rb") as fi,(work/"stdout.log").open("wb") as fo,(work/"stderr.log").open("wb") as fe:
-            p=subprocess.Popen(list(map(str,argv)),cwd=work,stdin=fi,stdout=fo,stderr=fe,start_new_session=os.name!="nt")
+            environment = None
+            if drive_entry:
+                # Exercise the drive elision even when the hosted checkout is on D:.
+                if len(work.drive) != 2 or work.drive[1] != ":":
+                    raise BuildError("Windows CLI drive regression needs a local drive")
+                environment = dict(os.environ, COSMOSDRIVE=work.drive)
+                entry = work / "entry.mjs"
+                entry.write_bytes(b"import process from 'node:process'; import {fileURLToPath} from 'node:url';\n"
+                                  b"process.stdout.write([process.cwd(),process.argv[1],fileURLToPath(import.meta.url),"
+                                  b"process.execPath].join('\\n'));\n")
+                expected = "\n".join(map(str, (work, entry, entry, argv[0]))).encode()
+            p=subprocess.Popen(list(map(str,argv)),cwd=work,stdin=fi,stdout=fo,stderr=fe,
+                               start_new_session=os.name!="nt",env=environment)
             try:p.wait(timeout=args.timeout)
             except subprocess.TimeoutExpired:timed_out=True;p.kill();p.wait()
         stdout=(work/"stdout.log").read_bytes();errors=(work/"stderr.log").read_bytes();native={"route":"actual synchronous regular files"}
+    if drive_entry:
+        native.update(COSMOSDRIVE=work.drive, entry=identity(entry))
     (work/"stdout.log").write_bytes(stdout);(work/"stderr.log").write_bytes(errors)
     command={"argv":list(map(str,argv)),"cwd":str(work),"started_at":started,"finished_at":now(),"exit_code":p.returncode,
         "timed_out":timed_out,"timeout_seconds":args.timeout,"stdout_log":str(work/"stdout.log"),"stderr_log":str(work/"stderr.log")}
@@ -257,6 +271,8 @@ def run_m3_windows_diagnostics(args, report, directory, artifacts, cli, modules)
             b"qaplet: code=6 UNSUPPORTED\n", pipes=True, null_stdin=True)
     help_bytes = next(stdout.encode() for name, _, _, stdout, _ in sdk.CLI_CASES if name == "help")
     append_egress_cases(args, report, directory, relay, help_bytes)
+    execute(args, report, directory, "node-implicit-drive",
+            [cli, "run", "--compat=node", "entry.mjs"], 0, b"", drive_entry=True)
     if before != [identity(path) for path in (cli, relay)]:
         raise BuildError("Supplied CLI/relay fixture bytes changed")
     record_supplied_cli(report, cli)
@@ -300,7 +316,7 @@ def main():
         cli, modules = supplied / "qaplet.com", supplied / "sdk/modules"
         if args.m3_windows_diagnostics:
             run_m3_windows_diagnostics(args, report, directory, artifacts, cli, modules)
-            reason = "Actual supplied Windows CLI Node stdin refusal and controlled relay egress"
+            reason = "Actual supplied Windows CLI Node stdin refusal, controlled relay egress and default drive paths"
         else:
             run_supplied(args, report, directory, artifacts, loader, cli, modules)
             reason = "Actual supplied CLI and public SDK contrast; signal/cleanup-budget specialty deferred to ticket 22"

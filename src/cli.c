@@ -25,6 +25,7 @@ int qaplet_utf8_valid(const char *,size_t);
 #include <sys/stat.h>
 #include "libc/dce.h"
 #include "pipe_write.h"
+#include "node_native_path.h"
 #include "libc/nt/console.h"
 #include "libc/nt/events.h"
 #include "libc/nt/dll.h"
@@ -101,15 +102,12 @@ static qaplet_code node_environment(qaplet_string **output,size_t *count){
   if(code){free(env);return code;}*output=env;*count=pairs;return QAPLET_OK;
 }
 static char *node_launch_path(const char *native){
-  size_t n=strlen(native);if(n>32768)return NULL;
-  int drive=IsWindows() && n>=3 && native[0]=='/' && native[2]=='/';
-  char *path=malloc(n+1);if(!path)return NULL;memcpy(path,native,n+1);
-  if(drive){path[0]=native[1];path[1]=':';}
-  if(IsWindows())for(char *p=path;*p;++p)if(*p=='/')*p='\\';return path;
+  size_t size=node_display_size(native);if(size-1>32768)return NULL;
+  char *path=malloc(size);if(path)node_display_copy(path,native);return path;
 }
 static char *node_entry_path(const char *input,qaplet_code *code){
   char *native=realpath(input,NULL),*path=NULL;int error=errno;
-  if(native){if(strlen(native)>32768)*code=QAPLET_RESOURCE_LIMIT;else{path=node_launch_path(native);if(!path)*code=QAPLET_MEMORY_LIMIT;}free(native);return path;}
+  if(native){if(node_display_size(native)-1>32768)*code=QAPLET_RESOURCE_LIMIT;else{path=node_launch_path(native);if(!path)*code=QAPLET_MEMORY_LIMIT;}free(native);return path;}
   if(error==ENOMEM){*code=QAPLET_MEMORY_LIMIT;return NULL;}
 #ifdef __x86_64__
   if(IsWindows()&&error==ENOLINK){
@@ -117,7 +115,7 @@ static char *node_entry_path(const char *input,qaplet_code *code){
      * launcher spelling; the Runtime performs actual target canonicalization
      * under its native storage/handle quotas. This bootstrap creates no handle. */
     size_t length=strlen(input);
-    if(length>32768){*code=QAPLET_RESOURCE_LIMIT;return NULL;}
+    if(node_display_size(input)-1>32768){*code=QAPLET_RESOURCE_LIMIT;return NULL;}
     if(!qaplet_utf8_valid(input,length)){*code=QAPLET_INVALID_UTF8;return NULL;}
     char *display=node_launch_path(input);if(!display){*code=QAPLET_MEMORY_LIMIT;return NULL;}
     intptr_t module=GetModuleHandleW(u"kernel32.dll");
