@@ -119,7 +119,8 @@ class PreviewBackend(unittest.TestCase):
                 self.host["cases"] = []
                 host = self.host["host"]
                 host.update(os="Darwin", cpu=arch, execution_arch=arch, translation={})
-                self.host["ci"].update(runner_os="macOS", runner_arch="ARM64" if arch == "aarch64" else "X64")
+                self.host["ci"].update(runner_os="macOS", image_os="macos15",
+                                       runner_arch="ARM64" if arch == "aarch64" else "X64")
                 loader = self.root / ("ape-" + arch + ".macho")
                 loader.write_bytes(b"test loader")
                 self.host["loader"] = identity(loader)
@@ -243,6 +244,21 @@ class PreviewBackend(unittest.TestCase):
                               (7, {"phase": "supplementary"}), (-1, {"byte": 0})):
             with self.subTest(index=index), patch.dict(actions[index], change), self.assertRaises(ValueError):
                 self.replay_fixture(m2_tty)
+
+    def test_missing_or_conflicting_execution_is_rejected(self):
+        measured = self.host["host"]
+        for key, value in (("os", "Linux"), ("execution_arch", "aarch64"), ("kernel", "other"),
+                           ("page_size", 65536), ("execution_mode", "emulated-system")):
+            for change in ({key: value}, {}):
+                execution = dict(measured)
+                del execution[key]
+                execution.update(change)
+                with self.subTest(key=key, change=change), patch.dict(self.host, execution=execution):
+                    with self.assertRaisesRegex(ValueError, "execution contradicts"):
+                        self.evaluate()
+        del self.host["execution"]
+        with self.assertRaisesRegex(ValueError, "execution contradicts"):
+            self.evaluate()
 
     def test_platform_contradictions_are_rejected(self):
         for report, os_name in ((self.host, "Linux"), (self.sdk, "Windows"), (self.build, "macOS")):

@@ -1150,6 +1150,11 @@ def validate_preview_backend(module, incoming, producer, evidence, commit, loade
             records.extend(dict(row, terminal_command=terminal) for row in rows)
     if not stdio:
         module.collect_observations(replay, records, suite, probe, host, suite["timeout_seconds"])
+    # stdio retains the whole host. The other three collectors emit the
+    # execution fields they actually use when interpreting observations.
+    measured = host if stdio else replay["execution"]
+    require(canonical(incoming.get("execution")) == canonical(measured),
+            "Preview backend execution contradicts measured native host")
     require(canonical(replay["cases"]) == canonical(incoming["cases"])
             and incoming["required_cases"] == sorted(row["case_id"] for row in replay["cases"]),
             "Backend raw probe observations or case commands differ")
