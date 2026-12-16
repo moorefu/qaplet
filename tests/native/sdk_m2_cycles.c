@@ -11,6 +11,12 @@
 #include "libc/nt/dll.h"
 
 #define CYCLE(c) do { if (!(c)) { fprintf(stderr,"cycles line %d: %s errno=%d\n",__LINE__,#c,errno); return 1; } } while (0)
+#include <stdbool.h>
+#include <sys/resource.h>
+#define QAPLET_DARWIN_OBSERVER_ONLY
+#include "sdk_node_endurance.c"
+#undef QAPLET_DARWIN_OBSERVER_ONLY
+
 typedef struct {
   uint64_t completed, failed, created, closed, quiescent, destroyed, baseline_checks;
   uint64_t work, events, timer, stdio, tty, child_reaped, child_eof, producer_joined;
@@ -60,7 +66,8 @@ static int initialize_observer(void) {
     return 0;
   }
 #endif
-  CYCLE(!IsWindows());return 0;
+  if(IsXnu())return darwin_initialize_observer();
+  CYCLE(IsLinux());return 0;
 }
 static unsigned native_pid(void) {
 #if defined(__x86_64__)
@@ -68,11 +75,12 @@ static unsigned native_pid(void) {
 #endif
   return getpid();
 }
-static unsigned native_tid(void) {
+static uint64_t native_tid(void) {
 #if defined(__x86_64__)
   if(IsWindows())return windows_observer.tid;
 #endif
-  return getpid(); /* The fixture owner is the process main thread. */
+  if(IsXnu())return darwin_observer.owner;
+  return getpid(); /* Linux main thread. */
 }
 static int os_resources(uint64_t *handles,uint64_t *threads) {
   *handles=*threads=0;
@@ -106,14 +114,14 @@ static int os_resources(uint64_t *handles,uint64_t *threads) {
     }
     return 0;
   }
-  return 0; /* Other native targets need their explicit OS observer. */
+  return darwin_resources(handles,threads);
 }
 
 static int record(const char *type) {
   CYCLE(native_pid() && native_tid());
   char line[4096];
   int n=snprintf(line,sizeof(line),
-    "{\"type\":\"%s\",\"mode\":\"%s\",\"phase\":\"%s\",\"process_id\":%u,\"owner_thread_id\":%u,"
+    "{\"type\":\"%s\",\"mode\":\"%s\",\"phase\":\"%s\",\"process_id\":%u,\"owner_thread_id\":%" PRIu64 ","
     "\"requested\":%" PRIu64 ",\"completed\":%" PRIu64 ",\"failed\":%" PRIu64 ",\"elapsed_ms\":%.6f,"
     "\"created\":%" PRIu64 ",\"runtime_instances\":%" PRIu64 ",\"closed\":%" PRIu64 ",\"quiescent\":%" PRIu64 ",\"destroyed\":%" PRIu64 ","
     "\"native_cleanup_complete\":%s,\"baseline_checks\":%" PRIu64 ",\"work\":%" PRIu64 ",\"events\":%" PRIu64 ",\"timer\":%" PRIu64 ","
@@ -137,7 +145,8 @@ static int record(const char *type) {
     totals.idle_wait_calls,totals.idle_wait_requested_ms,totals.idle_wait_elapsed_ms,totals.baseline_handles,totals.baseline_helpers,
     totals.baseline_workers,totals.baseline_keepalive_tokens,totals.baseline_frozen ? "true":"false",IsWindows() ? 1:0,
     totals.quiescent_helpers,totals.quiescent_workers,totals.quiescent_keepalive_tokens,
-    IsWindows() ? "GetProcessHandleCount+Toolhelp32Threads":IsLinux() ? "/proc/self/fd+/proc/self/task":"not_measured",
+    IsWindows() ? "GetProcessHandleCount+Toolhelp32Threads":IsLinux() ? "/proc/self/fd+/proc/self/task":
+    "XNU proc_info(PROC_PIDLISTFDS+PROC_PIDLISTTHREADIDS+PROC_PIDTASKINFO)",
     totals.os_handles_before,totals.os_threads_before,totals.os_handles_after,totals.os_threads_after,
     totals.os_initial_handles,totals.os_initial_threads,totals.warmup_instances);
   CYCLE(n>0 && (size_t)n<sizeof(line));
@@ -473,7 +482,7 @@ int main(int argc,char **argv) {
   if(!code)code=os_resources(&totals.os_handles_after,&totals.os_threads_after);
   /* OS background threads may retire during a long run. Retain both actual
    * values and reject growth above the one frozen post-warmup baseline. */
-  if(!code && (IsLinux() || IsWindows()))code=totals.os_handles_after>totals.os_handles_before || totals.os_threads_after>totals.os_threads_before;
+  if(!code)code=totals.os_handles_after>totals.os_handles_before || totals.os_threads_after>totals.os_threads_before;
   if(code)++totals.failed;
   totals.phase=code ? "failed":"finished";
   if(record("final"))code=1;

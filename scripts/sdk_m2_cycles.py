@@ -67,6 +67,15 @@ def inspect(stdout, stderr, exit_code, mode, requested):
     return final
 
 
+def prepare_cycle_artifact(path, system):
+    # The macOS arm64 loader checks execute permission even when invoked
+    # explicitly. GitHub artifact download does not preserve that bit.
+    if system == "Darwin" and not os.access(path, os.X_OK):
+        path.chmod(path.stat().st_mode | 0o100)
+        if not os.access(path, os.X_OK):
+            raise ValueError("The supplied Darwin C9 APE is not executable")
+
+
 def build(args, report, directory):
     import ape_helpers
     import sdk
@@ -92,6 +101,7 @@ def build(args, report, directory):
         archive.extractall(external)
     sdk.check_package(producer, external, check_archive=False)
     shutil.copyfile(ROOT / "tests/native/sdk_m2_cycles.c", external / "sdk/cycles.c")
+    shutil.copyfile(ROOT / "tests/native/sdk_node_endurance.c", external / "sdk/sdk_node_endurance.c")
     retained = directory / "compiler-inputs"
     retained.mkdir()
     inputs = []
@@ -196,6 +206,7 @@ def main():
                           producer_report=identity(args.producer), fixture_producer=identity(args.fixture_producer))
             measured_host(args, report, directory)
             loader = select_loader(args, report)
+            prepare_cycle_artifact(artifact, report["host"]["os"])
             work = directory / args.mode
             work.mkdir()
             file = work / "input.bin"
@@ -224,9 +235,11 @@ def main():
                 stdout = Path(executed["stdout_log"]).read_bytes()
                 stderr = Path(executed["stderr_log"]).read_bytes()
             progress = work / "cycles-progress.ndjson"
-            final = inspect(progress.read_bytes(), stderr, executed["exit_code"], args.mode, args.requested)
             if executed["timed_out"]:
                 raise BuildError("Outer timeout is incomplete")
+            if executed["exit_code"] != 0 and not progress.is_file():
+                raise BuildError(f"Cycle process exited {executed['exit_code']} before recording progress. See {executed['stderr_log']}")
+            final = inspect(progress.read_bytes(), stderr, executed["exit_code"], args.mode, args.requested)
             report["cases"].append({"case_id": "m2-" + args.mode, "status": "pass", "required": True,
                                     "observations": final, "command": executed, "artifact": identity(artifact),
                                     "progress": identity(progress),

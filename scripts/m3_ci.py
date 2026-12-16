@@ -271,7 +271,10 @@ def verify_cycle_supply(supply, lineage, evidence, *, product_checkout=ROOT, ori
 
     external = PurePosixPath(fixture['external_directory'])
     expected = {row['file']: row for row in producer['sdk']['components']}
-    expected['sdk/cycles.c'] = identity(product_checkout / 'tests/native/sdk_m2_cycles.c')
+    cycle_source = product_checkout / 'tests/native/sdk_m2_cycles.c'
+    expected['sdk/cycles.c'] = identity(cycle_source)
+    if b'#include "sdk_node_endurance.c"' in cycle_source.read_bytes():
+        expected['sdk/sdk_node_endurance.c'] = identity(product_checkout / 'tests/native/sdk_node_endurance.c')
     retained = set()
     for row in fixture['compiler_inputs']:
         name = PurePosixPath(row['original']['path']).relative_to(external).as_posix()
@@ -349,10 +352,13 @@ def verify_cycle_console(child, recorded, raw, work, launch, progress, evidence,
             'C9 Windows ConPTY stdout does not contain the selected APE terminal framing')
 
 
-def verify_windows_cycle_observer(samples, mode):
+def verify_native_cycle_observer(samples, mode, windows):
+    from sdk_node_endurance import DARWIN_RESOURCE_SOURCE
+
+    source = 'GetProcessHandleCount+Toolhelp32Threads' if windows else DARWIN_RESOURCE_SOURCE
     ready, baseline, *progress, final = samples
     require([ready['type'], baseline['type'], final['type']] == ['ready', 'os-baseline', 'final'] and
-            all(row['type'] == 'progress' for row in progress), 'C9 Windows post-warmup OS baseline missing')
+            all(row['type'] == 'progress' for row in progress), 'C9 native post-warmup OS baseline missing')
     ids = ('process_id', 'owner_thread_id')
     resources = ('os_handles_before', 'os_threads_before')
     zeros = ('baseline_keepalive_tokens', 'quiescent_helpers', 'quiescent_workers', 'quiescent_keepalive_tokens')
@@ -360,9 +366,9 @@ def verify_windows_cycle_observer(samples, mode):
         require(all(type(sample[key]) is int and sample[key] > 0 and sample[key] == ready[key] for key in ids) and
                 type(sample['fixture_protocol_version']) is int and sample['fixture_protocol_version'] == 9 and
                 sample['observer_identity_verified'] is True and type(sample['observer_resolutions']) is int and
-                sample['observer_resolutions'] == 1 and sample['os_resource_source'] == 'GetProcessHandleCount+Toolhelp32Threads' and
+                sample['observer_resolutions'] == int(windows) and sample['os_resource_source'] == source and
                 all(type(sample[key]) is int and sample[key] == 0 for key in zeros),
-                'C9 Windows native observer identity or token/worker/helper cleanup differs')
+                'C9 native observer identity or token/worker/helper cleanup differs')
     require(all(type(ready[key]) is int and ready[key] > 0 for key in resources) and
             all(type(sample[key]) is int and sample[key] > 0 and sample[key] == baseline[key]
                 for sample in (baseline, *progress, final) for key in resources) and
@@ -370,26 +376,26 @@ def verify_windows_cycle_observer(samples, mode):
                 type(final['os_' + key + '_after']) is int and
                 0 < final['os_' + key + '_after'] <= baseline['os_' + key + '_before'] for key in ('handles', 'threads')) and
             all(sample['warmup_instances'] == 3 for sample in (baseline, *progress, final)),
-            'C9 Windows initial/frozen OS handle or thread observations differ')
+            'C9 initial/frozen OS handle or thread observations differ')
     for sample in (*progress, final):
         completed = sample['completed']
         instances = sample['runtime_instances']
         require(type(completed) is int and type(instances) is int and instances == completed and
                 sample['native_cleanup_complete'] is True and type(sample['baseline_checks']) is int and
                 sample['baseline_checks'] >= completed,
-                'C9 Windows physical Runtime or baseline barriers incomplete')
+                'C9 physical Runtime or baseline barriers incomplete')
         if mode == 'mixed':
             resources = ('work', 'events', 'timer', 'stdio', 'tty', 'child_reaped', 'child_eof', 'producer_joined')
             require(all(type(sample[key]) is int and sample[key] == completed for key in resources),
-                    'C9 Windows mixed physical resource barriers incomplete')
+                    'C9 mixed physical resource barriers incomplete')
             # The fixture selects normal, cancelled, and error outcomes by i % 3.
             outcomes = tuple(sample[key] for key in ('normal', 'cancelled', 'errors'))
             expected = ((completed + 2) // 3, (completed + 1) // 3, completed // 3)
             require(all(type(value) is int for value in outcomes) and outcomes == expected,
-                    'C9 Windows mixed outcome counts differ from the fixture sequence')
+                    'C9 mixed outcome counts differ from the fixture sequence')
 
 
-def verify_cycle_samples(progress, mode, count, *, windows):
+def verify_cycle_samples(progress, mode, count, *, windows, darwin=False):
     # Lifecycle and mixed emit after teardown every 100 cycles and at completion,
     # with additional time-based samples possible between those milestones.
     missing_milestones = set(range(100, count + 1, 100)) | {count}
@@ -407,8 +413,8 @@ def verify_cycle_samples(progress, mode, count, *, windows):
                 'C9 progress cleanup protocol, barriers or failure count differ')
         missing_milestones.discard(completed)
     require(not missing_milestones, f'C9 progress milestones missing: {sorted(missing_milestones)}')
-    if windows:
-        verify_windows_cycle_observer(samples, mode)
+    if windows or darwin:
+        verify_native_cycle_observer(samples, mode, windows)
 
 
 def run_legacy_cycles(args, report, output, supply, lineage, loader):
@@ -482,7 +488,7 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
                 require(type(protocol) is int and protocol == 9, 'C9 native evidence requires fixture protocol 9')
                 require(observed['requested'] == count,
                         'C9 actual native command or requested count differs')
-                verify_cycle_samples(progress, mode, count, windows=system == 'Windows')
+                verify_cycle_samples(progress, mode, count, windows=system == 'Windows', darwin=system == 'Darwin')
                 child_start, child_end = interval(child)
                 command_start, command_end = interval(recorded)
                 require(child_start <= command_start <= command_end <= child_end,

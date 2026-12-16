@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: MIT */
+/* Both package-external cycle hosts retain this translation unit. C9 only
+ * includes the Darwin observer, without the Node workload or its entry point. */
+#ifndef QAPLET_DARWIN_OBSERVER_ONLY
 /* Built from a public, sealed SDK outside the checkout. */
 #define _COSMO_SOURCE 1
 #include "qaplet.h"
@@ -239,6 +242,8 @@ static void report_handle_delta(void) {
 #endif
 }
 
+#endif /* !QAPLET_DARWIN_OBSERVER_ONLY */
+
 /* Cosmopolitan cannot call libproc on x86-64 Darwin. Its APE loader has no
  * dyld support. Use the XNU proc_info and thread_selfid syscall ABI on both
  * Darwin slices so the same post-destroy barrier is measured on each.
@@ -292,6 +297,38 @@ static int64_t darwin_pidinfo(int flavor, void *buffer, size_t size) {
   return bytes;
 }
 
+static int darwin_initialize_observer(void) {
+  CYCLE(IsXnu());
+  int64_t owner = darwin_call(xnu_thread_selfid, 0, 0, 0, 0, NULL, 0);
+  CYCLE(owner > 0);
+  darwin_observer.owner = owner;
+  return 0;
+}
+
+static int darwin_resources(uint64_t *handles, uint64_t *threads) {
+  CYCLE(IsXnu());
+  int64_t fd_bytes = darwin_pidinfo(xnu_list_fds, darwin_observer.fds, sizeof(darwin_observer.fds));
+  int64_t thread_bytes = darwin_pidinfo(xnu_list_thread_ids, darwin_observer.tids, sizeof(darwin_observer.tids));
+  size_t fd_stride = sizeof(darwin_observer.fds[0]), thread_stride = sizeof(darwin_observer.tids[0]);
+  CYCLE(fd_bytes > 0 && (uint64_t)fd_bytes < sizeof(darwin_observer.fds) && !(fd_bytes % fd_stride));
+  CYCLE(thread_bytes > 0 && (uint64_t)thread_bytes < sizeof(darwin_observer.tids) && !(thread_bytes % thread_stride));
+  *handles = fd_bytes / fd_stride;
+  *threads = thread_bytes / thread_stride;
+  bool owner_found = false;
+  for (size_t i = 0; i < *threads; ++i) owner_found |= darwin_observer.tids[i] == darwin_observer.owner;
+  CYCLE(owner_found);
+  struct darwin_task_info task = {0};
+  struct rusage usage;
+  CYCLE(darwin_pidinfo(xnu_task_info, &task, sizeof(task)) == sizeof(task) && task.resident_size > 0);
+  CYCLE(!getrusage(RUSAGE_SELF, &usage));
+  darwin_observer.rss_bytes = task.resident_size;
+  darwin_observer.cpu_microseconds = ((uint64_t)usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1000000 +
+      usage.ru_utime.tv_usec + usage.ru_stime.tv_usec;
+  return 0;
+}
+
+#ifndef QAPLET_DARWIN_OBSERVER_ONLY
+
 static int initialize_observer(void) {
 #if defined(__x86_64__)
   if(IsWindows()) {
@@ -317,12 +354,7 @@ static int initialize_observer(void) {
     return 0;
   }
 #endif
-  if (IsXnu()) {
-    int64_t owner = darwin_call(xnu_thread_selfid, 0, 0, 0, 0, NULL, 0);
-    CYCLE(owner > 0);
-    darwin_observer.owner = owner;
-    return 0;
-  }
+  if (IsXnu()) return darwin_initialize_observer();
   CYCLE(IsLinux());
   return 0;
 }
@@ -371,25 +403,7 @@ static int os_resources(uint64_t *handles,uint64_t *threads) {
     }
     return 0;
   }
-  CYCLE(IsXnu());
-  int64_t fd_bytes = darwin_pidinfo(xnu_list_fds, darwin_observer.fds, sizeof(darwin_observer.fds));
-  int64_t thread_bytes = darwin_pidinfo(xnu_list_thread_ids, darwin_observer.tids, sizeof(darwin_observer.tids));
-  size_t fd_stride = sizeof(darwin_observer.fds[0]), thread_stride = sizeof(darwin_observer.tids[0]);
-  CYCLE(fd_bytes > 0 && (uint64_t)fd_bytes < sizeof(darwin_observer.fds) && !(fd_bytes % fd_stride));
-  CYCLE(thread_bytes > 0 && (uint64_t)thread_bytes < sizeof(darwin_observer.tids) && !(thread_bytes % thread_stride));
-  *handles = fd_bytes / fd_stride;
-  *threads = thread_bytes / thread_stride;
-  bool owner_found = false;
-  for (size_t i = 0; i < *threads; ++i) owner_found |= darwin_observer.tids[i] == darwin_observer.owner;
-  CYCLE(owner_found);
-  struct darwin_task_info task = {0};
-  struct rusage usage;
-  CYCLE(darwin_pidinfo(xnu_task_info, &task, sizeof(task)) == sizeof(task) && task.resident_size > 0);
-  CYCLE(!getrusage(RUSAGE_SELF, &usage));
-  darwin_observer.rss_bytes = task.resident_size;
-  darwin_observer.cpu_microseconds = ((uint64_t)usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1000000 +
-      usage.ru_utime.tv_usec + usage.ru_stime.tv_usec;
-  return 0;
+  return darwin_resources(handles, threads);
 }
 
 static void darwin_resource_fields(uint64_t handles, uint64_t threads) {
@@ -1093,3 +1107,4 @@ int main(int argc, char **argv) {
   CYCLE(!fclose(barriers) && !fclose(progress_file));
   return 0;
 }
+#endif /* !QAPLET_DARWIN_OBSERVER_ONLY */

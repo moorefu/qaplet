@@ -351,7 +351,7 @@ def verify_c9_run(evidence, prefix, target, lane, handoff, producer, mode, count
             and observations["requested"] == observations["completed"] == count
             and type(observations["fixture_protocol_version"]) is int and observations["fixture_protocol_version"] == 9
             and observations["native_cleanup_complete"] is True, "Historical C9 final observations contradict raw replay")
-    verify_cycle_samples(progress, mode, count, windows=windows)
+    verify_cycle_samples(progress, mode, count, windows=windows, darwin=target in DARWIN_CYCLE_TARGETS)
     return {"status": "pass", "result": ref, "progress": progress_ref, "observations": observations}
 
 

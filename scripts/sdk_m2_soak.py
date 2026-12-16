@@ -585,7 +585,8 @@ def run_supplied(args):
         inputs = directory / 'inputs'
         inputs.mkdir()
         files = [ROOT / name for name in ('scripts/sdk_m2_soak.py', 'scripts/m2_soak_windows_sampler.ps1',
-                 'scripts/sdk_m2_cycles.py', 'tests/native/sdk_m2_cycles.c', 'tests/contracts/test_sdk_m2_soak.py',
+                 'scripts/sdk_m2_cycles.py', 'tests/native/sdk_m2_cycles.c', 'tests/native/sdk_node_endurance.c',
+                 'tests/contracts/test_sdk_m2_soak.py',
                  'scripts/m2_tty_terminal.py', 'scripts/workflow_support.py')]
         report['evaluator_inputs'] = snapshot_inputs(inputs, files + [args.build_report, args.fixture_producer])
         work = directory / 'work'

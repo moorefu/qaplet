@@ -323,9 +323,11 @@ class M3WorkflowContract(unittest.TestCase):
             producer_id = {'path': '/producer/sdk/build.json'}
             fixture = root / 'fixture.json'
             source = m3_ci.identity(ROOT / 'tests/native/sdk_m2_cycles.c')
+            observer = m3_ci.identity(ROOT / 'tests/native/sdk_node_endurance.c')
             m3_ci.write_json(fixture, dict(producer, status='pass', report_kind='qaplet-m2-cycles', scope='build',
                 artifacts=[dict(artifact_id, audit={'status': 'pass'})], packing=[],
-                compiler_inputs=[{'original': dict(source, path='/external/sdk/cycles.c'), 'retained': source}]))
+                compiler_inputs=[{'original': dict(source, path='/external/sdk/cycles.c'), 'retained': source},
+                                 {'original': dict(observer, path='/external/sdk/sdk_node_endurance.c'), 'retained': observer}]))
             fixture_id = m3_ci.identity(fixture)
             linux = ((None, None), ('created', 99), ('runtime_instances', 99), ('closed', 99),
                      ('quiescent', 99), ('destroyed', 99), ('completed', 99),

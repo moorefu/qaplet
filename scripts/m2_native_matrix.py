@@ -128,6 +128,11 @@ def validate_cycle(incoming, producer, evidence, mode, minimum):
     source_rows = [row for row in fixture["compiler_inputs"] if Path(row["original"]["path"]).name == "cycles.c"]
     require(len(source_rows) == 1 and same(source_rows[0]["retained"], identity(ROOT / "tests/native/sdk_m2_cycles.c")),
             "Actual public M2 cycle source required; M1 lifetime cannot substitute")
+    observer, = [row for row in fixture["compiler_inputs"]
+                 if Path(row["original"]["path"]).name == "sdk_node_endurance.c"]
+    require(same(observer["original"], observer["retained"]) and
+            same(observer["retained"], identity(ROOT / "tests/native/sdk_node_endurance.c")),
+            "Cycle Darwin observer source differs")
     for retained in fixture["compiler_inputs"]:
         evidence.read(retained["retained"])
     for packing in fixture["packing"]:
@@ -1202,7 +1207,8 @@ def evaluate(args, report):
     snapshot = directory / "selection.json"
     shutil.copyfile(args.selection, snapshot)
     declared = [*sorted((ROOT / "scripts").rglob("*.py")), ROOT / "scripts/m2_native_catalog.json",
-                ROOT / "tests/native/sdk_m2_cycles.c", ROOT / "tests/contracts/test_m2_native_matrix.py"]
+                ROOT / "tests/native/sdk_m2_cycles.c", ROOT / "tests/native/sdk_node_endurance.c",
+                ROOT / "tests/contracts/test_m2_native_matrix.py"]
     evaluator_inputs = []
     for source in declared:
         target = directory / "evaluator-inputs" / source.relative_to(ROOT)

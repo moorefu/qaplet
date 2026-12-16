@@ -11,6 +11,52 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class DarwinPreview(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "requires POSIX execute bits")
+    def test_transport_permissions_are_restored_only_for_the_darwin_owner(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from sdk_m2_cycles import prepare_cycle_artifact
+        with tempfile.TemporaryDirectory() as d:
+            ape = Path(d) / "cycles.com"
+            ape.write_bytes(b"supplied artifact")
+            ape.chmod(0o640)
+            prepare_cycle_artifact(ape, "Linux")
+            self.assertEqual(ape.stat().st_mode & 0o777, 0o640)
+            prepare_cycle_artifact(ape, "Darwin")
+            self.assertEqual(ape.stat().st_mode & 0o777, 0o740)
+            self.assertEqual(ape.read_bytes(), b"supplied artifact")
+            with patch("os.access", return_value=False), self.assertRaisesRegex(ValueError, "not executable"):
+                prepare_cycle_artifact(ape, "Darwin")
+
+    def test_darwin_observer_is_required_and_bound_to_the_frozen_baseline(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from m3_ci import verify_cycle_samples
+            from sdk_node_endurance import DARWIN_RESOURCE_SOURCE
+        ready = dict(type="ready", process_id=3, owner_thread_id=2**33 + 43,
+                     fixture_protocol_version=9, observer_identity_verified=True, observer_resolutions=0,
+                     baseline_keepalive_tokens=0, quiescent_helpers=0, quiescent_workers=0,
+                     quiescent_keepalive_tokens=0, os_resource_source=DARWIN_RESOURCE_SOURCE,
+                     os_handles_before=5, os_threads_before=1)
+        frozen = dict(ready, type="os-baseline", os_handles_before=6, os_threads_before=2,
+                      os_initial_handles=5, os_initial_threads=1, warmup_instances=3)
+        last = dict(frozen, type="progress", completed=100, runtime_instances=100, failed=0,
+                    native_cleanup_complete=True, baseline_checks=100, created=100, closed=100,
+                    quiescent=100, destroyed=100)
+        final = dict(last, type="final", os_handles_after=5, os_threads_after=1)
+
+        def replay():
+            data = b"".join(json.dumps(row).encode() + b"\n" for row in (ready, frozen, last, final))
+            verify_cycle_samples(data, "lifecycle", 100, windows=False, darwin=True)
+
+        replay()
+        for row, key, value in ((ready, "os_resource_source", "not_measured"),
+                                (frozen, "os_resource_source", "/proc/self/fd+/proc/self/task"),
+                                (last, "owner_thread_id", 43), (last, "os_threads_before", 3),
+                                (last, "observer_identity_verified", False), (last, "observer_resolutions", 1),
+                                (final, "os_handles_after", 7), (final, "os_threads_after", 3),
+                                (final, "os_handles_after", 0), (final, "os_initial_handles", 4)):
+            with self.subTest(key=key), patch.dict(row, {key: value}), self.assertRaises(ValueError):
+                replay()
+
     def test_darwin_supplement_uses_the_same_native_job_and_supply(self):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             import m3_ci
