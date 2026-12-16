@@ -243,10 +243,14 @@ def validate_cycle(incoming, producer, evidence, mode, minimum, *, product_check
     from core_gate import require, same
     from sdk_m2_cycles import inspect, verify_cycle_sources
 
-    require(len(incoming["cases"]) == 1, "Exactly one actual cycle command required")
+    require(incoming.get("status") == "pass" and incoming.get("scope") == "run"
+            and incoming.get("report_kind") == "qaplet-m2-cycles" and len(incoming["cases"]) == 1,
+            "Exactly one successful cycle execution required")
     case = incoming["cases"][0]
-    command = command_for(case)
-    require(case["case_id"] == "m2-" + mode, "M2 lifecycle/mixed command identity differs")
+    require(case.get("case_id") == "m2-" + mode and case.get("status") == "pass"
+            and case.get("required") is True and "commands" not in case and isinstance(case.get("command"), dict),
+            "Missing, ambiguous or unsuccessful mandatory cycle case")
+    command = case["command"]
     fixture = evidence.json(incoming["fixture_producer"])
     require(fixture["status"] == "pass" and fixture["report_kind"] == "qaplet-m2-cycles" and
             fixture["scope"] == "build" and fixture["sdk"] == producer["sdk"] and

@@ -98,7 +98,16 @@ class DarwinPreview(unittest.TestCase):
                 command["argv"][("loader", "ape", "mode", "count").index(mistake)] = "/other"
             if mistake == "missing-argv":
                 del command["argv"]
-            case = dict(case_id="m2-lifecycle", artifact=fixture["artifacts"][0], command=command, observations=final)
+            case = dict(case_id="m2-lifecycle", artifact=fixture["artifacts"][0], command=command, observations=final,
+                        status="pass", required=True)
+            if mistake in ("fail", "skip", "not_run", "timeout", "cancelled"):
+                case["status"] = mistake
+            if mistake in ("optional", "non-boolean"):
+                case["required"] = False if mistake == "optional" else 1
+            if mistake in ("status", "required"):
+                del case[mistake]
+            if mistake == "second-command":
+                case["commands"] = [dict(command, exit_code=1)]
             if mistake != "missing":
                 case["progress"] = dict(path=command["cwd"] + "/cycles-progress.ndjson", size_bytes=len(data),
                                         sha256=hashlib.sha256(data).hexdigest())
@@ -120,7 +129,8 @@ class DarwinPreview(unittest.TestCase):
             if mistake == "conflict":
                 commands.append(dict(command, exit_code=1, timed_out=True))
             host = dict(os="Darwin", execution_arch="aarch64", translation=translation)
-            incoming = dict(cases=[case], host=host, loader=loader, commands=commands,
+            incoming = dict(status="fail" if mistake == "failed-run" else "pass", scope="run",
+                            report_kind="qaplet-m2-cycles", cases=[case], host=host, loader=loader, commands=commands,
                             fixture_producer="fixture", report_id=Path(directory).name)
 
             def read(p):
@@ -139,8 +149,10 @@ class DarwinPreview(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             replay("missing-stdout")
         for mistake in ("missing", "stdout", "alias", "same-file", "missing-argv", "unrecorded",
-                        "loader", "ape", "mode", "count", "conflict", "probe", "probe-log"):
-            with self.assertRaises(ValueError):
+                        "loader", "ape", "mode", "count", "conflict", "probe", "probe-log", "fail", "skip",
+                        "not_run", "timeout", "cancelled", "optional", "non-boolean", "status", "required",
+                        "second-command", "failed-run"):
+            with self.subTest(mistake=mistake), self.assertRaises(ValueError):
                 replay(mistake)
         for row, key, value in ((ready, "os_resource_source", "not_measured"),
                                 (frozen, "os_initial_handles", 99), (last, "os_initial_threads", 4),
