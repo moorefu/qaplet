@@ -199,9 +199,9 @@ static int clock_ns(uint64_t *value){
   *value=(uint64_t)now.tv_sec*1000000000+now.tv_nsec;return 1;
 }
 static uint64_t begin_native_wait(void){uint64_t now=0;if(!clock_ns(&now))cleanup_clock_failed=1;return now;}
-static void end_native_wait(uint64_t before){
+static void end_native_wait(uint64_t before,uint64_t observed){
   uint64_t now;
-  if(!clock_ns(&now) || now<before){cleanup_clock_failed=1;cleanup_remaining_ns=0;return;}
+  if(!clock_ns(&now) || now<observed){cleanup_clock_failed=1;cleanup_remaining_ns=0;return;}
   uint64_t used=now-before;cleanup_remaining_ns=used>=cleanup_remaining_ns ? 0 : cleanup_remaining_ns-used;
 }
 static uint64_t remaining_ms(void){return cleanup_clock_failed ? 0 : cleanup_remaining_ns/1000000;}
@@ -371,6 +371,7 @@ static int retire_relay(void){
         uint64_t current=0;
         if(!native)break;
         if(!clock_ns(&current) || current<before){cleanup_clock_failed=1;break;}
+        observed=current;
         uint32_t timeout=current<deadline_ns ? (deadline_ns-current)/1000000 : 0;
         pthread_mutex_unlock(&relay_mutex);
         uint32_t waited=WaitForSingleObject(native,timeout);
@@ -396,7 +397,7 @@ static int retire_relay(void){
     if(error==ETIMEDOUT && retry)continue;
     if(error){if(error==ETIMEDOUT && relay_done)joined=!pthread_tryjoin_np(relay_thread,NULL);break;}
   }
-  pthread_mutex_unlock(&relay_mutex);end_native_wait(before);
+  pthread_mutex_unlock(&relay_mutex);end_native_wait(before,observed);
   if(joined){
     relay_started=0;__atomic_store_n(&relay_runtime,NULL,__ATOMIC_SEQ_CST);
   }
@@ -451,7 +452,7 @@ static uint32_t output_wait(int64_t event,uint64_t egress_deadline){
 }
 static uint32_t output_cleanup_wait(int64_t event){
   uint64_t before=begin_native_wait();uint32_t result=WaitForSingleObject(event,(uint32_t)remaining_ms());
-  end_native_wait(before);return result;
+  end_native_wait(before,before);return result;
 }
 static void retain_output(host_output_record *owned,int unresolved_io){
   owned->unresolved_io=unresolved_io;
@@ -1000,7 +1001,7 @@ int main(int argc, char **argv) {
   stop_relay();
   if (runtime) {
     cleanup=qaplet_close(runtime,NULL);
-    if (!cleanup){uint64_t before=begin_native_wait();cleanup=qaplet_quiesce(runtime,remaining_ms(),&drive,NULL);end_native_wait(before);}
+    if (!cleanup){uint64_t before=begin_native_wait();cleanup=qaplet_quiesce(runtime,remaining_ms(),&drive,NULL);end_native_wait(before,before);}
     if (!cleanup && drive.reason!=QAPLET_DRIVE_QUIESCENT) cleanup=QAPLET_BUSY;
     restoration=restore_stdio(runtime,&host,!cleanup);
     if(!retire_relay() && !cleanup)cleanup=QAPLET_BUSY;

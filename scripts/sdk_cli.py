@@ -89,7 +89,8 @@ def check_posix_relay(report, directory, loader, fixture, entry):
             passed = elapsed < 2 and lines == ["busy"] * busy + ["joined", "destroy", "qaplet: UNSETTLED_ENTRY"]
         else:
             # One final nonblocking check in finish() after the shared budget expires.
-            passed = elapsed >= 4.9 and busy >= 3 and lines == ["busy"] * (busy - 1) + [
+            # Allow process overhead, but reject a second full cleanup budget.
+            passed = 4.9 <= elapsed < 8 and busy >= 3 and lines == ["busy"] * (busy - 1) + [
                 "qaplet: UNSETTLED_ENTRY", "qaplet: native cleanup incomplete code=4", "busy",
                 "qaplet: native cleanup incomplete (interrupt relay retained)"]
         if out or not 1 <= busy <= 20 or not passed or identity(fixture) != gate["artifact"]:
