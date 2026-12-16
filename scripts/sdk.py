@@ -24,14 +24,38 @@ from build_ape import (BuildError, SOURCES, audit, headers, identity,
 from sdk_link import link_portable
 from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
-from input_lock import component, consume_identity, consumption_purpose
+from input_lock import component, consume_identity, consumption_purpose, file_identity, same_content
 from native_toolchain import recheck
 from nightly_toolchain import write_json
 from startup import check_ci_commit, ci_facts, measured_host, select_loader
-from workflow_support import guard_evidence_outputs, workspace, write_evidence_report
+from workflow_support import guard_evidence_outputs, parse_evidence_json, workspace, write_evidence_report
 
 PACKAGE_SCHEMA_VERSION = 1
-PACKAGE_VERSION = "0.1.0"
+# The active SDK producer and reader follow this checkout's generated Runtime.
+# Replay earlier evidence with its original checkout, never a version fallback.
+MATRIX_SOURCE = "compat/matrix.json"
+
+
+def runtime_identity():
+    """Read both fields from the same bytes inside the caller's report handling."""
+    try:
+        raw = (ROOT / MATRIX_SOURCE).read_bytes()
+        version = parse_evidence_json(raw)["identity"]["version"]
+        if not isinstance(version, str) or not version:
+            raise ValueError("Expected a nonempty Runtime version")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(f"Invalid Runtime identity in {MATRIX_SOURCE}: {error}") from error
+    return {"version": version, "matrix_sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def __getattr__(name):
+    # Keep the public catalog and version available without reading files on import.
+    if name == "PACKAGE_VERSION":
+        return runtime_identity()["version"]
+    if name == "CLI_CASES":
+        return cli_cases()
+    raise AttributeError(name)
+
 
 # Operation -> (specialized consumer module, fixture arguments, writes output-dir).
 # A module of None uses package_consume's existing general/example/fault route.
@@ -260,7 +284,7 @@ RECIPE += ("src/node_path_url.c", "src/node_path_url.h", "src/node_path_prelude.
 RECIPE += ("src/node_url_intrinsics.js", "src/node_url_facade.js", "src/node_url_bundle.js", "src/node_url_source.h", "scripts/node_url_bundle.py", "scripts/node_url_transform.cjs", "scripts/node_url_inputs.py", "types/node-url.d.ts")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "third_party/node-url").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-path-url").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
-RECIPE += ("src/capabilities.c", "src/capabilities_generated.h", "src/version_generated.h", "compat/matrix.json",
+RECIPE += ("src/capabilities.c", "src/capabilities_generated.h", "src/version_generated.h", MATRIX_SOURCE,
            "compat/matrix.schema.json", "scripts/capabilities.py", "scripts/sdk_capabilities.py", "types/node-module.d.ts",
            "types/node-errors.d.ts")
 RECIPE += ("scripts/m3_product_cli.py", "tests/fixtures/node-oracle/fs-stream-unsupported.mjs")
@@ -480,7 +504,7 @@ HOST_CASES = (
 )
 
 
-CLI_CASES = (
+_CLI_STARTUP = (
     ("node-file", ["run", "--compat=node", "{modules}/node-minimal.mjs"], 0, "", ""),
     ("node-eval-refused", ["eval", "--compat=node", "--source", "42"], 2, "", "qaplet: INVALID_ARGUMENT"),
     ("node-mode-invalid", ["run", "--compat=unknown", "{modules}/node-minimal.mjs"], 2, "", "qaplet: INVALID_ARGUMENT"),
@@ -496,7 +520,8 @@ CLI_CASES = (
     ("eval-timer-unref", ["eval", "--source", "import('qaplet:timers').then(({setTimeout})=>new Promise(resolve=>setTimeout(()=>resolve(42),0).unref()))"], 1, "", "qaplet: UNSETTLED_ENTRY"),
     ("run-timer-tla", ["run", "{modules}/timer-tla.mjs"], 0, "", ""),
     ("help", ["--help"], 0, "Usage: qaplet [--timeout-ms N] [--max-dispatches N] run [--compat=node] <file> [-- args...]\n       qaplet [--timeout-ms N] [--max-dispatches N] eval --source <text>\n       qaplet capabilities --json\n       qaplet --help | --version\nrun uses ESM; argv contains only args after --. eval uses Script.\neval prints scalar values, raw UTF-8 strings, or 0x-prefixed hex bytes, then a newline.\nZero budgets use finite SDK defaults. Exit: 0 success, 1 execution, 2 arguments.\n", ""),
-    ("version", ["--version"], 0, "qaplet 0.1.0 (Embed SDK ABI 1)\n", ""),
+)
+_CLI_EXECUTION = (
     ("eval-number", ["eval", "--source", "6 * 7"], 0, "42\n", ""),
     ("eval-undefined", ["eval", "--source", "undefined"], 0, "undefined\n", ""),
     ("eval-null", ["eval", "--source", "null"], 0, "null\n", ""),
@@ -540,6 +565,14 @@ CLI_CASES = (
 )
 
 
+def cli_cases():
+    selected = globals().get("CLI_CASES")  # local_check.selected_catalog installs a subset.
+    if selected is not None:
+        return selected
+    line = f"qaplet {runtime_identity()['version']} (Embed SDK ABI {RUNTIME_METADATA['abi_version']})\n"
+    return (*_CLI_STARTUP, ("version", ["--version"], 0, line, ""), *_CLI_EXECUTION)
+
+
 def recipe():
     from capabilities import generate
     generate(check=True)
@@ -564,7 +597,7 @@ def consumer_contract():
     files = [{"file": name, "sha256": sha256(ROOT / name), "size_bytes": (ROOT / name).stat().st_size}
              for name in dict.fromkeys(names)]
     value = {"version": 1, "files": files, "host_cases": HOST_CASES,
-             "cli_cases": CLI_CASES, "example_cases": EXAMPLE_CASES, "m2_example_cases": M2_EXAMPLE_CASES}
+             "cli_cases": cli_cases(), "example_cases": EXAMPLE_CASES, "m2_example_cases": M2_EXAMPLE_CASES}
     value = json.loads(json.dumps(value))
     return {"sha256": digest(value), **value}
 
@@ -861,7 +894,7 @@ def seal_package(report, output):
     distribution = output / "sdk"
     report["type_reference_closure"] = type_reference_closure(distribution / "types")
     manifest = {"schema_version": PACKAGE_SCHEMA_VERSION, "name": "qaplet-embed-sdk",
-        "version": PACKAGE_VERSION, **M2_RUNTIME_METADATA,
+        "version": runtime_identity()["version"], **M2_RUNTIME_METADATA,
         "capability_names": ["lifecycle", "sync-script", "scalar-result", "owner-thread", "pod-snapshot", "resource-base",
             "copied-values", "promise-jobs", "file-modules", "execution-budgets", "module-policy", "host-modules",
             "pod-events", "resource-limits", "cooperative-stop", "runtime-snapshot", "m2-runtime", "m2-wait", "m2-timers", "host-notify", "process", "m2-work", "process-io", "stdio", "tty"],
@@ -884,6 +917,19 @@ def seal_package(report, output):
             archive.writestr(entry, (output / item["file"]).read_bytes())
     report["package"] = {**relative_identity(path, output), "format": "zip", "members": members,
                          "manifest": relative_identity(distribution / "manifest.json", output)}
+
+
+def check_package_version(manifest, members, recipe_files):
+    if manifest.get("version") != runtime_identity()["version"]:
+        raise BuildError("SDK package has an unsupported SDK version")
+    # The archive and extracted bytes have already been verified against members.
+    # A rewritten manifest and matrix must still agree with the selected build.
+    for name in (MATRIX_SOURCE, "src/version_generated.h", "src/capabilities_generated.h"):
+        source = file_identity(ROOT / name, name)
+        if name == MATRIX_SOURCE and not same_content(members.get("sdk/" + name), source):
+            raise BuildError("SDK version differs from the packaged capability matrix")
+        if [item for item in recipe_files if item["path"] == name] != [source]:
+            raise BuildError("SDK version input differs from the build recipe: " + name)
 
 
 def check_package(producer, supplied, check_archive=True):
@@ -928,12 +974,11 @@ def check_package(producer, supplied, check_archive=True):
     schema = manifest.get("schema_version")
     if type(schema) is not int or schema != PACKAGE_SCHEMA_VERSION:
         raise BuildError("SDK package has an unsupported schema version")
-    if manifest.get("version") != PACKAGE_VERSION:
-        raise BuildError("SDK package has an unsupported SDK version")
     if (type(manifest.get("abi_version")) is not int or
-            {key: manifest[key] for key in RUNTIME_METADATA} != RUNTIME_METADATA or
-            manifest["sdk_recipe_id"] != producer["sdk_recipe"]["sha256"]):
+            {key: manifest.get(key) for key in RUNTIME_METADATA} != RUNTIME_METADATA or
+            manifest.get("sdk_recipe_id") != producer["sdk_recipe"]["sha256"]):
         raise BuildError("SDK manifest ABI/capabilities/defaults/recipe mismatch")
+    check_package_version(manifest, expected, producer["sdk_recipe"]["files"])
     if {key: manifest[key] for key in M2_RUNTIME_METADATA} != M2_RUNTIME_METADATA:
         raise BuildError("SDK manifest M2 instance capabilities/effective finite defaults mismatch")
     if manifest["input_id"] != producer["input_lock"]["input_id"] or manifest["source_commit"] != producer["sdk_recipe"]["git_commit"] or manifest["engine"] != producer["source"] or manifest["toolchain_archive"] != producer["toolchain"]["archive"]:
@@ -1493,7 +1538,7 @@ def consume(args, report, directory):
             "commands": [executed], "artifact": identity(args.artifact), "sdk_sha256": producer["sdk"]["sha256"],
             "timeout_seconds": timeout, "reason": "Actual Windows file-symlink fixture unavailable; no symlink behavior pass claimed" if unavailable else "Actual public SDK consumer executed supplied APE bytes",
             "scope_notes": "POSIX FIFO fixture executes on POSIX; Windows file and directory loading are covered without a FIFO" if suffix == "module-policy" and report["host"]["os"] == "Windows" else "", **mixed_evidence})
-    for suffix, arguments, expected_exit, expected_stdout, stderr_contains in CLI_CASES:
+    for suffix, arguments, expected_exit, expected_stdout, stderr_contains in cli_cases():
         arguments = [value.replace("{modules}", str(args.artifact.parent.resolve() / "sdk/modules")) for value in arguments]
         executed, _, _ = run(report, directory, "qaplet." + suffix, [*loader, cli_path, *arguments], args.timeout, expected=None)
         # CLI strings are UTF-8 with explicit NUL bytes. The frozen M0 helper's
@@ -1591,6 +1636,7 @@ def main():
               "build": None, "native_toolchain": None, "evidence_directory": str(directory),
               "controlled_probe": args.controlled_probe}
     try:
+        runtime_identity()
         if args.operation == "matrix":
             from sdk_matrix import matrix
             matrix(args, report, directory)

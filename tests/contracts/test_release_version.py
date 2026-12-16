@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: MIT
+"""Exercise the checkout version check without building or running a supplied SDK."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+ALPHA = "0.1.0-alpha.1"
+
+
+def copy_scripts(root):
+    shutil.copytree(ROOT / "scripts", root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    (root / "tests/fixtures/node-exceptions").mkdir(parents=True, exist_ok=True)
+
+
+def replace_packaged_matrix(producer, root, components):
+    from sdk import relative_identity
+
+    name = "sdk/compat/matrix.json"
+    shutil.copyfile(ROOT / "compat/matrix.json", root / name)
+    identity = relative_identity(root / name, root)
+    for rows in (producer["package"]["members"], producer["distribution"],
+                 producer["sdk"]["components"], components):
+        next(row for row in rows if row["file"] == name).update(identity)
+
+
+class RuntimeVersionContract(unittest.TestCase):
+    def check(self, root, *args, code=0):
+        result = subprocess.run([sys.executable, "-B", "scripts/release_version.py", *args],
+                                cwd=root, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, code, result.stderr or result.stdout)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["status"], "fail" if code else "pass")
+        self.assertEqual(report["scope"], "runtime-version-source")
+        self.assertIs(report["preview_ready"], False)
+        self.assertIs(report["release_ready"], False)
+        return report
+
+    def test_invalid_matrix_writes_failure_reports(self):
+        # SDK workspace discovery needs a Git checkout. Keep the broken inputs in a copy.
+        (ROOT / "out").mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=ROOT / "out") as directory:
+            root = Path(directory)
+            copy_scripts(root)
+            matrix = root / "compat/matrix.json"
+            matrix.parent.mkdir()
+            for case, raw in (("missing", None), ("malformed", b"{"), ("absent", b'{"identity":{}}'),
+                              ("boolean", b'{"identity":{"version":true}}')):
+                if raw is not None:
+                    matrix.write_bytes(raw)
+                path = root / (case + ".json")
+                for tool, args in (("sdk", ["matrix", "--report", str(path)]),
+                                   ("release_alpha", ["--source-commit", "unused", "--build-report", "unused",
+                                                      "--build-sha256", "unused", "--artifact-dir", "unused",
+                                                      "--toolchain-archive", "unused"])):
+                    with self.subTest(case=case, tool=tool):
+                        result = subprocess.run([sys.executable, "-B", f"scripts/{tool}.py", *args],
+                                                cwd=root, capture_output=True, timeout=30)
+                        self.assertEqual(result.returncode, 1)
+                        self.assertTrue(result.stdout, result.stderr)
+                        report = json.loads(result.stdout)
+                        self.assertEqual(report["status"], "fail")
+                        self.assertIn("compat/matrix.json", report["reason"])
+                        if tool == "sdk":
+                            self.assertIs(report["report_written"], True)
+                            saved = json.loads(path.read_bytes())
+                            self.assertEqual((saved["status"], saved["reason"]), ("fail", report["reason"]))
+                            self.assertEqual(saved["commands"], [])
+                        else:
+                            self.assertEqual(report["supply_status"], "fail")
+                            self.assertIs(report["preview_ready"], False)
+                            self.assertIs(report["release_ready"], False)
+
+    def test_checkout_matches_cli_sdk_and_generated_identity(self):
+        raw = (ROOT / "compat/matrix.json").read_bytes()
+        version = json.loads(raw)["identity"]["version"]
+        result = self.check(ROOT)
+        self.assertEqual(result["version"], version)
+        self.assertEqual(result["matrix_sha256"], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(result["sdk_manifest_version"], version)
+        self.assertEqual(result["cli_version_contract"], f"qaplet {version} (Embed SDK ABI 1)\n")
+        self.assertEqual(result["sdk_abi"], 1)
+        self.check(ROOT, "--alpha", code=int(version != ALPHA))
+
+    def test_embedded_cli_payload_is_the_complete_matrix(self):
+        raw = (ROOT / "compat/matrix.json").read_bytes()
+        matrix = json.loads(raw)
+        sha = hashlib.sha256(raw).hexdigest()
+        header = (ROOT / "src/version_generated.h").read_text(encoding="utf-8").splitlines()
+        self.assertIn(f'#define QAPLET_RUNTIME_VERSION "{matrix["identity"]["version"]}"', header)
+        source = (ROOT / "src/capabilities_generated.h").read_text(encoding="utf-8")
+        self.assertIn(f'#define QAPLET_MATRIX_SHA256 "{sha}"', source.splitlines())
+        literals = source.split("static const char qaplet_capabilities_json[] =\n", 1)[1].split(";\n", 1)[0]
+        payload = "".join(json.loads(line) for line in literals.splitlines())
+        self.assertIn(f"#define QAPLET_CAPABILITIES_JSON_SIZE {len(payload.encode('ascii'))}", header)
+        self.assertEqual(json.loads(payload), {**matrix, "matrix_sha256": sha})
+
+    @unittest.skipUnless(os.environ.get("QAPLET_ALPHA_BUILD_SHA256"), "Select a retained Ubuntu SDK report")
+    def test_selected_package_cannot_be_relabelled_across_versions(self):
+        if __package__:
+            from .test_sdk_package_version import rewrite_manifest
+        else:
+            from test_sdk_package_version import rewrite_manifest
+        from sdk import BuildError, check_package, recipe, recipe_identity
+
+        raw = Path(os.environ["QAPLET_SDK_BUILD_REPORT"]).read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), os.environ["QAPLET_ALPHA_BUILD_SHA256"])
+        producer = json.loads(raw)
+        supplied = Path(os.environ["QAPLET_SDK_ARTIFACT_DIR"])
+        manifest = json.loads((supplied / "sdk/manifest.json").read_bytes())
+        matrix = (supplied / "sdk/compat/matrix.json").read_bytes()
+        original = json.loads(matrix)["identity"]["version"]
+        self.assertEqual(manifest["version"], original)
+        self.assertIn(original, ("0.1.0", ALPHA))
+        selected = self.check(ROOT)
+        if original == selected["version"]:
+            check_package(producer, supplied)
+        else:
+            with self.assertRaisesRegex(BuildError, "unsupported SDK version"):
+                check_package(producer, supplied)
+
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "artifacts"
+            shutil.copytree(supplied, copy)
+
+            def rejected(receipt, reason):
+                with self.assertRaises(BuildError) as caught:
+                    check_package(receipt, copy)
+                self.assertEqual(str(caught.exception), reason)
+
+            mismatch = "SDK version input differs from the build recipe: "
+            other = ALPHA if original == "0.1.0" else "0.1.0"
+            changed = rewrite_manifest(producer, copy, "version", other)
+            if original == selected["version"]:
+                rejected(changed, "SDK package has an unsupported SDK version")
+                changed = rewrite_manifest(producer, copy, "version", original)
+            else:
+                rejected(changed, "SDK version differs from the packaged capability matrix")
+                replace_packaged_matrix(changed, copy, manifest["components"])
+                changed = rewrite_manifest(changed, copy, "components", manifest["components"])
+                rejected(changed, mismatch + "compat/matrix.json")
+
+            # Align all version inputs except one header digest in each negative copy.
+            for name in ("src/version_generated.h", "src/capabilities_generated.h"):
+                with self.subTest(header=name):
+                    files = recipe()
+                    next(row for row in files if row["path"] == name)["sha256"] = selected["matrix_sha256"]
+                    bad = recipe_identity(files, producer["input_lock"]["input_id"])
+                    receipt = dict(changed, sdk_recipe={**changed["sdk_recipe"], **bad},
+                                   sdk={**changed["sdk"], "recipe_id": bad["sha256"]})
+                    rejected(rewrite_manifest(receipt, copy, "sdk_recipe_id", bad["sha256"]), mismatch + name)
+
+    def test_stale_headers_and_regenerated_non_target_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            copy_scripts(root)
+            matrix = json.loads((ROOT / "compat/matrix.json").read_bytes())
+            files = ["compat/matrix.json", "compat/matrix.schema.json", "toolchains/node-oracle.lock.json",
+                     "third_party/quickjs/source.lock.json", "src/node_buffer.js", "include/qaplet.h",
+                     *(case["source"] for case in matrix["cases"])]
+            for name in set(files):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, root / name)
+
+            def regenerate():
+                subprocess.run([sys.executable, "-B", "scripts/capabilities.py"], cwd=root, check=True, timeout=30)
+
+            regenerate()
+            self.check(root)
+            matrix["identity"]["version"] = "99.0.0"
+            (root / "compat/matrix.json").write_text(json.dumps(matrix), encoding="utf-8")
+            self.assertIn("drift", self.check(root, code=1)["reason"])
+            regenerate()
+            self.assertIn("version", self.check(root, "--alpha", code=1)["reason"].lower())
+
+
+if __name__ == "__main__":
+    unittest.main()

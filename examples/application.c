@@ -255,7 +255,10 @@ static int abi_contract(void) {
   REQUIRE(qaplet_register_host_module(runtime,&module.value,NULL)==QAPLET_ABI_MISMATCH);
   item.value=(qaplet_value)QAPLET_VALUE_INIT;
   REQUIRE(qaplet_register_host_module(runtime,&module.value,NULL)==QAPLET_OK);
-  struct { qaplet_progress value; uint64_t tail; } progress={QAPLET_PROGRESS_INIT,0};
+  /* The ABI checks every extension byte, including any alignment gap. */
+  struct { qaplet_progress value; unsigned char tail[12]; } progress={QAPLET_PROGRESS_INIT,{0}};
+  _Static_assert(sizeof(progress)==sizeof(progress.value)+sizeof(progress.tail),
+                 "progress extension must have no padding");
   progress.value.struct_size=sizeof(progress);
   struct { qaplet_execution_options value; uint64_t tail; } options={QAPLET_EXECUTION_OPTIONS_INIT,0};
   options.value.struct_size=sizeof(options); options.value.flags=1;
@@ -268,9 +271,11 @@ static int abi_contract(void) {
   REQUIRE(qaplet_eval_with_options(runtime,"42",2,&options.value,&progress.value,NULL)==QAPLET_ABI_MISMATCH);
   options.value.struct_size=sizeof(options); progress.value.struct_size=8;
   REQUIRE(qaplet_eval(runtime,"globalThis.bad=1",16,&progress.value,NULL)==QAPLET_ABI_MISMATCH);
-  progress.value.struct_size=sizeof(progress); progress.tail=1;
+  progress.value.struct_size=sizeof(progress); progress.tail[0]=1;
   REQUIRE(qaplet_eval(runtime,"globalThis.bad=1",16,&progress.value,NULL)==QAPLET_ABI_MISMATCH);
-  progress.tail=0;
+  progress.tail[0]=0; progress.tail[sizeof(progress.tail)-1]=1;
+  REQUIRE(qaplet_eval(runtime,"globalThis.bad=1",16,&progress.value,NULL)==QAPLET_ABI_MISMATCH);
+  progress.tail[sizeof(progress.tail)-1]=0;
   const char untouched[]="typeof bad==='undefined'?42:0";
   REQUIRE(qaplet_eval_with_options(runtime,untouched,sizeof(untouched)-1,&options.value,&progress.value,NULL)==QAPLET_OK);
   struct { qaplet_result value; uint64_t tail; } result={QAPLET_RESULT_INIT,0};

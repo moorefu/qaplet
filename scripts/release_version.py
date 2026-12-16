@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Check Runtime version declarations in a checkout. No build, execution or admission."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+
+import capabilities
+from workflow_support import parse_evidence_json
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def check_source():
+    raw = (ROOT / "compat/matrix.json").read_bytes()
+    matrix = parse_evidence_json(raw)
+    # The official check includes both the embedded JSON (with its matrix digest)
+    # and the version header used by the CLI and node:process.
+    capabilities.generate(check=True)
+    version = matrix["identity"]["version"]
+
+    import sdk
+    abi = sdk.RUNTIME_METADATA["abi_version"]
+    header = (ROOT / "include/qaplet.h").read_text(encoding="utf-8")
+    if (type(abi) is not int or abi != 1 or sdk.M2_RUNTIME_METADATA["abi_version"] != abi
+            or re.findall(r"^#define QAPLET_ABI_VERSION (\d+)u$", header, re.MULTILINE) != [str(abi)]):
+        raise ValueError("Embed SDK ABI differs from the public header or ABI 1")
+    if sdk.PACKAGE_VERSION != version:
+        raise ValueError("SDK manifest version differs from the capability matrix")
+    line = f"qaplet {version} (Embed SDK ABI {abi})\n"
+    cases = [case for case in sdk.CLI_CASES if case[0] == "version" or case[1] == ["--version"]]
+    if cases != [("version", ["--version"], 0, line, "")] or type(cases[0][2]) is not int:
+        raise ValueError("CLI version contract differs from the capability matrix")
+    return dict(version=version, sdk_manifest_version=sdk.PACKAGE_VERSION, sdk_abi=abi,
+                cli_version_contract=line, matrix_sha256=hashlib.sha256(raw).hexdigest())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--alpha", action="store_true", help="Also require the R1-04 target version")
+    args = parser.parse_args()
+    report = dict(scope="runtime-version-source", status="fail", preview_ready=False, release_ready=False)
+    try:
+        report.update(check_source())
+        if args.alpha:
+            from release_alpha import TARGET
+            if report["version"] != TARGET:
+                raise ValueError(f"Expected Alpha version {TARGET}, got {report['version']}")
+        report["status"] = "pass"
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        report["reason"] = str(error)
+    print(json.dumps(report, sort_keys=True))
+    return int(report["status"] != "pass")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
