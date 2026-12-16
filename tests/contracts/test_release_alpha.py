@@ -161,6 +161,13 @@ class SuppliedAlphaContract(AlphaCLI):
         self.rejected("missing.zip", toolchain_archive=self.inputs["artifact_dir"] / "missing.zip")
         self.rejected("size", toolchain_archive=self.inputs["artifact_dir"] / "qaplet-sdk.zip")
 
+    def test_boolean_cli_exit_is_not_an_integer(self):
+        snapshot = copy.deepcopy(self.producer["build_input_snapshot"])
+        version, = [case for case in snapshot["contract"]["cli_cases"] if case[0] == "version"]
+        self.assertEqual(version[2], 0)
+        version[2] = False
+        self.reject_mutation("CLI", build_input_snapshot=snapshot)
+
     def test_contradictions_rejected_even_with_a_fresh_digest(self):
         with tempfile.TemporaryDirectory() as directory:
             build = Path(directory) / "build.json"
@@ -365,7 +372,8 @@ class SuppliedAlphaContract(AlphaCLI):
         with tempfile.TemporaryDirectory() as directory:
             supplied = Path(directory) / "artifacts"
             shutil.copytree(self.inputs["artifact_dir"], supplied)
-            for name in ("application.c", "application-m2.c", "host-cli.c", "sdk_temp.h", "process-child.c"):
+            for name in ("application.c", "application-m2.c", "application-node.c", "embed.c",
+                         "types/node-module.d.ts", "host-cli.c", "sdk_temp.h", "process-child.c"):
                 with self.subTest(source=name):
                     producer = copy.deepcopy(self.producer)
                     member = "sdk/" + name

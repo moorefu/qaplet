@@ -32,10 +32,22 @@ def fixture(root, os_name='Windows', ci=None, commit='a' * 40):
         path.write_bytes(b'synthetic contract fixture: ' + name.encode())
     sdk = local.sdk
     recipe = {**local.current_recipe(), 'git_commit': commit, 'working_tree_dirty': False}
+    matrix = artifacts / 'sdk' / sdk.MATRIX_SOURCE
+    matrix.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / sdk.MATRIX_SOURCE, matrix)
+    build = {'sdk_recipe_id': recipe['sha256'], 'recipe_files': recipe['files']}
+    build['sha256'] = sdk.digest(build)
+    inputs = []
+    for name in (sdk.MATRIX_SOURCE, 'src/version_generated.h', 'src/capabilities_generated.h'):
+        retained = artifacts.parent / 'consumer-inputs' / name
+        retained.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, retained)
+        inputs.append({'file': name, 'original': local.identity(ROOT / name), 'retained': local.identity(retained)})
     rows = [sdk.relative_identity(p, artifacts) for p in sorted((artifacts / 'sdk').rglob('*')) if p.is_file()]
     producer = {'schema_version': 1, 'report_kind': 'qaplet-sdk', 'scope': 'build', 'status': 'pass',
         'report_id': 'fixture-producer', 'sdk_recipe': recipe, 'input_lock': local.InputLock().identity(),
-        'sdk': {'components': rows, 'sha256': sdk.digest(rows)}, 'source': {'fixture': True},
+        'build': build, 'build_input_snapshot': {'contract': sdk.consumer_contract(), 'inputs': inputs},
+        'sdk': {'recipe_id': recipe['sha256'], 'components': rows, 'sha256': sdk.digest(rows)}, 'source': {'fixture': True},
         'toolchain': {'archive': {'fixture': True}}, 'artifacts': [{'name': name, **local.identity(artifacts / (name + '.com'))}
             for name in ('qaplet-host', 'qaplet', 'qaplet-example')]}
     sdk.seal_package(producer, artifacts)

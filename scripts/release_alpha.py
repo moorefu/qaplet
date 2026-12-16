@@ -435,7 +435,7 @@ def check_inputs(producer, report):
         require([row["name"] for row in rows] == list(PRODUCTS), "Incomplete or duplicate SDK artifact set")
     contract = producer["build_input_snapshot"]["contract"]
     version_line = f"qaplet {report['version']} (Embed SDK ABI {sdk.RUNTIME_METADATA['abi_version']})\n"
-    require(contract == sdk.consumer_contract() and
+    require(commands_match(contract, sdk.consumer_contract()) and
             [case for case in contract["cli_cases"] if case[0] == "version"] ==
             [["version", ["--version"], 0, version_line, ""]], "CLI version contract differs from checkout")
     inputs = producer["build_input_snapshot"]["inputs"]
@@ -492,6 +492,11 @@ def check_delivered_sources(producer, files):
     copies = [("include/qaplet.h", "include/qaplet.h"),
               ("examples/application.c", "application.c"),
               ("examples/application-m2.c", "application-m2.c"),
+              ("examples/application-node.c", "application-node.c"),
+              ("examples/embed.c", "embed.c"),
+              ("examples/SDK-README.md", "README.md"),
+              ("compat/matrix.schema.json", "compat/matrix.schema.json"),
+              *((name, name) for name in recipe if name.startswith("types/") and name.endswith(".d.ts")),
               ("tests/native/sdk_process_winchild.c", "process-child.c"),
               *((source, delivered) for source, delivered, _, _ in sdk.HOST_UNITS)]
     for source, name in copies:

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Exercise the checkout version check without building or running a supplied SDK."""
+from copy import deepcopy
 import hashlib
 import json
 import os
@@ -107,7 +108,7 @@ class RuntimeVersionContract(unittest.TestCase):
             from .test_sdk_package_version import rewrite_manifest
         else:
             from test_sdk_package_version import rewrite_manifest
-        from sdk import BuildError, check_package, recipe, recipe_identity
+        from sdk import BuildError, check_package, digest, recipe, recipe_identity
 
         raw = Path(os.environ["QAPLET_SDK_BUILD_REPORT"]).read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(), os.environ["QAPLET_ALPHA_BUILD_SHA256"])
@@ -121,6 +122,9 @@ class RuntimeVersionContract(unittest.TestCase):
         selected = self.check(ROOT)
         if original == selected["version"]:
             check_package(producer, supplied)
+            import local_check
+            with local_check.selected_catalog(local_check.select_cases("engine")):
+                check_package(producer, supplied)
         else:
             with self.assertRaisesRegex(BuildError, "unsupported SDK version"):
                 check_package(producer, supplied)
@@ -133,6 +137,25 @@ class RuntimeVersionContract(unittest.TestCase):
                 with self.assertRaises(BuildError) as caught:
                     check_package(receipt, copy)
                 self.assertEqual(str(caught.exception), reason)
+
+            if original == selected["version"]:
+                rejected(rewrite_manifest(producer, copy, "capability_names", []),
+                         "SDK manifest capability names differ from the public contract")
+                restored = rewrite_manifest(producer, copy, "capability_names", manifest["capability_names"])
+                check_package(restored, copy)
+                for field in ("sdk_recipe_id", "recipe_files"):
+                    with self.subTest(record=field):
+                        build = deepcopy(producer["build"])
+                        build[field] = [] if field == "recipe_files" else "0" * 64
+                        build["sha256"] = digest({k: v for k, v in build.items() if k != "sha256"})
+                        rejected(dict(restored, build=build), "SDK package differs from the producer build recipe")
+                for key in ("original", "retained"):
+                    with self.subTest(snapshot=key):
+                        snapshot = deepcopy(producer["build_input_snapshot"])
+                        entry = next(row for row in snapshot["inputs"] if row["file"] == "compat/matrix.json")
+                        entry[key]["sha256"] = "0" * 64
+                        rejected(dict(restored, build_input_snapshot=snapshot),
+                                 "SDK version input differs from the producer snapshot: compat/matrix.json")
 
             mismatch = "SDK version input differs from the build recipe: "
             other = ALPHA if original == "0.1.0" else "0.1.0"

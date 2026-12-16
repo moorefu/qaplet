@@ -567,8 +567,11 @@ _CLI_EXECUTION = (
 
 def cli_cases():
     selected = globals().get("CLI_CASES")  # local_check.selected_catalog installs a subset.
-    if selected is not None:
-        return selected
+    return selected if selected is not None else producer_cli_cases()
+
+
+def producer_cli_cases():
+    """The original build contract stays complete during selected-profile runs."""
     line = f"qaplet {runtime_identity()['version']} (Embed SDK ABI {RUNTIME_METADATA['abi_version']})\n"
     return (*_CLI_STARTUP, ("version", ["--version"], 0, line, ""), *_CLI_EXECUTION)
 
@@ -890,14 +893,17 @@ def type_reference_closure(directory):
     return {"declarations": len(declarations), "references": references}
 
 
+CAPABILITY_NAMES = ["lifecycle", "sync-script", "scalar-result", "owner-thread", "pod-snapshot", "resource-base",
+                    "copied-values", "promise-jobs", "file-modules", "execution-budgets", "module-policy", "host-modules",
+                    "pod-events", "resource-limits", "cooperative-stop", "runtime-snapshot", "m2-runtime", "m2-wait", "m2-timers", "host-notify", "process", "m2-work", "process-io", "stdio", "tty"]
+
+
 def seal_package(report, output):
     distribution = output / "sdk"
     report["type_reference_closure"] = type_reference_closure(distribution / "types")
     manifest = {"schema_version": PACKAGE_SCHEMA_VERSION, "name": "qaplet-embed-sdk",
         "version": runtime_identity()["version"], **M2_RUNTIME_METADATA,
-        "capability_names": ["lifecycle", "sync-script", "scalar-result", "owner-thread", "pod-snapshot", "resource-base",
-            "copied-values", "promise-jobs", "file-modules", "execution-budgets", "module-policy", "host-modules",
-            "pod-events", "resource-limits", "cooperative-stop", "runtime-snapshot", "m2-runtime", "m2-wait", "m2-timers", "host-notify", "process", "m2-work", "process-io", "stdio", "tty"],
+        "capability_names": CAPABILITY_NAMES,
         "targets": [{"architecture": arch, **relative_identity(distribution / path, output)}
             for arch, path in (("x86_64", "lib/libqaplet.a"), ("aarch64", "lib/.aarch64/libqaplet.a"))],
         "input_id": report["input_lock"]["input_id"], "sdk_recipe_id": report["sdk_recipe"]["sha256"],
@@ -919,17 +925,38 @@ def seal_package(report, output):
                          "manifest": relative_identity(distribution / "manifest.json", output)}
 
 
-def check_package_version(manifest, members, recipe_files):
+def check_package_version(manifest, members, producer):
+    recipe = producer["sdk_recipe"]
+    recipe_files = recipe["files"]
+    version_inputs = (MATRIX_SOURCE, "src/version_generated.h", "src/capabilities_generated.h")
     if manifest.get("version") != runtime_identity()["version"]:
         raise BuildError("SDK package has an unsupported SDK version")
     # The archive and extracted bytes have already been verified against members.
     # A rewritten manifest and matrix must still agree with the selected build.
-    for name in (MATRIX_SOURCE, "src/version_generated.h", "src/capabilities_generated.h"):
+    for name in version_inputs:
         source = file_identity(ROOT / name, name)
         if name == MATRIX_SOURCE and not same_content(members.get("sdk/" + name), source):
             raise BuildError("SDK version differs from the packaged capability matrix")
         if [item for item in recipe_files if item["path"] == name] != [source]:
             raise BuildError("SDK version input differs from the build recipe: " + name)
+
+    build = producer["build"]
+    if (build["sdk_recipe_id"] != recipe["sha256"] or producer["sdk"]["recipe_id"] != recipe["sha256"]
+            or digest(build["recipe_files"]) != digest(recipe_files)
+            or build["sha256"] != digest({k: v for k, v in build.items() if k != "sha256"})):
+        raise BuildError("SDK package differs from the producer build recipe")
+    snapshot = producer["build_input_snapshot"]
+    contract = snapshot["contract"]
+    if (contract["sha256"] != digest({k: v for k, v in contract.items() if k != "sha256"})
+            or digest(contract["cli_cases"]) != digest(producer_cli_cases())):
+        raise BuildError("SDK CLI contract differs from the producer snapshot")
+    for name in version_inputs:
+        selected = file_identity(ROOT / name, name)
+        records = [row for row in snapshot["inputs"] if row["file"] == name]
+        declared = [row for row in contract["files"] if row["file"] == name]
+        if (len(records) != 1 or len(declared) != 1 or not same_content(declared[0], selected)
+                or not all(same_content(records[0][key], selected) for key in ("original", "retained"))):
+            raise BuildError("SDK version input differs from the producer snapshot: " + name)
 
 
 def check_package(producer, supplied, check_archive=True):
@@ -978,7 +1005,9 @@ def check_package(producer, supplied, check_archive=True):
             {key: manifest.get(key) for key in RUNTIME_METADATA} != RUNTIME_METADATA or
             manifest.get("sdk_recipe_id") != producer["sdk_recipe"]["sha256"]):
         raise BuildError("SDK manifest ABI/capabilities/defaults/recipe mismatch")
-    check_package_version(manifest, expected, producer["sdk_recipe"]["files"])
+    if manifest.get("capability_names") != CAPABILITY_NAMES:
+        raise BuildError("SDK manifest capability names differ from the public contract")
+    check_package_version(manifest, expected, producer)
     if {key: manifest[key] for key in M2_RUNTIME_METADATA} != M2_RUNTIME_METADATA:
         raise BuildError("SDK manifest M2 instance capabilities/effective finite defaults mismatch")
     if manifest["input_id"] != producer["input_lock"]["input_id"] or manifest["source_commit"] != producer["sdk_recipe"]["git_commit"] or manifest["engine"] != producer["source"] or manifest["toolchain_archive"] != producer["toolchain"]["archive"]:

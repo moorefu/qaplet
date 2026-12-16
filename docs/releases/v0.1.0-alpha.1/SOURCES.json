@@ -1,0 +1,1023 @@
+{
+  "version": "0.1.0-alpha.1",
+  "sdk_abi": 1,
+  "dependency_baseline": "001d2a39aa6d96687b1011d151b2bef1cd3e794d",
+  "scope": "Declared inputs and notice provenance. No final artifact verification.",
+  "files": {
+    "toolchains/qaplet.lock.json": {
+      "sha256": "d5a03e5fd7f716d68c83ce3ac3ad2a02fe6117fd30ff2c81c5bd3f584932ac16",
+      "size_bytes": 10838
+    },
+    "toolchains/npm-m3.lock.json": {
+      "sha256": "9a2d9aafbafe4fdb814114ce7fbebcd8298da28f7c4e809b968ab24886acdb95",
+      "size_bytes": 35739
+    },
+    "compat/matrix.json": {
+      "sha256": "5bb058d1af8fb98486888d7837697f8334b914d6f67f28264179b2a158ffef87",
+      "size_bytes": 549842
+    },
+    "third_party/quickjs/source.lock.json": {
+      "sha256": "6d641909d40de234d412cc1eaa74c62956202427b0ae285436f0c7f5998cd768",
+      "size_bytes": 44471
+    },
+    "toolchains/cosmocc.lock.json": {
+      "sha256": "84398f056272acdbc2ab1159de0ae8213541a7efd6a8379c93fde85b0e1051bd",
+      "size_bytes": 718917
+    },
+    "third_party/ape-helpers/source.lock.json": {
+      "sha256": "9647e59c9fc378229da8ca256a3f41976cc2299af6cb08d8293f2e31809807ae",
+      "size_bytes": 16618
+    },
+    "toolchains/startup-loaders.lock.json": {
+      "sha256": "d4c6537801249b37e0cd5067f27b41e2b4663378f168900a03dea4be68413b7d",
+      "size_bytes": 1487
+    },
+    "third_party/quickjs/patches.json": {
+      "sha256": "d4542e593d011451d6d95b634193aac02f7aecb82cbfd7b7fadd5937d2a9906d",
+      "size_bytes": 8656
+    },
+    "third_party/ape-helpers/patches.json": {
+      "sha256": "32d55e3602f6c1e2f2e8f50e5011e17a2cafd0e4e3ec25625bca552b0e8d319c",
+      "size_bytes": 730
+    },
+    "third_party/cjs-module-lexer/source.lock.json": {
+      "sha256": "ffbb3b31e31c876183d9f6cfa05572827c433eccb2c09409ddd8206dd7141a16",
+      "size_bytes": 934
+    },
+    "third_party/node-path/source.lock.json": {
+      "sha256": "0f23fd3fb40cf6c4fc608f2d55a6b360c1982d0ca65aaa976adcf991804fc95d",
+      "size_bytes": 712
+    },
+    "third_party/node-url/source.lock.json": {
+      "sha256": "3319269f82dcc485a7f60cc3cbfac0ae5d524d6ddf3aaa5b817c17dd5f8dddd5",
+      "size_bytes": 39346
+    },
+    "third_party/node-url/derived-graph.json": {
+      "sha256": "ede64675891a6082f8b30c0bc435be2329cd5f789e976912f9e803554416e6cf",
+      "size_bytes": 14492
+    },
+    "third_party/node-url/mapping-verification.json": {
+      "sha256": "b9dd3a242f5439b61706e07b93f565a94ad1a1cb41f85c089c2c92a172518490",
+      "size_bytes": 286
+    }
+  },
+  "quickjs": {
+    "repository": "https://github.com/bellard/quickjs.git",
+    "commit": "1cbb32a0b5d235b04cfffb55889958b4ea147fed",
+    "git_tree_oid": "d08f3db052d423cc263fb5509a2c78b7fe03920f",
+    "version_file": "2026-06-04",
+    "upstream_sha256": "8405811aca0f30c098898fc092cee9207337ed36350b9d0d775708431785ecbd",
+    "source_sha256": "259c6c547e305772b6871537df258681661680b01aae43f792ef4dba2aa3d03e",
+    "patchset_sha256": "d4542e593d011451d6d95b634193aac02f7aecb82cbfd7b7fadd5937d2a9906d",
+    "translation_units": [
+      "quickjs.c",
+      "dtoa.c",
+      "libregexp.c",
+      "libunicode.c",
+      "cutils.c"
+    ],
+    "ordered_patches": [
+      {
+        "path": "patches/0001-arm64-full-pointer-values.patch",
+        "sha256": "7551d9b77c181b70004b9c2dc19de2493f697e0371638f03e9d4c82eb1b1dbe0"
+      },
+      {
+        "path": "patches/0002-module-name-no-nul.patch",
+        "sha256": "5c559b810cd1e280ec3426ad18f64f6ea49068a9edfd8712ed1e9b1ba1317b66"
+      },
+      {
+        "path": "patches/0003-array-buffer-storage-observer.patch",
+        "sha256": "ac70bd70a4d5ab93565b141487f22a78f29280addb6873cfaa7253a24a3180aa"
+      },
+      {
+        "path": "patches/0004-module-compile-boundaries.patch",
+        "sha256": "e8ce48fd668fe5f3df972e367d8df0bae7367283645e82ca3c74ffc8c0d9dd2b"
+      },
+      {
+        "path": "patches/0005-node-rejection-candidates.patch",
+        "sha256": "39038a86658cd4803f75db6cd1c10531b774247858aadb3708965a138b0b42cf"
+      },
+      {
+        "path": "patches/0006-runtime-termination.patch",
+        "sha256": "51ddcf6ac6ec771942ccefa86444cadcb3eaad1715152719b26600dbb7f0dc4b"
+      },
+      {
+        "path": "patches/0007-termination-poll-hot-path.patch",
+        "sha256": "feb8a8ee617f2df6f741a7f6dfb1ffb8a7d746a1091a7e217a21eec9c1083532"
+      },
+      {
+        "path": "patches/0008-termination-interrupt-return.patch",
+        "sha256": "dca4018bea420392b4926a6ccaa73f3f924b76cb42736083c648ba1a45192374"
+      },
+      {
+        "path": "patches/0009-module-normalize-attributes.patch",
+        "sha256": "f69af3a0bef40caf9c58fc299cda76de2cb15d5f37de93ac2f3bf5011bca20db"
+      },
+      {
+        "path": "patches/0010-guarded-sync-module.patch",
+        "sha256": "ee46a4230d3465bae0e2068763a56511f546b43da23fdda35b659b633b82bb46"
+      },
+      {
+        "path": "patches/0011-node-require-namespace.patch",
+        "sha256": "44bcb23f422d55222a6480cf57ab6979e2be6dae9277f98cf332a60803cab623"
+      },
+      {
+        "path": "patches/0010-node-rejection-events.patch",
+        "sha256": "4e6b3632d7f30f2086c45356b926feaebd0ab639a08534281aaef6532d16e5de"
+      },
+      {
+        "path": "patches/0012-node-rejection-batches.patch",
+        "sha256": "cb2859c9445a6f325b1efbcb950a89298192b7a04172d1c5b9ce7a8759b89b4c"
+      },
+      {
+        "path": "patches/0013-node-error-stack-capture.patch",
+        "sha256": "fbeaecf2e75eb91a3e83db8464dc33f20d7988bd39736eb4d649d49931af7202"
+      },
+      {
+        "path": "patches/0014-module-export-atoms.patch",
+        "sha256": "2004b0be83b836a629a2097f79b3232c3069a63ed7ec9e5f306f491ac8cab52d"
+      }
+    ]
+  },
+  "cosmocc": {
+    "archive": {
+      "sha256": "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69",
+      "size_bytes": 443880999
+    },
+    "component_manifest_sha256": "7546d0b26acb262e06d68cb28a4a4c2a31e9b782ca27fde004bece7254e6b713",
+    "release": {
+      "asset_id": 880037446,
+      "asset_name": "cosmocc-5.1.0.zip",
+      "asset_sha256": "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69",
+      "asset_size_bytes": 443880999,
+      "release_id": 481086811,
+      "repository": "jart/cosmopolitan",
+      "tag": "5.1.0",
+      "tag_commit": "3b5cef4ad7a0c6b5e7517491d97eaeae9565278c"
+    },
+    "libc_source": {
+      "commit": null,
+      "reason": "Release metadata does not independently prove the bundled libc source",
+      "status": "unproven"
+    },
+    "signed_attestation": false,
+    "url": "https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip",
+    "selected_zip_members": {
+      "bin/ape-m1.c": {
+        "sha256": "4d629edbffefd8684e220b6e9def218d9478f6234f63047477322a3814242ac3",
+        "size_bytes": 45479
+      },
+      "bin/ape-x86_64.elf": {
+        "sha256": "a1d6ff65ab169e985cafb6c4ca2b797a01bb3a61c7d32d3c5ea8c65a8f5bbda9",
+        "size_bytes": 9249
+      },
+      "x86_64-linux-cosmo/lib/libcosmo.a": {
+        "sha256": "c6a5152d7c62342fdad28e96616719e699443e6422eff3550c250264da0698fd",
+        "size_bytes": 61859744
+      },
+      "x86_64-linux-cosmo/lib/crt.o": {
+        "sha256": "8cb9100550cea629dc1cc27394832751a7907a7bea6ac69007c5a0b864043d0e",
+        "size_bytes": 3504
+      },
+      "x86_64-linux-cosmo/lib/ape.o": {
+        "sha256": "31b66f7d09ec5f00bff35d6fc17e360bd2cea1007a7d76de11c85ca49838559e",
+        "size_bytes": 24088
+      },
+      "aarch64-linux-cosmo/lib/libcosmo.a": {
+        "sha256": "880795a3816ac2588c12d699fad4dcd325b497d70964bf5f0335a1b7e8adfe43",
+        "size_bytes": 59588276
+      },
+      "aarch64-linux-cosmo/lib/crt.o": {
+        "sha256": "ec3345efb4b6c088e1355d96d781155ea8ace8baf1dec74e46c725295a29f225",
+        "size_bytes": 3088
+      },
+      "bin/ape-x86_64.macho": {
+        "sha256": "423e38d147bdae503e8227a6e72f811bfcd7ca90600c64dad20e6b5fa3ca4de4",
+        "size_bytes": 9249
+      }
+    }
+  },
+  "helpers": {
+    "repository": "https://github.com/jart/cosmopolitan",
+    "commit": "3b5cef4ad7a0c6b5e7517491d97eaeae9565278c",
+    "tree": "d5156bf9e9db9a79d4e91a155bc9f8f898842fc0",
+    "files": [
+      {
+        "path": "LICENSE",
+        "sha256": "305699831720d03b3d838284129ab61873bbbf3270c7ed32a10a0ec3ab2de4e3",
+        "license": "ISC"
+      },
+      {
+        "path": "ape/aarch64.lds",
+        "sha256": "5cabf55ecd27939be709059120799d424784629d1c0e4b43670f85921f8a31f7",
+        "license": "ISC"
+      },
+      {
+        "path": "ape/ape-m1.c",
+        "sha256": "4d629edbffefd8684e220b6e9def218d9478f6234f63047477322a3814242ac3",
+        "license": "ISC"
+      },
+      {
+        "path": "ape/ape.h",
+        "sha256": "5861cbc541905297d405bbead806f1c37d16f94f39aed4a862f8cc37bd2db81c",
+        "license": "ISC"
+      },
+      {
+        "path": "ape/BUILD.mk",
+        "sha256": "83140246e7ca87b6e1452bc52b109e3d23b9806d43c90efa640bce759509190b",
+        "license": "ISC"
+      },
+      {
+        "path": "ape/launch.S",
+        "sha256": "c0382ab8ecb528af7c968aba212546411ad86b214109295bef0aac61b82ec24c",
+        "license": "ISC"
+      },
+      {
+        "path": "ape/loader.c",
+        "sha256": "00b41aa7e4abbb55c8023191bb44eaf96faf2d383a9b06cc56df3d95b6972634",
+        "license": "ISC"
+      },
+      {
+        "path": "ape/start.S",
+        "sha256": "299cee077a338f1a3234a3ba1ac894e43a4c8359151fef3b5274687c970ac5eb",
+        "license": "ISC"
+      },
+      {
+        "path": "ape/systemcall.S",
+        "sha256": "5e8dfc47b98fdeae806f7b7b0372ed0e0856aab830e127140bf4d7ebb515d499",
+        "license": "ISC"
+      },
+      {
+        "path": "libc/dce.h",
+        "sha256": "ae5bad2373734ff82bccfd1ee5c42bd3b64cf79e7494851f3e5515fef8b92afd",
+        "license": "ISC"
+      },
+      {
+        "path": "libc/macros.h",
+        "sha256": "72cff3706d029dca2da74ab9d2a7776dec01d88c36978b8f6128d567f3102eae",
+        "license": "ISC"
+      },
+      {
+        "path": "third_party/haclstar/blake2b.c",
+        "sha256": "5b56cef5903470d4c86e79f5d4a5ccb0350cb36b531db90f9771200d9a65d1a6",
+        "license": "MIT"
+      },
+      {
+        "path": "third_party/haclstar/blake2b.h",
+        "sha256": "6de19ffd2a638f230ae05ef37c5f9116ee0dfc87594a67f8ead39f5db1dc0cd0",
+        "license": "MIT"
+      },
+      {
+        "path": "third_party/haclstar/BUILD.mk",
+        "sha256": "a481371c164b1c525c155206d6e8fffc581d7593cbcbc053d860b0fa245df5bf",
+        "license": "MIT"
+      },
+      {
+        "path": "third_party/haclstar/haclstar.h",
+        "sha256": "7a93c26f145646480bc3fa8694cd4f1e971ae0aa1ac6157522dc18abb817860a",
+        "license": "MIT"
+      },
+      {
+        "path": "third_party/haclstar/int128.h",
+        "sha256": "2040ce4f92c625d79d234da1ea95b994b6d7d4427d011da5500aa4352f9fefd9",
+        "license": "MIT"
+      },
+      {
+        "path": "third_party/haclstar/loop.h",
+        "sha256": "0f30607f030e5b6b5264b4f89219f74cc8ac6bfd510da79318df107bd260b0ad",
+        "license": "MIT"
+      },
+      {
+        "path": "third_party/haclstar/macros.h",
+        "sha256": "c122904d357fcff5c191e6651c68c62a8c0a29ea1ff626920074254c29210818",
+        "license": "MIT"
+      },
+      {
+        "path": "third_party/haclstar/notice.c",
+        "sha256": "bd6f7dce5e060527b3a471ace35d8f5a74a4411ccd10dd0fc172f642e470a2e1",
+        "license": "MIT"
+      },
+      {
+        "path": "third_party/haclstar/optional.h",
+        "sha256": "38c8b138502a9a20eae2b348237c9f70b1cc3efa265e66d95bb293c43b12d52d",
+        "license": "MIT"
+      },
+      {
+        "path": "tool/build/apelink.c",
+        "sha256": "6e236b3a10b1ed13eadf389de8b826cb6d57e220271a45890626080e6265c895",
+        "license": "ISC"
+      },
+      {
+        "path": "tool/build/BUILD.mk",
+        "sha256": "8fb18999ee602ac647a0368e31a738549fd28822dd353453c6fed993f809f8cd",
+        "license": "ISC"
+      },
+      {
+        "path": "tool/build/fixupobj.c",
+        "sha256": "dd1954ddd65d141ebe85c35ee6e310cc6ee69e51eb35a88f4db65996da4c5d5d",
+        "license": "ISC"
+      },
+      {
+        "path": "tool/build/lib/BUILD.mk",
+        "sha256": "f12b8d01a06d2b9562dcadeaa8d0f5b3562a814627648764df06816acf812af5",
+        "license": "ISC"
+      },
+      {
+        "path": "tool/build/lib/lib.h",
+        "sha256": "721720a315af170c9ba5fd990cd034f1fa7169cd44e4e16feff7c2ee2e217915",
+        "license": "ISC"
+      },
+      {
+        "path": "tool/build/lib/parsesupportvector.c",
+        "sha256": "d1ea19d95cca73a24c3ef00921ea3e4f13ec13308540483cf06a84ecd4bd2c1d",
+        "license": "ISC"
+      },
+      {
+        "path": "tool/cosmocc/bin/cosmocc",
+        "sha256": "a2bd58305a46f5f4dbac330affbdc19cac7e2bc0f9e5efc09eb393b9bbe78980",
+        "license": "ISC"
+      }
+    ],
+    "packer_patch": {
+      "path": "patches/0001-preserve-load-alignment.patch",
+      "sha256": "025bc3b7824d838373d52ba2468a3bcc98ae2d9bcaa6cb5250bd2de2b9f8fc37",
+      "source": "tool/build/apelink.c",
+      "source_sha256": "6e236b3a10b1ed13eadf389de8b826cb6d57e220271a45890626080e6265c895",
+      "result_sha256": "a70d6b3cb73a200067f054dab4a33a8d16d3dd3d7f196be8a8c58462c2a98d24",
+      "origin": "Qaplet M0 portability overlay at official Cosmopolitan aefad27c09ffda64c6ac64bd69f758e9f9c7b91d",
+      "reason": "Preserve maximum incoming PT_LOAD alignment through load merging and packing; rebase offsets by a multiple of that alignment. Keep virtual addresses and protection classes."
+    },
+    "darwin_arm64_recipe": {
+      "schema_version": 1,
+      "purpose": "Ubuntu-only build of a separate native Apple Silicon APE loader",
+      "zig": {
+        "version": "0.15.2",
+        "url": "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz",
+        "archive": "zig-x86_64-linux-0.15.2.tar.xz",
+        "tree": "zig-x86_64-linux-0.15.2",
+        "size_bytes": 53733924,
+        "sha256": "02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239",
+        "compiler_sha256": "2858dc89dbbfdd08cceda1b841e7fd0a793a1a67b49f150bc3d0d1de44ed7f51",
+        "license": "MIT; bundled components retain their own licenses in the original archive"
+      },
+      "source": {
+        "toolchain_archive_sha256": "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69",
+        "path": "bin/ape-m1.c",
+        "sha256": "4d629edbffefd8684e220b6e9def218d9478f6234f63047477322a3814242ac3",
+        "upstream_file_commit": "3b5cef4ad7a0c6b5e7517491d97eaeae9565278c",
+        "git_blob_sha1": "f5f41ca58207dd1e6d1aa0ff509782de63ca2643",
+        "libc_source_mapping": "unproven; this source file match does not establish full libc identity"
+      },
+      "recipe": {
+        "target": "aarch64-macos.11.0",
+        "flags": [
+          "-O",
+          "-fno-sanitize=undefined",
+          "-rtlib=none"
+        ],
+        "syslib_version": 11,
+        "pthread_tls": [
+          "pthread_key_create",
+          "pthread_key_delete",
+          "pthread_getspecific",
+          "pthread_setspecific"
+        ],
+        "product_ape_mutation": false,
+        "signing": "Zig Mach-O linker emits an ad-hoc signature on the separate helper; never sign or assimilate product APEs"
+      }
+    }
+  },
+  "native_notice_reference": {
+    "scope": "Historical selection only, not a release build. Offsets are zero-based in decompressed ZIP members. Length and SHA-256 include leading LF LF and trailing NUL.",
+    "historical_commit": "ac31d9dedbaa2a49d0cefe8fe930f0b0305e2231",
+    "historical_maps": {
+      "qaplet-example.aarch64.map": "2c2654a63d58399c720ce1e9854976024bc11f70430a65424d03f1a2e3b11d70",
+      "qaplet-example.x86_64.map": "548aef60aa7d73bc30a3bd806eedc6efa3ce1bfa86e6651f00c2994af8f688fc",
+      "qaplet-host.aarch64.map": "1dad1835ef83969e5ca2d06ce7291e72d60116882c20bed748ab415125015ddc",
+      "qaplet-host.x86_64.map": "c68ce576db14ae7218fa7baeaf5bf3a34c1294c0a39157750f2c6f2e46594b1c",
+      "qaplet-m2-example.aarch64.map": "971c4bd48d6b8e7c99223471c4c361cd0009bc141b20b5eea8630798af7779f8",
+      "qaplet-m2-example.x86_64.map": "afa313d37d7564b401754f51bdc952acf2441740b86460a70eb8211fbd3163e6",
+      "qaplet.aarch64.map": "68dbef7e32e24e6060bc7b897bd517270f93c2c2bbef781f66256058eb442148",
+      "qaplet.x86_64.map": "d1cbc554a9bc411d8b3d411d66135f22dc7f68739643ffa401abd25f543713f6"
+    },
+    "records": {
+      "x86_64": [
+        {
+          "label": "Cosmopolitan",
+          "object": "ape.o",
+          "member": "x86_64-linux-cosmo/lib/ape.o",
+          "offset": 3608,
+          "sha256": "afc50bd94e8e47beb13c6641b434f90c5becc0f6a9167ec2eac292b4884a3c15",
+          "size_bytes": 760
+        },
+        {
+          "label": "zlib 1.2.13 (zlib License)",
+          "object": "libcosmo.a(notice.o)",
+          "member": "x86_64-linux-cosmo/lib/libcosmo.a",
+          "offset": 30830357,
+          "sha256": "f20857051c9eae20b323d9b1663483d6772c19cf9d4d38e22d97659887d16426",
+          "size_bytes": 115
+        },
+        {
+          "label": "Cosmopolitan fexecve (ISC)",
+          "object": "libcosmo.a(fexecve.o)",
+          "member": "x86_64-linux-cosmo/lib/libcosmo.a",
+          "offset": 41508944,
+          "sha256": "9329ea794dee1754f06d3610392b8ae2389221179ce6d70d481f043f170f350f",
+          "size_bytes": 89
+        },
+        {
+          "label": "puff (zlib License)",
+          "object": "libcosmo.a(puff.o)",
+          "member": "x86_64-linux-cosmo/lib/libcosmo.a",
+          "offset": 43928130,
+          "sha256": "6a39230612b9daa6ec5620fa7040d22b803b7a91e4ec41fe1ae93151f8b1cb07",
+          "size_bytes": 53
+        },
+        {
+          "label": "*NSYNC (Apache 2.0)",
+          "object": "libcosmo.a(notice.o)",
+          "member": "x86_64-linux-cosmo/lib/libcosmo.a",
+          "offset": 44053015,
+          "sha256": "97fc32244257f2683dc1b52aaf8253ef4690b456c39145fe504f121de9f25837",
+          "size_bytes": 82
+        },
+        {
+          "label": "Smoothsort (MIT License)",
+          "object": "libcosmo.a(smoothsort.o)",
+          "member": "x86_64-linux-cosmo/lib/libcosmo.a",
+          "offset": 51747696,
+          "sha256": "d1fbb23588acacf987744e2092c198fd981748af9b01ad47511488315a3010e1",
+          "size_bytes": 100
+        },
+        {
+          "label": "OpenBSD Strings (ISC)",
+          "object": "libcosmo.a(todd.o)",
+          "member": "x86_64-linux-cosmo/lib/libcosmo.a",
+          "offset": 52089623,
+          "sha256": "99abe208ea4641b70530ab386246f5868cfc8d5be530afea74fb7ed2972deb6f",
+          "size_bytes": 86
+        },
+        {
+          "label": "Optimized Routines (MIT License)",
+          "object": "libcosmo.a(armopt.o)",
+          "member": "x86_64-linux-cosmo/lib/libcosmo.a",
+          "offset": 53229500,
+          "sha256": "c17ffe04352902d86900207e38d31e4cfa18509872caa76898a1c22631ba6777",
+          "size_bytes": 62
+        },
+        {
+          "label": "Cosmopolitan libelftc demangle (BSD-2)",
+          "object": "libcosmo.a(demangle.o)",
+          "member": "x86_64-linux-cosmo/lib/libcosmo.a",
+          "offset": 53573580,
+          "sha256": "b08953e8d7d32d30970bf0c38bda324016dc5d90cd61fc91a30072d638f16bd1",
+          "size_bytes": 204
+        },
+        {
+          "label": "FreeBSD libm (BSD-2 License)",
+          "object": "libcosmo.a(fblibm.o)",
+          "member": "x86_64-linux-cosmo/lib/libcosmo.a",
+          "offset": 54309168,
+          "sha256": "d9d23453f0d36c74ca0d7e5899d157155b817ed8fadca436e04c412bf239b8da",
+          "size_bytes": 187
+        },
+        {
+          "label": "fdlibm (fdlibm license)",
+          "object": "libcosmo.a(fdlibm.o)",
+          "member": "x86_64-linux-cosmo/lib/libcosmo.a",
+          "offset": 54312964,
+          "sha256": "926386e6d4a9e8cc9c3a8ef4be7d5ce451d2e868b08921b5233eb728696ea158",
+          "size_bytes": 92
+        },
+        {
+          "label": "Musl libc (MIT License)",
+          "object": "libcosmo.a(musl.o)",
+          "member": "x86_64-linux-cosmo/lib/libcosmo.a",
+          "offset": 55161852,
+          "sha256": "92a58d524fe2214376da56054fc2a5543b17d48dbfb7f3fb4feca934a3e6635c",
+          "size_bytes": 67
+        },
+        {
+          "label": "gdtoa (MIT License)",
+          "object": "libcosmo.a(notice.o)",
+          "member": "x86_64-linux-cosmo/lib/libcosmo.a",
+          "offset": 42342697,
+          "sha256": "2d1088f52c9a4c458467f4152b648186e7618d41f8a5e81a0a2f8889bc32439f",
+          "size_bytes": 168
+        },
+        {
+          "label": "OpenBSD Sorting (BSD-3)",
+          "object": "libcosmo.a(opensort.o)",
+          "member": "x86_64-linux-cosmo/lib/libcosmo.a",
+          "offset": 51687131,
+          "sha256": "71c70a7c44aa869e2300676742c6c608e8e042ae5a9cda445be27e33f29afa4c",
+          "size_bytes": 85
+        },
+        {
+          "label": "Chromium (BSD-3 License)",
+          "object": "libcosmo.a(chromium.o)",
+          "member": "x86_64-linux-cosmo/lib/libcosmo.a",
+          "offset": 53295404,
+          "sha256": "687e970447cb7c5dd1e50574b2f9949f450eb0345bd756e5a0ef22c665eb8e15",
+          "size_bytes": 63
+        }
+      ],
+      "aarch64": [
+        {
+          "label": "zlib 1.2.13 (zlib License)",
+          "object": "libcosmo.a(notice.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 30979722,
+          "sha256": "f20857051c9eae20b323d9b1663483d6772c19cf9d4d38e22d97659887d16426",
+          "size_bytes": 115
+        },
+        {
+          "label": "Cosmopolitan fexecve (ISC)",
+          "object": "libcosmo.a(fexecve.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 41263957,
+          "sha256": "9329ea794dee1754f06d3610392b8ae2389221179ce6d70d481f043f170f350f",
+          "size_bytes": 89
+        },
+        {
+          "label": "puff (zlib License)",
+          "object": "libcosmo.a(puff.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 43487510,
+          "sha256": "6a39230612b9daa6ec5620fa7040d22b803b7a91e4ec41fe1ae93151f8b1cb07",
+          "size_bytes": 53
+        },
+        {
+          "label": "*NSYNC (Apache 2.0)",
+          "object": "libcosmo.a(notice.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 43622028,
+          "sha256": "97fc32244257f2683dc1b52aaf8253ef4690b456c39145fe504f121de9f25837",
+          "size_bytes": 82
+        },
+        {
+          "label": "Smoothsort (MIT License)",
+          "object": "libcosmo.a(smoothsort.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 50573672,
+          "sha256": "d1fbb23588acacf987744e2092c198fd981748af9b01ad47511488315a3010e1",
+          "size_bytes": 100
+        },
+        {
+          "label": "OpenBSD Strings (ISC)",
+          "object": "libcosmo.a(todd.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 50891140,
+          "sha256": "99abe208ea4641b70530ab386246f5868cfc8d5be530afea74fb7ed2972deb6f",
+          "size_bytes": 86
+        },
+        {
+          "label": "Optimized Routines (MIT License)",
+          "object": "libcosmo.a(armopt.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 52281333,
+          "sha256": "c17ffe04352902d86900207e38d31e4cfa18509872caa76898a1c22631ba6777",
+          "size_bytes": 62
+        },
+        {
+          "label": "Cosmopolitan libelftc demangle (BSD-2)",
+          "object": "libcosmo.a(demangle.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 52625296,
+          "sha256": "b08953e8d7d32d30970bf0c38bda324016dc5d90cd61fc91a30072d638f16bd1",
+          "size_bytes": 204
+        },
+        {
+          "label": "FreeBSD libm (BSD-2 License)",
+          "object": "libcosmo.a(fblibm.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 53414577,
+          "sha256": "d9d23453f0d36c74ca0d7e5899d157155b817ed8fadca436e04c412bf239b8da",
+          "size_bytes": 187
+        },
+        {
+          "label": "fdlibm (fdlibm license)",
+          "object": "libcosmo.a(fdlibm.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 53418517,
+          "sha256": "926386e6d4a9e8cc9c3a8ef4be7d5ce451d2e868b08921b5233eb728696ea158",
+          "size_bytes": 92
+        },
+        {
+          "label": "Musl libc (MIT License)",
+          "object": "libcosmo.a(musl.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 54232741,
+          "sha256": "92a58d524fe2214376da56054fc2a5543b17d48dbfb7f3fb4feca934a3e6635c",
+          "size_bytes": 67
+        },
+        {
+          "label": "gdtoa (MIT License)",
+          "object": "libcosmo.a(notice.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 41969374,
+          "sha256": "2d1088f52c9a4c458467f4152b648186e7618d41f8a5e81a0a2f8889bc32439f",
+          "size_bytes": 168
+        },
+        {
+          "label": "OpenBSD Sorting (BSD-3)",
+          "object": "libcosmo.a(opensort.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 50510856,
+          "sha256": "71c70a7c44aa869e2300676742c6c608e8e042ae5a9cda445be27e33f29afa4c",
+          "size_bytes": 85
+        },
+        {
+          "label": "compiler_rt (Licensed \"University of Illinois/NCSA Open Source License\")",
+          "object": "libcosmo.a(comprt.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 51154244,
+          "sha256": "488725f9f60688468e30b8160a163026df5711983c314c518c22f1c8aa3c2235",
+          "size_bytes": 1815
+        },
+        {
+          "label": "Chromium (BSD-3 License)",
+          "object": "libcosmo.a(chromium.o)",
+          "member": "aarch64-linux-cosmo/lib/libcosmo.a",
+          "offset": 52352229,
+          "sha256": "687e970447cb7c5dd1e50574b2f9949f450eb0345bd756e5a0ef22c665eb8e15",
+          "size_bytes": 63
+        }
+      ]
+    }
+  },
+  "cjs_module_lexer": {
+    "version": "2.1.1",
+    "archive": {
+      "url": "https://registry.npmjs.org/cjs-module-lexer/-/cjs-module-lexer-2.1.1.tgz",
+      "sha256": "2d007b5d59beffd123d690ce10efee06a5d238279ad507fabe1fc132eaf87d31",
+      "size_bytes": 44259,
+      "integrity": "sha512-+CmxIZ/L2vNcEfvNtLdU0ZQ6mbq3FZnwAP2PPTiKP+1QOoKwlKlPgb8UKV0Dds7QVaMnHm+FwSft2VB0s/SLjQ=="
+    },
+    "git_head": "1910c8a095b741be468e4098b1490c906e6412cf",
+    "files": {
+      "lexer.js": {
+        "sha256": "0d6ae6bdacb6a56581b61a5cfc1df9fcb72abd0097c15a4996fb2a7d02e27284",
+        "size_bytes": 53761
+      },
+      "LICENSE": {
+        "sha256": "6b0c1f98ec71a46b44276c4e5095822f33efaba2dfac61c17c24fe5d666ccaee",
+        "size_bytes": 1085
+      }
+    }
+  },
+  "node_path": {
+    "version": "v24.21.0",
+    "policy": "Official fixed lexical source adapted only at declared imports, current instance view, selected surface and trusted budget/intrinsic boundary. Digests are independently retained byte identities, not publisher signatures.",
+    "files": {
+      "path.js": {
+        "url": "https://raw.githubusercontent.com/nodejs/node/v24.21.0/lib/path.js",
+        "sha256": "dd326ecdc2d6ad2025c4991f4b480d76a9f1d52b7f6d0988a5dc0a1d02de5209",
+        "size_bytes": 52691
+      },
+      "LICENSE": {
+        "url": "https://raw.githubusercontent.com/nodejs/node/v24.21.0/LICENSE",
+        "sha256": "5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace",
+        "size_bytes": 157609
+      }
+    }
+  },
+  "url": {
+    "whatwg-url": {
+      "version": "17.1.2",
+      "archive": {
+        "url": "https://registry.npmjs.org/whatwg-url/-/whatwg-url-17.1.2.tgz",
+        "sha256": "8102b95b2950a3a09af352e5cdb3781e0c2fe3a4775086afd104395872204f39",
+        "integrity": "sha512-TEZA+Zqxin7Jjsm2cjRohCmen5awh+hT6Zi3VZdqZlNRk7zvOI/9WpBFg/DWlA56bWnzwm6DuB8NS0EsxQH9uQ==",
+        "size_bytes": 24895
+      },
+      "gitHead": "df0fb431e8d19b3bc8e7f277b53845535f2bc5f3",
+      "license": "MIT",
+      "embedded_inputs": [
+        "whatwg-url/lib/URL-impl.js",
+        "whatwg-url/lib/url-state-machine.js",
+        "whatwg-url/lib/percent-encoding.js",
+        "whatwg-url/lib/infra.js",
+        "whatwg-url/lib/encoding.js",
+        "whatwg-url/lib/url-miscellaneous.js",
+        "whatwg-url/lib/urlencoded.js",
+        "whatwg-url/lib/URLSearchParams-impl.js"
+      ]
+    },
+    "tr46": {
+      "version": "6.0.0",
+      "archive": {
+        "url": "https://registry.npmjs.org/tr46/-/tr46-6.0.0.tgz",
+        "sha256": "8737146639e92140a7bf77090b8a09539ec7610b60fcf9a412567cb7280e2881",
+        "integrity": "sha512-bLVMLPtstlZ4iMQHpFHTR7GAGj2jxi8Dg0s2h2MafAE4uSWF98FC/3MomU51iQAMf8/qDUbKWf5GxuvvVcXEhw==",
+        "size_bytes": 64629
+      },
+      "gitHead": "7f1eb920768c794be40962a4f0cbad670a398d04",
+      "license": "MIT",
+      "embedded_inputs": [
+        "tr46/index.js",
+        "tr46/lib/regexes.js",
+        "tr46/lib/mappingTable.json",
+        "tr46/lib/statusMapping.js"
+      ]
+    },
+    "punycode": {
+      "version": "2.3.1",
+      "archive": {
+        "url": "https://registry.npmjs.org/punycode/-/punycode-2.3.1.tgz",
+        "sha256": "e4ce59f9fbac44349abab87279ab658f6b4614916bec5e088ae3be9323e193bb",
+        "integrity": "sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==",
+        "size_bytes": 7603
+      },
+      "gitHead": "9e1b2cda98d215d3a73fcbfe93c62e021f4ba768",
+      "license": "MIT",
+      "embedded_inputs": [
+        "punycode/punycode.js"
+      ]
+    },
+    "@exodus/bytes": {
+      "version": "1.15.1",
+      "archive": {
+        "url": "https://registry.npmjs.org/@exodus/bytes/-/bytes-1.15.1.tgz",
+        "sha256": "ba8fe0ce86fdb471bdb3556541019b8a77a74273d415103df944d7d6b54a85fd",
+        "integrity": "sha512-S6mL0yNB/Abt9Ei4tq8gDhcczc4S3+vQ4ra7vxnAf+YHC02srtqxKKZghx2Dq6p0e66THKwR6r8N6P95wEty7Q==",
+        "size_bytes": 144468
+      },
+      "gitHead": "c33d586715d461d0c6171e4cf7c71a06eda447ec",
+      "license": "MIT",
+      "embedded_inputs": []
+    },
+    "webidl-conversions": {
+      "version": "8.0.1",
+      "archive": {
+        "url": "https://registry.npmjs.org/webidl-conversions/-/webidl-conversions-8.0.1.tgz",
+        "sha256": "016809c2063e0f2066d11deec4fa7d563455b454fab66c3563ab5b52cccbb9e9",
+        "integrity": "sha512-BMhLD/Sw+GbJC21C/UgyaZX41nPt8bUTg+jWyDeg7e7YN4xOM05YPSIXceACnXVtqyEw/LMClUQMtMZ+PGGpqQ==",
+        "size_bytes": 7326
+      },
+      "gitHead": "1c40227f0875ab17fbf5df0ea7590e837e4365c0",
+      "license": "BSD-2-Clause",
+      "embedded_inputs": []
+    }
+  },
+  "unicode": {
+    "tr46-generateMappingTable.js": {
+      "url": "https://raw.githubusercontent.com/jsdom/tr46/7f1eb920768c794be40962a4f0cbad670a398d04/scripts/generateMappingTable.js",
+      "sha256": "fcbf0daede9610e3cb93ab6e02692b80ef0f1ef48a0f7a6cba18d67aeb69742e",
+      "bytes": 1728
+    },
+    "tr46-generateRegexes.js": {
+      "url": "https://raw.githubusercontent.com/jsdom/tr46/7f1eb920768c794be40962a4f0cbad670a398d04/scripts/generateRegexes.js",
+      "sha256": "d7aab7d8dad32d2056a9e494b555c37d017b4c71c7160b223535769414c9e816",
+      "bytes": 5026
+    },
+    "Unicode17-IdnaMappingTable.txt": {
+      "url": "https://www.unicode.org/Public/17.0.0/idna/IdnaMappingTable.txt",
+      "sha256": "87f05505dc026fdb2bff16132bdc68a8014675836882a9a2b1844540ad3be382",
+      "bytes": 787378
+    },
+    "Unicode17-DerivedJoiningType.txt": {
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedJoiningType.txt",
+      "sha256": "f39ebe974825d6736aee15582250307aa532b2cfab3caf3f86bd23fddc9c5c4d",
+      "bytes": 40635
+    },
+    "Unicode17-DerivedCombiningClass.txt": {
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedCombiningClass.txt",
+      "sha256": "191463abfbd202703c6fd6776a92a23ac44ec65e0476a7f95aa91ca492cef29b",
+      "bytes": 182705
+    },
+    "Unicode17-DerivedGeneralCategory.txt": {
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedGeneralCategory.txt",
+      "sha256": "d62e5bab70ca74f099343f71224fa051cb1fdd61a1ab45c0488c44cfc0b6102e",
+      "bytes": 277514
+    },
+    "Unicode17-DerivedBidiClass.txt": {
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/extracted/DerivedBidiClass.txt",
+      "sha256": "4867b4b7f0731ed1bfcd34cc6251211ff1542541fce0734b6fbda139ee80b3a4",
+      "bytes": 173433
+    },
+    "Unicode17-ReadMe.txt": {
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/ReadMe.txt",
+      "sha256": "9fe1a90bd32659d7953616283dc2bffaa165518aae9ace026040c42c559ba606",
+      "bytes": 740
+    },
+    "Unicode-license-current.txt": {
+      "url": "https://www.unicode.org/license.txt",
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+      "bytes": 1995
+    },
+    "Unicode-terms-current.html": {
+      "url": "https://www.unicode.org/copyright.html",
+      "sha256": "9f83fb0a046180c87d22c2678e79300475125611ac8dfc2da303db6c6b347251",
+      "bytes": 17115
+    }
+  },
+  "examples": {
+    "commander": {
+      "version": "15.0.0",
+      "archive": {
+        "file": "commander-15.0.0.tgz",
+        "url": "https://registry.npmjs.org/commander/-/commander-15.0.0.tgz",
+        "size_bytes": 52736,
+        "sha256": "632c1e039b31e98fa79c4fae5b10a5ffbbf9df0f21c9ffb3d74e95734b30696f",
+        "integrity": "sha512-z67u4ZhzCL/Tydu1lJARtEZYWbWaN7oYLHbsuzocr6y4N6WZAagG3RQ4FW61V1/0+jImpj293XfrcYnd1qxtPg==",
+        "sha1": "96f3961f12adac1799ef3fbd8bc61d40572d1b11"
+      },
+      "license_file": "licenses/npm/commander-15.0.0.txt",
+      "dependencies": {}
+    },
+    "@clack/prompts": {
+      "version": "1.8.1",
+      "archive": {
+        "file": "clack-prompts-1.8.1.tgz",
+        "url": "https://registry.npmjs.org/@clack/prompts/-/prompts-1.8.1.tgz",
+        "size_bytes": 23197,
+        "sha256": "a4e1e70bf4bd35e82a76a3fc1dd7ab0081d0a885dd80b81101310fe31c3e2d0b",
+        "integrity": "sha512-dlT1m5e/0yUL0kRNcQn7yGLVThkgbB0Ga/1AmfDDC/8ik6AIiSf2QLQO2zPYvefsHP0aFgxO93cVLCCfDp7kzQ==",
+        "sha1": "39a134cae495843904b57cc1e8300ead81ae7830"
+      },
+      "license_file": "licenses/npm/clack-prompts-1.8.1.txt",
+      "dependencies": {
+        "fast-string-width": "3.0.2",
+        "fast-wrap-ansi": "0.2.0",
+        "sisteransi": "1.0.5",
+        "@clack/core": "1.5.1"
+      }
+    },
+    "@clack/core": {
+      "version": "1.5.1",
+      "archive": {
+        "file": "clack-core-1.5.1.tgz",
+        "url": "https://registry.npmjs.org/@clack/core/-/core-1.5.1.tgz",
+        "size_bytes": 15034,
+        "sha256": "256c7ba43e14da5e3bc5e79870f7e95bcbd4eb7831f263fd11f5666b44d020dd",
+        "integrity": "sha512-iHTrHA8MtVuLl2TfZySmcKv1qO2PoyC9Z7pfSDozEuV5vtY3/wcOPKJXlqJ5Oq2Cx5DDGQGAMVx6HZfRRoVEbQ==",
+        "sha1": "2a071e7f47c2875814da8069ebb8100ac042d7aa"
+      },
+      "license_file": "licenses/npm/clack-core-1.5.1.txt",
+      "dependencies": {
+        "fast-wrap-ansi": "0.2.0",
+        "sisteransi": "1.0.5"
+      }
+    },
+    "sisteransi": {
+      "version": "1.0.5",
+      "archive": {
+        "file": "sisteransi-1.0.5.tgz",
+        "url": "https://registry.npmjs.org/sisteransi/-/sisteransi-1.0.5.tgz",
+        "size_bytes": 2600,
+        "sha256": "9e4d29b24315611de5a1767ca1b09716f40bb04534836295fe36d80c643974b3",
+        "integrity": "sha512-bLGGlR1QxBcynn2d5YmDX4MGjlZvy2MRBDRNHLJ8VI6l6+9FUiyTFNJ0IveOSP0bcXgVDPRcfGqA0pjaqUpfVg==",
+        "sha1": "134d681297756437cc05ca01370d3a7a571075ed"
+      },
+      "license_file": "licenses/npm/sisteransi-1.0.5.txt",
+      "dependencies": {}
+    },
+    "fast-wrap-ansi": {
+      "version": "0.2.0",
+      "archive": {
+        "file": "fast-wrap-ansi-0.2.0.tgz",
+        "url": "https://registry.npmjs.org/fast-wrap-ansi/-/fast-wrap-ansi-0.2.0.tgz",
+        "size_bytes": 5276,
+        "sha256": "fb53e1b6199dc0113785c91354181412812ac898be274426366e0c36b78fb278",
+        "integrity": "sha512-rLV8JHxTyhVmFYhBJuMujcrHqOT2cnO5Zxj37qROj23CP39GXubJRBUFF0z8KFK77Uc0SukZUf7JZhsVEQ6n8w==",
+        "sha1": "c0ae3f3982d061c3d657ec927196fbb47e22fe64"
+      },
+      "license_file": "licenses/npm/fast-wrap-ansi-0.2.0.txt",
+      "dependencies": {
+        "fast-string-width": "3.0.2"
+      }
+    },
+    "fast-string-width": {
+      "version": "3.0.2",
+      "archive": {
+        "file": "fast-string-width-3.0.2.tgz",
+        "url": "https://registry.npmjs.org/fast-string-width/-/fast-string-width-3.0.2.tgz",
+        "size_bytes": 1805,
+        "sha256": "72daf113df209b0e55a227ff5f62683ca99da07b59c5da36a2da62920cb3752a",
+        "integrity": "sha512-gX8LrtNEI5hq8DVUfRQMbr5lpaS4nMIWV+7XEbXk2b8kiQIizgnlr12B4dA3ZEx3308ze0O4Q1R+cHts8kyUJg==",
+        "sha1": "16dbabb491ce5585b5ecb675b65c165d71688eeb"
+      },
+      "license_file": "licenses/npm/fast-string-width-3.0.2.txt",
+      "dependencies": {
+        "fast-string-truncated-width": "3.0.2"
+      }
+    },
+    "fast-string-truncated-width": {
+      "version": "3.0.2",
+      "archive": {
+        "file": "fast-string-truncated-width-3.0.2.tgz",
+        "url": "https://registry.npmjs.org/fast-string-truncated-width/-/fast-string-truncated-width-3.0.2.tgz",
+        "size_bytes": 4253,
+        "sha256": "b2c5d5236b8ad83481ae13726f9d78934cbc75e18836f9929bf105c4422db769",
+        "integrity": "sha512-zvCUvwL+gbq0DcV7IG9YzKIemRUuebAjt/aLjl33jmrbpA1kiy36txXLNEaXGJiljxQPZnwQqDqNuLZJuac7LA==",
+        "sha1": "ab9a4c1f300143087fba38756c332e34deb2df28"
+      },
+      "license_file": "licenses/npm/fast-string-truncated-width-3.0.2.txt",
+      "dependencies": {}
+    }
+  },
+  "notice_files": {
+    "licenses/QuickJS.txt": {
+      "origin": "third_party/quickjs/LICENSE",
+      "sha256": "598fd7fc928e4350abce36e337ba5a1346923c5c692f5be92c3d8e29ddd7c18d",
+      "size_bytes": 1130
+    },
+    "licenses/QuickJS-headers.txt": {
+      "origin": "Initial comments in locked QuickJS source units and headers",
+      "sha256": "4c2a50cc688d644978af64037fa541076b9f53cd3f94b6821d82642f682197fa",
+      "size_bytes": 16747
+    },
+    "licenses/Node.txt": {
+      "origin": "third_party/node-path/LICENSE",
+      "sha256": "5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace",
+      "size_bytes": 157609
+    },
+    "licenses/Node-path.txt": {
+      "origin": "third_party/node-path/path.js leading comment",
+      "sha256": "2196d3c9a86bd2fb76fa4fa0f2d1df4aa8412143ab258b177c496bd458c8bf75",
+      "size_bytes": 1133
+    },
+    "licenses/cjs-module-lexer.txt": {
+      "origin": "cjs-module-lexer package/LICENSE",
+      "sha256": "6b0c1f98ec71a46b44276c4e5095822f33efaba2dfac61c17c24fe5d666ccaee",
+      "size_bytes": 1085
+    },
+    "licenses/Acorn.txt": {
+      "origin": "cjs-module-lexer package/lexer.js Acorn notice",
+      "sha256": "3dd670a449f226870d7a0cdc50f2879241f87ee1e0b3a4a4b67a8a0c59f119f1",
+      "size_bytes": 1263
+    },
+    "licenses/Node-URL.txt": {
+      "origin": "third_party/node-url/AUDITED-NOTICES.txt",
+      "sha256": "5923eef084a209fae6c831eb6565758e3a2bcf574a147dca3f7380f34af6aefc",
+      "size_bytes": 15509
+    },
+    "licenses/npm/commander-15.0.0.txt": {
+      "origin": "commander package/LICENSE",
+      "sha256": "04512a63dce4d2d506ad612dc0bd7681ccf6e3655f7b6eaef7dfac8323d1ec0b",
+      "size_bytes": 1098
+    },
+    "licenses/npm/clack-prompts-1.8.1.txt": {
+      "origin": "@clack/prompts package/LICENSE",
+      "sha256": "3e873d2aba8b76bcbe151ba558506ca6bfa8437db9323fa87086c5a7fcf10f42",
+      "size_bytes": 1123
+    },
+    "licenses/npm/clack-core-1.5.1.txt": {
+      "origin": "@clack/core package/LICENSE",
+      "sha256": "3e873d2aba8b76bcbe151ba558506ca6bfa8437db9323fa87086c5a7fcf10f42",
+      "size_bytes": 1123
+    },
+    "licenses/npm/sisteransi-1.0.5.txt": {
+      "origin": "sisteransi package/license",
+      "sha256": "ade66f698fd417addc4d948a85ef33e8abb302daff6453feda18b191d250e54d",
+      "size_bytes": 1079
+    },
+    "licenses/npm/fast-wrap-ansi-0.2.0.txt": {
+      "origin": "fast-wrap-ansi package/LICENSE",
+      "sha256": "9235f5ebfd80d41920fae7a0317caa3914f2a9249837bc486d7706f73080e375",
+      "size_bytes": 1151
+    },
+    "licenses/npm/fast-string-width-3.0.2.txt": {
+      "origin": "fast-string-width package/license",
+      "sha256": "2547dead17a32b1e49a588e943d52420b4d75f1349d9afd9ecb567b2dc8911c0",
+      "size_bytes": 1091
+    },
+    "licenses/npm/fast-string-truncated-width-3.0.2.txt": {
+      "origin": "fast-string-truncated-width package/license",
+      "sha256": "2547dead17a32b1e49a588e943d52420b4d75f1349d9afd9ecb567b2dc8911c0",
+      "size_bytes": 1091
+    },
+    "licenses/APE-helpers.txt": {
+      "origin": "third_party/ape-helpers/LICENSE",
+      "sha256": "305699831720d03b3d838284129ab61873bbbf3270c7ed32a10a0ec3ab2de4e3",
+      "size_bytes": 758
+    },
+    "licenses/APE-headers.txt": {
+      "origin": "Initial comments in helper sources at 3b5cef4ad7a0c6b5e7517491d97eaeae9565278c",
+      "sha256": "0c161b41848a888abf9638f7baeb25e98064b89154605dc7c5084f6f429a2f07",
+      "size_bytes": 13067
+    },
+    "licenses/HACL.txt": {
+      "origin": "third_party/haclstar/blake2b.c lines 1-28 per scripts/build_ape.py",
+      "sha256": "00670d4861229d25b309125be2e58b1adf30f59561c4ba75d83da64530dbf94c",
+      "size_bytes": 2686
+    },
+    "licenses/Cosmopolitan-notices.txt": {
+      "origin": "Union of .notice strings matched in locked ape.o and libcosmo.a. See SOURCES.json for offsets. NUL separators replaced for reading.",
+      "sha256": "d3ea12974066ec8f1016843fcd87342776d315c2fa78c08b50634e43441f244f",
+      "size_bytes": 4011
+    },
+    "licenses/Sun-math-reference.txt": {
+      "origin": "Locked Zig archive lib/libc/musl/src/math/acos.c lines 1-11. Reference only, not source attribution for the Cosmo build.",
+      "sha256": "8c04acaa6a190fcc00982b96535b1c8e5b9a6ba6704d67939ce6850d2714f84a",
+      "size_bytes": 434
+    },
+    "licenses/Apache-2.0.txt": {
+      "origin": "Apache License terms from third_party/node-path/LICENSE lines 1507-1682, supplied as a reference for *NSYNC",
+      "sha256": "288f3ca65d0446fe021b69cb07921ebe5a6e0dba0dc33eef4b457aa72a69e9c4",
+      "size_bytes": 10774
+    }
+  }
+}

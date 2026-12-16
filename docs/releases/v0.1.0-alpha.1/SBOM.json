@@ -1,0 +1,982 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "bom-ref": "preview",
+      "name": "Qaplet Runtime Preview",
+      "scope": "required",
+      "version": "0.1.0-alpha.1",
+      "properties": [
+        {
+          "name": "qaplet:sdk_abi",
+          "value": "1"
+        },
+        {
+          "name": "qaplet:inventory",
+          "value": "Source and recipe inputs. Final binary closure pending."
+        },
+        {
+          "name": "qaplet:matrix_sha256",
+          "value": "5bb058d1af8fb98486888d7837697f8334b914d6f67f28264179b2a158ffef87"
+        },
+        {
+          "name": "qaplet:npm_lock_sha256",
+          "value": "9a2d9aafbafe4fdb814114ce7fbebcd8298da28f7c4e809b968ab24886acdb95"
+        },
+        {
+          "name": "qaplet:input_lock_sha256",
+          "value": "d5a03e5fd7f716d68c83ce3ac3ad2a02fe6117fd30ff2c81c5bd3f584932ac16"
+        },
+        {
+          "name": "qaplet:sources_sha256",
+          "value": "56e3dcf0f8000e82b3a3ab393dd06201778283539d440651b4de1a1cef080442"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "application",
+      "bom-ref": "cli",
+      "name": "qaplet.com",
+      "scope": "required",
+      "version": "0.1.0-alpha.1"
+    },
+    {
+      "type": "framework",
+      "bom-ref": "sdk",
+      "name": "qaplet-embed-sdk",
+      "scope": "required",
+      "description": "Includes CLI and linked host and example programs in the producer SDK ZIP.",
+      "version": "0.1.0-alpha.1",
+      "properties": [
+        {
+          "name": "qaplet:sdk_abi",
+          "value": "1"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "lib-x86_64",
+      "name": "libqaplet.a",
+      "scope": "required",
+      "version": "0.1.0-alpha.1",
+      "properties": [
+        {
+          "name": "qaplet:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "qaplet:member",
+          "value": "sdk/lib/libqaplet.a"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "lib-aarch64",
+      "name": "libqaplet.a",
+      "scope": "required",
+      "version": "0.1.0-alpha.1",
+      "properties": [
+        {
+          "name": "qaplet:architecture",
+          "value": "aarch64"
+        },
+        {
+          "name": "qaplet:member",
+          "value": "sdk/lib/.aarch64/libqaplet.a"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "engine",
+      "name": "Bellard QuickJS",
+      "scope": "required",
+      "description": "Qaplet patched source. Upstream VERSION 2026-06-04",
+      "version": "1cbb32a0b5d235b04cfffb55889958b4ea147fed",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/bellard/quickjs.git"
+        }
+      ],
+      "properties": [
+        {
+          "name": "qaplet:source_sha256",
+          "value": "259c6c547e305772b6871537df258681661680b01aae43f792ef4dba2aa3d03e"
+        },
+        {
+          "name": "qaplet:patchset_sha256",
+          "value": "d4542e593d011451d6d95b634193aac02f7aecb82cbfd7b7fadd5937d2a9906d"
+        },
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/QuickJS.txt"
+        },
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/QuickJS-headers.txt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "cjs",
+      "name": "cjs-module-lexer",
+      "scope": "required",
+      "description": "Embedded lexer.js from the hashed npm archive.",
+      "version": "2.1.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2d007b5d59beffd123d690ce10efee06a5d238279ad507fabe1fc132eaf87d31"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/cjs-module-lexer/-/cjs-module-lexer-2.1.1.tgz"
+        }
+      ],
+      "purl": "pkg:npm/cjs-module-lexer@2.1.1",
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/cjs-module-lexer.txt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "acorn",
+      "name": "Acorn identifier excerpt",
+      "scope": "required",
+      "description": "Carried in lexer.js. Independent revision unspecified.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/Acorn.txt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "node-path",
+      "name": "Node.js lib/path.js",
+      "scope": "required",
+      "description": "Adapted lexical implementation. Hash identifies the input file.",
+      "version": "v24.21.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dd326ecdc2d6ad2025c4991f4b480d76a9f1d52b7f6d0988a5dc0a1d02de5209"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://raw.githubusercontent.com/nodejs/node/v24.21.0/lib/path.js"
+        }
+      ],
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/Node.txt"
+        },
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/Node-path.txt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "whatwg-url",
+      "name": "whatwg-url",
+      "scope": "required",
+      "description": "Selected modules in private URL implementation. Hash identifies npm archive.",
+      "version": "17.1.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8102b95b2950a3a09af352e5cdb3781e0c2fe3a4775086afd104395872204f39"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/whatwg-url/-/whatwg-url-17.1.2.tgz"
+        }
+      ],
+      "purl": "pkg:npm/whatwg-url@17.1.2",
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/Node-URL.txt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "tr46",
+      "name": "tr46",
+      "scope": "required",
+      "description": "Selected modules in private URL implementation. Hash identifies npm archive.",
+      "version": "6.0.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8737146639e92140a7bf77090b8a09539ec7610b60fcf9a412567cb7280e2881"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/tr46/-/tr46-6.0.0.tgz"
+        }
+      ],
+      "purl": "pkg:npm/tr46@6.0.0",
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/Node-URL.txt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "punycode",
+      "name": "punycode",
+      "scope": "required",
+      "description": "Selected modules in private URL implementation. Hash identifies npm archive.",
+      "version": "2.3.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e4ce59f9fbac44349abab87279ab658f6b4614916bec5e088ae3be9323e193bb"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/punycode/-/punycode-2.3.1.tgz"
+        }
+      ],
+      "purl": "pkg:npm/punycode@2.3.1",
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/Node-URL.txt"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "unicode",
+      "name": "Unicode IDNA mapping data",
+      "scope": "required",
+      "description": "tr46 published mapping table. Source comparison recorded in third_party/node-url/mapping-verification.json. Unicode License v3 included.",
+      "version": "17.0.0",
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/Node-URL.txt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "cosmo-x86_64",
+      "name": "Cosmopolitan libcosmo.a",
+      "scope": "required",
+      "description": "Input archive. Historical notice records by architecture in SOURCES.json. No blanket license assigned.",
+      "version": "5.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c6a5152d7c62342fdad28e96616719e699443e6422eff3550c250264da0698fd"
+        }
+      ],
+      "properties": [
+        {
+          "name": "qaplet:architecture",
+          "value": "x86_64"
+        },
+        {
+          "name": "qaplet:member",
+          "value": "x86_64-linux-cosmo/lib/libcosmo.a"
+        },
+        {
+          "name": "qaplet:notice_records",
+          "value": "SOURCES.json#/native_notice_reference/records/x86_64"
+        },
+        {
+          "name": "qaplet:asset_id",
+          "value": "880037446"
+        },
+        {
+          "name": "qaplet:libc_source",
+          "value": "unproven"
+        },
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/Cosmopolitan-notices.txt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "cosmo-aarch64",
+      "name": "Cosmopolitan libcosmo.a",
+      "scope": "required",
+      "description": "Input archive. Historical notice records by architecture in SOURCES.json. No blanket license assigned.",
+      "version": "5.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "880795a3816ac2588c12d699fad4dcd325b497d70964bf5f0335a1b7e8adfe43"
+        }
+      ],
+      "properties": [
+        {
+          "name": "qaplet:architecture",
+          "value": "aarch64"
+        },
+        {
+          "name": "qaplet:member",
+          "value": "aarch64-linux-cosmo/lib/libcosmo.a"
+        },
+        {
+          "name": "qaplet:notice_records",
+          "value": "SOURCES.json#/native_notice_reference/records/aarch64"
+        },
+        {
+          "name": "qaplet:asset_id",
+          "value": "880037446"
+        },
+        {
+          "name": "qaplet:libc_source",
+          "value": "unproven"
+        },
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/Cosmopolitan-notices.txt"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "ape-x64",
+      "name": "ape-x86_64.elf",
+      "scope": "required",
+      "description": "Official ZIP member. Independent binary to source mapping unproven.",
+      "version": "5.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a1d6ff65ab169e985cafb6c4ca2b797a01bb3a61c7d32d3c5ea8c65a8f5bbda9"
+        }
+      ],
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/APE-helpers.txt"
+        },
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/APE-headers.txt"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "ape-arm",
+      "name": "ape-aarch64.elf",
+      "scope": "required",
+      "description": "Freestanding source-built AArch64 loader with 64 KiB link settings. Version identifies source.",
+      "version": "3b5cef4ad7a0c6b5e7517491d97eaeae9565278c",
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/jart/cosmopolitan"
+        }
+      ],
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/APE-helpers.txt"
+        },
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/APE-headers.txt"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "ape-m1",
+      "name": "ape-m1.c",
+      "scope": "required",
+      "description": "Packer input and source for the separate Darwin arm64 loader.",
+      "version": "3b5cef4ad7a0c6b5e7517491d97eaeae9565278c",
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4d629edbffefd8684e220b6e9def218d9478f6234f63047477322a3814242ac3"
+        }
+      ],
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/APE-helpers.txt"
+        },
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/APE-headers.txt"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "darwin-x64",
+      "name": "ape-x86_64.macho",
+      "scope": "optional",
+      "description": "Conditional Darwin loader. Official ZIP member, source equivalence unproven.",
+      "version": "5.1.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "423e38d147bdae503e8227a6e72f811bfcd7ca90600c64dad20e6b5fa3ca4de4"
+        }
+      ],
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/APE-helpers.txt"
+        },
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/APE-headers.txt"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "darwin-arm",
+      "name": "ape-aarch64.macho",
+      "scope": "optional",
+      "description": "Conditional Darwin loader. Version identifies the Zig build source, not output bytes.",
+      "version": "3b5cef4ad7a0c6b5e7517491d97eaeae9565278c",
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/APE-helpers.txt"
+        },
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/APE-headers.txt"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "examples",
+      "name": "Qaplet file examples",
+      "scope": "required",
+      "version": "0.1.0-alpha.1"
+    },
+    {
+      "type": "library",
+      "bom-ref": "commander",
+      "name": "commander",
+      "scope": "required",
+      "description": "Example only. Hash identifies npm archive.",
+      "version": "15.0.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "632c1e039b31e98fa79c4fae5b10a5ffbbf9df0f21c9ffb3d74e95734b30696f"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/commander/-/commander-15.0.0.tgz"
+        }
+      ],
+      "purl": "pkg:npm/commander@15.0.0",
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/npm/commander-15.0.0.txt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "@clack/prompts",
+      "name": "@clack/prompts",
+      "scope": "required",
+      "description": "Example only. Hash identifies npm archive.",
+      "version": "1.8.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a4e1e70bf4bd35e82a76a3fc1dd7ab0081d0a885dd80b81101310fe31c3e2d0b"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@clack/prompts/-/prompts-1.8.1.tgz"
+        }
+      ],
+      "purl": "pkg:npm/%40clack/prompts@1.8.1",
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/npm/clack-prompts-1.8.1.txt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "@clack/core",
+      "name": "@clack/core",
+      "scope": "required",
+      "description": "Example only. Hash identifies npm archive.",
+      "version": "1.5.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "256c7ba43e14da5e3bc5e79870f7e95bcbd4eb7831f263fd11f5666b44d020dd"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@clack/core/-/core-1.5.1.tgz"
+        }
+      ],
+      "purl": "pkg:npm/%40clack/core@1.5.1",
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/npm/clack-core-1.5.1.txt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "sisteransi",
+      "name": "sisteransi",
+      "scope": "required",
+      "description": "Example only. Hash identifies npm archive.",
+      "version": "1.0.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9e4d29b24315611de5a1767ca1b09716f40bb04534836295fe36d80c643974b3"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/sisteransi/-/sisteransi-1.0.5.tgz"
+        }
+      ],
+      "purl": "pkg:npm/sisteransi@1.0.5",
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/npm/sisteransi-1.0.5.txt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "fast-wrap-ansi",
+      "name": "fast-wrap-ansi",
+      "scope": "required",
+      "description": "Example only. Hash identifies npm archive.",
+      "version": "0.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fb53e1b6199dc0113785c91354181412812ac898be274426366e0c36b78fb278"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/fast-wrap-ansi/-/fast-wrap-ansi-0.2.0.tgz"
+        }
+      ],
+      "purl": "pkg:npm/fast-wrap-ansi@0.2.0",
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/npm/fast-wrap-ansi-0.2.0.txt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "fast-string-width",
+      "name": "fast-string-width",
+      "scope": "required",
+      "description": "Example only. Hash identifies npm archive.",
+      "version": "3.0.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "72daf113df209b0e55a227ff5f62683ca99da07b59c5da36a2da62920cb3752a"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/fast-string-width/-/fast-string-width-3.0.2.tgz"
+        }
+      ],
+      "purl": "pkg:npm/fast-string-width@3.0.2",
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/npm/fast-string-width-3.0.2.txt"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "fast-string-truncated-width",
+      "name": "fast-string-truncated-width",
+      "scope": "required",
+      "description": "Example only. Hash identifies npm archive.",
+      "version": "3.0.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b2c5d5236b8ad83481ae13726f9d78934cbc75e18836f9929bf105c4422db769"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/fast-string-truncated-width/-/fast-string-truncated-width-3.0.2.tgz"
+        }
+      ],
+      "purl": "pkg:npm/fast-string-truncated-width@3.0.2",
+      "properties": [
+        {
+          "name": "qaplet:notice",
+          "value": "licenses/npm/fast-string-truncated-width-3.0.2.txt"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "preview",
+      "dependsOn": [
+        "cli",
+        "sdk",
+        "examples",
+        "darwin-x64",
+        "darwin-arm"
+      ]
+    },
+    {
+      "ref": "cli",
+      "dependsOn": [
+        "lib-x86_64",
+        "lib-aarch64",
+        "cosmo-x86_64",
+        "cosmo-aarch64",
+        "ape-x64",
+        "ape-arm",
+        "ape-m1"
+      ]
+    },
+    {
+      "ref": "sdk",
+      "dependsOn": [
+        "lib-x86_64",
+        "lib-aarch64",
+        "cli",
+        "cosmo-x86_64",
+        "cosmo-aarch64",
+        "ape-x64",
+        "ape-arm",
+        "ape-m1"
+      ]
+    },
+    {
+      "ref": "lib-x86_64",
+      "dependsOn": [
+        "engine",
+        "cjs",
+        "node-path",
+        "whatwg-url"
+      ]
+    },
+    {
+      "ref": "lib-aarch64",
+      "dependsOn": [
+        "engine",
+        "cjs",
+        "node-path",
+        "whatwg-url"
+      ]
+    },
+    {
+      "ref": "engine",
+      "dependsOn": []
+    },
+    {
+      "ref": "cjs",
+      "dependsOn": [
+        "acorn"
+      ]
+    },
+    {
+      "ref": "acorn",
+      "dependsOn": []
+    },
+    {
+      "ref": "node-path",
+      "dependsOn": []
+    },
+    {
+      "ref": "whatwg-url",
+      "dependsOn": [
+        "tr46"
+      ]
+    },
+    {
+      "ref": "tr46",
+      "dependsOn": [
+        "punycode",
+        "unicode"
+      ]
+    },
+    {
+      "ref": "punycode",
+      "dependsOn": []
+    },
+    {
+      "ref": "unicode",
+      "dependsOn": []
+    },
+    {
+      "ref": "cosmo-x86_64",
+      "dependsOn": []
+    },
+    {
+      "ref": "cosmo-aarch64",
+      "dependsOn": []
+    },
+    {
+      "ref": "ape-x64",
+      "dependsOn": []
+    },
+    {
+      "ref": "ape-arm",
+      "dependsOn": []
+    },
+    {
+      "ref": "ape-m1",
+      "dependsOn": []
+    },
+    {
+      "ref": "darwin-x64",
+      "dependsOn": []
+    },
+    {
+      "ref": "darwin-arm",
+      "dependsOn": [
+        "ape-m1"
+      ]
+    },
+    {
+      "ref": "examples",
+      "dependsOn": [
+        "commander",
+        "@clack/prompts"
+      ]
+    },
+    {
+      "ref": "commander",
+      "dependsOn": []
+    },
+    {
+      "ref": "@clack/prompts",
+      "dependsOn": [
+        "fast-string-width",
+        "fast-wrap-ansi",
+        "sisteransi",
+        "@clack/core"
+      ]
+    },
+    {
+      "ref": "@clack/core",
+      "dependsOn": [
+        "fast-wrap-ansi",
+        "sisteransi"
+      ]
+    },
+    {
+      "ref": "sisteransi",
+      "dependsOn": []
+    },
+    {
+      "ref": "fast-wrap-ansi",
+      "dependsOn": [
+        "fast-string-width"
+      ]
+    },
+    {
+      "ref": "fast-string-width",
+      "dependsOn": [
+        "fast-string-truncated-width"
+      ]
+    },
+    {
+      "ref": "fast-string-truncated-width",
+      "dependsOn": []
+    }
+  ],
+  "compositions": [
+    {
+      "aggregate": "incomplete",
+      "assemblies": [
+        "preview"
+      ]
+    }
+  ]
+}
