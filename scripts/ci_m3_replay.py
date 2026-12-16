@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 
@@ -59,6 +60,23 @@ def merge_reference(output, repository, number, token):
     return identity(path)
 
 
+def previous_merge_original(output, repository, sha):
+    # A superseded synthetic merge need not be reachable from any checked-out ref.
+    # Fetch only the requested public commit, without modifying the runner checkout.
+    with tempfile.TemporaryDirectory() as scratch:
+        for args in (["init", "--bare", "."],
+                     ["fetch", "--no-tags", "--no-recurse-submodules", "--depth=1", "--filter=tree:0",
+                      f"https://github.com/{repository}.git", sha]):
+            subprocess.run(["git", "-c", "credential.helper=", "-c", "http.followRedirects=false", *args],
+                           cwd=scratch, check=True, timeout=60, stdin=subprocess.DEVNULL, capture_output=True,
+                           env={"PATH": os.environ["PATH"], "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
+                                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ALLOW_PROTOCOL": "https"})
+        raw = provider.reviewed_object(scratch, "commit", sha, "Missing previous test merge")
+    path = output / "pull-request-previous-merge.commit"
+    path.write_bytes(raw)
+    return identity(path)
+
+
 def current_pr(output, token):
     require(os.environ["GITHUB_ACTIONS"] == "true" and os.environ["GITHUB_EVENT_NAME"] == "pull_request",
             "Only Actions pull_request runs can collect M3 originals")
@@ -81,7 +99,8 @@ def current_pr(output, token):
                "pull_request_event": identity(event_path)}
     branch, head, originals = provider.pull_request_identity(
         context["pull_request_event"], context, pull_ref[1], ROOT,
-        load_merge_ref=lambda: merge_reference(output, repository, pull_ref[1], token))
+        load_merge_ref=lambda: merge_reference(output, repository, pull_ref[1], token),
+        load_previous=lambda sha: previous_merge_original(output, repository, sha))
     context.update(originals)
     return context, {"ref": branch, "sha": head}
 
@@ -249,9 +268,10 @@ def check_native_verdict(path, context, manifest, toolchain):
     verified = report["provider"]
     for key in ("repository", "repository_id", "ref", "run_id", "attempt", "source_commit"):
         require(verified["provider"][key] == context[key], "Unrelated M3 provider")
-    if "pull_request_merge_ref" in context or "pull_request_merge_ref" in verified:
-        require(verified["pull_request_merge_ref"] == context["pull_request_merge_ref"]
-                == identity(manifest.parent / "pull-request-merge-ref.json"), "Changed PR merge ref")
+    for key, name in (("pull_request_merge_ref", "pull-request-merge-ref.json"),
+                      ("pull_request_previous_merge", "pull-request-previous-merge.commit")):
+        if key in context or key in verified:
+            require(verified[key] == context[key] == identity(manifest.parent / name), "Changed PR original: " + key)
     require(report["schema"] == "qaplet-m3-strict-native-evidence.v1" and report["status"] == "pass"
             and report["release_ready"] is False and report["product"]["source"] == context["source_commit"]
             and report["product"]["toolchain_archive"] == toolchain

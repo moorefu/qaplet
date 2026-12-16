@@ -134,12 +134,17 @@ def freeze_source(repository, commit, output):
     return source
 
 
-def original_json(reference, base, label):
+def original_bytes(reference, base, label):
     path = selected_file(reference["path"], base)
     original = checked_identity(path, reference)
     raw = path.read_bytes()
     require(len(raw) == original["size_bytes"] and hashlib.sha256(raw).hexdigest() == original["sha256"],
             f"Provider {label} changed during verification")
+    return raw, original
+
+
+def original_json(reference, base, label):
+    raw, original = original_bytes(reference, base, label)
     return parse_evidence_json(raw), original
 
 
@@ -162,10 +167,12 @@ def catalogue_rows(reference, base, *, allow_repeated_names=False, unique_names=
     return ids, original
 
 
-def event_original(reference, label):
+def event_original(reference, label, *, binary=False):
     require(isinstance(reference, dict) and set(reference) == {"path", "sha256", "size_bytes"}
             and isinstance(reference["path"], str) and Path(reference["path"]).is_absolute(),
             f"Expected an absolute {label} original with SHA-256 and size")
+    if binary:
+        return original_bytes(reference, Path.cwd(), label)
     return original_json(reference, Path.cwd(), label)
 
 
@@ -181,7 +188,8 @@ def check_event_document(event):
     while pending:
         value = pending.pop()
         if isinstance(value, dict):
-            require("pull_request_merge_ref" not in value and not {"ref", "object"} <= value.keys(),
+            require("pull_request_merge_ref" not in value and "pull_request_previous_merge" not in value
+                    and not {"ref", "object"} <= value.keys(),
                     "Expected an independent PR event without a Git ref object")
             pending.extend(value.values())
         elif isinstance(value, list):
@@ -205,7 +213,31 @@ def check_merge_ref(ref, ref_original, event_original_id, provider, number):
             "GitHub PR merge ref differs from the tested merge")
 
 
-def pull_request_identity(reference, provider, number, repo, *, load_merge_ref):
+def previous_merge(event, provider, number, load_previous):
+    """Only a synchronize webhook may still describe the prior test merge."""
+    pull = event["pull_request"]
+    base, head = pull["base"]["sha"], pull["head"]["sha"]
+    previous, before = pull["merge_commit_sha"], event.get("before")
+    require(load_previous is not None and event.get("action") == "synchronize"
+            and pull.get("state") == "open" and pull.get("merged") is False
+            and pull.get("url") == f"https://api.github.com/repos/{provider['repository']}/pulls/{number}"
+            and event.get("after") == head
+            and all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) and sha != "0" * 40
+                    for sha in (previous, before, base, head, provider["source_commit"]))
+            and len({previous, before, base, head, provider["source_commit"]}) == 5,
+            "Invalid pull request merge SHA or synchronize transition")
+    raw, original = event_original(load_previous(previous), "pull_request_previous_merge", binary=True)
+    # Recompute Git's object ID, separately from the archive's SHA-256.
+    oid = hashlib.sha1(b"commit %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
+    headers, separator, _ = raw.partition(b"\n\n")
+    lines = headers.split(b"\n")
+    require(oid == previous and separator and re.fullmatch(rb"tree [0-9a-f]{40}", lines[0])
+            and [line[7:] for line in lines if line.startswith(b"parent ")] == [base.encode(), before.encode()],
+            "Previous merge object or parents differ from the synchronize event")
+    return original
+
+
+def pull_request_identity(reference, provider, number, repo, *, load_merge_ref, load_previous=None):
     """Bind the API head to the second parent of the exact tested merge."""
     event, original = event_original(reference, "pull_request_event")
     check_event_document(event)
@@ -228,14 +260,15 @@ def pull_request_identity(reference, provider, number, repo, *, load_merge_ref):
     require(headers[0].startswith(b"tree ") and parents == [base["sha"].encode(), head["sha"].encode()],
             "Reviewed merge parents must be exactly the pull request base then head")
     originals = {"pull_request_event": original}
-    if pull["merge_commit_sha"] is None:
-        # The webhook can predate computation of the test merge. Never infer its SHA from the head.
-        require(event.get("action") in ("opened", "synchronize", "reopened") and pull.get("state") == "open",
-                "Unexpected event for an unresolved PR merge")
+    if pull["merge_commit_sha"] != merge:
+        if pull["merge_commit_sha"] is None:
+            require(event.get("action") in ("opened", "synchronize", "reopened") and pull.get("state") == "open",
+                    "Unexpected event for an unresolved PR merge")
+        else:
+            originals["pull_request_previous_merge"] = previous_merge(event, provider, number, load_previous)
+        # Neither an unresolved nor a stale webhook identifies the current test merge.
         ref, originals["pull_request_merge_ref"] = event_original(load_merge_ref(), "pull_request_merge_ref")
         check_merge_ref(ref, originals["pull_request_merge_ref"], original, provider, number)
-    else:
-        require(pull["merge_commit_sha"] == merge, "Invalid pull request merge SHA")
     return head["ref"], head["sha"], originals
 
 
@@ -294,7 +327,8 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
     if pull_ref:
         branch, api_sha, events = pull_request_identity(
             selected.get("pull_request_event"), provider, pull_ref[1], repo,
-            load_merge_ref=lambda: selected.get("pull_request_merge_ref"))
+            load_merge_ref=lambda: selected.get("pull_request_merge_ref"),
+            load_previous=lambda sha: selected.get("pull_request_previous_merge"))
     elif tag_ref:
         branch = tag_ref[1]
         events["push_event"] = tag_push_identity(selected.get("push_event"), provider, repo)
@@ -305,6 +339,8 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
                 "Expected an explicit GitHub branch ref, repository, run ID and attempt")
     require("pull_request_merge_ref" not in selected or "pull_request_merge_ref" in events,
             "Unexpected pull_request_merge_ref")
+    require("pull_request_previous_merge" not in selected or "pull_request_previous_merge" in events,
+            "Unexpected pull_request_previous_merge")
     supplies, workflow_sha, lock_uploaded = workflow_roles(repo, source_commit)
     suffix = f"-{source_commit}-{provider['attempt']}"
     pairs = {target: tuple(f"m3-native-{part}{target}{suffix}" for part in ("", "oracle-")) for target in TARGETS}

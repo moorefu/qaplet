@@ -213,6 +213,8 @@ class M3PullReplay(unittest.TestCase):
                   "legacy_continuity": {"status": "pass", "source": MERGE, "targets": targets}}
         if "pull_request_merge_ref" in selection:
             report["provider"]["pull_request_merge_ref"] = selection["pull_request_merge_ref"]
+        if "pull_request_previous_merge" in selection:
+            report["provider"]["pull_request_previous_merge"] = selection["pull_request_previous_merge"]
         if self.guest_inputs:
             for key, value in zip(self.guest_inputs[::2], self.guest_inputs[1::2]):
                 self.assertEqual(options[key], value)
@@ -350,6 +352,36 @@ class M3PullReplay(unittest.TestCase):
             self.assertEqual(path.read_bytes(), self.zips[number])
         self.assertEqual(read_json(self.output / "receipt.json")["native_evidence"],
                          identity(self.output / "replay/native-evidence.json"))
+
+    def test_synchronize_keeps_previous_object_in_both_manifests_and_verdict(self):
+        before = "d" * 40
+        raw = f"tree {HEAD}\nparent {BASE}\nparent {before}\n\nprevious".encode()
+        sha = hashlib.sha1(b"commit %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
+        self.payload.update(action="synchronize", before=before, after=HEAD)
+        self.payload["pull_request"].update(merge_commit_sha=sha, state="open", merged=False,
+                                            url="https://api.github.com/repos/example/project/pulls/35")
+        self.event.write_bytes(encode(self.payload))
+        git = "https://api.github.com/repos/example/project/git"
+        self.merge_ref_bytes = encode({"ref": "refs/pull/35/merge", "url": f"{git}/refs/pull/35/merge",
+                                       "object": {"type": "commit", "sha": MERGE, "url": f"{git}/commits/{MERGE}"}})
+
+        def capture(output, repository, revision):
+            self.assertEqual((repository, revision), ("example/project", sha))
+            path = output / "pull-request-previous-merge.commit"
+            path.write_bytes(raw)
+            return identity(path)
+
+        with patch.object(replay, "previous_merge_original", side_effect=capture) as fetch:
+            self.invoke(0, "verdict")
+            fetch.assert_called_once()
+            for name in ("provider.json", "extended.json"):
+                manifest = read_json(self.output / name)
+                self.assertEqual(manifest["pull_request_previous_merge"],
+                                 identity(self.output / "pull-request-previous-merge.commit"))
+                self.assertEqual(manifest["pull_request_merge_ref"], identity(self.output / "pull-request-merge-ref.json"))
+            self.mutate = lambda report: report["provider"].pop("pull_request_previous_merge")
+            self.pages.clear()
+            self.invoke(1, "verdict", "missing-previous")
 
     def test_unresolved_open_event_preserves_both_originals_and_rejects_moved_ref(self):
         self.payload["action"] = "opened"

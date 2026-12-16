@@ -292,6 +292,60 @@ class NativeProviderSelection(unittest.TestCase):
         obj = {"type": "commit", "sha": self.commit, "url": f"{git}/commits/{self.commit}"}
         return {"ref": "refs/pull/23/merge", "url": f"{git}/refs/pull/23/merge", "object": obj}
 
+    def test_synchronize_requires_both_exact_merges_and_a_current_independent_ref(self):
+        doc = self.unresolved_pull_request()
+        before = self.commit_tree("previous head", self.base)
+        old = self.commit_tree("previous merge", self.base, before)
+        self.pull.update(merge_commit_sha=old, merged=False, url=f"https://api.github.com/repos/{REPO}/pulls/23")
+        self.event.update(action="synchronize", before=before, after=self.head)
+        path = self.root / "merge-ref.json"
+        previous = self.root / "previous.commit"
+
+        def refresh(sha):
+            write(self.event_path, self.event)
+            write(path, doc)
+            previous.write_bytes(subprocess.check_output(["git", "cat-file", "commit", sha], cwd=self.repo))
+            self.selection.update(pull_request_event=archive_identity(self.event_path),
+                                  pull_request_merge_ref=archive_identity(path),
+                                  pull_request_previous_merge=archive_identity(previous))
+            self.write_selection()
+
+        refresh(old)
+        report = verify_native_provider(self.manifest, self.repo, self.commit)
+        self.assertEqual(report["pull_request_previous_merge"], archive_identity(previous))
+        self.assertEqual(report["provider"]["source_commit"], self.commit)
+        previous.write_bytes(previous.read_bytes() + b" ")
+        self.rejects("size mismatch")
+        self.selection["pull_request_previous_merge"] = archive_identity(previous)
+        self.rejects("Previous merge object")
+        for key in ("pull_request_merge_ref", "pull_request_previous_merge"):
+            refresh(old)
+            del self.selection[key]
+            self.rejects(key)
+        for obj, key, value in (
+                (self.event, "before", self.base), (self.event, "before", self.head),
+                (self.event, "before", "0" * 40), (self.event, "after", before),
+                (self.event, "action", "opened"), (self.pull, "state", "closed"),
+                (self.pull, "merged", True), (self.pull, "url", self.pull["url"] + "1"),
+                (doc["object"], "sha", old), (self.pull, "merge_commit_sha", None),
+                (self.pull, "merge_commit_sha", self.commit)):
+            with self.subTest(key=key, value=value):
+                original = obj[key]
+                obj[key] = value
+                refresh(old)
+                if key == "merge_commit_sha":
+                    self.rejects("Unexpected pull_request_previous_merge")
+                elif key == "sha":
+                    self.rejects("GitHub PR merge ref differs")
+                else:
+                    self.rejects("Invalid pull request merge SHA")
+                obj[key] = original
+        for parents in ((before, self.base), (self.base, self.head), (self.base, before, self.head)):
+            other = self.commit_tree("other", *parents)
+            self.pull["merge_commit_sha"] = other
+            refresh(other)
+            self.rejects("Previous merge object")
+
     def test_null_merge_needs_immutable_same_repository_git_ref_for_the_tested_commit(self):
         doc = self.unresolved_pull_request()
         obj = doc["object"]
