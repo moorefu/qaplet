@@ -87,6 +87,25 @@ class PreviewCLI(unittest.TestCase):
         return matrix.validate_cli(incoming, self.oracle, self.evidence, preview_stdout=PREVIEW,
                                    producer=self.producer, loader_dir=self.root)
 
+    def test_preview_native_record_requires_unambiguous_times_within_report(self):
+        incoming = dict(started_at="2026-01-01T00:00:00Z", finished_at="2026-01-01T00:00:02Z")
+        path = self.root / "result.json"
+
+        def replay(start, finish, prefix=""):
+            data = dict(started_unix=start, finished_unix=finish)
+            path.write_text("{" + prefix + json.dumps(data)[1:], encoding="utf-8")
+            return matrix.preview_native_record(incoming, dict(actual=data, native_record=identity(path)),
+                                                Evidence({}, self.root))
+
+        t = 1767225600
+        self.assertEqual(replay(t, t + 2)["started_unix"], t)
+        for start, finish in ((t - 1, t), (t, t + 3), (t + 1, t), (True, t), (t, str(t))):
+            with self.subTest(start=start, finish=finish), self.assertRaisesRegex(ValueError, "outside report"):
+                replay(start, finish)
+        for key in ("started_unix", "finished_unix"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Duplicate JSON key"):
+                replay(t, t + 1, f'"{key}":0,')
+
     def test_preview_inventory_only_extends_cli(self):
         extra = ["qaplet-cli.node-file", "qaplet-cli.node-eval-refused", "qaplet-cli.node-mode-invalid"]
         historical = matrix.inventory()

@@ -492,10 +492,7 @@ def check_preview_execution(incoming, actual, expected, checks, producer, eviden
             command = row["actual"]
             artifact = cli if leaf.startswith("overlapped-normal-") else preview_fixture(
                 incoming, evidence, "qaplet-cli-output-observer.com")
-            require(full and type(command["started_unix"]) in (int, float)
-                    and type(command["finished_unix"]) in (int, float)
-                    and begin.timestamp() <= command["started_unix"] <= command["finished_unix"] <= end.timestamp(),
-                    "Preview native CLI execution outside report interval")
+            require(full, "Preview native CLI execution requires the CLI host")
             require(normalized(row["native_record"]["path"]) == work + "/result.json"
                     and command["argv"] == [artifact, *expected[name]["actual"]["argv"][1:]]
                     and row["artifact"]["path"] == artifact,
@@ -537,6 +534,20 @@ def check_preview_execution(incoming, actual, expected, checks, producer, eviden
         prefix = (work + "/conpty." if windows else work + ".") if terminal else work + "/"
         require(normalized(command["cwd"]) == work and all(normalized(command[k + "_log"]) == prefix + k + ".log"
                 for k in ("stdout", "stderr")), "Preview CLI execution logs differ")
+
+
+def preview_native_record(incoming, row, evidence):
+    from core_gate import interval, require
+    from input_lock import canonical
+
+    native = evidence.json(row["native_record"])
+    begin, end = interval(incoming)
+    require(type(native["started_unix"]) in (int, float)
+            and type(native["finished_unix"]) in (int, float)
+            and begin.timestamp() <= native["started_unix"] <= native["finished_unix"] <= end.timestamp(),
+            "Preview native CLI execution outside report interval")
+    require(canonical(native) == canonical(row["actual"]), "Preview native record differs from reported result")
+    return native
 
 
 def validate_cli(incoming, oracle, evidence, *, preview_stdout=None, producer=None, loader_dir=None):
@@ -595,7 +606,9 @@ def validate_cli(incoming, oracle, evidence, *, preview_stdout=None, producer=No
             if row.get("stdin"):
                 evidence.read(row["stdin"])
         elif "terminal_readback" in row:
-            rows = [json.loads(line) for line in evidence.read(row["terminal_readback"]).decode("utf-8").splitlines()]
+            from workflow_support import parse_evidence_json
+            parse = parse_evidence_json if preview_stdout is not None else json.loads
+            rows = [parse(line) for line in evidence.read(row["terminal_readback"]).decode("utf-8").splitlines()]
             require(rows == row["rows"] and row["full_modes_and_flags_restored"] is True, "CLI terminal raw readback differs")
             groups = {stage: [{key: value for key, value in item.items() if key != "stage"}
                               for item in rows if item["stage"] == stage] for stage in ("before", "modified", "restored")}
@@ -614,7 +627,8 @@ def validate_cli(incoming, oracle, evidence, *, preview_stdout=None, producer=No
                 require(codepage["requested"] == codepage["after"] == 437 and codepage["restored"] == codepage["before"],
                         "CLI Console output code page changed")
         elif "native_record" in row:
-            native = json.loads(evidence.read(row["native_record"]))
+            native = (preview_native_record(incoming, row, evidence) if preview_stdout is not None
+                      else json.loads(evidence.read(row["native_record"])))
             require(native == row["actual"] and not native["timed_out"] and native["reader_threads_finished"],
                     "CLI overlapped original native record differs")
             stdout, stderr = (evidence.read(native[key + "_log"]) for key in ("stdout", "stderr"))
@@ -928,6 +942,14 @@ def preview_backend_producer(module, incoming, producer, evidence, commit):
     require(all(origin["ci"][key] == producer["ci"][key] == incoming["ci"][key]
                 for key in ("run_id", "run_attempt", "commit")),
             "Preview backend build, SDK and execution must share a CI run and attempt")
+    host, ci = incoming["host"], incoming["ci"]
+    require(ci["runner_os"] == {"Darwin": "macOS"}.get(host["os"], host["os"])
+            and isinstance(ci["runner_arch"], str)
+            and ci["runner_arch"].lower() == {"x86_64": "x64", "aarch64": "arm64"}[host["execution_arch"]],
+            "Preview backend CI runner contradicts measured native host")
+    require(origin["ci"]["runner_os"] == producer["ci"]["runner_os"] == "Linux"
+            and origin["ci"]["runner_arch"] == producer["ci"]["runner_arch"] == "X64",
+            "Preview backend and SDK require the selected Linux x64 builder")
     if kind == "m2-stdio":
         require(origin["host"].get("distribution", {}).get("ID") == "ubuntu",
                 "Preview stdio requires an Ubuntu producer")

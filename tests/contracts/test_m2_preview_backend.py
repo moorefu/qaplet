@@ -119,6 +119,7 @@ class PreviewBackend(unittest.TestCase):
                 self.host["cases"] = []
                 host = self.host["host"]
                 host.update(os="Darwin", cpu=arch, execution_arch=arch, translation={})
+                self.host["ci"].update(runner_os="macOS", runner_arch="ARM64" if arch == "aarch64" else "X64")
                 loader = self.root / ("ape-" + arch + ".macho")
                 loader.write_bytes(b"test loader")
                 self.host["loader"] = identity(loader)
@@ -178,6 +179,7 @@ class PreviewBackend(unittest.TestCase):
                             source=dict(git_commit=self.commit, files=files, sha256=digest(files)))
                 origin = dict(self.build, **data)
                 host = dict(self.host, **data, host=dict(self.host["host"], os="Linux"),
+                            ci=dict(self.host["ci"], runner_os="Linux", image_os="ubuntu24"),
                             producer_report=self.save("backend.json", origin))
                 evidence = Evidence({}, self.root)
                 self.assertEqual(matrix.preview_backend_producer(module, host, self.sdk, evidence, self.commit), origin)
@@ -241,6 +243,14 @@ class PreviewBackend(unittest.TestCase):
                               (7, {"phase": "supplementary"}), (-1, {"byte": 0})):
             with self.subTest(index=index), patch.dict(actions[index], change), self.assertRaises(ValueError):
                 self.replay_fixture(m2_tty)
+
+    def test_platform_contradictions_are_rejected(self):
+        for report, os_name in ((self.host, "Linux"), (self.sdk, "Windows"), (self.build, "macOS")):
+            for key, value in (("runner_os", os_name), ("runner_arch", "ARM64")):
+                with self.subTest(scope=report["report_id"], key=key), patch.dict(report, ci=dict(report["ci"], **{key: value})):
+                    self.host["producer_report"] = self.save("backend.json", self.build)
+                    with self.assertRaisesRegex(ValueError, "runner contradicts|Linux x64 builder"):
+                        self.evaluate()
 
     def test_execution_requires_the_selected_supply_run_and_attempt(self):
         for key, value in (("run_id", "124"), ("run_attempt", "2"), ("commit", "a" * 40)):
