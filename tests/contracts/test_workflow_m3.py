@@ -486,6 +486,20 @@ class M3WorkflowContract(unittest.TestCase):
                                     with self.subTest(missing=missing.name), self.assertRaises(ValueError):
                                         m3_ci.validate_cycle(dict(child, console_originals=refs),
                                                              producer, evidence, mode, count)
+                                # Standalone consumers may select a smaller timeout. Hosted M3 still pins 300.
+                                short = dict(native, timeout_seconds=240)
+                                m3_ci.write_json(native_file, short)
+                                refs = {**child['console_originals'], native_file.name: m3_ci.identity(native_file)}
+                                recorded = dict(command, argv=[*command['argv'][:-1], '240'], timeout_seconds=255)
+                                standalone = dict(child, commands=[recorded], cases=[dict(case, command=recorded)],
+                                                  native_command=short, console_originals=refs)
+                                m3_ci.validate_cycle(standalone, producer, evidence, mode, count)
+                                with self.assertRaises(ValueError):
+                                    m3_ci.verify_cycle_console(standalone, recorded, raw, work, launch, data, evidence)
+                                recorded['timeout_seconds'] = 315
+                                with self.assertRaises(ValueError):
+                                    m3_ci.validate_cycle(standalone, producer, evidence, mode, count)
+                                m3_ci.write_json(native_file, native)
                                 altered = dict(child['native_command'], argv=['other.com'])
                                 with self.assertRaises(ValueError):
                                     m3_ci.validate_cycle(dict(child, native_command=altered),

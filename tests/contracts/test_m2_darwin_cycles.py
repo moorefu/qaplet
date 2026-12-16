@@ -104,16 +104,31 @@ class DarwinPreview(unittest.TestCase):
                                         sha256=hashlib.sha256(data).hexdigest())
             if mistake == "alias":
                 command["stdout_log"] = case["progress"]["path"]
-            incoming = dict(cases=[case], host={"os": "Darwin", "execution_arch": "aarch64"}, loader=loader,
-                            commands=[] if mistake == "unrecorded" else [command], fixture_producer="fixture",
-                            report_id=Path(directory).name)
+            probes, translation, logs = [], {}, {}
+            for key, output in (("sysctl.proc_translated", "0\n"), ("hw.optional.arm64", "1\n")):
+                translation[key] = dict(stdout=output, stderr="", exit_code=0)
+                stdout, stderr = [directory + "/" + key + "." + channel + ".log" for channel in ("stdout", "stderr")]
+                probes.append(dict(argv=["/usr/sbin/sysctl", "-n", key], cwd="/run", exit_code=0,
+                                   timed_out=False, stdout_log=stdout, stderr_log=stderr))
+                logs[stdout] = output.encode()
+                logs[stderr] = b""
+            if mistake == "probe":
+                probes[0]["argv"][-1] = "hw.optional.arm64"
+            if mistake == "probe-log":
+                logs[stdout] = b"0\n"
+            commands = probes if mistake == "unrecorded" else [*probes, command]
+            if mistake == "conflict":
+                commands.append(dict(command, exit_code=1, timed_out=True))
+            host = dict(os="Darwin", execution_arch="aarch64", translation=translation)
+            incoming = dict(cases=[case], host=host, loader=loader, commands=commands,
+                            fixture_producer="fixture", report_id=Path(directory).name)
 
             def read(p):
                 if p == directory + "/lifecycle.stdout.log":
                     if mistake == "missing-stdout":
                         raise FileNotFoundError(p)
                     return b"conflict" if mistake == "stdout" else data
-                return data if p == case.get("progress") else b""
+                return data if p == case.get("progress") else logs.get(str(p), b"")
 
             evidence = SimpleNamespace(json=lambda _: fixture, read=read,
                                        resolve=lambda p: Path(directory if mistake == "same-file" else p))
@@ -124,7 +139,7 @@ class DarwinPreview(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             replay("missing-stdout")
         for mistake in ("missing", "stdout", "alias", "same-file", "missing-argv", "unrecorded",
-                        "loader", "ape", "mode", "count"):
+                        "loader", "ape", "mode", "count", "conflict", "probe", "probe-log"):
             with self.assertRaises(ValueError):
                 replay(mistake)
         for row, key, value in ((ready, "os_resource_source", "not_measured"),
@@ -157,9 +172,8 @@ class DarwinPreview(unittest.TestCase):
                          {row["target"] for row in native["strategy"]["matrix"]["include"]})
 
     def test_darwin_requires_both_original_host_probes_and_current_supply(self):
-        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]), tempfile.TemporaryDirectory() as temp:
             import evidence_m3_legacy_continuity as continuity
-        with tempfile.TemporaryDirectory() as temp:
             checkout = Path(temp)
             (checkout / "compat").mkdir()
             for version in ("0.1.0", "0.1.0-alpha.1"):

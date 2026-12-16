@@ -4,19 +4,21 @@ This pre-release candidate runs JavaScript files and includes the C Embed SDK (A
 
 ## Verify and extract the download
 
-Use an empty download directory. Save the complete release ZIP there under the local name `qaplet-preview.zip`. Get the SHA-256 values for both the outer ZIP and its inner `SHA256SUMS` from the separately published release record. Stop if either value is unavailable or a check fails. Never take an expected digest from a file inside the download. Leave previous installations intact.
+Use an empty download directory. Save the complete release ZIP there. Enter its filename at the first prompt, without a directory prefix. Get the SHA-256 values for both the outer ZIP and its inner `SHA256SUMS` from the separately published release record. Stop if either value is unavailable or a check fails. Never take an expected digest from a file inside the download. Leave previous installations intact.
 
 On Linux, run this in Bash with `unzip` and GNU coreutils. Paste one 64-character digest at each prompt.
 
 ```bash
 (
   set -e
+  read -r -p 'Release ZIP filename> ' file
+  [[ $file =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*\.zip$ ]] || exit 1
   read -r -p 'Release ZIP SHA-256> ' archive
   read -r -p 'SHA256SUMS SHA-256> ' manifest
   [[ $archive =~ ^[0-9a-f]{64}$ && $manifest =~ ^[0-9a-f]{64}$ ]] || exit 1
-  printf '%s  qaplet-preview.zip\n' "$archive" | sha256sum -c - || exit 1
+  printf '%s  %s\n' "$archive" "$file" | sha256sum -c - || exit 1
   mkdir preview || exit 1
-  unzip -q qaplet-preview.zip -d preview || exit 1
+  unzip -q "$file" -d preview || exit 1
   cd preview || exit 1
   printf '%s  SHA256SUMS\n' "$manifest" | sha256sum -c - || exit 1
   sha256sum --strict -c SHA256SUMS
@@ -27,12 +29,14 @@ On Windows x64, use PowerShell.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
+$file = Read-Host 'Release ZIP filename'
+if ($file -cnotmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]*\.zip$') { throw 'Invalid ZIP filename' }
 $archive = Read-Host 'Release ZIP SHA-256'
 $manifest = Read-Host 'SHA256SUMS SHA-256'
 if ($archive -notmatch '^[a-f0-9]{64}$' -or $manifest -notmatch '^[a-f0-9]{64}$') { throw 'Invalid digest' }
-if ((Get-FileHash -Algorithm SHA256 -LiteralPath .\qaplet-preview.zip).Hash -ne $archive) { throw 'ZIP mismatch' }
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne $archive) { throw 'ZIP mismatch' }
 New-Item -ItemType Directory -Path .\preview | Out-Null
-Expand-Archive -LiteralPath .\qaplet-preview.zip -DestinationPath .\preview
+Expand-Archive -LiteralPath $file -DestinationPath .\preview
 Set-Location .\preview
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath .\SHA256SUMS).Hash -ne $manifest) { throw 'Manifest mismatch' }
 foreach ($line in Get-Content -LiteralPath .\SHA256SUMS) {

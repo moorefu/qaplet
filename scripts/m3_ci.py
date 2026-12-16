@@ -291,7 +291,8 @@ def read_cycle_original(evidence, reference, path):
     return evidence.read(reference)
 
 
-def verify_cycle_console(child, recorded, raw, work, launch, progress, evidence, *, supervisor_prefix=None):
+def verify_cycle_console(child, recorded, raw, work, launch, progress, evidence, *,
+                         supervisor_prefix=None, timeout=CYCLE_TIMEOUT):
     argv_file, native_file = work / 'console-argv.json', work / 'console-command.json'
     native_stdout, native_stderr = work / 'conpty.stdout.log', work / 'conpty.stderr.log'
     stdout, stderr = raw / 'console-supervisor.stdout.log', raw / 'console-supervisor.stderr.log'
@@ -300,10 +301,10 @@ def verify_cycle_console(child, recorded, raw, work, launch, progress, evidence,
         supervisor_prefix = [sys.executable, str(ROOT / 'scripts/sdk_m2_cycles.py')]
     supervisor = [*supervisor_prefix, 'console-child',
                   '--argv-file', str(argv_file), '--work', str(work), '--native-report', str(native_file),
-                  '--timeout', str(CYCLE_TIMEOUT)]
+                  '--timeout', str(timeout)]
     require(recorded['argv'] == supervisor and recorded['cwd'] == str(work) and
             recorded['stdout_log'] == str(stdout) and recorded['stderr_log'] == str(stderr) and
-            recorded['timeout_seconds'] == CYCLE_TIMEOUT + 15,
+            type(recorded['timeout_seconds']) is int and recorded['timeout_seconds'] == timeout + 15,
             'C9 Windows supervisor command or raw paths differ')
     paths = (argv_file, native_file, input_file, stdout, stderr, native_stdout, native_stderr)
     originals = child['console_originals']
@@ -314,7 +315,7 @@ def verify_cycle_console(child, recorded, raw, work, launch, progress, evidence,
     native = json.loads(data[native_file])
     require(native == child['native_command'] and native['argv'] == launch and native['cwd'] == str(work) and
             native['stdout_log'] == str(native_stdout) and native['stderr_log'] == str(native_stderr) and
-            native['timeout_seconds'] == CYCLE_TIMEOUT and
+            type(native['timeout_seconds']) is int and native['timeout_seconds'] == timeout and
             native['api'] == 'CreatePseudoConsole + CreateProcessW + ResizePseudoConsole (private fixture, no shell)' and
             native['resize_order_fixture'] is False and native['actions'] == [],
             'C9 Windows native ConPTY command differs from the original route')

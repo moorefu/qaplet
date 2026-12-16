@@ -115,28 +115,32 @@ def raw_command(evidence, command, directory, leaf):
     return streams
 
 
-def verify_darwin_host(evidence, lane, incoming, prefix, directory, target, *, raw=None):
-    if not target.startswith("darwin-"):
-        require(lane["commands"] == [], "Unexpected host probe for non-Darwin native lane")
-        return []
+def verify_darwin_probes(evidence, host, commands, prefix, path, target):
     keys = ("sysctl.proc_translated", "hw.optional.arm64")
     expected = ({"exit_code": 0, "stdout": "0\n", "stderr": ""},
                 {"exit_code": 0, "stdout": "1\n", "stderr": ""}) if target == "darwin-arm64" else (
         {"exit_code": 1, "stdout": "", "stderr": f"sysctl: unknown oid '{keys[0]}'\n"},
         {"exit_code": 1, "stdout": "", "stderr": f"sysctl: unknown oid '{keys[1]}'\n"},
     )
-    require(lane["host"]["translation"] == dict(zip(keys, expected)), "Darwin native architecture observations differ")
+    require(host["translation"] == dict(zip(keys, expected)), "Darwin native architecture observations differ")
+    require(len(commands) == 2, "Missing Darwin native host probe")
+    for key, outcome, command in zip(keys, expected, commands):
+        require(command["argv"] == ["/usr/sbin/sysctl", "-n", key] and command["cwd"] == prefix
+                and command["timed_out"] is False and type(command["exit_code"]) is int
+                and command["exit_code"] == outcome["exit_code"], "Darwin native host probe differs")
+        require(raw_command(evidence, command, path, key) == [outcome[name].encode() for name in ("stdout", "stderr")],
+                "Darwin native host probe output differs")
+
+
+def verify_darwin_host(evidence, lane, incoming, prefix, directory, target, *, raw=None):
+    if not target.startswith("darwin-"):
+        require(lane["commands"] == [], "Unexpected host probe for non-Darwin native lane")
+        return []
     if raw is None:
         raw = normalized(incoming["evidence_directory"])
     probes = incoming["commands"][:2]
     for commands, path in ((lane["commands"], directory), (probes, raw)):
-        require(len(commands) == 2, "Missing Darwin native host probe")
-        for key, outcome, command in zip(keys, expected, commands):
-            require(command["argv"] == ["/usr/sbin/sysctl", "-n", key] and command["cwd"] == prefix
-                    and command["timed_out"] is False and type(command["exit_code"]) is int
-                    and command["exit_code"] == outcome["exit_code"], "Darwin native host probe differs")
-            require(raw_command(evidence, command, path, key) == [outcome[name].encode() for name in ("stdout", "stderr")],
-                    "Darwin native host probe output differs")
+        verify_darwin_probes(evidence, lane["host"], commands, prefix, path, target)
     return probes
 
 

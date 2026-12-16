@@ -191,7 +191,15 @@ def verify_cycle_execution(incoming, case, command, work, mode, progress, eviden
     path_type = type(work)
     require(path_type(artifact).is_absolute() and ".." not in path_type(artifact).parts
             and str(path_type(artifact)) == artifact, "Cycle APE path is not absolute and canonical")
-    require(type(count) is int and count > 0 and incoming.get("commands", []).count(command) == 1
+    probes = []
+    if system == "Darwin":
+        from evidence_m3_legacy_continuity import verify_darwin_probes
+
+        probes = incoming["commands"][:2]
+        require(len(probes) == 2 and path_type(probes[0]["cwd"]).is_absolute(), "Missing Darwin cycle probes")
+        target = "darwin-arm64" if incoming["host"]["execution_arch"] == "aarch64" else "darwin-x64"
+        verify_darwin_probes(evidence, incoming["host"], probes, probes[0]["cwd"], work.parent.as_posix(), target)
+    require(type(count) is int and count > 0 and incoming["commands"] == [*probes, command]
             and type(command["exit_code"]) is int and command["exit_code"] == 0
             and command["timed_out"] is False, "Cycle command missing, duplicated or unsuccessful")
     require(isinstance(loader, dict), "Missing cycle loader identity")
@@ -221,8 +229,10 @@ def verify_cycle_execution(incoming, case, command, work, mode, progress, eviden
                     and (supervisor[0] == sys.executable or path_type(supervisor[0]).name.lower() == "python.exe")
                     and path_type(supervisor[1]).parts[-2:] == ("scripts", "sdk_m2_cycles.py"),
                     "Cycle supervisor missing or differs")
+            timeout = incoming["native_command"]["timeout_seconds"]
+            require(type(timeout) is int and timeout > 0, "Invalid cycle timeout")
             verify_cycle_console(incoming, command, work.parent, work, expected, progress, evidence,
-                                 supervisor_prefix=supervisor)
+                                 supervisor_prefix=supervisor, timeout=timeout)
             return
         require(evidence.read(str(work / "input.bin")) == b"I\0\xffN\n", "Cycle mixed input differs")
     require(command.get("argv") == expected, "Cycle command differs from selected loader, APE, mode or count")
