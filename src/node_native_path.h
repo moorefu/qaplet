@@ -2,6 +2,7 @@
 #ifndef QAPLET_NODE_NATIVE_PATH_H
 #define QAPLET_NODE_NATIVE_PATH_H
 #include <ctype.h>
+#include <stdbool.h>
 #include <string.h>
 #include "libc/dce.h"
 #include "libc/calls/syscall_support-nt.internal.h"
