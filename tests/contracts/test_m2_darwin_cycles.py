@@ -35,7 +35,7 @@ class DarwinPreview(unittest.TestCase):
             checkout = Path(temp)
             (checkout / "compat").mkdir()
             for version in ("0.1.0", "0.1.0-alpha.1"):
-                (checkout / "compat/matrix.json").write_text(json.dumps({"identity": {"version": version}}))
+                (checkout / "compat/matrix.json").write_text(json.dumps({"identity": {"version": version}}), encoding="utf-8")
                 self.assertEqual(continuity.cycle_scope("linux-x64", checkout), "m2-c9")
                 for target in ("darwin-x64", "darwin-arm64"):
                     self.assertEqual(continuity.cycle_scope(target, checkout),

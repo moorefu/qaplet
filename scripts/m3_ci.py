@@ -459,7 +459,7 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
                 if mode == 'mixed':
                     launch += [artifact['path'], loader[0] if loader else '-', str(work / 'input.bin')]
                 probes = []
-                if args.target in DARWIN_CYCLE_TARGETS:
+                if system == 'Darwin':
                     from evidence_m3_legacy_continuity import verify_darwin_host
                     probes = verify_darwin_host(evidence, report, child, str(ROOT), str(output),
                                                 args.target, raw=str(raw))
