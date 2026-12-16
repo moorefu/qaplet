@@ -242,6 +242,22 @@ class PreviewBackend(unittest.TestCase):
             with self.subTest(index=index), patch.dict(actions[index], change), self.assertRaises(ValueError):
                 self.replay_fixture(m2_tty)
 
+    def test_execution_requires_the_selected_supply_run_and_attempt(self):
+        for key, value in (("run_id", "124"), ("run_attempt", "2"), ("commit", "a" * 40)):
+            with self.subTest(key=key), patch.dict(self.host, ci=dict(self.host["ci"], **{key: value})):
+                with self.assertRaises(ValueError):
+                    self.evaluate()
+        with patch.dict(self.host, ci=None), self.assertRaises(ValueError):
+            self.evaluate()
+
+    def test_posix_backslash_is_a_name_character(self):
+        check = matrix.validate_process_directory
+        check("/tmp/root", b"/tmp/root/child".hex(), False)
+        check("/tmp/root", br"/tmp/root/a\b".hex(), False)
+        with self.assertRaises(ValueError):
+            check("/tmp/root", br"/tmp/root\child".hex(), False)
+        check(r"C:\Temp\root", br"C:\Temp\root\child".hex(), True)
+
     def test_supply_identity(self):
         for key, value in (("run_id", "124"), ("run_attempt", "2"), ("commit", "a" * 40)):
             with self.subTest(key=key), patch.dict(self.sdk, ci=dict(self.sdk["ci"], **{key: value})):

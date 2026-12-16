@@ -492,6 +492,10 @@ def check_preview_execution(incoming, actual, expected, checks, producer, eviden
             command = row["actual"]
             artifact = cli if leaf.startswith("overlapped-normal-") else preview_fixture(
                 incoming, evidence, "qaplet-cli-output-observer.com")
+            require(full and type(command["started_unix"]) in (int, float)
+                    and type(command["finished_unix"]) in (int, float)
+                    and begin.timestamp() <= command["started_unix"] <= command["finished_unix"] <= end.timestamp(),
+                    "Preview native CLI execution outside report interval")
             require(normalized(row["native_record"]["path"]) == work + "/result.json"
                     and command["argv"] == [artifact, *expected[name]["actual"]["argv"][1:]]
                     and row["artifact"]["path"] == artifact,
@@ -915,22 +919,22 @@ def preview_backend_producer(module, incoming, producer, evidence, commit):
     kind = incoming["report_kind"]
     # TODO: Local builds need a common, independently verifiable supply identity.
     # Two absent CI records cannot establish a shared build.
-    for ci in (origin["ci"], producer["ci"]):
+    for ci in (origin["ci"], producer["ci"], incoming["ci"]):
         require(isinstance(ci, dict) and ci.get("commit") == commit, "Missing preview backend supply identity")
         validate_ci_identity(ci)
         require(all(isinstance(ci[key], str) and ci[key].isascii() and ci[key].isdecimal()
                     and not ci[key].startswith("0") for key in ("run_id", "run_attempt")),
                 "Invalid backend CI run or attempt")
-    require(all(origin["ci"][key] == producer["ci"][key] for key in ("run_id", "run_attempt", "commit")),
-            "Preview backend and SDK builds must share a CI run and attempt")
+    require(all(origin["ci"][key] == producer["ci"][key] == incoming["ci"][key]
+                for key in ("run_id", "run_attempt", "commit")),
+            "Preview backend build, SDK and execution must share a CI run and attempt")
     if kind == "m2-stdio":
         require(origin["host"].get("distribution", {}).get("ID") == "ubuntu",
                 "Preview stdio requires an Ubuntu producer")
     require(type(incoming["schema_version"]) is int and incoming["schema_version"] == 1
             and type(origin["schema_version"]) is int and origin["report_kind"] == kind
             and origin["host"]["os"] == "Linux" and not incoming.get("controlled_probe")
-            and not incoming.get("qemu") and origin["source"]["git_commit"] == producer["sdk_recipe"]["git_commit"] == commit
-            and all(row["ci"] is None or row["ci"]["commit"] == commit for row in (origin, incoming)),
+            and not incoming.get("qemu") and origin["source"]["git_commit"] == producer["sdk_recipe"]["git_commit"] == commit,
             "Preview backend source or execution identity differs")
     require(canonical(origin["input_lock"]) == canonical(incoming["input_lock"]) == canonical(producer["input_lock"])
             and set(origin["toolchain"]) == {"archive", "source", "tools", "libc_source", "source_head"}
@@ -997,6 +1001,22 @@ def preview_backend_records(evidence, command, argv, directory, label, results=N
     require(records and all(isinstance(row, dict) and "terminal_command" not in row and "command" not in row
                             for row in records), "Invalid raw backend observations")
     return records
+
+
+def validate_process_directory(fixture_root, directory_hex, windows):
+    """Interpret the original child directory using the target OS path syntax."""
+    from pathlib import PurePosixPath, PureWindowsPath
+    from core_gate import require
+
+    observed = bytes.fromhex(directory_hex).decode("utf-8")
+    if windows:
+        observed = observed.replace("\\", "/")
+        if len(observed) > 2 and observed[0] == observed[2] == "/":
+            observed = observed[1] + ":" + observed[2:]
+    path = PureWindowsPath if windows else PurePosixPath
+    root, child_dir = path(fixture_root), path(observed)
+    require(root.is_absolute() and ".." not in child_dir.parts and child_dir.parent == root
+            and child_dir != root, "Process temporary directory outside supplied fixture")
 
 
 def validate_preview_backend(module, incoming, producer, evidence, commit, loader_dir, bindings):
@@ -1066,16 +1086,8 @@ def validate_preview_backend(module, incoming, producer, evidence, commit, loade
         argv += ["--fixture-root", directory]
     records = preview_backend_records(evidence, suite, argv, directory, "suite")
     if kind == "m2-process":
-        from pathlib import PurePosixPath, PureWindowsPath
-        # Replay m2_process.consume using the recorded OS, independent of the verifier host.
         actual, = [row["actual"] for row in records if row["case_id"] == "process.path"]
-        observed = bytes.fromhex(actual["temporary_directory_hex"]).decode("utf-8").replace("\\", "/")
-        if windows and len(observed) > 2 and observed[0] == observed[2] == "/":
-            observed = observed[1] + ":" + observed[2:]
-        path = PureWindowsPath if windows else PurePosixPath
-        root, child_dir = path(fixture["root"]), path(observed)
-        require(root.is_absolute() and ".." not in child_dir.parts and child_dir.parent == root
-                and child_dir != root, "Process temporary directory outside supplied fixture")
+        validate_process_directory(fixture["root"], actual["temporary_directory_hex"], windows)
     replay = {"cases": []}
     if stdio:
         module.collect(replay, records, suite, module.COMMON if split else module.COMMON | module.TTY, host)
