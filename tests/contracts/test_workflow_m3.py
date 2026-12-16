@@ -326,6 +326,8 @@ class M3WorkflowContract(unittest.TestCase):
             observer = m3_ci.identity(ROOT / 'tests/native/sdk_node_endurance.c')
             m3_ci.write_json(fixture, dict(producer, status='pass', report_kind='qaplet-m2-cycles', scope='build',
                 artifacts=[dict(artifact_id, audit={'status': 'pass'})], packing=[],
+                external_directory='/external', native_toolchain={'tree': '/toolchain'},
+                commands=[{'argv': ['/toolchain/bin/cosmocc', '-c', '/external/sdk/cycles.c']}],
                 compiler_inputs=[{'original': dict(source, path='/external/sdk/cycles.c'), 'retained': source},
                                  {'original': dict(observer, path='/external/sdk/sdk_node_endurance.c'), 'retained': observer}]))
             fixture_id = m3_ci.identity(fixture)

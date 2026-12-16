@@ -16,6 +16,38 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 
+def cycle_sources(checkout):
+    from build_ape import identity
+
+    source = checkout / 'tests/native/sdk_m2_cycles.c'
+    result = {'sdk/cycles.c': identity(source)}
+    if b'#include "sdk_node_endurance.c"' in source.read_bytes():
+        result['sdk/sdk_node_endurance.c'] = identity(checkout / 'tests/native/sdk_node_endurance.c')
+    return result
+
+
+def verify_cycle_sources(fixture, checkout):
+    from core_gate import require, same
+    from pathlib import PurePosixPath
+
+    root = PurePosixPath(fixture['external_directory'])
+    require(root.is_absolute() and '..' not in root.parts, 'Invalid external cycle directory')
+    expected = {str(root / path): record for path, record in cycle_sources(checkout).items()}
+    for row in fixture['compiler_inputs']:
+        path = row['original']['path']
+        if PurePosixPath(path).name in ('cycles.c', 'sdk_node_endurance.c'):
+            require(path in expected and same(row['original'], row['retained']) and
+                    same(row['retained'], expected.pop(path)), 'Unexpected cycle source identity or directory')
+    require(not expected, 'Missing actual cycle compiler input')
+    compiler = fixture['native_toolchain']['tree'] + '/bin/cosmocc'
+    compiles = [row['argv'] for row in fixture['commands'] if row['argv'][0] == compiler and '-c' in row['argv']]
+    require(len(compiles) == 1, 'One cycle compiler invocation required')
+    argv, = compiles
+    start = argv.index('-c')
+    require(argv.count('-c') == 1 and argv[start + 1:start + 2] == [str(root / 'sdk/cycles.c')],
+            'Cycle source is not the external compiler input')
+
+
 def inspect(stdout, stderr, exit_code, mode, requested):
     if exit_code != 0 or stderr:
         raise ValueError("Cycle process did not finish successfully")

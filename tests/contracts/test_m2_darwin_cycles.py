@@ -27,11 +27,40 @@ class DarwinPreview(unittest.TestCase):
             with patch("os.access", return_value=False), self.assertRaisesRegex(ValueError, "not executable"):
                 prepare_cycle_artifact(ape, "Darwin")
 
+    @staticmethod
+    def fixture(checkout):
+        from sdk_m2_cycles import cycle_sources
+        return dict(external_directory="/work", native_toolchain={"tree": "/compiler"},
+                    commands=[{"argv": ["/compiler/bin/cosmocc", "-c", "/work/sdk/cycles.c"]}],
+                    compiler_inputs=[dict(original=dict(src, path="/work/" + key), retained=src)
+                                     for key, src in cycle_sources(checkout).items()])
+
+    def test_old_and_new_cycles_are_bound_to_their_product_and_external_directory(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]), tempfile.TemporaryDirectory() as d:
+            from sdk_m2_cycles import verify_cycle_sources
+            old = Path(d)
+            (old / "tests/native").mkdir(parents=True)
+            (old / "tests/native/sdk_m2_cycles.c").write_bytes(b"historical source")
+            for checkout, other in ((old, ROOT), (ROOT, old)):
+                supplied = self.fixture(checkout)
+                verify_cycle_sources(supplied, checkout)
+                with self.assertRaises(ValueError):
+                    verify_cycle_sources(supplied, other)
+            for row in supplied["compiler_inputs"]:
+                with patch.dict(row["original"], path="/other/sdk/" + Path(row["original"]["path"]).name), self.assertRaises(ValueError):
+                    verify_cycle_sources(supplied, ROOT)
+            supplied["commands"][0]["argv"][-1] = "/other/sdk/cycles.c"
+            with self.assertRaises(ValueError):
+                verify_cycle_sources(supplied, ROOT)
+
     def test_darwin_observer_is_required_and_bound_to_the_frozen_baseline(self):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
-            from m3_ci import verify_cycle_samples
+            from m2_native_matrix import validate_cycle
+            from types import SimpleNamespace
+            fixture = self.fixture(ROOT)
             from sdk_node_endurance import DARWIN_RESOURCE_SOURCE
-        ready = dict(type="ready", process_id=3, owner_thread_id=2**33 + 43,
+        ready = dict(type="ready", process_id=3, owner_thread_id=2**33 + 43, mode="lifecycle",
+                     requested=100, completed=0, elapsed_ms=0, helper_limit=4,
                      fixture_protocol_version=9, observer_identity_verified=True, observer_resolutions=0,
                      baseline_keepalive_tokens=0, quiescent_helpers=0, quiescent_workers=0,
                      quiescent_keepalive_tokens=0, os_resource_source=DARWIN_RESOURCE_SOURCE,
@@ -45,7 +74,15 @@ class DarwinPreview(unittest.TestCase):
 
         def replay():
             data = b"".join(json.dumps(row).encode() + b"\n" for row in (ready, frozen, last, final))
-            verify_cycle_samples(data, "lifecycle", 100, windows=False, darwin=True)
+            artifact = dict(size_bytes=1, sha256="a" * 64, audit={"status": "pass"})
+            fixture.update(status="pass", report_kind="qaplet-m2-cycles", scope="build", artifacts=[artifact],
+                           sdk={}, sdk_recipe={}, packing=[])
+            command = dict(stdout_log="out", stderr_log="err", exit_code=0, timed_out=False)
+            case = dict(case_id="m2-lifecycle", artifact=artifact, command=command, observations=final)
+            incoming = dict(cases=[case], host={"os": "Darwin"}, fixture_producer="fixture")
+            evidence = SimpleNamespace(json=lambda _: fixture, read=lambda p: data if p == "out" else b"")
+            with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+                validate_cycle(incoming, fixture, evidence, "lifecycle", 100)
 
         replay()
         for row, key, value in ((ready, "os_resource_source", "not_measured"),
@@ -53,7 +90,8 @@ class DarwinPreview(unittest.TestCase):
                                 (last, "owner_thread_id", 43), (last, "os_threads_before", 3),
                                 (last, "observer_identity_verified", False), (last, "observer_resolutions", 1),
                                 (final, "os_handles_after", 7), (final, "os_threads_after", 3),
-                                (final, "os_handles_after", 0), (final, "os_initial_handles", 4)):
+                                (final, "os_handles_after", 0), (final, "os_initial_handles", 4),
+                                (frozen, "type", "progress"), (ready, "os_threads_before", 0)):
             with self.subTest(key=key), patch.dict(row, {key: value}), self.assertRaises(ValueError):
                 replay()
 

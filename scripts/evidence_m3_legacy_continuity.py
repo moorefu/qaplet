@@ -9,7 +9,7 @@ import re
 from core_gate import Evidence, interval, normalized, require, same, unique
 from m2_native_matrix import validate_cycle, validate_examples
 from m3_ci import (CYCLE_ARTIFACT, CYCLE_BUILD, CYCLE_TARGETS, CYCLE_TIMEOUT, PRODUCER,
-                   DARWIN_CYCLE_TARGETS, read_cycle_original, verify_cycle_console, verify_cycle_samples, verify_cycle_supply)
+                   DARWIN_CYCLE_TARGETS, read_cycle_original, verify_cycle_console, verify_cycle_supply)
 from m3_native_matrix import CI_SUPPLY, TARGETS, validate_loader
 import sdk
 import sdk_legacy
@@ -297,7 +297,7 @@ def verify_legacy(evidence, prefix, target, lane, handoff, producer):
             "public_examples": examples, "optional_unavailable": unavailable}
 
 
-def verify_c9_run(evidence, prefix, target, lane, handoff, producer, mode, count, invoked):
+def verify_c9_run(evidence, prefix, target, lane, handoff, producer, mode, count, invoked, product_checkout):
     directory = f"{prefix}/{RESULTS}/{lane['scope']}"
     row = lane["cycles"][mode]
     ref = evidence.bound(f"{directory}/{mode}.json", row["result"])
@@ -346,12 +346,11 @@ def verify_c9_run(evidence, prefix, target, lane, handoff, producer, mode, count
         require(stdout == progress and not stderr, "Historical C9 stdout differs from authoritative progress")
         if mode == "mixed":
             require(evidence.read(str(work / "input.bin")) == b"I\0\xffN\n", "Historical C9 mixed input differs")
-    observations = validate_cycle(child, producer, evidence, mode, count)
+    observations = validate_cycle(child, producer, evidence, mode, count, product_checkout=product_checkout)
     require(observations == row["observations"] and type(observations["requested"]) is int
             and observations["requested"] == observations["completed"] == count
             and type(observations["fixture_protocol_version"]) is int and observations["fixture_protocol_version"] == 9
             and observations["native_cleanup_complete"] is True, "Historical C9 final observations contradict raw replay")
-    verify_cycle_samples(progress, mode, count, windows=windows, darwin=target in DARWIN_CYCLE_TARGETS)
     return {"status": "pass", "result": ref, "progress": progress_ref, "observations": observations}
 
 
@@ -400,7 +399,7 @@ def verify_target(originals, prefix, target, provider, handoff):
             require(same(reference, identity_record), "Historical C9 lane supply differs: " + key)
         report["historical_c9"] = {"status": "pass", "lane": c9_ref, "fixture": fixture, "artifact": artifact,
                                    "cycles": {mode: verify_c9_run(evidence, prefix, target, lane, handoff, producer,
-                                                                  mode, count, invoked)
+                                                                  mode, count, invoked, originals.product_checkout)
                                               for (mode, count), invoked in zip(MODES, lane["invocations"])}}
     report["verified_raw_references"] = len(evidence.index)
     return report

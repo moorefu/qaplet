@@ -47,9 +47,7 @@ def evaluate(args, report):
             require(same(actual[name]["retained"], members["sdk/" + name]), "Cycle C/header/target archive differs from selected target SDK: " + name)
             evidence.read({**members["sdk/" + name], "path": str(supplied / "sdk" / name)})
             binding.append({"file": "sdk/" + name, "actual_compiler_input": actual[name]["retained"], "target_package_member": members["sdk/" + name]})
-        require(same(actual["cycles.c"]["retained"], identity(ROOT / "tests/native/sdk_m2_cycles.c")), "Cycle fixture differs from shared fixed source")
-        require(same(actual["sdk_node_endurance.c"]["retained"], identity(ROOT / "tests/native/sdk_node_endurance.c")),
-                "Cycle Darwin observer differs from shared fixed source")
+        sdk_m2_cycles.verify_cycle_sources(producer, ROOT)
         for row in producer["evaluator_inputs"]:
             evidence.read(row["retained"])
         for row in producer["packing"]:
