@@ -499,6 +499,20 @@ def check_delivered_sources(producer, files):
               *((name, name) for name in recipe if name.startswith("types/") and name.endswith(".d.ts")),
               ("tests/native/sdk_process_winchild.c", "process-child.c"),
               *((source, delivered) for source, delivered, _, _ in sdk.HOST_UNITS)]
+    fixture_dirs = ("modules", "node-abort", "node-buffer", "node-fs", "node-writable",
+                    "node-readable", "node-readline", "node-duplex", "node-stdio", "node-util",
+                    "node-path-url", "node-format", "node-package", "node-exit", "node-checkpoints",
+                    "node-timers", "node-execution")
+    prefixes = tuple("tests/fixtures/" + name + "/" for name in fixture_dirs)
+    fixtures = {path.removeprefix("tests/fixtures/"): path for path in recipe if path.startswith(prefixes)}
+    fixtures.update({"m2-example-input.bin": "tests/fixtures/sdk/m2-example-input.bin",
+                     "node-tty/tty-sdk.mjs": "tests/fixtures/node-oracle/tty-sdk.mjs",
+                     "node-writable/default-hard-limits.mjs":
+                         "tests/fixtures/node-oracle/writable-default-hard-limits.mjs"})
+    delivered = {path[4:] for path in files if (path.startswith(("sdk/modules/", "sdk/node-")) and "/" in path[4:])
+                 or path == "sdk/m2-example-input.bin"}
+    require(delivered == set(fixtures), "Distributed SDK fixture inventory differs from recipe")
+    copies.extend((source, name) for name, source in fixtures.items())
     for source, name in copies:
         member = "sdk/" + name
         require(member in files and input_lock.same_content(files[member], recipe[source])

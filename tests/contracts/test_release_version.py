@@ -179,6 +179,29 @@ class RuntimeVersionContract(unittest.TestCase):
                                    sdk={**changed["sdk"], "recipe_id": bad["sha256"]})
                     rejected(rewrite_manifest(receipt, copy, "sdk_recipe_id", bad["sha256"]), mismatch + name)
 
+    def test_alpha_documents_must_match_the_matrix(self):
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from release_version import check_documents, check_source
+            facts = check_source()
+        self.assertEqual(facts["version"], ALPHA)
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            release = ROOT / "docs/releases" / ("v" + ALPHA)
+            for name in ("SBOM.json", "RELEASE-NOTES.md"):
+                shutil.copyfile(release / name, directory / name)
+            check_documents(directory, facts)
+            for name, value in (("SBOM.json", ALPHA), ("SBOM.json", facts["matrix_sha256"]),
+                                ("RELEASE-NOTES.md", "v" + ALPHA), ("RELEASE-NOTES.md", "ABI 1"),
+                                ("RELEASE-NOTES.md", "examples-" + ALPHA)):
+                with self.subTest(document=name, value=value):
+                    path = directory / name
+                    original = path.read_bytes()
+                    path.write_bytes(original.replace(value.encode(), b"stale", 1))
+                    with self.assertRaises(ValueError):
+                        check_documents(directory, facts)
+                    path.write_bytes(original)
+
     def test_stale_headers_and_regenerated_non_target_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

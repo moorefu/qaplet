@@ -373,6 +373,8 @@ class SuppliedAlphaContract(AlphaCLI):
             supplied = Path(directory) / "artifacts"
             shutil.copytree(self.inputs["artifact_dir"], supplied)
             for name in ("application.c", "application-m2.c", "application-node.c", "embed.c",
+                         "modules/node-minimal.mjs", "node-tty/tty-sdk.mjs", "m2-example-input.bin",
+                         "node-writable/default-hard-limits.mjs", "node-abort/event-target.mjs",
                          "types/node-module.d.ts", "host-cli.c", "sdk_temp.h", "process-child.c"):
                 with self.subTest(source=name):
                     producer = copy.deepcopy(self.producer)

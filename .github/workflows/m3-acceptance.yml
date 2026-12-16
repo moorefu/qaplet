@@ -752,6 +752,11 @@
           "run": "python scripts/m3_ci.py run --lane m2-c9 --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/m2-c9"
         },
         {
+          "name": "Run supplemental native Darwin C9 lifecycle and mixed cycles",
+          "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' && (matrix.target == 'darwin-x64' || matrix.target == 'darwin-arm64') }}",
+          "run": "python scripts/m3_ci.py run --lane m2-darwin-c9 --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/m2-darwin-c9"
+        },
+        {
           "name": "Run sealed-package public C format contracts",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane format-c --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/format-c"

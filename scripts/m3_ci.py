@@ -86,6 +86,7 @@ LOADER_MANIFEST = 'loaders/helpers.json'
 BOOTSTRAP = 'startup/build-info.json'
 LINEAGE = 'lineage.json'
 CYCLE_TARGETS = ('linux-x64', 'linux-arm64', 'win-x64')
+DARWIN_CYCLE_TARGETS = ('darwin-x64', 'darwin-arm64')
 CYCLE_BUILD = 'm2-cycles/build.json'
 CYCLE_ARTIFACT = 'm2-cycles/artifacts/qaplet-m2-cycles.com'
 CYCLE_TIMEOUT = 300
@@ -457,8 +458,13 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
                 launch = [*loader, artifact['path'], '--' + mode, str(count)]
                 if mode == 'mixed':
                     launch += [artifact['path'], loader[0] if loader else '-', str(work / 'input.bin')]
+                probes = []
+                if args.target in DARWIN_CYCLE_TARGETS:
+                    from evidence_m3_legacy_continuity import verify_darwin_host
+                    probes = verify_darwin_host(evidence, report, child, str(ROOT), str(output),
+                                                args.target, raw=str(raw))
                 require(case['status'] == 'pass' and case['required'] is True and case['artifact'] == artifact and
-                        child['commands'] == [recorded] and type(recorded['exit_code']) is int and
+                        child['commands'] == [*probes, recorded] and type(recorded['exit_code']) is int and
                         recorded['exit_code'] == 0 and recorded['timed_out'] is False,
                         'C9 child command differs from its own successful execution')
                 progress = read_cycle_original(evidence, case['progress'], work / 'cycles-progress.ndjson')
@@ -505,6 +511,8 @@ def run(args, *, group=None):
             if error:
                 report.update(status='not_run', reason=error)
                 return 1
+        require(args.lane != 'm2-darwin-c9' or args.target in DARWIN_CYCLE_TARGETS,
+                'Supplemental C9 requires native Darwin x64 or ARM64')
         require(args.lane != 'm2-c9' or args.target in CYCLE_TARGETS,
                 'Historical C9 CI runs on native Linux x64, Linux ARM64 and Windows x64')
         supply, lineage, loader = native_supply(args, report, output)
@@ -524,7 +532,7 @@ def run(args, *, group=None):
                                if args.lane == m3_process_diagnostics.SCOPE else {})
                 NATIVE_PUBLIC_CASES[args.lane].run(output, supply, loader, report, lineage, originals, **case_inputs)
             return int(report['status'] != 'pass')
-        if args.lane == 'm2-c9':
+        if args.lane in ('m2-c9', 'm2-darwin-c9'):
             run_legacy_cycles(args, report, output, supply, lineage, loader)
             return 0
         if args.lane in ('commander', 'clack'):
@@ -895,7 +903,7 @@ def main():
         operation.add_argument('--npm-receipt', type=Path)
     runner.add_argument('--lane', required=True,
                         choices=('startup', 'legacy', 'oracle', 'commander', 'clack', 'lifecycle', 'mixed', 'full-mixed', 'soak',
-                                 'm2-c9', m3_signals_cli.SCOPE, m3_numeric_nan_profile.SCOPE, m3_typed_capabilities.SCOPE,
+                                 'm2-c9', 'm2-darwin-c9', m3_signals_cli.SCOPE, m3_numeric_nan_profile.SCOPE, m3_typed_capabilities.SCOPE,
                                  *NATIVE_PUBLIC_CASES))
     groups.add_argument('--groups', required=True, action='extend', type=m3_groups.parse_groups,
                         help='Comma-separated feedback groups: ' + ', '.join(m3_groups.LANES))

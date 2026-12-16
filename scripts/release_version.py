@@ -37,6 +37,23 @@ def check_source():
                 cli_version_contract=line, matrix_sha256=hashlib.sha256(raw).hexdigest())
 
 
+def check_documents(directory, facts):
+    version, abi = facts["version"], facts["sdk_abi"]
+    component = parse_evidence_json((directory / "SBOM.json").read_bytes())["metadata"]["component"]
+    if component["version"] != version:
+        raise ValueError("SBOM version differs from the capability matrix")
+    for name, value in (("qaplet:sdk_abi", str(abi)), ("qaplet:matrix_sha256", facts["matrix_sha256"])):
+        if [p["value"] for p in component["properties"] if p["name"] == name] != [value]:
+            raise ValueError("SBOM property differs from the capability matrix: " + name)
+    notes = (directory / "RELEASE-NOTES.md").read_text(encoding="utf-8")
+    if (not notes.startswith(f"# Qaplet v{version} · Runtime Preview\n")
+            or f"`{facts['cli_version_contract'].rstrip()}`" not in notes
+            or re.findall(r"ABI ([0-9]+)", notes) != [str(abi), str(abi)]
+            or sorted(re.findall(r"qaplet-[^\s`]+\.zip", notes)) !=
+               [f"qaplet-examples-{version}.zip"] * 2 + [f"qaplet-sdk-{version}.zip"]):
+        raise ValueError("Release notes differ from the selected version or ABI")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--alpha", action="store_true", help="Also require the R1-04 target version")
@@ -48,6 +65,7 @@ def main():
             from release_alpha import TARGET
             if report["version"] != TARGET:
                 raise ValueError(f"Expected Alpha version {TARGET}, got {report['version']}")
+            check_documents(ROOT / "docs/releases" / ("v" + TARGET), report)
         report["status"] = "pass"
     except (OSError, ValueError, KeyError, TypeError) as error:
         report["reason"] = str(error)

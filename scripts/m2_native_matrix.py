@@ -230,12 +230,59 @@ def validate_examples(incoming, evidence):
     return len(cases)
 
 
-def validate_cli(incoming, oracle, evidence):
+def preview_contract(args, producer, producer_path, distribution, report):
+    """Join the independently pinned Alpha receipt to the selected #24 build."""
+    from core_gate import require, same, unique
+    from evidence_m3_native_provider import checked_identity
+    from release_alpha import read_producer
+    from release_checksums import ORIGINALS, read_supply
+    from release_version import check_source
+    from workflow_support import identity
+
+    facts = check_source()
+    supply = read_supply(args.preview_supply_report, args.preview_supply_sha256, args.preview_source_commit)
+    pinned = read_producer(SimpleNamespace(source_commit=args.preview_source_commit,
+                                           build_report=str(producer_path), build_sha256=supply["build_sha256"]))
+    recipe = producer["sdk_recipe"]
+    require(pinned == producer and recipe["working_tree_dirty"] is False
+            and recipe["sha256"] == supply["recipe_sha256"]
+            and producer["build"]["sha256"] == supply["build_recipe_sha256"]
+            and producer["ci"] == supply["producer_ci"] and producer["input_lock"] == supply["input_lock"]
+            and type(producer["sdk"]["abi_version"]) is int
+            and producer["sdk"]["abi_version"] == facts["sdk_abi"]
+            and all(facts[key] == supply[key] for key in ("version", "matrix_sha256", "sdk_abi", "cli_version_contract")),
+            "Preview supply differs from selected SDK build or checkout")
+    require(same(unique(producer["artifacts"], "name")["qaplet"], supply["cli"])
+            and same(producer["package"], supply["sdk_archive"]), "Preview CLI or SDK archive differs")
+    for role, name in ORIGINALS:
+        checked_identity(distribution / name, supply[role])
+    receipt = identity(Path(args.preview_supply_report))
+    require(receipt["sha256"] == args.preview_supply_sha256, "Preview receipt changed during verification")
+    report["preview_contract"] = dict(facts, source_commit=args.preview_source_commit, supply_report=receipt)
+    return facts["cli_version_contract"].encode("utf-8")
+
+
+def validate_cli(incoming, oracle, evidence, *, preview_stdout=None):
     import ast
     from hashlib import sha256
     from core_gate import require, unique
     actual, expected = unique(incoming["cases"], "case_id"), unique(oracle["cases"], "case_id")
     require(set(actual) == set(expected), "Complete public CLI case inventory required")
+    version = "qaplet-cli.version"
+    if preview_stdout is not None:
+        from input_lock import canonical
+        require(version in actual and "expected" in expected[version], "Missing preview CLI version case")
+        artifact = incoming["cli_artifact"]
+        evidence.read(artifact)
+        row = actual[version]
+        commands = row.get("commands", [])
+        require("command" not in row and len(commands) == 1 and incoming["commands"].count(commands[0]) == 1
+                and row.get("native_cleanup_complete") is True, "Preview version execution is incomplete")
+        command = commands[0]
+        loader = [] if incoming["host"]["os"] == "Windows" else [incoming["loader"]["path"]]
+        require(command["argv"] == [*loader, artifact["path"], "--version"],
+                "Preview version command differs from selected CLI")
+        evidence.command(command, expected=0)
     needles = set()
     # The existing public CLI executor records digests for expected byte needles.
     # Recover only literal public expectations from its pinned calling sources;
@@ -248,11 +295,21 @@ def validate_cli(incoming, oracle, evidence):
         return {"sha256": sha256(raw).hexdigest(), "size_bytes": len(raw)}
     for name, row in actual.items():
         require(row["required"] is True and row["status"] == "pass", "Required CLI case is incomplete")
+        if preview_stdout is not None:
+            schemas = {"expected", "terminal_readback", "native_record"}
+            require(schemas.intersection(row) == schemas.intersection(expected[name]), "Preview CLI case schema differs")
         if "expected" in row:
-            require(row["expected"] == expected[name]["expected"], "CLI public expectation differs from accepted contract oracle")
+            contract = expected[name]["expected"]
+            if preview_stdout is not None and name == version:
+                contract = dict(contract, stdout=digest(preview_stdout))
+            matches = canonical(row["expected"]) == canonical(contract) if preview_stdout is not None else row["expected"] == contract
+            require(matches, "CLI public expectation differs from accepted contract oracle")
             command = command_for(row)
             require(not command["timed_out"] and command["exit_code"] == row["expected"]["exit_code"], "CLI native exit differs")
             stdout, stderr = (evidence.read(command[key + "_log"]) for key in ("stdout", "stderr"))
+            if preview_stdout is not None and name == version:
+                require(stdout == preview_stdout and canonical(row["actual"]) == canonical(
+                    {"stdout": digest(stdout), "stderr": digest(stderr)}), "Preview CLI version stdout or actual digests differ")
             require(digest(stdout) == row["expected"]["stdout"] and digest(stdout) == row["actual"]["stdout"] and
                     digest(stderr) == row["actual"]["stderr"], "CLI original bytes/digests differ")
             if row["expected"]["stderr_contains"]:
@@ -580,7 +637,13 @@ def evaluate(args, report):
     import sdk_matrix
     from build_ape import identity
     from core_gate import Evidence, require, same, interval
-    selection = json.loads(args.selection.read_text(encoding="utf-8"))
+    from workflow_support import parse_evidence_json
+    preview = getattr(args, "preview_source_commit", None) is not None
+    selection = parse_evidence_json(args.selection.read_bytes()) if preview else json.loads(args.selection.read_text(encoding="utf-8"))
+    if preview:
+        require("accepted_ticket23" not in selection and all(
+            not ref.get("accepted_ticket23") for entry in selection.get("native", []) for ref in entry["reports"].values()),
+            "Historical score reuse is forbidden in preview mode")
     require(selection.get("schema_version") == 1 and selection.get("profile") == "m2-native-matrix",
             "Explicit M2 native selection required")
     evidence = Evidence(selection, args.selection.resolve().parent)
@@ -625,7 +688,9 @@ def evaluate(args, report):
         producer_ref = selection["producer_report"]
         producer_path = evidence.resolve(producer_ref["path"] if isinstance(producer_ref, dict) else producer_ref)
         producer = evidence.report(selection["producer_report"], "qaplet-sdk", {"build"})
-        sdk.check_package(producer, evidence.resolve(selection["distribution_root"]))
+        distribution = evidence.resolve(selection["distribution_root"])
+        preview_stdout = preview_contract(args, producer, producer_path, distribution, report) if preview else None
+        sdk.check_package(producer, distribution)
         report.update(sdk=producer["sdk"], sdk_recipe=producer["sdk_recipe"], producer_report=identity(producer_path))
         accepted = None
         accepted_files = {}
@@ -652,7 +717,7 @@ def evaluate(args, report):
             for scope, reference in entry["reports"].items():
                 ref = reference["report"]
                 path = evidence.resolve(ref["path"] if isinstance(ref, dict) else ref)
-                incoming = json.loads(evidence.read(reference["report"]))
+                incoming = evidence.json(ref) if preview else json.loads(evidence.read(ref))
                 slot["mandatory"][scope].update(report=identity(path), status=incoming["status"])
                 require(incoming["status"] == "pass", "Selected incomplete report cannot pass: " + scope)
                 if scope in SCOPES:
@@ -741,7 +806,23 @@ def evaluate(args, report):
                     oracle_path = evidence.resolve(oracle_ref["path"] if isinstance(oracle_ref, dict) else oracle_ref)
                     require(any(same(row["report"], identity(oracle_path)) for row in oracle_receipt["selected_reports"]),
                             "Public CLI contract oracle was not accepted")
-                    count = validate_cli(incoming, json.loads(evidence.read(oracle_ref)), evidence)
+                    oracle = evidence.json(oracle_ref) if preview else json.loads(evidence.read(oracle_ref))
+                    if preview:
+                        require(same(incoming["producer_report"], report["producer_report"])
+                                and not incoming.get("controlled_probe")
+                                and {row["case_id"] for row in oracle["cases"]} == set(slot["mandatory"][scope]["case_ids"]),
+                                "Preview CLI producer or accepted platform catalog differs")
+                        consumer = incoming if incoming["scope"] == "cli-consume" else evidence.json(incoming["consumer_report"])
+                        require((consumer["report_kind"], consumer["scope"], consumer["status"]) ==
+                                ("qaplet-sdk", "cli-consume", "pass")
+                                and consumer["controlled_probe"] is False
+                                and same(consumer["producer_report"], report["producer_report"])
+                                and consumer["sdk"] == producer["sdk"] and consumer["sdk_recipe"] == producer["sdk_recipe"]
+                                and consumer["package"] == producer["package"]
+                                and consumer["consumer_identity"]["contract"] == producer["build_input_snapshot"]["contract"]
+                                and same(consumer["cli_artifact"], incoming["cli_artifact"]),
+                                "Preview CLI consumer differs from selected producer")
+                    count = validate_cli(incoming, oracle, evidence, preview_stdout=preview_stdout)
                 elif signal and scope not in ("signal-sender", "signal-strong"):
                     count = validate_signal_special(incoming, scope.removeprefix("signal-"), slot["os"] == "Windows", evidence, path,
                                                     slot["mandatory"][scope]["case_ids"])
@@ -841,7 +922,11 @@ def main():
     from build_ape import BuildError
     from foundation import now
     from workflow_support import guard_evidence_outputs, write_evidence_report
+    from release_checksums import Once
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preview-source-commit", action=Once, help="evaluate only: full frozen Preview product commit")
+    parser.add_argument("--preview-supply-report", action=Once, help="Original successful release_alpha.py report")
+    parser.add_argument("--preview-supply-sha256", action=Once, help="Independently retained Preview supply report SHA-256")
     parser.add_argument("operation", choices=("inventory", "evaluate", "fault-run", "mixed-run"))
     parser.add_argument("--selection", type=Path)
     parser.add_argument("--producer", type=Path)
@@ -857,11 +942,14 @@ def main():
     parser.add_argument("--controlled-probe", action="store_true")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
-    guard_evidence_outputs([args.report], [path for path in (args.selection, args.producer, args.consumer) if path],
+    guard_evidence_outputs([args.report], [path for path in (args.selection, args.producer, args.consumer, args.preview_supply_report) if path],
                            [path for path in (args.supplied, args.artifact_dir) if path])
     report = {"schema_version": 1, "report_kind": "qaplet-m2-native-matrix", "report_id": str(uuid.uuid4()),
               "started_at": now(), "status": "not_run", "release_ready": False}
     try:
+        pins = (args.preview_source_commit, args.preview_supply_report, args.preview_supply_sha256)
+        if any(pin is not None for pin in pins) and (args.operation != "evaluate" or not all(pins)):
+            raise ValueError("Explicit preview evaluation requires source commit, supply report and SHA-256 together")
         if args.operation == "inventory":
             report.update(status="blocked", coverage=inventory(), reason="No actual native reports selected")
         elif args.operation in ("fault-run", "mixed-run"):

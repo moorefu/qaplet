@@ -6,7 +6,7 @@ This pre-release candidate runs JavaScript files and includes the C Embed SDK (A
 
 Keep the original download together in a new directory. Verify the SHA256SUMS file against its independently published digest before using it. Check the payloads before extracting them. The examples archive contains the locked npm inputs, so the target machine needs neither Node nor npm.
 
-On Linux x86-64, use the supplied loader explicitly. Run these commands in the download directory.
+On Linux x86-64, use the supplied loader explicitly. The runtime needs an active local loopback interface for event notifications, even when external networking is disabled. If loopback is down, starting a script can report `CONTROL_FAILURE`. Run these commands in the download directory.
 
 ```sh
 sha256sum -c SHA256SUMS
@@ -39,7 +39,7 @@ Extract `qaplet-sdk-0.1.0-alpha.1.zip` with its complete directory structure. Pr
 
 ## Scope and known limits
 
-- Use `capabilities --json` for the exact module and export inventory. Node file mode implements a subset of Node APIs. Use `run --compat=node` with a file, not Node-mode eval. There is no implicit package installation.
+- Use `capabilities --json` for the exact module and export inventory. The default file mode has no global `console`. For Node-compatible files use `run --compat=node`. This mode implements a subset of Node APIs and requires a file. There is no implicit package installation.
 - The examples are source applications. This release does not include standalone QJB applications, an app compiler, networking or large-asset mapping.
 - Only claim a platform after the corresponding binary and loader have been exercised on it. Consult the accompanying validation record before deployment. A guest result cannot establish native support. ARM64 Linux loaders do not provide macOS support.
 - This candidate uses Bellard QuickJS at `1cbb32a0b5d235b04cfffb55889958b4ea147fed`. The locked Cosmopolitan asset is `880037446`. Exact libc source mapping remains unproven. Checksums detect changes and do not authenticate the publisher. No signed attestation or v1.0 qualification is claimed.

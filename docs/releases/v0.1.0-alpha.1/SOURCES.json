@@ -1018,6 +1018,36 @@
       "origin": "Apache License terms from third_party/node-path/LICENSE lines 1507-1682, supplied as a reference for *NSYNC",
       "sha256": "288f3ca65d0446fe021b69cb07921ebe5a6e0dba0dc33eef4b457aa72a69e9c4",
       "size_bytes": 10774
+    },
+    "licenses/demangle-BSD2.txt": {
+      "origin": "https://github.com/jart/cosmopolitan/blob/3b5cef4ad7a0c6b5e7517491d97eaeae9565278c/libc/intrin/demangle.c#L1-L29 (source reference only)",
+      "sha256": "335d2e09df94531194be0fc5f8ce6364fb5641069a290b6d242359da02f67806",
+      "size_bytes": 2771
+    },
+    "licenses/qsort-BSD3.txt": {
+      "origin": "https://github.com/jart/cosmopolitan/blob/3b5cef4ad7a0c6b5e7517491d97eaeae9565278c/libc/str/qsort.c#L1-L30 (source reference only)",
+      "sha256": "49a32cb412e961cbf5fcad0b46b7701eaabbd98ad88819b0ee3488ba43ebfe5a",
+      "size_bytes": 2856
+    },
+    "licenses/atan2-Sun-FreeBSD.txt": {
+      "origin": "https://github.com/jart/cosmopolitan/blob/3b5cef4ad7a0c6b5e7517491d97eaeae9565278c/libc/tinymath/atan2.c#L1-L37 (source reference only)",
+      "sha256": "3131713eea1a3f8b8b1e246cbfdf42600806ee42f3a762cc94d62660c8d173e2",
+      "size_bytes": 3451
+    },
+    "licenses/LICENSE.chromium.txt": {
+      "origin": "https://github.com/jart/cosmopolitan/blob/3b5cef4ad7a0c6b5e7517491d97eaeae9565278c/third_party/zlib/LICENSE.chromium#L1-L27 (source reference only)",
+      "sha256": "368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b",
+      "size_bytes": 1536
+    },
+    "licenses/zlib-LICENSE.txt": {
+      "origin": "https://github.com/jart/cosmopolitan/blob/3b5cef4ad7a0c6b5e7517491d97eaeae9565278c/third_party/zlib/LICENSE#L1-L58 (source reference only)",
+      "sha256": "49337b3c5dd49bc752db59acfbe6b96f6f710749e6f2e1d1caf7a33712ed9bd7",
+      "size_bytes": 2971
+    },
+    "licenses/LICENSE.freebsd.txt": {
+      "origin": "https://github.com/jart/cosmopolitan/blob/3b5cef4ad7a0c6b5e7517491d97eaeae9565278c/libc/tinymath/LICENSE.freebsd#L1-L125 (source reference only)",
+      "sha256": "4ce916521645614401dd3f625bd534a2281c5e494fe50a631718de1a7c3fb064",
+      "size_bytes": 6109
     }
   }
 }
