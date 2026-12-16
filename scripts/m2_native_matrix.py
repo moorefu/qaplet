@@ -181,6 +181,54 @@ def verify_cycle_samples(progress, mode, count, *, windows, darwin=False):
         verify_native_cycle_observer(samples, mode, windows)
 
 
+def verify_cycle_execution(incoming, case, command, work, mode, progress, evidence):
+    from core_gate import require
+
+    system = incoming["host"]["os"]
+    loader = incoming.get("loader")
+    artifact = case["artifact"]["path"]
+    count = case["observations"]["requested"]
+    path_type = type(work)
+    require(path_type(artifact).is_absolute() and ".." not in path_type(artifact).parts
+            and str(path_type(artifact)) == artifact, "Cycle APE path is not absolute and canonical")
+    require(type(count) is int and count > 0 and incoming.get("commands", []).count(command) == 1
+            and type(command["exit_code"]) is int and command["exit_code"] == 0
+            and command["timed_out"] is False, "Cycle command missing, duplicated or unsuccessful")
+    require(isinstance(loader, dict), "Missing cycle loader identity")
+    if system == "Windows":
+        require(loader == {"status": "not_applicable", "route": "Windows PE CreateProcess"},
+                "Cycle requires direct Windows execution")
+        prefix = []
+    else:
+        arch = incoming["host"]["execution_arch"]
+        filename = f"ape-{arch}." + ("macho" if system == "Darwin" else "elf")
+        require((system, arch) in {(os, cpu) for _, os, cpu in TARGETS}
+                and (loader.get("os"), loader.get("arch")) == (system, arch)
+                and path_type(loader["path"]).is_absolute() and ".." not in path_type(loader["path"]).parts
+                and path_type(loader["path"]).name == filename and loader.get("sha256")
+                and type(loader.get("size_bytes")) is int, "Cycle loader target or identity differs")
+        evidence.read(loader)
+        prefix = [loader["path"]]
+    expected = [*prefix, artifact, "--" + mode, str(count)]
+    if mode == "mixed":
+        expected.extend([artifact, prefix[0] if prefix else "-", str(work / "input.bin")])
+        if system == "Windows":
+            from m3_ci import verify_cycle_console
+
+            supervisor = command.get("argv", [])[:2]
+            require(len(supervisor) == 2 and all(path_type(p).is_absolute() and ".." not in path_type(p).parts
+                                                 for p in supervisor)
+                    and (supervisor[0] == sys.executable or path_type(supervisor[0]).name.lower() == "python.exe")
+                    and path_type(supervisor[1]).parts[-2:] == ("scripts", "sdk_m2_cycles.py"),
+                    "Cycle supervisor missing or differs")
+            verify_cycle_console(incoming, command, work.parent, work, expected, progress, evidence,
+                                 supervisor_prefix=supervisor)
+            return
+        require(evidence.read(str(work / "input.bin")) == b"I\0\xffN\n", "Cycle mixed input differs")
+    require(command.get("argv") == expected, "Cycle command differs from selected loader, APE, mode or count")
+    require(evidence.read(command["stdout_log"]) == progress, "Cycle progress differs from direct stdout")
+
+
 def validate_cycle(incoming, producer, evidence, mode, minimum, *, product_checkout=ROOT):
     from core_gate import require, same
     from sdk_m2_cycles import inspect, verify_cycle_sources
@@ -218,8 +266,7 @@ def validate_cycle(incoming, producer, evidence, mode, minimum, *, product_check
     paths = (progress["path"], command["stdout_log"], command["stderr_log"])
     require(len({evidence.resolve(path).resolve() for path in paths}) == len(paths), "Cycle originals must be distinct")
     raw = evidence.read(progress)
-    if not console:
-        require(evidence.read(command["stdout_log"]) == raw, "Cycle progress differs from direct stdout")
+    verify_cycle_execution(incoming, case, command, work, mode, raw, evidence)
     errors = evidence.read(command["stderr_log"])
     actual = inspect(raw, errors, command["exit_code"], mode, case["observations"]["requested"])
     require(actual == case["observations"] and actual["completed"] >= minimum and command["timed_out"] is False,
@@ -1511,6 +1558,9 @@ def evaluate(args, report):
                             evidence.read(command["stderr_log"])
                 elif scope in ("m2-lifecycle", "m2-mixed-cycles"):
                     mode, minimum = ("lifecycle", 1000) if scope == "m2-lifecycle" else ("mixed", 100)
+                    if preview:
+                        loader_dir = evidence.resolve(selection["loader_dir"]) if slot["os"] != "Windows" else None
+                        preview_launcher(incoming, evidence, producer, loader_dir)
                     validate_cycle(incoming, producer, evidence, mode, minimum)
                 elif scope == "normal":
                     loader_dir = evidence.resolve(selection["loader_dir"])
@@ -1551,6 +1601,7 @@ def main():
     from workflow_support import guard_evidence_outputs, write_evidence_report
     from release_checksums import Once
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preview-inventory", action="store_true", help="inventory only: include Preview CLI cases")
     parser.add_argument("--preview-source-commit", action=Once, help="evaluate only: full frozen Preview product commit")
     parser.add_argument("--preview-supply-report", action=Once, help="Original successful release_alpha.py report")
     parser.add_argument("--preview-supply-sha256", action=Once, help="Independently retained Preview supply report SHA-256")
@@ -1577,8 +1628,11 @@ def main():
         pins = (args.preview_source_commit, args.preview_supply_report, args.preview_supply_sha256)
         if any(pin is not None for pin in pins) and (args.operation != "evaluate" or not all(pins)):
             raise ValueError("Explicit preview evaluation requires source commit, supply report and SHA-256 together")
+        if args.preview_inventory and args.operation != "inventory":
+            raise ValueError("--preview-inventory is for inventory only")
         if args.operation == "inventory":
-            report.update(status="blocked", coverage=inventory(), reason="No actual native reports selected")
+            report.update(status="blocked", coverage=inventory(preview=args.preview_inventory),
+                          reason="No actual native reports selected")
         elif args.operation in ("fault-run", "mixed-run"):
             {"fault-run": fault_run, "mixed-run": mixed_run}[args.operation](args, report)
         else:

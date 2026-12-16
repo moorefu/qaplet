@@ -2,14 +2,52 @@
 
 This pre-release candidate runs JavaScript files and includes the C Embed SDK (ABI 1). Use trusted applications and separate test data. The runtime can access host resources. There is no sandbox for untrusted code.
 
+## Verify and extract the download
+
+Use an empty download directory. Save the complete release ZIP there under the local name `qaplet-preview.zip`. Get the SHA-256 values for both the outer ZIP and its inner `SHA256SUMS` from the separately published release record. Stop if either value is unavailable or a check fails. Never take an expected digest from a file inside the download. Leave previous installations intact.
+
+On Linux, run this in Bash with `unzip` and GNU coreutils. Paste one 64-character digest at each prompt.
+
+```bash
+(
+  set -e
+  read -r -p 'Release ZIP SHA-256> ' archive
+  read -r -p 'SHA256SUMS SHA-256> ' manifest
+  [[ $archive =~ ^[0-9a-f]{64}$ && $manifest =~ ^[0-9a-f]{64}$ ]] || exit 1
+  printf '%s  qaplet-preview.zip\n' "$archive" | sha256sum -c - || exit 1
+  mkdir preview || exit 1
+  unzip -q qaplet-preview.zip -d preview || exit 1
+  cd preview || exit 1
+  printf '%s  SHA256SUMS\n' "$manifest" | sha256sum -c - || exit 1
+  sha256sum --strict -c SHA256SUMS
+) && cd preview
+```
+
+On Windows x64, use PowerShell.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$archive = Read-Host 'Release ZIP SHA-256'
+$manifest = Read-Host 'SHA256SUMS SHA-256'
+if ($archive -notmatch '^[a-f0-9]{64}$' -or $manifest -notmatch '^[a-f0-9]{64}$') { throw 'Invalid digest' }
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath .\qaplet-preview.zip).Hash -ne $archive) { throw 'ZIP mismatch' }
+New-Item -ItemType Directory -Path .\preview | Out-Null
+Expand-Archive -LiteralPath .\qaplet-preview.zip -DestinationPath .\preview
+Set-Location .\preview
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath .\SHA256SUMS).Hash -ne $manifest) { throw 'Manifest mismatch' }
+foreach ($line in Get-Content -LiteralPath .\SHA256SUMS) {
+    if ($line -cnotmatch '^([a-f0-9]{64})  ([a-zA-Z0-9_+./-]+)$' -or $Matches[2].Contains('..')) { throw 'Invalid entry' }
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $Matches[2]).Hash -ne $Matches[1]) { throw $Matches[2] }
+}
+```
+
 ## Try a file application
 
-Keep the original download together in a new directory. Verify the SHA256SUMS file against its independently published digest before using it. Check the payloads before extracting them. The examples archive contains the locked npm inputs, so the target machine needs neither Node nor npm.
+Start in the verified `preview` directory. The examples archive contains the locked npm inputs, so the target machine needs neither Node nor npm.
 
-On Linux x86-64, use the supplied loader explicitly. The runtime needs an active local loopback interface for event notifications, even when external networking is disabled. If loopback is down, starting a script can report `CONTROL_FAILURE`. Run these commands in the download directory.
+On Linux x86-64, use the supplied loader explicitly. The runtime needs an active local loopback interface for event notifications, even when external networking is disabled. If loopback is down, starting a script can report `CONTROL_FAILURE`. Run these commands in the verified directory.
 
 ```sh
-sha256sum -c SHA256SUMS
 unzip qaplet-examples-0.1.0-alpha.1.zip
 chmod +x ape-x86_64.elf qaplet.com
 ./ape-x86_64.elf ./qaplet.com --version
@@ -19,10 +57,9 @@ cat upper.txt
 ./ape-x86_64.elf ./qaplet.com run --compat=node examples/cli.mjs -- config.json
 ```
 
-On Windows x64, use PowerShell in the download directory. Check each published SHA-256 with `Get-FileHash` before starting.
+On Windows x64, continue in the same PowerShell session.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\qaplet.com
 Expand-Archive .\qaplet-examples-0.1.0-alpha.1.zip .
 .\qaplet.com --version
 .\qaplet.com capabilities --json

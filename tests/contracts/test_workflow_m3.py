@@ -314,7 +314,7 @@ class M3WorkflowContract(unittest.TestCase):
         producer = {'sdk': {}, 'sdk_recipe': {}}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            loader = root / 'ape.elf'
+            loader = root / 'ape-x86_64.elf'
             artifact = root / 'cycles.com'
             for path in (loader, artifact):
                 path.write_bytes(b'contract fixture')
@@ -376,6 +376,7 @@ class M3WorkflowContract(unittest.TestCase):
                         launch = [*native_loader, str(artifact), '--' + mode, str(count)]
                         if mode == 'mixed':
                             launch += [str(artifact), str(loader) if native_loader else '-', str(work / 'input.bin')]
+                            (work / 'input.bin').write_bytes(b'I\0\xffN\n')
                         console = system == 'Windows' and mode == 'mixed'
                         label = 'console-supervisor' if console else mode
                         stdout, stderr = (raw / (label + suffix + '.log') for suffix in ('.stdout', '.stderr'))
@@ -448,7 +449,6 @@ class M3WorkflowContract(unittest.TestCase):
                             native_stdout.write_bytes(framing)
                             native_stderr.write_bytes(b'failed' if field == 'native_stderr' else b'')
                             input_file = work / 'input.bin'
-                            input_file.write_bytes(b'I\0\xffN\n')
                             native = dict(command, argv=list(launch), stdout_log=str(native_stdout), stderr_log=str(native_stderr),
                                           actions=[], resize_order_fixture=False, error=None,
                                           api='CreatePseudoConsole + CreateProcessW + ResizePseudoConsole (private fixture, no shell)',
@@ -477,6 +477,19 @@ class M3WorkflowContract(unittest.TestCase):
                                 native_stdout.write_bytes(value.encode())
                             elif field == 'console_path':
                                 child['console_originals'].pop(native_stdout.name)
+                            if field is None:
+                                # Exercise the standalone reader without the outer M3 command checks.
+                                evidence = m3_ci.Evidence({}, root)
+                                for missing in (native_stdout, stdout, argv_file):
+                                    refs = dict(child['console_originals'])
+                                    del refs[missing.name]
+                                    with self.subTest(missing=missing.name), self.assertRaises(ValueError):
+                                        m3_ci.validate_cycle(dict(child, console_originals=refs),
+                                                             producer, evidence, mode, count)
+                                altered = dict(child['native_command'], argv=['other.com'])
+                                with self.assertRaises(ValueError):
+                                    m3_ci.validate_cycle(dict(child, native_command=altered),
+                                                         producer, evidence, mode, count)
                         m3_ci.write_json(Path(argv[argv.index('--report') + 1]), child)
                         return 0
 

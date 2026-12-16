@@ -30,7 +30,7 @@ class DarwinPreview(unittest.TestCase):
     @staticmethod
     def fixture(checkout):
         from sdk_m2_cycles import cycle_sources
-        artifact = dict(size_bytes=1, sha256="a" * 64, audit={"status": "pass"})
+        artifact = dict(size_bytes=1, sha256="a" * 64, audit={"status": "pass"}, path="/build/qaplet-m2-cycles.com")
         return dict(external_directory="/work", artifacts=[artifact], native_toolchain={"tree": "/compiler"},
                     packing=[{"repacked_output": dict(artifact, path="/build/qaplet-m2-cycles.com"), "original_packer_output": artifact}],
                     commands=[dict(cwd="/build", exit_code=0, timed_out=False, argv=[
@@ -91,13 +91,21 @@ class DarwinPreview(unittest.TestCase):
             directory = "/run/evidence/11111111-1111-4111-8111-111111111111"
             command = dict(cwd=directory + "/lifecycle", stdout_log=directory + "/lifecycle.stdout.log",
                            stderr_log=directory + "/lifecycle.stderr.log", exit_code=0, timed_out=False)
+            loader = dict(path="/loaders/ape-aarch64.macho", os="Darwin", arch="aarch64",
+                          sha256=hashlib.sha256(b"").hexdigest(), size_bytes=0)
+            command["argv"] = [loader["path"], fixture["artifacts"][0]["path"], "--lifecycle", "100"]
+            if mistake in ("loader", "ape", "mode", "count"):
+                command["argv"][("loader", "ape", "mode", "count").index(mistake)] = "/other"
+            if mistake == "missing-argv":
+                del command["argv"]
             case = dict(case_id="m2-lifecycle", artifact=fixture["artifacts"][0], command=command, observations=final)
             if mistake != "missing":
                 case["progress"] = dict(path=command["cwd"] + "/cycles-progress.ndjson", size_bytes=len(data),
                                         sha256=hashlib.sha256(data).hexdigest())
             if mistake == "alias":
                 command["stdout_log"] = case["progress"]["path"]
-            incoming = dict(cases=[case], host={"os": "Darwin"}, fixture_producer="fixture",
+            incoming = dict(cases=[case], host={"os": "Darwin", "execution_arch": "aarch64"}, loader=loader,
+                            commands=[] if mistake == "unrecorded" else [command], fixture_producer="fixture",
                             report_id=Path(directory).name)
 
             def read(p):
@@ -115,7 +123,8 @@ class DarwinPreview(unittest.TestCase):
         replay()
         with self.assertRaises(FileNotFoundError):
             replay("missing-stdout")
-        for mistake in ("missing", "stdout", "alias", "same-file"):
+        for mistake in ("missing", "stdout", "alias", "same-file", "missing-argv", "unrecorded",
+                        "loader", "ape", "mode", "count"):
             with self.assertRaises(ValueError):
                 replay(mistake)
         for row, key, value in ((ready, "os_resource_source", "not_measured"),

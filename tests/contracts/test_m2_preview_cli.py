@@ -455,6 +455,22 @@ class PreviewCLI(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify()
 
+    def test_preview_inventory_only_plans_the_current_cases(self):
+        for operation, flag, code in (("inventory", [], 2), ("inventory", ["--preview-inventory"], 2),
+                                      ("evaluate", ["--preview-inventory"], 1)):
+            result = self.root / (operation + str(len(flag)) + ".json")
+            proc = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/m2_native_matrix.py"),
+                                   operation, *flag, "--report", str(result)], capture_output=True, timeout=30)
+            self.assertEqual(proc.returncode, code, proc.stderr)
+            report = json.loads(result.read_bytes())
+            self.assertFalse(report["release_ready"])
+            if operation == "inventory":
+                self.assertEqual(report["status"], "blocked")
+                self.assertEqual(report["coverage"], matrix.inventory(preview=bool(flag)))
+            else:
+                self.assertEqual(report["status"], "fail")
+                self.assertIn("inventory", report["reason"])
+
     def test_evaluate_requires_independent_preview_pins_and_forbids_score_reuse(self):
         selection = self.root / "selection.json"
         for index, (options, reuse) in enumerate((
