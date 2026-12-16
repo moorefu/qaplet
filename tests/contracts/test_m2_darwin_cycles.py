@@ -88,22 +88,34 @@ class DarwinPreview(unittest.TestCase):
             import hashlib
             data = b"".join(json.dumps(row).encode() + b"\n" for row in (ready, frozen, last, final))
             fixture.update(status="pass", report_kind="qaplet-m2-cycles", scope="build", sdk={}, sdk_recipe={})
-            command = dict(cwd="/run", stdout_log="out", stderr_log="err", exit_code=0, timed_out=False)
+            directory = "/run/evidence/11111111-1111-4111-8111-111111111111"
+            command = dict(cwd=directory + "/lifecycle", stdout_log=directory + "/lifecycle.stdout.log",
+                           stderr_log=directory + "/lifecycle.stderr.log", exit_code=0, timed_out=False)
             case = dict(case_id="m2-lifecycle", artifact=fixture["artifacts"][0], command=command, observations=final)
             if mistake != "missing":
-                case["progress"] = dict(path="/run/cycles-progress.ndjson", size_bytes=len(data),
+                case["progress"] = dict(path=command["cwd"] + "/cycles-progress.ndjson", size_bytes=len(data),
                                         sha256=hashlib.sha256(data).hexdigest())
-            incoming = dict(cases=[case], host={"os": "Darwin"}, fixture_producer="fixture")
+            if mistake == "alias":
+                command["stdout_log"] = case["progress"]["path"]
+            incoming = dict(cases=[case], host={"os": "Darwin"}, fixture_producer="fixture",
+                            report_id=Path(directory).name)
+
             def read(p):
-                if p == "out":
+                if p == directory + "/lifecycle.stdout.log":
+                    if mistake == "missing-stdout":
+                        raise FileNotFoundError(p)
                     return b"conflict" if mistake == "stdout" else data
                 return data if p == case.get("progress") else b""
-            evidence = SimpleNamespace(json=lambda _: fixture, read=read)
+
+            evidence = SimpleNamespace(json=lambda _: fixture, read=read,
+                                       resolve=lambda p: Path(directory if mistake == "same-file" else p))
             with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
                 validate_cycle(incoming, fixture, evidence, "lifecycle", 100)
 
         replay()
-        for mistake in ("missing", "stdout"):
+        with self.assertRaises(FileNotFoundError):
+            replay("missing-stdout")
+        for mistake in ("missing", "stdout", "alias", "same-file"):
             with self.assertRaises(ValueError):
                 replay(mistake)
         for row, key, value in ((ready, "os_resource_source", "not_measured"),

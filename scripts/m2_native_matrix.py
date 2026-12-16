@@ -204,12 +204,21 @@ def validate_cycle(incoming, producer, evidence, mode, minimum, *, product_check
 
     system = incoming["host"]["os"]
     path_type = PureWindowsPath if PureWindowsPath(command["cwd"]).drive else PurePosixPath
+    work = path_type(command["cwd"])
+    console = system == "Windows" and mode == "mixed"
+    label = "console-supervisor" if console else mode
+    require(work.is_absolute() and ".." not in work.parts and str(work) == command["cwd"]
+            and work.name == mode and work.parent.name == incoming["report_id"] and work.parent.parent.name == "evidence"
+            and all(command[key + "_log"] == str(work.parent / f"{label}.{key}.log") for key in ("stdout", "stderr")),
+            "Cycle command or raw log paths differ")
     progress = case.get("progress")
-    require(isinstance(progress, dict) and progress.get("path") == str(path_type(command["cwd"]) / "cycles-progress.ndjson")
+    require(isinstance(progress, dict) and progress.get("path") == str(work / "cycles-progress.ndjson")
             and isinstance(progress.get("sha256"), str) and type(progress.get("size_bytes")) is int,
             "Missing or unbound cycle progress original")
+    paths = (progress["path"], command["stdout_log"], command["stderr_log"])
+    require(len({evidence.resolve(path).resolve() for path in paths}) == len(paths), "Cycle originals must be distinct")
     raw = evidence.read(progress)
-    if system != "Windows" or mode != "mixed":
+    if not console:
         require(evidence.read(command["stdout_log"]) == raw, "Cycle progress differs from direct stdout")
     errors = evidence.read(command["stderr_log"])
     actual = inspect(raw, errors, command["exit_code"], mode, case["observations"]["requested"])
