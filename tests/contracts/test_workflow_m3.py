@@ -693,6 +693,8 @@ class M3WorkflowContract(unittest.TestCase):
         retained = replay['steps'][-1]['with']['path'].splitlines()
         self.assertIn('out/m3-replay/replay/*.json', retained)
         self.assertIn('out/m3-replay/reader.*.log', retained)
+        self.assertIn('out/m3-replay/*.json', retained)
+        self.assertIn('out/m3-replay/pull-request-previous-merge.commit', retained)
         self.assertEqual(reader['env']['PLAN_ID'], '${{ needs.m3-plan.outputs.plan_id }}')
         supply = " && ".join(f"needs.supply.outputs.{key} != ''"
                              for key in ('artifact-id', 'sdk-artifact-id', 'c-artifact-id'))

@@ -64,13 +64,15 @@ def previous_merge_original(output, repository, sha):
     # A superseded synthetic merge need not be reachable from any checked-out ref.
     # Fetch only the requested public commit, without modifying the runner checkout.
     with tempfile.TemporaryDirectory() as scratch:
+        env = {key: os.environ[key] for key in ("PATH", "SystemRoot", "TEMP", "TMP") if key in os.environ}
+        env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_ALLOW_PROTOCOL="https")
         for args in (["init", "--bare", "."],
                      ["fetch", "--no-tags", "--no-recurse-submodules", "--depth=1", "--filter=tree:0",
                       f"https://github.com/{repository}.git", sha]):
             subprocess.run(["git", "-c", "credential.helper=", "-c", "http.followRedirects=false", *args],
                            cwd=scratch, check=True, timeout=60, stdin=subprocess.DEVNULL, capture_output=True,
-                           env={"PATH": os.environ["PATH"], "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
-                                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ALLOW_PROTOCOL": "https"})
+                           env=env)
         raw = provider.reviewed_object(scratch, "commit", sha, "Missing previous test merge")
     path = output / "pull-request-previous-merge.commit"
     path.write_bytes(raw)

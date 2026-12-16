@@ -334,6 +334,9 @@ class NativeProviderSelection(unittest.TestCase):
                 obj[key] = value
                 refresh(old)
                 if key == "merge_commit_sha":
+                    if value == self.commit:
+                        # Isolate the extra prior object from the independently rejected extra ref.
+                        del self.selection["pull_request_merge_ref"]
                     self.rejects("Unexpected pull_request_previous_merge")
                 elif key == "sha":
                     self.rejects("GitHub PR merge ref differs")
@@ -345,6 +348,42 @@ class NativeProviderSelection(unittest.TestCase):
             self.pull["merge_commit_sha"] = other
             refresh(other)
             self.rejects("Previous merge object")
+
+    def test_archived_synchronize_originals_replay_offline_after_runner_cleanup(self):
+        doc = self.unresolved_pull_request()
+        before = self.commit_tree("previous head", self.base)
+        old = self.commit_tree("previous merge", self.base, before)
+        self.pull.update(merge_commit_sha=old, merged=False, url=f"https://api.github.com/repos/{REPO}/pulls/23")
+        self.event.update(action="synchronize", before=before, after=self.head)
+        runner = self.root / "runner"
+        output = runner / "out/m3-replay"
+        output.mkdir(parents=True)
+        write(output / "pull-request-event.json", self.event)
+        write(output / "pull-request-merge-ref.json", doc)
+        previous = output / "pull-request-previous-merge.commit"
+        previous.write_bytes(subprocess.check_output(["git", "cat-file", "commit", old], cwd=self.repo))
+        names = {"pull_request_event": "pull-request-event.json", "pull_request_merge_ref": "pull-request-merge-ref.json",
+                 "pull_request_previous_merge": previous.name}
+        originals = {key: archive_identity(output / name) for key, name in names.items()}
+        workflow = json.loads((ROOT / ".github/workflows/m3-acceptance.yml").read_bytes())
+        paths = workflow["jobs"]["pr-replay"]["steps"][-1]["with"]["path"].splitlines()
+        archive = self.root / "replay.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            for pattern in paths:
+                for path in runner.glob(pattern):
+                    if path.is_file():
+                        z.write(path, path.relative_to(runner / "out"))
+        for name in names.values():
+            (output / name).unlink()
+        recovered = self.root / "recovered"
+        with zipfile.ZipFile(archive) as z:
+            for key, name in names.items():
+                path = Path(z.extract("m3-replay/" + name, recovered))
+                self.selection[key] = {**originals[key], "path": str(path)}
+        self.write_selection()
+        self.assertEqual(verify_native_provider(self.manifest, self.repo, self.commit)["status"], "verified")
+        (recovered / "m3-replay" / previous.name).unlink()
+        self.rejects(previous.name)
 
     def test_null_merge_needs_immutable_same_repository_git_ref_for_the_tested_commit(self):
         doc = self.unresolved_pull_request()
