@@ -267,9 +267,18 @@ static void processes(const char *self, const char *launcher) {
 }
 static _Thread_local int thread_local_value = 17;
 static int thread_initial;
+static pthread_key_t probe_key;
+static int destructors;
+static bool worker_key_cleaned;
+static void key_cleanup(void *value) {
+  ++destructors;
+  worker_key_cleaned = value == &probe_key;
+}
 static void *thread_body(void *unused) {
   thread_initial = thread_local_value;
   thread_local_value = 99;
+  if (pthread_getspecific(probe_key) || pthread_setspecific(probe_key, &probe_key) ||
+      pthread_getspecific(probe_key) != &probe_key) return 0;
   return (void *)(intptr_t)thread_local_value;
 }
 static void threads(void) {
@@ -277,10 +286,29 @@ static void threads(void) {
   pthread_t thread;
   thread_local_value = 7;
   void *value = 0;
-  int created = pthread_create(&thread, 0, thread_body, 0);
-  int joined = !created ? pthread_join(thread, &value) : -1;
-  snprintf(json, sizeof(json), "{\"pthread_create\":%d,\"pthread_join\":%d,\"thread_initial\":%d,\"thread_final\":%ld,\"parent_tls\":%d,\"joined\":%s}", created, joined, thread_initial, (long)(intptr_t)value, thread_local_value, !created && !joined ? "true" : "false");
-  result("pthread.tls", !created && !joined && thread_initial == 17 && (intptr_t)value == 99 && thread_local_value == 7, json);
+  int key_create_rc = pthread_key_create(&probe_key, key_cleanup);
+  int store_rc = key_create_rc == 0 ? pthread_setspecific(probe_key, &thread) : -1;
+  int create_rc = store_rc == 0 ? pthread_create(&thread, 0, thread_body, 0) : -1;
+  int join_rc = create_rc == 0 ? pthread_join(thread, &value) : -1;
+  /* Observe worker writes and key destruction only after a successful join. */
+  bool joined = join_rc == 0;
+  int after_join = joined ? destructors : -1;
+  bool worker_cleaned = joined && worker_key_cleaned;
+  bool isolated = joined && pthread_getspecific(probe_key) == &thread && (intptr_t)value == 99;
+  bool can_delete = key_create_rc == 0 && (create_rc != 0 || joined);
+  int delete_rc = can_delete ? pthread_key_delete(probe_key) : -1;
+  int after_delete = joined ? destructors : -1;
+  snprintf(json, sizeof(json),
+           "{\"pthread_create\":%d,\"pthread_join\":%d,\"thread_initial\":%d,\"thread_final\":%ld,"
+           "\"parent_tls\":%d,\"joined\":%s,\"key_create\":%d,\"key_store\":%d,"
+           "\"isolated\":%s,\"destructors_after_join\":%d,\"worker_key_cleaned\":%s,"
+           "\"destructors\":%d,\"key_delete\":%d}",
+           create_rc, join_rc, joined ? thread_initial : -1, (long)(intptr_t)value,
+           thread_local_value, joined ? "true" : "false", key_create_rc, store_rc,
+           isolated ? "true" : "false", after_join, worker_cleaned ? "true" : "false",
+           after_delete, delete_rc);
+  result("pthread.tls", isolated && thread_initial == 17 && thread_local_value == 7 &&
+         worker_cleaned && after_join == 1 && after_delete == 1 && delete_rc == 0, json);
 }
 static void zip_resources(void) {
   static const char expected[] = "qaplet M0 I/O ZIP\n";
@@ -300,9 +328,16 @@ static void zip_resources(void) {
   snprintf(json, sizeof(json), "{\"reader_closed\":%d,\"unexpected_writer_closed\":%s}", released, writable < 0 ? "true" : "false");
   result("zipos.cleanup", released && writable < 0, json);
 }
+#ifdef __x86_64__
+#include "windows_abi.h"
+#endif
 int main(int argc, char **argv) {
   evidence = stdout;
   signal(SIGPIPE, SIG_IGN);
+#ifdef __x86_64__
+  if (IsWindows() && argc == 2 && !strncmp(argv[1], "--win-", 6))
+    return windows_abi(argv[0], argv[1]);
+#endif
   if (argc >= 2 && !strcmp(argv[1], "--child"))
     return argc == 5 && !strcmp(argv[2], "参数 空格") && !strcmp(argv[3], "quote\"slash\\") &&
         !strcmp(argv[4], "literal&|;$()") ? 37 : 98;

@@ -10,16 +10,68 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from input_fixtures import current_input_identity
+from input_fixtures import current_fixture_scope
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/arm64_guest.py"
 sys.path.insert(0, str(ROOT / "scripts"))
-from build_ape import identity
+from build_ape import BuildError, identity
+import pages64k
 import sdk_guest
 
 
 class ARM64GuestContract(unittest.TestCase):
+    def test_direct_or_merged_deep_export_binds_producer_lock_and_scope(self):
+        from core_gate import Evidence
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            evidence = Evidence({}, root)
+            selected = {"controlled_probe": True, "input_lock": {"input_id": "current"}}
+            producer = root / "build.json"
+            producer.write_text(json.dumps(selected), encoding="utf-8")
+            reference = identity(producer)
+            original = dict(selected, status="pass", report_kind="pages64k-validation", page_size=65536,
+                            producer=reference, commands=pages64k.guest_commands())
+            export = root / "export.json"
+            export.write_text(json.dumps(original), encoding="utf-8")
+            other = root / "startup.json"
+            other.write_text("{}", encoding="utf-8")
+            merged = {"input_manifests": [identity(other), identity(export)]}
+            for payload in (original, merged):
+                self.assertEqual(pages64k.selected_export(evidence, payload, dict(selected, producer=reference)), original)
+                for changed, ref in ((selected, dict(reference, sha256="0"*64)),
+                                     (dict(selected, input_lock={}), reference),
+                                     (dict(selected, controlled_probe=False), reference)):
+                    with self.assertRaisesRegex(BuildError, "export differs"):
+                        pages64k.selected_export(evidence, payload, dict(changed, producer=ref))
+            original_ref = identity(export)
+            export.write_text(json.dumps(dict(original, producer=identity(other))), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "SHA-256/size mismatch"):
+                pages64k.bound_manifest(evidence, original_ref)
+            for ref in (str(export), {"path": str(export)},
+                        {k: v for k, v in original_ref.items() if k != "sha256"},
+                        {k: v for k, v in original_ref.items() if k != "size_bytes"}):
+                with self.assertRaisesRegex(BuildError, "manifest reference"):
+                    pages64k.bound_manifest(evidence, ref)
+                with self.assertRaisesRegex(BuildError, "manifest reference"):
+                    pages64k.selected_export(evidence, {"input_manifests": [ref]}, dict(selected, producer=reference))
+
+    def test_deep_probe_rejects_substitution_even_when_the_selected_ape_is_present(self):
+        commands = {row["case_id"]: row for row in pages64k.guest_commands()}
+        cases = {name: {"argv": list(row["argv"]), "cwd": "/", "timeout_seconds": 30,
+                        "expected": {"expected_exit_code": 0}} for name, row in commands.items()}
+        pages64k.check_probe_commands(commands, cases)
+        for name in commands:
+            for change_manifest in (False, True):
+                with self.subTest(name=name, change_manifest=change_manifest):
+                    changed = deepcopy(cases)
+                    changed[name]["argv"][-2] = "/payload/other.com"
+                    manifest = deepcopy(commands)
+                    if change_manifest:
+                        manifest[name]["argv"] = changed[name]["argv"]
+                    with self.assertRaisesRegex(BuildError, "invocation differs"):
+                        pages64k.check_probe_commands(manifest, changed)
+
     def test_missing_locked_inputs_are_blocked_without_fetch_or_qemu(self):
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
@@ -57,11 +109,13 @@ class ARM64GuestContract(unittest.TestCase):
             work = Path(temp)
             producer = work / "producer.json"
             guest = work / "guest.json"
-            producer.write_text(json.dumps({"status": "pass", "input_lock": current_input_identity()}), encoding="utf-8")
+            current, probe, options = current_fixture_scope()
+            producer.write_text(json.dumps({"status": "pass", "input_lock": current, "controlled_probe": probe}), encoding="utf-8")
             guest.write_text(json.dumps({"status": "pass", "report_kind": "arm64-guest", "guest": {
                 "os": "Linux", "architecture": "aarch64", "page_size": 4096, "execution_mode": "emulated-system"}}), encoding="utf-8")
             result = subprocess.run([sys.executable, str(ROOT / "scripts/pages64k.py"), "verify-guest",
-                "--input-report", str(producer), "--guest-report", str(guest), "--report", str(work / "report.json")],
+                "--input-report", str(producer), "--guest-report", str(guest), "--report", str(work / "report.json"),
+                *options],
                 capture_output=True, text=True)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             report = json.loads((work / "report.json").read_text(encoding="utf-8"))
@@ -209,6 +263,10 @@ class GuestTransportContract(unittest.TestCase):
             facts, cjs, extra = guest["cases"]
             self.assertEqual([case["timeout_seconds"] for case in (facts, cjs, extra)], [60, 1800, 1])
             self.assertTrue(consume(guest)["evidence_verified"])
+            process, overlap = self.run_fixture("sdk-overlap", manifest)
+            self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+            with self.assertRaisesRegex(ValueError, "uptime overlaps"):
+                consume(overlap)
             for index, claim, reason in (
                 (0, {"timeout_seconds": 1}, "timeout.*qaplet-host.facts"),
                 (2, {"argv": ["/payload/probe", "--extra"]}, "invocation.*probe"),

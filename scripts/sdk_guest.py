@@ -14,7 +14,7 @@ from build_ape import BuildError, headers, identity
 from core_gate import Evidence, interval, require, same, unique, verify_guest_transport
 from evidence import read_json
 from foundation import ROOT, now
-from input_lock import consume_identity, check_portable_helper
+from input_lock import consume_scoped_identity, check_portable_helper
 from nightly_toolchain import write_json
 import sdk
 import sdk_m2_example
@@ -71,19 +71,20 @@ def verify_deadline(case, expected):
     return elapsed
 
 
-def verify_64k_init(original, manifest, token):
-    expected = init_script(manifest, token, 60, sdk_64k=True)
+def verify_64k_init(original, manifest, token, *, sdk_64k=True):
+    expected = init_script(manifest, token, 60 if sdk_64k else 30, sdk_64k=sdk_64k)
     # The runner seeds the guest clock when constructing the initramfs.
     clock_seed = re.compile(rb"(?m)^(/bin/busybox date -u -s ')\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(' >/dev/null)$")
     timestamp = rb"\g<1><timestamp>\g<2>"
     normalized, seed_count = clock_seed.subn(timestamp, original, count=1)
     require(seed_count == 1 and normalized == clock_seed.sub(timestamp, expected, count=1),
-            "SDK guest init differs from the selected 64 KiB command watchdogs")
+            "SDK guest init differs from the selected 64 KiB command watchdogs" if sdk_64k else
+            "Core guest init differs from the selected 64 KiB command watchdogs")
 
 
-def producer(evidence, reference, distribution, report, expected_commit=None):
+def producer(evidence, reference, distribution, report, expected_commit=None, *, controlled_probe=False):
     item = evidence.report(reference, "qaplet-sdk", ("build",))
-    locked = consume_identity(item, report)
+    locked = consume_scoped_identity(item, report, controlled_probe)
     check_portable_helper(item["portable_helpers"], locked)
     require(item["sdk_recipe"]["files"] == sdk.recipe(), "Consumer recipe differs from selected SDK producer")
     revision = item["sdk_recipe"]["git_commit"]
@@ -129,7 +130,8 @@ def export(args, report):
         require(not path.exists(), "Export preserves existing selections; use a new output path")
     evidence = Evidence({}, ROOT)
     supplied = args.distribution.resolve()
-    item = producer(evidence, str(args.build_report.resolve()), supplied, report, args.expected_commit)
+    item = producer(evidence, str(args.build_report.resolve()), supplied, report, args.expected_commit,
+                    controlled_probe=args.controlled_probe)
     check_ci_commit(item, report)
     data = payload(item, supplied, args.page_size)
     write_json(args.manifest, data)
@@ -138,13 +140,15 @@ def export(args, report):
         "input_lock": item["input_lock"], "sdk_sha256": item["sdk"]["sha256"],
         "sdk_recipe_sha256": item["sdk_recipe"]["sha256"], "qaplet_commit": item["sdk_recipe"]["git_commit"],
         "package": item["package"], "manifest": identity(args.manifest)}
+    if args.controlled_probe:
+        selection["controlled_probe"] = True
     write_json(args.selection, selection)
     report.update(status="pass", reason="Verified supplied SDK payload exported; guest execution remains required",
                   selection=identity(args.selection), manifest=identity(args.manifest), command_count=len(data["commands"]),
                   evidence_verified=False)
 
 
-def consume(manifest, base, report, expected_commit=None, evidence=None, verified_producer=None):
+def consume(manifest, base, report, expected_commit=None, evidence=None, verified_producer=None, *, controlled_probe=False):
     """Read-only semantic import; also reused by the final M1 evidence gate."""
     required = {"schema_version", "profile", "selection", "guest_report"}
     require(required <= set(manifest) <= required | {"transports", "path_mappings"}, "SDK guest selections have missing/unknown fields")
@@ -152,10 +156,13 @@ def consume(manifest, base, report, expected_commit=None, evidence=None, verifie
     evidence = evidence if evidence is not None else Evidence(manifest, base)
     try:
         selected = evidence.json(manifest["selection"])
+        require(selected.get("controlled_probe", False) is controlled_probe, "Selection scope differs from SDK guest validation")
+        require(not controlled_probe or verified_producer is None, "Controlled guest requires its own producer verification")
         require(selected["schema_version"] == 1 and selected["report_kind"] == "qaplet-sdk-guest-selection", "Versioned SDK guest selection required")
         supplied = evidence.resolve(selected["distribution_root"])
         if verified_producer is None:
-            item = producer(evidence, selected["producer_report"], supplied, report, expected_commit)
+            item = producer(evidence, selected["producer_report"], supplied, report, expected_commit,
+                            controlled_probe=controlled_probe)
         else:
             item, reference, distribution = verified_producer
             evidence.read(selected["producer_report"])
@@ -252,6 +259,7 @@ def main():
         parser.add_argument("--" + name, type=Path)
     parser.add_argument("--page-size", type=int, choices=(4096, 65536), default=65536)
     parser.add_argument("--expected-commit")
+    parser.add_argument("--controlled-probe", action="store_true")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     documents = []
@@ -266,7 +274,7 @@ def main():
         parser.error(str(error))
     report = {"schema_version": 1, "report_kind": "qaplet-sdk-guest", "scope": args.operation,
               "report_id": str(uuid.uuid4()), "started_at": now(), "status": "not_run", "ci": ci_facts(),
-              "evidence_verified": False, "release_ready": False}
+              "evidence_verified": False, "release_ready": False, "controlled_probe": args.controlled_probe}
     try:
         if args.operation == "export":
             export(args, report)
@@ -275,7 +283,8 @@ def main():
                     "import/verify requires --input-manifest or --selection and --guest-report")
             manifest = read_json(args.input_manifest) if args.input_manifest else {
                 "schema_version": 1, "profile": "sdk-guest", "selection": str(args.selection.resolve()), "guest_report": str(args.guest_report.resolve())}
-            consume(manifest, args.input_manifest.resolve().parent if args.input_manifest else ROOT, report, args.expected_commit)
+            consume(manifest, args.input_manifest.resolve().parent if args.input_manifest else ROOT, report,
+                    args.expected_commit, controlled_probe=args.controlled_probe)
     except BuildError as error:
         report.update(status=error.status, reason=str(error))
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:

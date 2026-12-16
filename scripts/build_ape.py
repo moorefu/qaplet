@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Build M0 fat APE probes from offline verified source and Nightly caches."""
+"""Build M0 fat APE probes from offline verified source and cosmocc caches."""
 import argparse
 import codecs
 import hashlib
@@ -436,7 +436,7 @@ def main():
             original = verify_inputs(args, report, directory, source=False)
             native_toolchain(args, report, directory, original)
             verify_inputs(args, report, directory, source=False, stage="after")
-            report.update(status="pass", reason="Original Nightly verified and derived Linux ELF helper view checked; product probes not run")
+            report.update(status="pass", reason="Original cosmocc verified and derived Linux ELF helper view checked; product probes not run")
         else:
             check_ci(args, report)
     except BuildError as error:

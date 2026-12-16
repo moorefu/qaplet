@@ -2,18 +2,69 @@
 import json
 import copy
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/input_lock.py"
 
 
 class InputLockContract(unittest.TestCase):
+    def test_full_validation_is_explicit_digest_bound_and_distinct_from_probe(self):
+        with tempfile.TemporaryDirectory(prefix="qaplet-validation-") as temp, patch.dict(os.environ):
+            # This copied candidate first models local approval. Test hosted contexts
+            # separately so the parent job cannot grant or deny the fixture's approval.
+            for variable in ("GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_REF", "QAPLET_VALIDATION_REF"):
+                os.environ.pop(variable, None)
+            repo = Path(temp)
+            self.copied_repo(repo)
+            path = repo / "toolchains/qaplet.lock.json"
+            data = json.loads(path.read_bytes())
+            data["lock_state"] = "selected_pending_validation"
+            path.write_bytes(json.dumps(data).encode())
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            key = "QAPLET_VALIDATION_LOCK_SHA256"
+            for invalid in ("", "true", "1" * 64, digest.upper()):
+                with patch.dict(os.environ, {key: invalid}):
+                    self.assertNotEqual(self.run_cli("--lock", path)[0].returncode, 0)
+            with patch.dict(os.environ, {key: digest}):
+                result, checked = self.run_cli("--lock", path)
+                self.assertEqual(result.returncode, 0, checked)
+                self.assertEqual(checked["input_lock"]["lock_state"], "selected_pending_validation")
+                self.assertEqual(checked["input_lock"]["validation_scope"], "candidate")
+                self.assertFalse(checked["release_ready"])
+                ref = "refs/heads/codex/approved"
+                with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_REF=ref, GITHUB_EVENT_NAME="push"):
+                    result, refused = self.run_cli("--lock", path)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("exact approved branch and event", refused["reason"])
+                for actual, event, success in ((ref, "push", True), (ref, "workflow_dispatch", True),
+                                               (ref.upper(), "push", False), ("", "push", False),
+                                               (ref, "pull_request", False), ("refs/pull/7/merge", "pull_request", False)):
+                    with self.subTest(actual=actual, event=event), patch.dict(
+                            os.environ, GITHUB_ACTIONS="true", QAPLET_VALIDATION_REF=ref,
+                            GITHUB_REF=actual, GITHUB_EVENT_NAME=event):
+                        process, decision = self.run_cli("--lock", path)
+                        self.assertEqual(process.returncode == 0, success, decision.get("reason"))
+                _, probe = self.run_cli("--lock", path, "--purpose", "probe")
+                self.assertNotEqual(checked["input_lock"], probe["input_lock"])
+                other = path.with_name("alternate.json")
+                shutil.copyfile(path, other)
+                self.assertNotEqual(self.run_cli("--lock", other)[0].returncode, 0)
+                path.write_bytes(path.read_bytes() + b"\n")
+                self.assertNotEqual(self.run_cli("--lock", path)[0].returncode, 0)
+                os.environ[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+                (repo / "scripts/build_ape.py").write_bytes(b"changed")
+                result, refused = self.run_cli("--lock", path)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("recipe conflict", refused["reason"])
+
     def copied_repo(self, destination):
         for name in ("scripts", "toolchains", "third_party", "tests/native"):
             shutil.copytree(ROOT / name, destination / name,
@@ -33,11 +84,18 @@ class InputLockContract(unittest.TestCase):
         result, report = self.run_cli("--purpose", "probe")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(report["selection"]["quickjs"]["commit"],
-                         "2833510432045f72915919cef680ba59e5153b16")
+                         "1cbb32a0b5d235b04cfffb55889958b4ea147fed")
         self.assertEqual(report["selection"]["cosmocc"]["archive"]["sha256"],
-                         "f2f984d3a9790674fc0da11c1c00a32d4fe3f8dafde99af74b0c6dc24a2a16cf")
+                         "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69")
+        cosmocc = report["selection"]["cosmocc"]
+        self.assertNotIn("run", cosmocc)
+        self.assertEqual(cosmocc["release"]["release_id"], 481086811)
+        self.assertEqual(cosmocc["release"]["asset_id"], 880037446)
+        self.assertEqual(cosmocc["release"]["tag_commit"], "3b5cef4ad7a0c6b5e7517491d97eaeae9565278c")
+        self.assertFalse(cosmocc["signed_attestation"])
+        self.assertEqual(cosmocc["libc_source"]["status"], "unproven")
         self.assertEqual(report["selection"]["quickjs"]["git_tree_oid"],
-                         "b2763aa1a9395672adc131322f17d7fad7383053")
+                         "d08f3db052d423cc263fb5509a2c78b7fe03920f")
         self.assertFalse(report["release_ready"])
         self.assertEqual(report["commands"], [])
 
@@ -49,6 +107,14 @@ class InputLockContract(unittest.TestCase):
             value = json.loads(path.read_text(encoding="utf-8"))
             value["archive"]["sha256"] = "1234567890abcdef" * 4
             path.write_text(json.dumps(value), encoding="utf-8")
+            # Exercise the manifest guard beyond the earlier state guard. This
+            # isolated fixture already has an invalid manifest and no cache.
+            fixture = repo / "toolchains/qaplet.lock.json"
+            invalid = json.loads(fixture.read_bytes())
+            invalid["lock_state"] = "pinned"
+            fixture.write_text(json.dumps(invalid), encoding="utf-8")
+            ordinary = dict(os.environ)
+            ordinary.pop("QAPLET_VALIDATION_LOCK_SHA256", None)
             commands = [("quickjs_source.py", "verify"), ("nightly_toolchain.py", "verify"),
                         ("ape_helpers.py", "verify"), ("startup_loaders.py", "verify"),
                         ("build_ape.py", "build"), ("native_io.py", "build"),
@@ -57,7 +123,7 @@ class InputLockContract(unittest.TestCase):
                 with self.subTest(script=script):
                     report = repo / "out" / (script + ".json")
                     result = subprocess.run([sys.executable, str(repo / "scripts" / script), operation,
-                                             "--report", str(report)], cwd=repo, capture_output=True,
+                                             "--report", str(report)], cwd=repo, env=ordinary, capture_output=True,
                                             text=True, timeout=30)
                     self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                     actual = json.loads(report.read_text(encoding="utf-8"))
@@ -72,7 +138,7 @@ class InputLockContract(unittest.TestCase):
                 'from evidence import read_json\nfrom foundation import ROOT\n'
                 'old_lock = ROOT / "toolchains/cosmocc.lock.json"\nvalue = read_json(old_lock)\n', encoding="utf-8")
             report = repo / "out/audit.json"
-            result = subprocess.run([sys.executable, str(repo / "scripts/input_lock.py"), "audit",
+            result = subprocess.run([sys.executable, str(repo / "scripts/input_lock.py"), "audit", "--purpose", "probe",
                                      "--report", str(report)], capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertIn("unmigrated.py", json.loads(report.read_text(encoding="utf-8"))["reason"])
@@ -258,7 +324,7 @@ class InputLockContract(unittest.TestCase):
                 report.write_text('{"status":"pass","old_report":true}', encoding="utf-8")
                 operation = "build" if script == "build_ape.py" else "verify"
                 result = subprocess.run([sys.executable, str(repo / "scripts" / script), operation,
-                                         "--report", str(report)], capture_output=True, text=True, timeout=30)
+                                         "--controlled-probe", "--report", str(report)], capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 1)
                 actual = json.loads(report.read_text(encoding="utf-8"))
                 self.assertEqual(actual["status"], "fail", result.stderr)
@@ -266,18 +332,18 @@ class InputLockContract(unittest.TestCase):
                 self.assertEqual(actual["commands"], [])
 
     def test_helper_build_refuses_other_inputs_and_wrong_source_before_using_zig(self):
-        _, resolved = self.run_cli()
+        _, resolved = self.run_cli("--purpose", "probe")
         with tempfile.TemporaryDirectory(prefix="qaplet-helper-identity-") as temp:
             work = Path(temp)
             for wrong_source in (False, True):
                 producer = {"report_kind": "ape-build", "status": "pass", "input_lock": copy.deepcopy(resolved["input_lock"]),
                             "portable_helpers": {"source": {"commit": "wrong-helper-source"}}}
                 if not wrong_source:
-                    producer["input_lock"]["lock_state"] = "selected_pending_validation"
+                    producer["input_lock"]["input_id"] = "bad-identity"
                 path, report = work / "producer.json", work / "refusal.json"
                 path.write_text(json.dumps(producer), encoding="utf-8")
                 result = subprocess.run([sys.executable, str(ROOT / "scripts/startup_loaders.py"), "build",
-                                         "--producer-report", str(path), "--zig-cache", str(work / "absent"),
+                                         "--controlled-probe", "--producer-report", str(path), "--zig-cache", str(work / "absent"),
                                          "--output-dir", str(work / "loaders"), "--report", str(report)],
                                         capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -297,7 +363,7 @@ class InputLockContract(unittest.TestCase):
                         "toolchain": {}, "build": {}, "artifacts": artifacts}
             path, report = work / "producer.json", work / "refusal.json"
             path.write_text(json.dumps(producer), encoding="utf-8")
-            result = subprocess.run([sys.executable, str(ROOT / "scripts/startup.py"), "run", "--build-report", str(path),
+            result = subprocess.run([sys.executable, str(ROOT / "scripts/startup.py"), "run", "--controlled-probe", "--build-report", str(path),
                                      "--artifact-dir", str(work), "--report", str(report)], capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1)
             actual = json.loads(report.read_text(encoding="utf-8"))
@@ -319,7 +385,7 @@ class InputLockContract(unittest.TestCase):
             self.assertEqual(target.read_bytes(), before)
 
     def test_derived_helper_with_omitted_source_is_rejected_before_artifact_use(self):
-        _, resolved = self.run_cli()
+        _, resolved = self.run_cli("--purpose", "probe")
         with tempfile.TemporaryDirectory(prefix="qaplet-helper-source-omission-") as temp:
             work = Path(temp)
             producer = {"schema_version": 1, "report_kind": "ape-build", "status": "pass", "input_lock": resolved["input_lock"],
@@ -331,7 +397,7 @@ class InputLockContract(unittest.TestCase):
                                                   ("Darwin", "x86_64", "ape-x86_64.macho"), ("Darwin", "aarch64", "ape-aarch64.macho"))]
             (work / "helpers.json").write_text(json.dumps({"schema_version": 1, "report_kind": "ape-loaders", "status": "pass",
                 "input_lock": resolved["input_lock"], "helpers": entries}), encoding="utf-8")
-            result = subprocess.run([sys.executable, str(ROOT / "scripts/startup.py"), "run", "--build-report", str(path),
+            result = subprocess.run([sys.executable, str(ROOT / "scripts/startup.py"), "run", "--controlled-probe", "--build-report", str(path),
                                      "--artifact-dir", str(work), "--loader-dir", str(work), "--report", str(work / "refusal.json")],
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1)

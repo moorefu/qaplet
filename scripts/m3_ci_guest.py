@@ -1,0 +1,234 @@
+import argparse
+import os
+from pathlib import Path, PurePosixPath
+import platform
+import re
+import shutil
+import subprocess
+import sys
+
+from evidence_m3_native_provider import checked_identity, require
+from workflow_support import identity, read_json, write_json
+
+
+ENDURANCE = ("single-lifecycle", "mixed")
+PUBLIC = ("public", "checkpoint", "mixed-c")
+PLATFORM = {"tty": "sdk", "platform-product": "product", "platform-oracle": "oracle"}
+DIFFERENTIAL = ("public", "signed-node")
+
+
+def run(root, *arguments):
+    environment = {key: value for key, value in os.environ.items() if key not in ("GITHUB_TOKEN", "GH_TOKEN")}
+    subprocess.run([sys.executable, "-B", *map(str, arguments)], cwd=root, check=True,
+                   env=environment, stdin=subprocess.DEVNULL)
+
+
+def check_supply(supply, acquisition, npm):
+    lineage = read_json(supply / "lineage.json")
+    supplier = supply / "sdk/build.json"
+    checked_identity(supplier, lineage["supplier"])
+    producer = read_json(supplier)
+    source = lineage["source"]
+    require(lineage["schema"] == "qaplet-m3-ci-supply.v1" and lineage["status"] == "pass"
+            and re.fullmatch("[0-9a-f]{40}", source) and producer["sdk_recipe"]["git_commit"] == source
+            and producer["ci"]["commit"] == source and producer["controlled_probe"] is False,
+            "Expected a frozen hosted Ubuntu supply")
+    require(acquisition["status"] == "pass" and all(
+        producer["ci"][key] == acquisition["ci"][key] for key in ("commit", "run_id", "run_attempt"))
+        and all(re.fullmatch("[1-9][0-9]*", producer["ci"][key]) for key in ("run_id", "run_attempt")),
+        "Node acquisition differs from the Ubuntu run or attempt")
+    require(npm["status"] == "pass" and npm["command"] == "fetch" and npm["source_commit"] == source,
+            "npm acquisition differs from the Ubuntu source")
+    return source
+
+
+def oracle_inputs(root, staged, output, acquisition):
+    lock = read_json(root / "toolchains/node-oracle.lock.json")
+    target = lock["targets"]["linux-arm64"]
+    require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", lock["version"])
+            and target["archive"] == f"node-{lock['version']}-linux-arm64.tar.xz", "Invalid Node cache layout")
+    cache = staged / "m3-oracle-inputs/.cache/node-oracle" / lock["version"]
+    receipt = staged / "m3-oracle-inputs/out/m3-ci/oracle"
+    signature = acquisition["signature"]
+    checked_identity(receipt / "release-key.gpg", signature["keyring"])
+    for stream in ("stdout", "stderr"):
+        checked_identity(receipt / f"acquisition-raw/signature.{stream}.log", signature["command"]["logs"][stream])
+    if not (cache / "executables/linux-arm64/node").exists():
+        local = output / "node-oracle" / lock["version"]
+        local.mkdir(parents=True)
+        for name in ("SHASUMS256.txt", "SHASUMS256.txt.sig", target["archive"]):
+            shutil.copyfile(cache / name, local / name)
+        cache = local
+    return cache
+
+
+def observer_inputs(runtime, libraries):
+    yield runtime["bundle"]
+    yield from runtime["packages"]
+    yield from libraries["members"]
+    for package in libraries["packages"].values():
+        yield package["archive"]
+    for metadata in (*runtime["metadata"], libraries["metadata"]):
+        yield metadata["release"]
+        yield metadata["index"]
+
+
+def path_mappings(cache, support, oracle, acquisition, runtime, libraries):
+    script = PurePosixPath(runtime["source"]["path"])
+    require(script.name == "45-arm64-python.py", "Invalid Python observer source")
+    checked_identity(support / script.name, runtime["source"])
+    mappings = {}
+
+    def bind(original, local):
+        require(original.is_absolute() and ".." not in original.parts and original != PurePosixPath("/")
+                and mappings.setdefault(str(original), local) == local, "Invalid or conflicting input mapping")
+
+    bind(script.parent, support)
+    for record in (acquisition["checksums"], acquisition["signature"]["original"]):
+        bind(PurePosixPath(record["path"]).parent, oracle)
+    for record in observer_inputs(runtime, libraries):
+        original = PurePosixPath(record["path"])
+        prefix = original.parent.parent
+        require(".." not in original.parts and prefix.parts[-2:] == (".cache", "guests"),
+                "Unexpected guest input path")
+        bind(prefix, cache)
+        checked_identity(cache / original.parent.name / original.name, record)
+    return {"path_mappings": [{"source": source, "root": str(local)} for source, local in mappings.items()]}
+
+
+def exports(supply, oracle, acquisition, inputs, paths):
+    node = "scripts/m3_guest_node.py"
+    product = ["--supplier", supply / "sdk/build.json", "--distribution", supply / "sdk/artifacts"]
+    hosted = [*product, "--hosted-lineage", supply / "lineage.json"]
+    for lane in ENDURANCE:
+        yield lane, [node, "export-endurance", *product, "--endurance", supply / "endurance/report.json", "--lane", lane]
+    yield "public", [node, "export-contracts", *hosted, "--example-report", supply / "relocated/build.json",
+                     "--example-host", supply / "relocated/artifacts/qaplet-node-example.com"]
+    for lane, profile, folder in (("checkpoint", "checkpoint", "checkpoint-c"), ("mixed-c", "mixed", "resource-termination-c")):
+        yield lane, ["scripts/m3_guest_node_resources.py", "export", *hosted, "--profile", profile,
+                     "--host", supply / folder / "build.json"]
+    signed = ["--oracle-cache", oracle, "--oracle-acquisition", acquisition,
+              "--oracle-libraries", inputs["oracle_libraries"]["path"], "--paths", paths]
+    yield "signed-node", [node, "export-oracle", *signed]
+    for lane, side in PLATFORM.items():
+        args = [*hosted, "--tty-host", supply / "tty-c/build.json"] if side == "sdk" else product
+        yield lane, ["scripts/m3_guest_node_platform.py", "export", "--side", side, *args, *signed,
+                     "--npm-cache", inputs["npm_cache"], "--npm-report", inputs["npm_report"]["path"],
+                     "--python-report", inputs["python_report"]["path"]]
+
+
+def platform_manifest(manifest, bundle, inputs, supply):
+    exported = read_json(manifest.with_name("export.json"))
+    distribution = supply / "sdk/artifacts"
+    originals = {
+        "/payload/platform/apps.tar.gz": manifest.parent / "apps.tar.gz",
+        "/payload/platform/python.tar.gz": Path(inputs["python_cache"]) / PurePosixPath(bundle["path"]).name,
+        "/payload/ape-aarch64.elf": distribution / "ape-aarch64.elf",
+        "/payload/sdk-dist/qaplet.com": distribution / "qaplet.com",
+        "/payload/compat/matrix.json": distribution / "sdk/compat/matrix.json",
+        "/payload/platform/qaplet-node-tty.com": supply / "tty-c/artifacts/qaplet-node-tty.com",
+        "/payload/platform/tty-sdk.mjs": supply / "tty-c/inputs/sdk/node-tty/tty-sdk.mjs",
+        "/payload/platform/sdk-terminal-held.mjs": distribution / "sdk/node-readline/sdk-terminal-held.mjs",
+        "/payload/oracle-node": Path(inputs["oracle_cache"]) / "executables/linux-arm64/node",
+    }
+    for item in exported["files"]:
+        name = item["guest_path"]
+        if name.startswith("/payload/oracle-libs/"):
+            originals[name] = Path(inputs["oracle_library_cache"]) / PurePosixPath(name).name
+        if name in originals:
+            item.update(checked_identity(originals[name], item))
+    write_json(manifest, exported, exclusive=True)
+
+
+def run_guest(root, cache, manifest, report_ids):
+    lane = manifest.parent.name
+    report = manifest.with_name("guest.json")
+    watchdog = ["--timeout", "3600", "--long-lifecycle"] if lane == "single-lifecycle" else [
+        "--timeout", "600" if lane == "mixed" else "700"]
+    selected = identity(manifest)
+    commands = read_json(manifest)["commands"]
+    require(commands, "Empty guest catalog for " + lane)
+    run(root, "scripts/arm64_guest.py", "run", "--cache", cache, "--page-size", "65536",
+        "--manifest", manifest, "--report", report, "--command-timeout", "60", *watchdog)
+    result = read_json(report)
+    guest = result["guest"]
+    require(result["report_kind"] == "arm64-guest" and result["status"] == "pass"
+            and result["manifest"] == selected == identity(manifest) and result["report_id"] not in report_ids
+            and (guest["os"], guest["architecture"], guest["execution_mode"], guest["page_size"],
+                 guest["page_size_alias"], guest["smaps_kib"]) == ("Linux", "aarch64", "emulated-system", 65536, 65536, 64)
+            and [(case["case_id"], case["status"]) for case in result["cases"]]
+            == [(command["case_id"], "pass") for command in commands], "Incomplete ARM64 guest execution for " + lane)
+    report_ids.add(result["report_id"])
+    return {"manifest": selected, "guest_report": identity(report)}
+
+
+def execute(root, staged, cache, support, output):
+    require(sys.platform == "linux" and platform.freedesktop_os_release()["ID"] == "ubuntu",
+            "Full-system ARM64 guests require Ubuntu")
+    root, staged, cache, support, output = map(Path, (root, staged, cache, support, output))
+    for directory in (root, staged, cache, support, output):
+        require(directory.is_absolute() and directory.resolve() == directory, "Expected an absolute physical path")
+    require(all(directory.is_dir() for directory in (root, staged, cache, support))
+            and cache.parts[-2:] == (".cache", "guests"), "Missing frozen root, stage, .cache/guests or support")
+    require(not any(output.is_relative_to(directory) for directory in (staged, cache, support)),
+            "Guest output overlaps inputs")
+    supply = staged / "m3-ubuntu-supply"
+    acquisition = staged / "m3-oracle-inputs/out/m3-ci/oracle/acquisition.json"
+    acquired = read_json(acquisition)
+    npm = read_json(staged / "m3-npm-inputs/out/m3-ci/npm/acquisition.json")
+    source = check_supply(supply, acquired, npm)
+    python_report = support / "45-arm64-python-v2.json"
+    libraries = support / "45-arm64-oracle-libraries.json"
+    runtime = read_json(python_report)
+    output.mkdir(parents=True, exist_ok=False)
+    oracle = oracle_inputs(root, staged, output, acquired)
+    paths = output / "paths.json"
+    write_json(paths, path_mappings(cache, support, oracle, acquired, runtime, read_json(libraries)), exclusive=True)
+    npm_cache = staged / "m3-npm-inputs/.cache/npm-m3-02"
+    npm_report = output / "npm/materialized.json"
+    run(root, "scripts/npm_inputs.py", "materialize", "--cache", npm_cache,
+        "--output", output / "npm/materialized", "--report", npm_report)
+    materialized = read_json(npm_report)
+    require(materialized["status"] == "pass" and materialized["source_commit"] == source
+            and all(materialized[key] == npm[key] for key in ("packages", "graph")),
+            "Offline npm materialization differs from the selected source or acquisition")
+    differential = {"oracle_cache": str(oracle), "oracle_libraries": identity(libraries),
+                    "oracle_library_cache": str(cache / "node-oracle-arm64-20261031"),
+                    "guest_input_cache": str(cache / "inputs")}
+    inputs = {**differential, "npm_cache": str(npm_cache), "npm_report": identity(npm_report),
+              "python_cache": str(cache / "m3-python-arm64-20261031"), "python_report": identity(python_report)}
+    manifests = {}
+    for lane, arguments in exports(supply, oracle, acquisition, inputs, paths):
+        manifest = output / lane / "manifest.json"
+        run(root, *arguments, "--output", manifest.with_name("export.json") if lane in PLATFORM else manifest)
+        if lane in PLATFORM:
+            platform_manifest(manifest, runtime["bundle"], inputs, supply)
+        manifests[lane] = manifest
+    report_ids = set()
+    results = {lane: run_guest(root, cache, manifest, report_ids) for lane, manifest in manifests.items()}
+
+    def lanes(names):
+        return {"lanes": {name: results[name] for name in names}}
+
+    actual, cases = output / "actual64.json", output / "cases64.json"
+    write_json(actual, {"schema_version": 1, **lanes(ENDURANCE)}, exclusive=True)
+    write_json(cases, {"schema_version": 1, "public": lanes(PUBLIC),
+                       "platform": {**lanes(PLATFORM), "inputs": inputs},
+                       "differential": {**lanes(DIFFERENTIAL), "inputs": differential}}, exclusive=True)
+    return actual, cases
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Run the nine offline M3 ARM64 64 KiB guests on Ubuntu")
+    for name in ("root", "staged", "cache", "support", "output"):
+        parser.add_argument("--" + name, required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        for path in execute(**vars(args)):
+            print(path)
+    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"M3 ARM64 guest execution failed: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

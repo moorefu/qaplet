@@ -41,6 +41,7 @@
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 5,
       "outputs": {
+        "plan_id": "${{ steps.plan.outputs.plan_id }}",
         "tier": "${{ steps.plan.outputs.tier }}",
         "run_cross": "${{ steps.plan.outputs.run_cross }}",
         "run_cli": "${{ steps.plan.outputs.run_cli }}",
@@ -1032,7 +1033,7 @@
         },
         {
           "name": "Execute disconnected pair and supplier refusals",
-          "run": "mkdir -p out/full-offline/offline\nsudo --preserve-env=GITHUB_ACTIONS,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_WORKFLOW,GITHUB_SHA,RUNNER_OS,RUNNER_ARCH,RUNNER_NAME,ImageOS,ImageVersion python scripts/offline_integrity.py run --cache-root \"$PWD/.cache\" --uid \"$(id -u)\" --gid \"$(id -g)\" --report out/full-offline/offline/offline-integrity.json"
+          "run": "mkdir -p out/full-offline/offline\nsudo --preserve-env=QAPLET_VALIDATION_LOCK_SHA256,QAPLET_VALIDATION_REF,GITHUB_REF,GITHUB_EVENT_NAME,GITHUB_ACTIONS,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_WORKFLOW,GITHUB_SHA,RUNNER_OS,RUNNER_ARCH,RUNNER_NAME,ImageOS,ImageVersion python scripts/offline_integrity.py run --cache-root \"$PWD/.cache\" --uid \"$(id -u)\" --gid \"$(id -g)\" --report out/full-offline/offline/offline-integrity.json"
         },
         {
           "name": "Seal current offline recipe and helper bytes for transport",
@@ -1054,8 +1055,12 @@
         "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
       }
     },
+    "m3": {
+      "uses": "./.github/workflows/m3-acceptance.yml"
+    },
     "build": {
       "needs": [
+        "m3",
         "tier-plan",
         "fast",
         "portable-build",
@@ -1077,7 +1082,8 @@
         {
           "uses": "actions/checkout@v7",
           "with": {
-            "persist-credentials": false
+              "persist-credentials": false,
+              "fetch-depth": 0
           }
         },
         {

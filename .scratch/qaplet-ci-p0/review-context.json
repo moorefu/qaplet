@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "contexts": [
+    {
+      "path": "guests/arm64.lock.json",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/arm64_guest.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/input_lock.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "tests/contracts/test_input_lock.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/evidence_m3_actual64k.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/reviews/qaplet-ci-execution-profile-v2-validation.md",
+      "audience": "aggregate",
+      "kind": "report"
+    },
+    {
+      "path": "AGENTS.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/development.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/agents/review.md",
+      "audience": "standards",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/development/ci.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/development/evidence.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/development/input-lock.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/plans/qaplet-ci-execution-profile-v2.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "docs/plans/qaplet-ci-and-release-pstack-agent-prompt.md",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": ".scratch/qaplet-ci-p0/spec.md",
+      "audience": "spec",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/ci_tiers.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/m3_ci.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/evidence_m3_native_provider.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/evidence_m3_native.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/ci_m3_replay.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "guests/arm64-m3-python.lock.json",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "guests/arm64-m3-oracle-libraries.lock.json",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/m3_ci_guest.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/evidence_m3_actual64k_platform.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/evidence_m3_actual64k_differential.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": "scripts/m3_groups.py",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": ".github/workflows/m0.yml",
+      "audience": "common",
+      "kind": "reference"
+    },
+    {
+      "path": ".github/workflows/m3-acceptance.yml",
+      "audience": "common",
+      "kind": "reference"
+    }
+  ]
+}

@@ -10,6 +10,7 @@ import sys
 import unittest
 import uuid
 
+from input_lock import check_portable_helper, consume_scoped_identity, same_content
 from workflow_support import guard_evidence_outputs, identity, local_path, now, read_json, write_evidence_report, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +18,59 @@ MODULES = ("test_core_gate", "test_core_gate_pages", "test_ape_publication", "te
 SELECTION = {"input_manifest": "QAPLET_GATE_MANIFEST", "guest_report": "QAPLET_GATE_4K_GUEST",
              "publication_inputs": "QAPLET_PUBLICATION_REPORTS", "guest_manifest": "QAPLET_GATE_4K_MANIFEST"}
 M1_MODULES = ("test_m1_evidence", "test_sdk_guest.ActualSDKGuestImport", "test_evidence_preservation")
+
+
+NOTICES = ("LICENSE", "source.lock.json", "HACL-LICENSE.txt")
+
+
+def artifact_paths(node):
+    """Collect every retained artifact path even when a sibling has invalid metadata."""
+    if isinstance(node, dict):
+        path = node.get("path")
+        if isinstance(path, str) and path and "\x00" not in path:
+            yield Path(path)
+        for child in node.values():
+            yield from artifact_paths(child)
+    elif isinstance(node, list):
+        for child in node:
+            yield from artifact_paths(child)
+
+
+def publication_files(config, roots):
+    """Protect the independent build distributions, including on rejected selections."""
+    if not config.is_file():
+        return
+    try:
+        inputs = read_json(config)
+        path = local_path(inputs["publication_inputs"], config.resolve().parent)
+        if not path.is_file():
+            return
+        selected = read_json(path)
+        if isinstance(selected.get("helper_source"), str) and selected["helper_source"]:
+            yield Path(selected["helper_source"]) / "third_party/haclstar/blake2b.c"
+        reports = selected["reports"]
+        if not isinstance(reports, list):
+            return
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return
+    for reference in reports:
+        try:
+            report = Path(reference)
+            yield report
+            if not report.is_file():
+                continue
+            for item in read_json(report).get("artifacts", []):
+                yield from artifact_paths(item)
+                if not isinstance(item, dict) or not isinstance(item.get("path"), str) or not item["path"]:
+                    continue
+                binary = Path(item["path"])
+                roots.add(binary.parent)
+                yield binary.parent / "ape-aarch64.elf"
+                for name in NOTICES:
+                    yield binary.parent / "ape-helper-notices" / name
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            # Diagnose malformed producers in selection, protect the remaining ones here.
+            continue
 
 
 def selection(config, value=None):
@@ -36,18 +90,29 @@ def selection(config, value=None):
     publications = read_json(paths["publication_inputs"])
     if not isinstance(publications.get("reports"), list) or len(publications["reports"]) != 5:
         raise ValueError("publication_inputs must select exactly five actual producer reports")
-    kinds = []
+    kinds, reports = [], []
     for reference in publications["reports"]:
         # These are existing producer paths; no report bytes are rewritten.
         producer = read_json(Path(reference))
+        locked = consume_scoped_identity(producer, {}, False)
+        if producer["report_kind"] == "native-io" and producer.get("scope") != "build":
+            raise ValueError("Publication requires the native I/O build, not an execution report")
+        check_portable_helper(producer["portable_helpers"], locked)
         kinds.append(producer.get("report_kind"))
+        reports.append(producer)
         if producer.get("status") != "pass":
             raise ValueError("Selected publication producer is not passing: " + reference)
         if not isinstance(producer.get("artifacts"), list) or not producer["artifacts"]:
             raise ValueError("Selected producer has no actual published artifacts: " + reference)
         for artifact in producer.get("artifacts", []):
+            actual = identity(Path(artifact["path"]))
+            if not same_content(actual, artifact):
+                raise ValueError("Publication artifact differs from its producer: " + artifact["path"])
             output = Path(artifact["path"]).parent
-            for name in ("LICENSE", "source.lock.json", "HACL-LICENSE.txt"):
+            loader = identity(output / "ape-aarch64.elf")
+            if not same_content(loader, producer["portable_helpers"]["loader"]):
+                raise ValueError("Published ARM64 loader differs from producer")
+            for name in NOTICES:
                 if not (output / "ape-helper-notices" / name).is_file():
                     raise ValueError("Missing producer notice: " + str(output / "ape-helper-notices" / name))
     if Counter(kinds) != Counter(("ape-build", "native-io", "pages64k-build", "svc-scm-build", "svc-job-build")):
@@ -55,7 +120,21 @@ def selection(config, value=None):
     source = Path(publications.get("helper_source", "")) / "third_party/haclstar/blake2b.c"
     if not source.is_file():
         raise ValueError("Locked HACL notice source is missing: " + str(source))
-    return paths
+    return paths, reports
+
+
+def check_core_publications(publications, producers):
+    families = {"ape-build": "startup", "native-io": "io", "pages64k-build": "pages64k"}
+
+    def binaries(item):
+        return Counter((a["name"], a["sha256"], a["size_bytes"]) for a in item["artifacts"])
+
+    for report in publications:
+        family = families.get(report["report_kind"])
+        if family and binaries(report) != binaries(producers[family]):
+            raise ValueError("Publication differs from selected Core binaries: " + family)
+        if family and not same_content(report["portable_helpers"]["loader"], producers[family]["portable_helpers"]["loader"]):
+            raise ValueError("Publication differs from selected Core loader: " + family)
 
 
 class RequiredResult(unittest.TextTestResult):
@@ -85,7 +164,9 @@ def run(config, output, preflight_only=False):
     # never be used even for the failure report itself.
     directory = output.resolve().parent / "evidence" / uuid.uuid4().hex
     try:
-        guard_evidence_outputs([output, directory], [config])
+        roots = set()
+        originals = list(publication_files(config, roots))
+        guard_evidence_outputs([output, directory], [config], roots=roots, files=originals)
     except ValueError as error:
         report.update(status="fail", reason=str(error), finished_at=now())
         return report
@@ -105,7 +186,7 @@ def run(config, output, preflight_only=False):
                 raise ValueError("Expected schema_version 1 / profile m1-evidence / explicit input_manifest")
             paths = {"input_manifest": local_path(configuration["input_manifest"], config.resolve().parent)}
         else:
-            paths = selection(config, configuration)
+            paths, publications = selection(config, configuration)
         report["selected_inputs"] = {key: identity(path) for key, path in paths.items()}
         if m1:
             os.environ["QAPLET_M1_INPUTS"] = str(paths["input_manifest"])
@@ -139,6 +220,7 @@ def run(config, output, preflight_only=False):
             report["evidence_index"] = gate.get("evidence_index", [])
             if gate["core"]["status"] != "pass":
                 raise ValueError("Core evidence preflight failed: " + "; ".join(gate["core"]["errors"]))
+            check_core_publications(publications, gate["core"]["producers"])
             guest = core_gate.evaluate(paths["guest_manifest"], paths["guest_report"])
             report["evidence_index"].extend(guest.get("evidence_index", []))
             guest_path = directory / "guest-preflight.json"
@@ -191,6 +273,7 @@ def run(config, output, preflight_only=False):
         report["finished_at"] = now()
         try:
             report["report_written"] = True
+            guard_evidence_outputs([output], [], roots=roots, files=originals)
             write_evidence_report(output, report, created=not existing_output)
         except ValueError as error:
             report.update(status="fail", report_written=False, validation_reason=report["reason"], reason=str(error))

@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "scripts/m3_native_matrix.py"
 sys.path.insert(0, str(RUNNER.parent))
 
+from input_fixtures import oracle_supplier_fixture
+from input_lock import InputLock
+
 from m3_native_matrix import (Originals, TARGETS, TIMERS, check_invocation, collect_oracle, evaluate, replay_current_process_suite,
                               replay_oracle_case, replay_relocated, retain_mutation_trees,
                               verify_case_files, verify_package_tree,
@@ -299,7 +302,8 @@ class CheckpointReplayContract(unittest.TestCase):
         build = self.build / "build.json"
         write_json(build, {})
         producer = self.root / "producer.json"
-        write_json(producer, {"status": "pass", "sdk_recipe": {"git_commit": "source", "sha256": "recipe",
+        write_json(producer, {"input_lock": InputLock().identity(),
+                              "status": "pass", "sdk_recipe": {"git_commit": "source", "sha256": "recipe",
                    "files": [{**identity(ROOT / "compat/matrix.json"), "path": "compat/matrix.json"}]}})
         archive = self.root / "sdk.zip"
         archive.touch()
@@ -872,20 +876,25 @@ class OracleInvocationContract(unittest.TestCase):
 
     def test_linux_arm64_collection_rejects_an_unbound_loader(self):
         from types import SimpleNamespace
+        from input_lock import InputLock
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             handoff, cli, loader = root / "handoff.json", root / "qaplet.com", root / "ape-aarch64.elf"
             cli.write_bytes(b"selected CLI")
             loader.write_bytes(b"unbound loader")
-            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "replay": {}}),
+            supplier = oracle_supplier_fixture(cli)
+            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "source": "a" * 40, "recipe": "b" * 64,
+                                "supplier": identity(supplier), "replay": {}}),
                                encoding="utf-8")
             host = {"os": "Linux", "cpu": "aarch64", "execution_arch": "aarch64", "execution_mode": "native",
                     "kernel": "6.8", "page_size": 4096}
             args = SimpleNamespace(target="linux-arm64", handoff=handoff, cli=cli, loader=loader,
                                    loader_manifest=None, output_dir=root / "out", suite=["bootstrap-suite.json"],
                                    acquisition=None, cache=None, timeout=1, max_output_bytes=1)
-            with patch("m3_native_matrix.node_oracle.measured_host", return_value=host):
+            # Exercise the loader comparison even on an unpromoted development lock.
+            with patch("m3_native_matrix.node_oracle.measured_host", return_value=host), \
+                    patch("m3_native_matrix.InputLock", return_value=InputLock(purpose="probe")):
                 with self.assertRaisesRegex(ValueError, "loader differs"):
                     collect_oracle(args)
             self.assertFalse(args.output_dir.exists())
@@ -898,6 +907,59 @@ class OracleInvocationContract(unittest.TestCase):
                 with (patch("m3_native_matrix.catalog", side_effect=AssertionError("Unexpected collection")),
                       self.assertRaisesRegex(ValueError, "Current CI uses the fixed Oracle invocation budgets")):
                     collect_oracle(args)
+
+    def test_controlled_oracle_rejects_ci_selection_custom_budgets_and_formal_replay(self):
+        from m3_native_matrix import replay_target_oracle
+
+        args = SimpleNamespace(current_ci=True, controlled_probe=True, suite=None, timeout=31,
+                               max_output_bytes=1024 * 1024)
+        with self.assertRaisesRegex(ValueError, "cannot select formal CI"):
+            collect_oracle(args)
+        args.current_ci = False
+        with self.assertRaisesRegex(ValueError, "fixed Oracle invocation budgets"):
+            collect_oracle(args)
+        for index in ({"controlled_probe": True}, {"scope": "controlled-runner-probe"}):
+            with patch("m3_native_matrix.Originals.read", return_value=index), \
+                    self.assertRaisesRegex(ValueError, "cannot enter formal replay"):
+                replay_target_oracle(Originals([]), {}, "linux-x64", {}, {}, {}, {}, {})
+
+    def test_controlled_oracle_binds_the_workflow_to_the_local_producer(self):
+        from m3_native_matrix import controlled_oracle_supply
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            args = SimpleNamespace(handoff=root / "workflow.json", path_map=[])
+            (root / "sdk-build.json").touch()
+            other = root / "other.json"
+            other.touch()
+            write_json(args.handoff, {"commands": [{"argv": ["--report", str(other)]}]})
+            with self.assertRaisesRegex(ValueError, "another SDK producer"):
+                controlled_oracle_supply(args, {}, {})
+
+    def test_probe_refuses_duplicate_suites_and_labels_setup_failures(self):
+        from m3_native_matrix import PROCESS
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cli, workflow = root / "qaplet.com", root / "workflow.json"
+            cli.touch()
+            workflow.touch()
+            args = SimpleNamespace(current_ci=False, controlled_probe=True, timeout=30, max_output_bytes=1024**2,
+                                   target="win-x64", suite=[PROCESS, PROCESS], output_dir=root / "out",
+                                   cli=cli, handoff=workflow, acquisition=None, loader=None, loader_manifest=None)
+            with patch("m3_native_matrix.catalog", return_value={}), \
+                    patch("m3_native_matrix.current_ci_suites", return_value=[PROCESS]):
+                with self.assertRaisesRegex(ValueError, "Repeated Oracle suite"):
+                    collect_oracle(args)
+                self.assertFalse(args.output_dir.exists())
+                args.suite = [PROCESS]
+                with patch("m3_native_matrix.native_host"), \
+                        patch("m3_native_matrix.controlled_oracle_supply", return_value={}), \
+                        patch("m3_native_matrix.current_process_cases", side_effect=ValueError("setup failed")):
+                    self.assertEqual(collect_oracle(args), 1)
+                index = json.loads((args.output_dir / "index.json").read_bytes())
+                result = json.loads(Path(index["suites"][PROCESS]["path"]).read_bytes())
+                self.assertEqual((result["status"], result["scope"], result["error"]),
+                                 ("run_failed", "controlled-runner-probe", "setup failed"))
 
     def test_current_ci_runs_the_current_process_cases_and_applicable_promise_hook(self):
         from m3_native_matrix import ROOT_WAIT
@@ -916,7 +978,9 @@ class OracleInvocationContract(unittest.TestCase):
             root = Path(directory)
             handoff, cli = root / "handoff.json", root / "qaplet.com"
             cli.write_bytes(b"selected CLI")
-            write_json(handoff, {"status": "pass", "primary_artifacts": [identity(cli)], "supplier": {}})
+            supplier = oracle_supplier_fixture(cli)
+            write_json(handoff, {"status": "pass", "primary_artifacts": [identity(cli)], "source": "a" * 40, "recipe": "b" * 64,
+                                "supplier": identity(supplier)})
             windows_child = root / "sdk/process-child.exe"
             windows_child.parent.mkdir()
             windows_child.touch()
@@ -960,8 +1024,7 @@ class OracleInvocationContract(unittest.TestCase):
                         patch("m3_native_matrix.m3_package_cli.collect") as collect_packages, \
                         patch("m3_native_matrix.m3_inherit_pipe.collect",
                               return_value={"command": {"exit_code": 0, "supervisor_reason": None}}) as collect_pipe, \
-                        patch("m3_native_matrix.m3_exit_finish.comparison", return_value={"status": "match"}), \
-                        patch("m3_native_matrix.Originals.read", return_value={}):
+                        patch("m3_native_matrix.m3_exit_finish.comparison", return_value={"status": "match"}):
                     with patch("m3_native_matrix.node_oracle.differential", side_effect=observe), \
                             patch("m3_native_matrix.child_path", return_value=windows_child):
                         self.assertEqual(collect_oracle(args), 0)
@@ -1181,7 +1244,9 @@ class OracleInvocationContract(unittest.TestCase):
             root = Path(directory)
             handoff, cli = root / "handoff.json", root / "qaplet.com"
             cli.write_bytes(b"selected CLI")
-            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "replay": {}}),
+            supplier = oracle_supplier_fixture(cli)
+            handoff.write_text(json.dumps({"status": "pass", "primary_artifacts": [identity(cli)], "source": "a" * 40, "recipe": "b" * 64,
+                                "supplier": identity(supplier), "replay": {}}),
                                encoding="utf-8")
             host = {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64", "execution_mode": "native",
                     "kernel": "10", "page_size": 4096}
@@ -1197,6 +1262,27 @@ class OracleInvocationContract(unittest.TestCase):
                         patch("m3_native_matrix.node_oracle.differential", side_effect=observe):
                     self.assertEqual(collect_oracle(args), int(status != "pass"))
                 self.assertTrue((args.output_dir / "index.json").is_file())
+
+            cli.write_bytes(b"changed after supplier audit")
+            write_json(handoff, {"status": "pass", "source": "a" * 40, "recipe": "b" * 64,
+                                "supplier": identity(supplier), "primary_artifacts": [identity(cli)]})
+            args.output_dir = root / "wrong-cli"
+            with patch("m3_native_matrix.node_oracle.measured_host", return_value=host), \
+                    patch("m3_native_matrix.node_oracle.differential") as execute, \
+                    self.assertRaisesRegex(ValueError, "audited SDK executable"):
+                collect_oracle(args)
+            execute.assert_not_called()
+            self.assertFalse(args.output_dir.exists())
+            supplier.write_text(json.dumps({"input_lock": {}, "controlled_probe": True}), encoding="utf-8")
+            write_json(handoff, {"status": "pass", "source": "a" * 40, "recipe": "b" * 64,
+                                "supplier": identity(supplier), "primary_artifacts": [identity(cli)]})
+            args.output_dir = root / "wrong-scope"
+            with patch("m3_native_matrix.node_oracle.measured_host", return_value=host), \
+                    patch("m3_native_matrix.node_oracle.differential") as execute, \
+                    self.assertRaisesRegex(ValueError, "Controlled probe evidence"):
+                collect_oracle(args)
+            execute.assert_not_called()
+            self.assertFalse(args.output_dir.exists())
 
 
 class ModuleFormatRouteContract(unittest.TestCase):
@@ -1547,7 +1633,9 @@ class PathURLRouteContract(unittest.TestCase):
             root = Path(temp)
             handoff, cli = root / 'handoff.json', root / 'qaplet.com'
             cli.touch()
-            write_json(handoff, {'status': 'pass', 'primary_artifacts': [identity(cli)], 'supplier': {}})
+            supplier = oracle_supplier_fixture(cli)
+            write_json(handoff, {'status': 'pass', 'primary_artifacts': [identity(cli)], "source": "a" * 40, "recipe": "b" * 64,
+                                "supplier": identity(supplier)})
             for current_ci in (False, True):
                 for label, unavailable, reason in (
                     ('system-drive', on_system_drive, 'distinct from the system drive'),
@@ -1900,14 +1988,15 @@ class NativeDifferentialRouteContract(unittest.TestCase):
         archive = root / "archive.zip"
         archive.touch()
         write_json(acquisition, {})
-        write_json(supplier, {"status": "pass", "sdk_recipe": {
+        write_json(supplier, {"input_lock": InputLock().identity(),
+                              "status": "pass", "sdk_recipe": {
             "git_commit": source, "sha256": "test-recipe", "files": [{**identity(MATRIX), "path": "compat/matrix.json"}],
         }})
         handoff = {"schema": CI_SUPPLY, "source": source, "status": "pass", "recipe": "test-recipe",
                    "input_lock": identity(ROOT / "toolchains/qaplet.lock.json"), "archive": identity(archive),
                    "supplier": identity(supplier), "primary_artifacts": [identity(cli)]}
         write_json(supply, handoff)
-        index_doc = {"target": target, "host": {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64",
+        index_doc = {"input_lock": InputLock().identity(), "target": target, "host": {"os": "Windows", "cpu": "x86_64", "execution_arch": "x86_64",
                      "execution_mode": "native", "kernel": "test", "page_size": 4096},
                      "handoff": identity(supply), "cli": identity(cli), "loader": None,
                      "acquisition": identity(acquisition), "suites": {SUITE: {}}}
@@ -2363,7 +2452,8 @@ class NativeM3MatrixContract(unittest.TestCase):
             archive.touch()
             recipe = {"version": 1, "files": [{**identity(MATRIX), "path": "compat/matrix.json"}]}
             recipe_sha = digest(recipe)
-            write_json(supplier, {"report_kind": "qaplet-sdk", "scope": "build", "status": "pass",
+            write_json(supplier, {"input_lock": InputLock().identity(),
+                                  "report_kind": "qaplet-sdk", "scope": "build", "status": "pass",
                                   "host": {"os": "Linux"}, "package": identity(archive),
                                   "sdk_recipe": {**recipe, "sha256": recipe_sha,
                                                  "git_commit": source, "working_tree_dirty": False},
@@ -2375,7 +2465,7 @@ class NativeM3MatrixContract(unittest.TestCase):
             acquisition = identity(archive)
             oracle = root / "node-oracle-capabilities-suite.json"
             write_json(oracle, {})
-            write_json(index, {"target": target, "scope": "current-ci", "host": host, "loader": None,
+            write_json(index, {"input_lock": InputLock().identity(), "target": target, "scope": "current-ci", "host": host, "loader": None,
                                "handoff": identity(handoff), "cli": identity(cli),
                                "acquisition": acquisition, "suites": {capabilities.SUITE: identity(oracle)}})
             malformed = root / "rejected.json"

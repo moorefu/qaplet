@@ -474,14 +474,14 @@ class Gate:
     def toolchain(self, item):
         consume_identity(item, self.output)
         toolchain = item["toolchain"]
-        require(toolchain["archive"] == self.nightly["archive"], "Nightly archive differs from current immutable lock")
+        require(toolchain["archive"] == self.nightly["archive"], "cosmocc archive differs from current immutable lock")
         require(item["toolchain_lock"]["sha256"] == digest((ROOT / "toolchains/cosmocc.lock.json").read_bytes()), "Toolchain lock identity mismatch")
         require(toolchain["libc_source"] == self.nightly["libc_source"], "Unproven libc source identity was changed")
         expected_tools = {x["path"]: x for x in self.nightly["tools"]}
         for entry in toolchain["tools"]:
             require(entry["path"] in expected_tools and same(entry, expected_tools[entry["path"]]), "Compiler identity mismatch")
         require(set(expected_tools) == {entry["path"] for entry in toolchain["tools"]}, "Compiler inventory incomplete")
-        require(toolchain["source"] == self.nightly["source"], "Nightly provenance mismatch")
+        require(toolchain["source"] == self.nightly["source"], "cosmocc provenance mismatch")
 
     def audit(self, artifact):
         data = self.evidence.read(artifact)
@@ -869,7 +869,7 @@ class Gate:
             "guest_validation": {"role": "Validation inputs/tools, separate from shipped Core", "lock_sha256": digest((ROOT / "guests/arm64.lock.json").read_bytes()),
                                  "packages": validation["packages"], "qemu": [guest["qemu"] for guest in self.guests.values()]},
             "network_tls": {"backend": "unknown", "version": "unknown", "cve_applicability": "unverified",
-                            "historical_observation": "The plan's Mbed TLS 2.26.0 observation has not been mapped to this Nightly archive",
+                            "historical_observation": "The plan's Mbed TLS 2.26.0 observation has not been mapped to this cosmocc archive",
                             "evidence_scope": "Thread-local storage probes and tls-named compiler/header files do not validate network TLS",
                             "decision": "No network TLS backend selected or implemented in M0", "follow_up": "M4: establish exact shipped TLS source/backend/version, license and CVE applicability before network TLS acceptance"}}
 

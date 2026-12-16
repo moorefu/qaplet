@@ -12,15 +12,18 @@
     "license": "MIT; bundled components retain their own licenses in the original archive"
   },
   "source": {
-    "nightly_archive_sha256": "f2f984d3a9790674fc0da11c1c00a32d4fe3f8dafde99af74b0c6dc24a2a16cf",
+    "toolchain_archive_sha256": "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69",
     "path": "bin/ape-m1.c",
-    "sha256": "78af79e20abbb3f99a97355959b59bd58949564064adb754f0302ebabb4bf7a3",
-    "upstream_file_commit": "aefad27c09ffda64c6ac64bd69f758e9f9c7b91d",
+    "sha256": "4d629edbffefd8684e220b6e9def218d9478f6234f63047477322a3814242ac3",
+    "upstream_file_commit": "3b5cef4ad7a0c6b5e7517491d97eaeae9565278c",
+    "git_blob_sha1": "f5f41ca58207dd1e6d1aa0ff509782de63ca2643",
     "libc_source_mapping": "unproven; this source file match does not establish full libc identity"
   },
   "recipe": {
     "target": "aarch64-macos.11.0",
     "flags": ["-O", "-fno-sanitize=undefined", "-rtlib=none"],
+    "syslib_version": 11,
+    "pthread_tls": ["pthread_key_create", "pthread_key_delete", "pthread_getspecific", "pthread_setspecific"],
     "product_ape_mutation": false,
     "signing": "Zig Mach-O linker emits an ad-hoc signature on the separate helper; never sign or assimilate product APEs"
   }

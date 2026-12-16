@@ -14,6 +14,7 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
 
 
 class ReviewPacketCLI(unittest.TestCase):
@@ -80,6 +81,74 @@ class ReviewPacketCLI(unittest.TestCase):
 
 
 class StrictEvidenceCLI(unittest.TestCase):
+    def test_publication_cannot_substitute_another_build_with_the_same_lock(self):
+        from check_evidence import check_core_publications
+        from input_lock import InputLock
+        artifact = dict(name="native-io", sha256="a" * 64, size_bytes=10)
+        producer = dict(report_kind="native-io", input_lock=InputLock().identity(), artifacts=[artifact],
+                        portable_helpers={"loader": artifact})
+        check_core_publications([producer], {"io": producer})
+        for changed in (dict(artifact, sha256="b" * 64), dict(artifact, size_bytes=11)):
+            with self.assertRaisesRegex(ValueError, "selected Core binaries"):
+                check_core_publications([dict(producer, artifacts=[changed])], {"io": producer})
+            with self.assertRaisesRegex(ValueError, "selected Core loader"):
+                check_core_publications([dict(producer, portable_helpers={"loader": changed})], {"io": producer})
+
+    def test_publication_artifact_and_hardlink_are_protected_before_preflight(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            distribution = root / "artifacts"
+            distribution.mkdir()
+            binary, alias = distribution / "job.com", root / "result.json"
+            binary.write_bytes(b"retained")
+            os.link(binary, alias)
+            commands, sidecar = distribution / "job.build-commands.log", distribution / "job.com.dbg"
+            commands.write_bytes(b"retained")
+            sidecar.write_bytes(b"retained")
+            os.link(sidecar, root / "debug-link")
+            os.link(commands, root / "command-link")
+            map_file = distribution / "job.map"
+            map_file.write_bytes(b"retained")
+            os.link(map_file, root / "map-link")
+            producer, inputs, config = root / "job.json", root / "reports.json", root / "selection.json"
+            producer.write_text(json.dumps({"artifacts": [{"path": str(binary), "headers": None,
+                "build_commands": {"invalid": True}, "maps": [None, {"path": str(map_file)}]}, {"path": str(binary),
+                "build_commands": {"path": str(commands)}, "headers": {"sidecars": [{"path": str(sidecar)}]}}]}),
+                encoding="utf-8")
+            inputs.write_text(json.dumps({"reports": [str(binary), str(producer)]}), encoding="utf-8")
+            config.write_text(json.dumps({"publication_inputs": str(inputs)}), encoding="utf-8")
+            for path in (binary, alias, commands, sidecar, root / "debug-link", root / "command-link", root / "map-link"):
+                result = subprocess.run([sys.executable, str(ROOT / "scripts/check_evidence.py"), "--preflight-only",
+                                         "--config", str(config), "--report", str(path)], capture_output=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("immutable inputs", json.loads(result.stdout)["reason"])
+                self.assertEqual(path.read_bytes(), b"retained")
+                self.assertFalse((root / "evidence").exists())
+
+    def test_publication_preflight_rejects_probe_even_with_five_selections(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            producer = directory / "probe.json"
+            producer.write_text(json.dumps(dict(status="pass", controlled_probe=True, input_lock={})), encoding="utf-8")
+            publications = directory / "publications.json"
+            publications.write_text(json.dumps({"reports": [str(producer)] * 5}), encoding="utf-8")
+            config = directory / "selection.json"
+            config.write_text(json.dumps(dict(schema_version=1, profile="m0-evidence",
+                input_manifest="probe.json", guest_report="probe.json", publication_inputs="publications.json")), encoding="utf-8")
+            output = directory / "report.json"
+            result = subprocess.run([sys.executable, str(ROOT / "scripts/check_evidence.py"), "--preflight-only",
+                                     "--config", str(config), "--report", str(output)], capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Controlled probe evidence", json.loads(output.read_bytes())["reason"])
+            from input_lock import InputLock
+            producer.write_text(json.dumps(dict(status="pass", report_kind="native-io", scope="run",
+                                                 input_lock=InputLock().identity())), encoding="utf-8")
+            second = directory / "run-rejected.json"
+            result = subprocess.run([sys.executable, str(ROOT / "scripts/check_evidence.py"), "--preflight-only",
+                                     "--config", str(config), "--report", str(second)], capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires the native I/O build", json.loads(second.read_bytes())["reason"])
+
     def test_explicit_4k_manifest_must_exist_instead_of_silently_using_full_core_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

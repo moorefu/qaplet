@@ -38,6 +38,7 @@ typedef struct {
 enum windows_flags {NODE_RDONLY=0,NODE_WRONLY=1,NODE_RDWR=2,NODE_ACCESS=3,
   NODE_APPEND=8,NODE_CREAT=256,NODE_TRUNC=512,NODE_EXCL=1024,NODE_FILEMAP=0x20000000,NODE_TEMPORARY=0x40,
   NODE_SHORT_LIVED=0x1000,NODE_SEQUENTIAL=0x20,NODE_RANDOM=0x10,
+  NODE_EXISTING_READ=0x40000000, /* internal route for the zero-valued access mode */
   NODE_PUBLIC_WINDOWS=NODE_FILEMAP|NODE_TEMPORARY|NODE_SHORT_LIVED|NODE_SEQUENTIAL|NODE_RANDOM};
 typedef struct file_record {
   struct file_record *next;
@@ -197,6 +198,11 @@ static void physical_path(char *path,size_t length){
 
 static qaplet_code reserve_file(qaplet_runtime *r,file_open_request *request,uint32_t windows_flags,size_t extra,int asynchronous){
   node_files *s=r->node_files_state;
+  /* Cosmo 5.1.0 open-nt.c can restrict ReadData on an existing file that
+   * appears between its attribute check and OPEN_EXISTING. Use the same
+   * non-inheritable native reader for sync, worker and whole-file reads. */
+  if(IsWindows() && !windows_flags && (request->flags&~O_SYNC)==O_RDONLY)
+    windows_flags=NODE_EXISTING_READ;
   unsigned handles=(windows_flags&(NODE_TEMPORARY|NODE_FILEMAP))==(NODE_TEMPORARY|NODE_FILEMAP) ? 2 : 1;
   pthread_mutex_lock(&r->mutex);
   qaplet_code code=QAPLET_OK;
@@ -304,12 +310,17 @@ typedef struct {
   size_t offset,length,transferred;
 } file_io_request;
 
-static unsigned char *file_span(qaplet_runtime *r,JSValueConst value,size_t offset,size_t length,JSValue *backing){
+static unsigned char *file_span(qaplet_runtime *r,JSValueConst value,size_t offset,size_t length,JSValue *backing,int destination){
   if(JS_IsNull(value) && !length)return NULL;
   JSContext *c=r->context;
   size_t base,bytes,element,storage=0;
   *backing=JS_GetTypedArrayBuffer(c,value,&base,&bytes,&element);
   if(JS_IsException(*backing))return NULL;
+  /* Native reads bypass JS element setters. Check both before submission
+   * and when copying a completed asynchronous read into its destination. */
+  if(destination && JS_IsImmutableArrayBuffer(*backing)==1){
+    bad(c,"ERR_INVALID_ARG_VALUE",0);return NULL;
+  }
   JSValue size=JS_Call(c,r->typed_array_byte_length,value,0,NULL);
   double actual;
   if(JS_IsException(size) || JS_ToFloat64(c,&actual,size)){JS_FreeValue(c,size);return NULL;}
@@ -391,7 +402,7 @@ static int file_io_result(qaplet_runtime *r,void *payload,JSValueConst destinati
   JSContext *c=r->context;
   if(request->operation==FILE_READ && request->transferred){
     JSValue backing=JS_UNDEFINED;
-    unsigned char *target=file_span(r,destination,request->offset,request->transferred,&backing);
+    unsigned char *target=file_span(r,destination,request->offset,request->transferred,&backing,1);
     if(target)memcpy(target,request+1,request->transferred);
     JS_FreeValue(c,backing);
   }
@@ -510,22 +521,28 @@ static void read_whole(qaplet_work_context *work,qaplet_runtime *r,whole_file_re
   file_record *file=request->open.file;
   size_t maximum=r->node_resource_limits.whole_file_bytes,block=r->m2_limits.io_block_bytes;
   if(file->uncertain){request->error=EBADF;return;}
-  if(!file->windows_flags){
+  int64_t size=0,cursor=-1;
+  if(file->windows_flags==NODE_EXISTING_READ && !file->directory){
+    if(windows_extent(file,&size,&request->origin)){
+      request->error=errno;request->syscall="fstat";return;
+    }
+    cursor=file->cursor;
+  }else if(!file->windows_flags){
     struct stat status;
     if(fstat(file->fd,&status)){
       request->error=errno;request->origin=windows_error_source(errno,FILE_ERROR_NATIVE);request->syscall="fstat";
       return;
     }
     if(S_ISREG(status.st_mode)){
-      off_t cursor=lseek(file->fd,0,SEEK_CUR);
-      if(cursor>=0 && status.st_size>cursor){
-        uint64_t remaining=status.st_size-cursor;
-        if(remaining>maximum){request->error=-1;return;}
-        qaplet_code code=grow_whole_output(r,request,remaining,remaining);
-        if(code==QAPLET_RESOURCE_LIMIT)request->error=-1;
-        if(code)return;
-      }
+      size=status.st_size;cursor=lseek(file->fd,0,SEEK_CUR);
     }
+  }
+  if(cursor>=0 && size>cursor){
+    uint64_t remaining=size-cursor;
+    if(remaining>maximum){request->error=-1;return;}
+    qaplet_code code=grow_whole_output(r,request,remaining,remaining);
+    if(code==QAPLET_RESOURCE_LIMIT)request->error=-1;
+    if(code)return;
   }
   while(!qaplet_work_cancelled(work)){
     unsigned char excess;
@@ -614,7 +631,7 @@ static int whole_file_result(qaplet_runtime *r,void *payload,JSValueConst owner_
     JS_FreeValue(c,alloc);
     if(!JS_IsException(target) && request->used){
       JSValue backing=JS_UNDEFINED;
-      unsigned char *bytes=file_span(r,target,0,request->used,&backing);
+      unsigned char *bytes=file_span(r,target,0,request->used,&backing,1);
       if(bytes)memcpy(bytes,request->output,request->used);
       JS_FreeValue(c,backing);
     }
@@ -636,7 +653,7 @@ static JSValue submit_whole(qaplet_runtime *r,int operation,JSValueConst *argv){
     uint64_t length;
     if(JS_ToIndex(c,&length,argv[6]))return JS_EXCEPTION;
     if(length>r->node_resource_limits.whole_file_bytes)return qaplet_node_limit_error(c);
-    input.bytes=file_span(r,argv[5],0,length,&backing);
+    input.bytes=file_span(r,argv[5],0,length,&backing,0);
     if(JS_HasException(c)){JS_FreeValue(c,backing);return JS_EXCEPTION;}
     request.input_length=input.length=length;
   }
@@ -796,7 +813,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   JSValue ab=JS_UNDEFINED;
   /* An empty write still validates the owned file/OS access mode. Detached
    * zero-byte views need no backing pointer and cannot authorize any bytes. */
-  unsigned char *data=transfer_data ? file_span(r,argv[2],start,length,&ab) : NULL;
+  unsigned char *data=transfer_data ? file_span(r,argv[2],start,length,&ab,operation==FILE_READ) : NULL;
   if(JS_HasException(c)){JS_FreeValue(c,ab);return JS_EXCEPTION;}
   if(asynchronous){
     JSValueConst callback=transfer_data ? argv[6] : argv[2];

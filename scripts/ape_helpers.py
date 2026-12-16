@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Pinned source-built Linux ARM64 loader and alignment-preserving APE packer.
 
-These are independently derived helpers, not provenance claims about Nightly's
+These are independently derived helpers, not provenance claims about cosmocc's
 bundled libc or tools. Original supplier caches are never modified.
 """
 import argparse
@@ -193,6 +193,7 @@ def main():
     from build_ape import BuildError, run
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("verify", "fetch", "check-loads"))
+    parser.add_argument("--controlled-probe", action="store_true")
     parser.add_argument("--cache", type=Path, default=ROOT / ".cache/sources/ape-loader")
     parser.add_argument("--artifact", type=Path)
     parser.add_argument("--report", type=Path, required=True)
@@ -201,7 +202,9 @@ def main():
     directory.mkdir(parents=True)
     report = {"schema_version": 1, "report_kind": "ape-helper-input", "report_id": directory.name, "started_at": now(), "commands": [], "source": None, "status": "not_run", "host": host_facts()}
     try:
-        attach(report, "fetch" if args.operation == "fetch" else "build")
+        purpose = consumption_purpose(args.operation, args.controlled_probe)
+        report["controlled_probe"] = args.controlled_probe
+        attach(report, purpose)
         if args.operation == "check-loads":
             if not args.artifact:
                 raise BuildError("check-loads requires --artifact")
@@ -210,8 +213,8 @@ def main():
         elif args.operation == "fetch":
             fetch(args, report, directory, run)
         else:
-            report["source"] = verify_source(source_cache(args.cache.resolve()))
-        report.update(status="pass", reason="Pinned helper input/layout check completed; no runtime claim")
+            report["source"] = verify_source(source_cache(args.cache.resolve(), purpose), purpose)
+        report.update(status="pass", reason="Locked helper input/layout check completed; no runtime claim")
     except BuildError as error:
         report.update(status=error.status, reason=str(error))
     except (OSError, ValueError, KeyError, TypeError) as error:

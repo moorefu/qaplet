@@ -40,6 +40,7 @@ TARGETS = {
 }
 TRANSLATED, APPLE_SILICON = "sysctl.proc_translated", "hw.optional.arm64"
 DARWIN_PS = ("/bin/ps", "-Aww", "-o", "pid=", "-o", "pgid=", "-o", "state=")
+DARWIN_PS_TIMEOUT = 3
 
 
 def darwin_sysctl(name):
@@ -291,10 +292,14 @@ def darwin_group_state(stdout, group, runner_pid):
     return leader_state == "Z", sum(pgid == group and state != "Z" for pgid, state in processes.values())
 
 
-def darwin_group_sample(group):
+def darwin_group_sample(group, *, deadline=None):
+    # On busy Macs ps can write the full table and still need over a second
+    # to exit. Keep the old one-second ceiling near the enclosing deadline.
+    remaining = deadline - time.monotonic() if deadline is not None else 0
+    timeout = min(DARWIN_PS_TIMEOUT, max(1, remaining))
     try:
         sample = subprocess.run(DARWIN_PS, env={"LC_ALL": "C"}, stdin=subprocess.DEVNULL,
-                                capture_output=True, timeout=1)
+                                capture_output=True, timeout=timeout)
         stdout, stderr, exit_code = sample.stdout, sample.stderr, sample.returncode
     except subprocess.TimeoutExpired as error:
         stdout, stderr, exit_code = error.stdout or b"", error.stderr or b"", None
@@ -325,10 +330,10 @@ def retire_darwin_group(group, capture, before):
         except OSError as error:
             signal_error = error.errno
     deadline = time.monotonic() + 3
-    after = darwin_group_sample(group)
+    after = darwin_group_sample(group, deadline=deadline)
     while after[3][1] not in (0, None) and time.monotonic() < deadline:
         time.sleep(.02)
-        after = darwin_group_sample(group)
+        after = darwin_group_sample(group, deadline=deadline)
     live = after[3][1]
     complete = None if retained is None or live is None else live == 0
     if signal_error not in (None, errno.ESRCH, errno.EPERM):
@@ -509,7 +514,7 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
             while not limit.is_set():
                 sample_started = time.monotonic()
                 if darwin:
-                    darwin_sample = darwin_group_sample(proc.pid)
+                    darwin_sample = darwin_group_sample(proc.pid, deadline=deadline)
                     exited, live = darwin_sample[3]
                     if live is None:
                         record['supervisor_reason'] = 'descendant_observation_unavailable'
@@ -517,6 +522,10 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
                 else:
                     exited = done()
                 if exited:
+                    observed_at = time.monotonic()
+                    if darwin and observed_at >= deadline:
+                        record.update(timed_out=True, supervisor_reason="timeout")
+                        break
                     if record['leader_observation'] is None:
                         if sdk_pipe:
                             record['parent_input_pipe']['writer_open_at_leader_exit'] = not feed.closed
@@ -524,7 +533,7 @@ def supervised(argv, directory, timeout, environment, max_output_bytes, stdio="p
                         # first exit observation on the same clock as the watchdog.
                         record['leader_observation'] = {
                             'running_at_seconds': running_at,
-                            'exited_by_seconds': time.monotonic() - watchdog_start,
+                            'exited_by_seconds': observed_at - watchdog_start,
                         }
                     if not darwin:
                         live = proc.live_descendants() if os.name == 'nt' else posix_group_live(proc.pid, proc_root)

@@ -13,6 +13,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from input_lock import InputLock
+
 from m3_native_matrix import evaluate
 from workflow_support import identity, write_json
 
@@ -47,7 +49,8 @@ class NativeFormatCReplay(unittest.TestCase):
             build = build_dir / "build.json"
             write_json(build, {})
             producer, archive = root / "supply/producer.json", root / "supply/sdk.zip"
-            write_json(producer, {"status": "pass", "sdk_recipe": {"git_commit": "source", "sha256": "recipe",
+            write_json(producer, {"input_lock": InputLock().identity(),
+                                  "status": "pass", "sdk_recipe": {"git_commit": "source", "sha256": "recipe",
                        "files": [{**identity(ROOT / "compat/matrix.json"), "path": "compat/matrix.json"}]}})
             archive.touch()
             lineage = {"source": "source", "recipe": "recipe", "sdk": "sdk"}

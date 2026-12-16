@@ -17,7 +17,7 @@ import clack_acceptance
 import commander_acceptance
 from core_gate import Evidence, interval, same
 from foundation import command, host_facts
-from input_lock import component, consume_identity
+from input_lock import loader_inputs, component, consume_identity
 import m3_abort_c
 import m3_abort_engine_c
 import m3_buffer_c
@@ -38,6 +38,7 @@ import m3_sync_files_c
 import m3_async_files_c
 import m3_format_c
 import m3_format_faults_c
+import m3_groups
 import m3_json_c
 import m3_numeric_nan_profile
 import m3_package_c
@@ -144,7 +145,7 @@ def supplier(supply, commit):
 
 def official_arm_loader():
     locked = component('cosmocc')
-    return next(item for item in locked['files'] if item['path'] == 'bin/' + ARM_LOADER)
+    return loader_inputs(locked)['bin/' + ARM_LOADER]
 
 
 def seal(args):
@@ -214,7 +215,7 @@ def native_supply(args, report, output):
     if system == 'Linux' and arch == 'aarch64' and report['host']['page_size'] != 65536:
         path = supply / 'official-arm64' / ARM_LOADER
         report['loader'] = {**require_identity(path, official_arm_loader()), 'os': system, 'arch': arch,
-                            'origin': 'unchanged official Nightly loader'}
+                            'origin': 'unchanged official cosmocc loader'}
         path.chmod(path.stat().st_mode | 0o111)
         loader = [str(path)]
     report.update(lineage=identity(supply / LINEAGE), source=args.commit, recipe=lineage['recipe'], sdk=lineage['sdk'])
@@ -490,13 +491,20 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
         report['evidence_index'] = list(evidence.index.values())
 
 
-def run(args):
+def run(args, *, group=None):
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     report = {'schema': 'qaplet-m3-ci-lane.v1', 'status': 'fail', 'scope': args.lane,
               'formal_m3': False, 'target': args.target, 'host': host_facts(), 'ci': ci_facts(),
               'commands': [], 'invocations': []}
     try:
+        if group is not None:
+            report['feedback_group'] = group
+            require(args.lane in m3_groups.LANES[group], 'Lane outside the selected feedback group')
+            error = lane_input_error(args)
+            if error:
+                report.update(status='not_run', reason=error)
+                return 1
         require(args.lane != 'm2-c9' or args.target in CYCLE_TARGETS,
                 'Historical C9 CI runs on native Linux x64, Linux ARM64 and Windows x64')
         supply, lineage, loader = native_supply(args, report, output)
@@ -540,12 +548,19 @@ def run(args):
                  'oracle': ['m3_native_matrix.py', 'oracle', '--target', args.target,
                             '--handoff', supply / LINEAGE, '--cli', supply / CLI, *oracle_launch,
                             '--cache', args.oracle_cache, '--acquisition', args.oracle_receipt,
-                            '--output-dir', output / 'oracle', '--current-ci']}
+                            '--output-dir', output / 'oracle']}
         if args.lane in child:
+            feedback_suites = None
             if args.lane == 'oracle':
                 acquired = read_json(args.oracle_receipt)
                 require(acquired['status'] == 'pass' and acquired['signature']['verification'] == 'verified' and
                         acquired['targets'][args.target]['status'] == 'verified', 'Signed Oracle input is required')
+                if group is None:
+                    child['oracle'].append('--current-ci')
+                else:
+                    feedback_suites = m3_groups.oracle_suites(group, args.target)
+                    for suite in feedback_suites:
+                        child['oracle'].extend(('--suite', suite))
             argv = child[args.lane]
             report['exit_code'] = invoke([sys.executable, ROOT / 'scripts' / argv[0], *argv[1:]], report)
             result = output / ('oracle/index.json' if args.lane == 'oracle' else args.lane + '.json')
@@ -553,12 +568,21 @@ def run(args):
                 receipt = read_json(result)
                 report['result'] = identity(result)
                 if args.lane == 'oracle':
-                    inventory = catalog()
-                    suites = set(current_ci_suites(args.target, inventory))
-                    require(receipt.get('scope') == CURRENT_CI_SCOPE and
+                    if feedback_suites is None:
+                        suites = set(current_ci_suites(args.target, catalog()))
+                        scope = CURRENT_CI_SCOPE
+                    else:
+                        suites = set(feedback_suites)
+                        scope = None
+                        report['oracle_suites'] = receipt['suite_statuses']
+                        recorded = receipt['suites'].keys() & receipt['suite_statuses'].keys()
+                        report['missing_suites'] = sorted(suites - recorded)
+                    require(receipt.get('scope') == scope and
                             set(receipt['suite_statuses']) == suites == set(receipt['suites']),
-                            'Current CI Oracle suite results incomplete')
-                    verify_oracle_lane(args, output, supply, lineage, acquired, result, report)
+                            'Selected Oracle suite results incomplete' if group
+                            else 'Current CI Oracle suite results incomplete')
+                    verify_oracle_lane(args, output, supply, lineage, acquired, result, report,
+                                       feedback_suites=feedback_suites)
                     require(receipt['suite_statuses'] == dict.fromkeys(suites, 'pass'),
                             'At least one complete Oracle suite retained a nonpassing case')
                 else:
@@ -578,6 +602,9 @@ def run(args):
             original = Path(lineage['supplier']['path']).parent.parent.as_posix()
             script = str(ROOT / 'scripts/sdk_node_endurance.py')
             role = ['--platform'] if per_target else []
+            if group is not None:
+                count = m3_groups.SHORT_COUNTS[args.target][args.lane]
+                role = ['--short']
             result = output / 'run'
             result_path = result / 'report.json'
             execute = [sys.executable, script, 'run', '--producer', args_endurance, *launch, '--output-dir', result,
@@ -585,17 +612,27 @@ def run(args):
             replay = [sys.executable, script, 'verify-run', '--run', result_path, '--report', output / 'verified.json',
                       '--expect-source', args.commit, '--expect-handoff', report['lineage']['sha256'],
                       '--path-map', original + '=' + supply.as_posix()]
+            if group is not None:
+                replay.append('--allow-short')
             for argv in (execute, replay):
                 report['exit_code'] = invoke(argv, report)
                 if report['exit_code']:
                     break
             if report['exit_code'] == 0:
                 verified = output / 'verified.json'
-                require(read_json(verified)['status'] == 'pass', 'Missing successful workload replay receipt')
+                receipt = read_json(verified)
+                require(receipt['status'] == 'pass', 'Missing successful workload replay receipt')
+                if group is not None:
+                    workload = {key: receipt[key] for key in ('scope', 'mode', 'count')}
+                    require(workload == dict(scope='sensitivity', mode=mode, count=count),
+                            'Short workload replay differs from the requested sample')
+                    report['workload'] = workload
                 report.update(result=identity(verified), status='pass')
     except (AttributeError, BuildError, IndexError, KeyError, OSError, TypeError, ValueError,
             npm_inputs.InputError, zipfile.BadZipFile) as error:
         report['reason'] = str(error)
+        if group is not None and isinstance(error, FileNotFoundError):
+            report['missing_file'] = error.filename
     finally:
         write_json(output / 'lane.json', report)
         print(f'{args.target}: {args.lane}: {report["status"]}')
@@ -730,7 +767,7 @@ def run_clack(args, report, output, supply, loader):
     report['status'] = 'pass'
 
 
-def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
+def verify_oracle_lane(args, output, supply, lineage, acquired, index, report, *, feedback_suites=None):
     selection = output / 'selection.json'
     verified = output / 'matrix.json'
     write_json(selection, {'schema': 'qaplet-m3-native-selection.v1', 'handoff': identity(supply / LINEAGE),
@@ -739,6 +776,11 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
     acquired_root = PurePosixPath(acquired['lock']['path']).parent.parent
     roots = {lineage['workspace'], str(acquired_root)}
     maps = [arg for source in sorted(roots) for arg in ('--path-map', source + '=' + ROOT.as_posix())]
+    if feedback_suites is not None:
+        source_supply = recorded_path(lineage['supplier']['path']).parent.parent
+        originals = Originals([f'{source_supply}={supply.as_posix()}'])
+        m3_signals_cli.map_signed_originals(originals, args.oracle_receipt.resolve(), args.oracle_cache.resolve())
+        maps = [arg for source, dest in originals.maps for arg in ('--path-map', f'{source}={dest}')] + maps
     status = invoke([sys.executable, ROOT / 'scripts/m3_native_matrix.py', 'evaluate', '--selection', selection,
                      '--report', verified, *maps], report)
     result = read_json(verified)
@@ -747,16 +789,19 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
             'Missing valid partial native matrix replay')
     row, = [row for row in result['native'] if row['target'] == args.target]
     inventory = catalog()
-    selected = set(current_ci_suites(args.target, inventory))
+    selected = set(feedback_suites) if feedback_suites is not None else set(current_ci_suites(args.target, inventory))
     expected = {case_id for case_id, case in inventory['cases'].items()
                 if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected
                 and not case.get('c_route') and not case.get('native_route')}
+    if feedback_suites is not None:
+        m3_groups.check_observations(args.target, inventory, selected, row, report)
     unsettled = m3_exit_finish.UNSETTLED_CASE
     observed = row['oracle'].get('expected_differences', {}).get(unsettled)
     acceptance = m3_exit_finish.unsettled_acceptance(args.target, observed)
     differences = {unsettled: acceptance} if acceptance else {}
     policy = row['oracle'].get('unsettled_acceptance_policy')
-    require(not row.get('oracle_error') and row['oracle'].get('scope') == CURRENT_CI_SCOPE and
+    scope = None if feedback_suites is not None else CURRENT_CI_SCOPE
+    require(not row.get('oracle_error') and row['oracle'].get('scope') == scope and
             not row['oracle']['errors'] and not row['cases']['nonpassing'] and
             row['cases'].get('accepted_differences', {}) == differences and
             (observed is None or (acceptance and policy == identity(ROOT / m3_exit_finish.UNSETTLED_POLICY))) and
@@ -769,6 +814,8 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report):
                                  else 'pass') for name, status in cases.items())
         for suite, cases in suites.items()
     ), 'Native Oracle original replay did not reproduce every suite case')
+    if feedback_suites is not None:
+        report['verified_cases'] = row['cases']['pass']
 
 
 def oracle_inputs(args):
@@ -801,12 +848,30 @@ def oracle_inputs(args):
     return subprocess.run(argv, check=False).returncode
 
 
+def lane_input_error(args):
+    if args.lane in ('oracle', 'commander', 'clack', m3_tty.SCOPE, m3_signals_cli.SCOPE,
+                     m3_readline_terminal.SCOPE, m3_numeric_nan_profile.SCOPE, m3_typed_capabilities.SCOPE,
+                     m3_package_cache_files.SCOPE, m3_module_format_os.SCOPE, m3_cjs_root_metadata.SCOPE) and not (
+            args.oracle_cache and args.oracle_receipt):
+        return 'Oracle acceptance requires the fixed acquisition and archive cache'
+    if args.lane == m3_signals_cli.SCOPE and args.target not in m3_signals_cli.BACKENDS:
+        return 'System signal acceptance requires Linux or Windows x64'
+    if args.lane == m3_typed_capabilities.SCOPE and not (args.typescript_receipt and args.typescript_archive):
+        return 'Typed capability acceptance requires the fixed TypeScript acquisition and original archive'
+    if args.lane == m3_commander_host.SCOPE and not args.npm_cache:
+        return 'Commander Host requires the original offline npm archive cache'
+    if args.lane in ('commander', 'clack') and not (args.npm_cache and args.npm_receipt):
+        return 'Application acceptance requires the fixed npm acquisition and archive cache'
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='operation', required=True)
     sealer = commands.add_parser('seal')
     public_builds = {f'build-{lane}': commands.add_parser(f'build-{lane}') for lane in PUBLIC_C}
     runner = commands.add_parser('run')
+    groups = commands.add_parser('groups', help='Run targeted native feedback without qualifying M3')
     acquisition = commands.add_parser('oracle-inputs')
     typescript = commands.add_parser('typescript-inputs')
     typescript.add_argument('--cache', type=Path, required=True)
@@ -815,38 +880,33 @@ def main():
     acquisition.add_argument('--cache', type=Path, required=True)
     acquisition.add_argument('--output', type=Path, required=True)
     acquisition.add_argument('--fetch', action='store_true')
-    for operation in (sealer, *public_builds.values(), runner):
+    for operation in (sealer, *public_builds.values(), runner, groups):
         operation.add_argument('--supply', type=Path, required=True)
         operation.add_argument('--commit', required=True)
-    runner.add_argument('--target', choices=TARGETS, required=True)
-    runner.add_argument('--runner', required=True)
+    for operation in (runner, groups):
+        operation.add_argument('--target', choices=TARGETS if operation is runner else m3_groups.TARGETS, required=True)
+        operation.add_argument('--runner', required=True)
+        operation.add_argument('--output', type=Path, required=True)
+        operation.add_argument('--oracle-cache', type=Path)
+        operation.add_argument('--oracle-receipt', type=Path)
+        operation.add_argument('--typescript-receipt', type=Path)
+        operation.add_argument('--typescript-archive', type=Path)
+        operation.add_argument('--npm-cache', type=Path)
+        operation.add_argument('--npm-receipt', type=Path)
     runner.add_argument('--lane', required=True,
                         choices=('startup', 'legacy', 'oracle', 'commander', 'clack', 'lifecycle', 'mixed', 'full-mixed', 'soak',
                                  'm2-c9', m3_signals_cli.SCOPE, m3_numeric_nan_profile.SCOPE, m3_typed_capabilities.SCOPE,
                                  *NATIVE_PUBLIC_CASES))
-    runner.add_argument('--output', type=Path, required=True)
-    runner.add_argument('--oracle-cache', type=Path)
-    runner.add_argument('--oracle-receipt', type=Path)
-    runner.add_argument('--typescript-receipt', type=Path)
-    runner.add_argument('--typescript-archive', type=Path)
-    runner.add_argument('--npm-cache', type=Path)
-    runner.add_argument('--npm-receipt', type=Path)
+    groups.add_argument('--groups', required=True, action='extend', type=m3_groups.parse_groups,
+                        help='Comma-separated feedback groups: ' + ', '.join(m3_groups.LANES))
     args = parser.parse_args()
-    if args.operation == 'run':
-        if args.lane in ('oracle', 'commander', 'clack', m3_tty.SCOPE, m3_signals_cli.SCOPE,
-                         m3_readline_terminal.SCOPE, m3_numeric_nan_profile.SCOPE, m3_typed_capabilities.SCOPE,
-                         m3_package_cache_files.SCOPE, m3_module_format_os.SCOPE, m3_cjs_root_metadata.SCOPE) and not (
-                args.oracle_cache and args.oracle_receipt):
-            parser.error('Oracle acceptance requires the fixed acquisition and archive cache')
-        if args.lane == m3_signals_cli.SCOPE and args.target not in m3_signals_cli.BACKENDS:
-            parser.error('System signal acceptance requires Linux or Windows x64')
-        if args.lane == m3_typed_capabilities.SCOPE and not (args.typescript_receipt and args.typescript_archive):
-            parser.error('Typed capability acceptance requires the fixed TypeScript acquisition and original archive')
-        if args.lane == m3_commander_host.SCOPE and not args.npm_cache:
-            parser.error('Commander Host requires the original offline npm archive cache')
-        if args.lane in ('commander', 'clack') and not (args.npm_cache and args.npm_receipt):
-            parser.error('Application acceptance requires the fixed npm acquisition and archive cache')
+    if args.operation == 'groups' and len(args.groups) != len(set(args.groups)):
+        parser.error('Duplicate M3 group')
+    if args.operation == 'run' and (error := lane_input_error(args)):
+        parser.error(error)
     try:
+        if args.operation == 'groups':
+            return m3_groups.run(args, run)
         if args.operation in public_builds:
             return build_public_c(args)
         return {'seal': seal, 'run': run, 'oracle-inputs': oracle_inputs,

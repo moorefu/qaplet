@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 from foundation import ROOT
+from input_lock import consume_scoped_identity
 from node_clack_terminal import CASES, SDK_CASES, environment
 from node_oracle import LOCK, TARGETS, configured_oracle, load, measured_host, require_native_host
 from sdk_node_clack import CONSUMER_SOURCE, locked_loader, matches, pinned_toolchain
@@ -111,8 +112,9 @@ def verified_product(args, report, host):
     build = args.supply / ('sdk/build.json' if args.ci_supply else 'sdk-build.json')
     artifacts = build.parent / 'artifacts'
     producer = load(build)
-    if producer['status'] != 'pass' or producer['controlled_probe']:
-        raise ValueError('Need a successful frozen ordinary SDK producer')
+    consume_scoped_identity(producer, report, args.controlled_probe)
+    if producer['status'] != 'pass':
+        raise ValueError('Need a successful frozen SDK producer with matching validation scope')
     path = artifacts / 'qaplet.com'
     artifact = next(item for item in producer['artifacts'] if item['name'] == 'qaplet')
     package = artifacts / 'qaplet-sdk.zip'
@@ -129,12 +131,19 @@ def verified_product(args, report, host):
             directory = 'official-arm64' if official_arm else 'loaders'
             extension = 'elf' if linux else 'macho'
             loader = [args.supply / directory / f'ape-{arch}.{extension}']
-        elif args.toolchain_cache is None:
+        elif args.controlled_probe and args.loader:
+            loader = [args.loader]
+        elif args.toolchain_cache is None or (host['os'], host['execution_arch']) != ('Linux', 'x86_64'):
+            if args.controlled_probe:
+                raise ValueError('Supply --loader for this host and --loader-manifest on Darwin')
             raise ValueError('Linux replay requires --toolchain-cache')
         else:
-            tree, _, lock = pinned_toolchain(producer, args.toolchain_cache)
+            tree, _, lock = pinned_toolchain(producer, args.toolchain_cache, controlled_probe=args.controlled_probe)
             loader = [locked_loader(tree, lock)]
         report['loader'] = identity(loader[0])
+    if args.controlled_probe:
+        from sdk_node_endurance import verify_application_loader
+        verify_application_loader(report, producer, loader[0] if loader else args.loader, args.loader_manifest)
     return loader, path
 
 
@@ -146,8 +155,15 @@ def main():
     parser.add_argument('--toolchain-cache', type=Path, help='Physical pinned compiler cache for the Linux loader')
     parser.add_argument('--case', choices=CASES, action='append', help='Run only selected differential cases')
     parser.add_argument('--ci-supply', action='store_true', help='use sealed Ubuntu CI CLI and native loader')
+    parser.add_argument('--controlled-probe', action='store_true')
+    parser.add_argument('--loader', type=lambda p: Path(p).resolve())
+    parser.add_argument('--loader-manifest', type=lambda p: Path(p).resolve())
     args = parser.parse_args()
-    if args.ci_supply and (args.consumer or args.case or args.toolchain_cache):
+    if (args.loader or args.loader_manifest) and not args.controlled_probe:
+        parser.error('Explicit native loaders require a controlled probe')
+    if args.loader and args.toolchain_cache:
+        parser.error('Select one loader source')
+    if args.ci_supply and (args.consumer or args.case or args.toolchain_cache or args.controlled_probe):
         parser.error('CI mode runs every applicable CLI case with its own sealed supply')
     work = args.work
     work.mkdir(parents=True, exist_ok=False)
@@ -162,6 +178,8 @@ def main():
               'other_hosts': 'not_run', 'normalization': ['Console screen rows joined at hard wraps',
               'compare filesystem error path after checking its own case root and application staging PID suffix',
               'compare exit status, individual public assertions and exact configuration digest']}
+    if args.controlled_probe:
+        report.update(controlled_probe=True, scope='controlled-development')
     try:
         if os.name == 'nt':
             report['differential']['sigterm']['reason'] = 'native Windows Console SIGINT only'
@@ -188,7 +206,9 @@ def main():
         if args.consumer:
             path = args.consumer.parent / 'consumer.json'
             producer = load(path)
-            if (producer['status'] != 'pass' or producer['sdk_zip']['sha256'] != report['sdk_zip']['sha256'] or
+            consume_scoped_identity(producer, report, args.controlled_probe)
+            if (producer['status'] != 'pass'
+                    or producer['sdk_zip']['sha256'] != report['sdk_zip']['sha256'] or
                     producer['source'] != report['source_commit'] or not matches(CONSUMER_SOURCE, producer['consumer_source']) or
                     not matches(args.consumer, producer['consumer'])):
                 raise ValueError('Consumer does not match the supplied SDK ZIP and current C source')

@@ -15,6 +15,32 @@ CLI = ROOT / "scripts/ci_tiers.py"
 
 
 class CITiersContract(unittest.TestCase):
+    def test_candidate_validation_only_on_exact_branch_and_exact_lock(self):
+        lock = ROOT / "toolchains/qaplet.lock.json"
+        digest = hashlib.sha256(lock.read_bytes()).hexdigest()
+        expected = ("${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') "
+                    "&& github.ref == 'refs/heads/codex/m3.1-cosmocc-5.1.0' && '" + digest + "' || '' }}")
+        state = json.loads(lock.read_bytes())["lock_state"]
+        self.assertIn(state, ("selected_pending_validation", "pinned"))
+        key = "QAPLET_VALIDATION_LOCK_SHA256"
+        ref_key = "QAPLET_VALIDATION_REF"
+        for name in ("foundation", "workflow-tools", "m0", "m3-acceptance", "svc-scm", "svc-job"):
+            workflow = json.loads((ROOT / ".github/workflows" / (name + ".yml")).read_bytes())
+            with self.subTest(workflow=name):
+                if state == "pinned":
+                    self.assertFalse({key, ref_key}.intersection(workflow.get("env", {})))
+                else:
+                    self.assertEqual(workflow["env"][key], expected)
+                    self.assertEqual(workflow["env"][ref_key], "refs/heads/codex/m3.1-cosmocc-5.1.0")
+                for job in workflow["jobs"].values():
+                    self.assertFalse({key, ref_key}.intersection(job.get("env", {})))
+                    for step in job.get("steps", []):
+                        self.assertFalse({key, ref_key}.intersection(step.get("env", {})))
+                        if "scripts/offline_integrity.py run" in step.get("run", ""):
+                            sudo = shlex.split(step["run"].splitlines()[-1])
+                            self.assertTrue({key, ref_key, "GITHUB_ACTIONS", "GITHUB_REF", "GITHUB_EVENT_NAME"}
+                                            .issubset(sudo[1].removeprefix("--preserve-env=").split(",")))
+
     def test_only_intel_native_startup_gets_the_longer_job_allowance(self):
         original = (ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory(prefix="qaplet-native-startup-watchdog-") as temp:
@@ -132,7 +158,8 @@ class CITiersContract(unittest.TestCase):
             value = json.loads((ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8"))
             # This removes the SDK increment while preserving every original M0 job.
             for job in value["jobs"].values():
-                job["steps"] = [step for step in job["steps"] if "scripts/sdk.py" not in step.get("run", "")]
+                if "steps" in job:
+                    job["steps"] = [step for step in job["steps"] if "scripts/sdk.py" not in step.get("run", "")]
             path = work / "workflow.json"
             path.write_text(json.dumps(value), encoding="utf-8")
             result = subprocess.run([sys.executable, str(ROOT / "scripts/build_ape.py"), "check-ci",
@@ -338,7 +365,8 @@ class CITiersContract(unittest.TestCase):
                     self.assertEqual(value["tier"], expected)
                     self.assertEqual(value["write_cache"], save)
                     catalog = {item["id"]: item for item in value["contracts"]}
-                    self.assertEqual(catalog["node-compatibility"]["state"], "not_implemented")
+                    self.assertEqual(catalog["node-compatibility"]["state"], "implemented")
+                    self.assertEqual(catalog["runtime-soak"]["state"], "implemented")
                     self.assertEqual(catalog["original-archive-retention"]["state"], "missing_resource")
                     self.assertFalse(value["release_ready"])
 

@@ -1,5 +1,7 @@
 # Qaplet v1：全新实施总体架构与工程交付计划
 
+> 2026-12-15 进度更新。[双阶段依赖计划](qaplet-m3-dependency-upgrade-plan.md) 已完成。M4–M8 的开发输入为 [C](../reviews/qaplet-m32-full-validation.md)，固定 Cosmopolitan 5.1.0 重发包和 QuickJS 1cbb32a0。M4 分配与中断、M5/QJB 资源导入、M6 打包与进程执行、M7 映射寿命和 M8 来源保留各自单独立项。公开 ABI、资源限额及 Node 范围不变。
+
 > **文档状态**：当前执行基线，含 2026-11-01 用户确认的实施修订  
 > **版本**：v1.5 / 2026-11-01  
 > **产品名称**：Qaplet  

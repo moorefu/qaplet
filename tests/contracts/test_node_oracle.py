@@ -11,11 +11,13 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/node_oracle.py"
 sys.path.insert(0, str(CLI.parent))
 
+import node_oracle
 from node_oracle import compare
 
 
@@ -320,6 +322,46 @@ class NodeOracleContracts(unittest.TestCase):
                     time.sleep(.5)
                     self.assertEqual(before, [Path(command[s+'_log']).read_bytes() for s in ('stdout','stderr')])
                     self.assertNotIn(b'late-child-output', before[0])
+
+    @unittest.skipUnless(platform.system() in ("Linux", "Darwin"), "requires POSIX ps and process groups")
+    def test_darwin_process_group_requires_a_timely_complete_sample(self):
+        # Delay the first ps exit after it writes the real table. A timeout
+        # with plausible output still cannot certify that the group retired.
+        observer = """
+from pathlib import Path
+import subprocess, sys, time
+first = Path(sys.argv[1])
+if first.exists():
+    time.sleep(.2)
+subprocess.run(sys.argv[3:], check=True, start_new_session=True)
+if first.exists():
+    first.unlink()
+    time.sleep(float(sys.argv[2]))
+"""
+        for delay, budget, reason in ((1.2, 10, None), (0, .1, "timeout"),
+                                      (4, 10, "descendant_observation_unavailable")):
+            with self.subTest(delay=delay), tempfile.TemporaryDirectory() as temp:
+                work = Path(temp) / "work"
+                work.mkdir()
+                first = Path(temp) / "first"
+                first.touch()
+                ps = (sys.executable, "-c", observer, str(first), str(delay), *node_oracle.DARWIN_PS)
+                with patch.object(node_oracle.platform, "system", return_value="Darwin"), \
+                        patch.object(node_oracle, "DARWIN_PS", ps):
+                    command = node_oracle.supervised([sys.executable, "-c", "pass"], work, budget,
+                                                     dict(os.environ), 1024, "regular-files")
+                cleanup = command["supervisor_cleanup"]
+                before = cleanup["darwin_group"]["before"]
+                self.assertGreater(before["logs"]["stdout"]["size_bytes"], 0)
+                self.assertEqual(command["supervisor_reason"], reason, command)
+                self.assertEqual(command["timed_out"], reason == "timeout")
+                self.assertEqual(cleanup["live_group_members_after"], 0)
+                if reason == "descendant_observation_unavailable":
+                    self.assertIsNone(before["exit_code"])
+                    self.assertIsNone(cleanup["complete"])
+                else:
+                    self.assertEqual(before["exit_code"], 0)
+                    self.assertIs(cleanup["complete"], True)
 
     @unittest.skipUnless(platform.system() == "Darwin", "requires an actual Darwin process group")
     def test_darwin_process_group_retires_an_inherited_writer_and_retains_actual_samples(self):

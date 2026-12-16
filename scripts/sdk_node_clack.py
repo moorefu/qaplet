@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 from build_ape import identity, run
 from foundation import ROOT, host_facts
-from input_lock import attach
+from input_lock import attach, consume_scoped_identity
 from native_toolchain import RECIPE, recheck
 from nightly_toolchain import check_cache, validate_lock
 from sdk_link import link_portable
@@ -25,8 +25,8 @@ def matches(path, expected):
     return all(current[key] == expected[key] for key in ('sha256', 'size_bytes'))
 
 
-def pinned_toolchain(producer, cache):
-    active = attach({}, 'build')
+def pinned_toolchain(producer, cache, *, controlled_probe=False):
+    active = attach({}, 'probe' if controlled_probe else 'build')
     lock = active.component('cosmocc')
     native = producer['native_toolchain']
     archive = lock['archive']['sha256']
@@ -49,6 +49,7 @@ def locked_loader(tree, lock):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--supply', required=True, type=Path)
+    parser.add_argument('--controlled-probe', action='store_true')
     parser.add_argument('--work', required=True, type=Path)
     parser.add_argument('--toolchain-cache', required=True, type=Path)
     parser.add_argument('--portable-helper-dir', type=Path, help='Relocated frozen APE helper binaries')
@@ -61,11 +62,15 @@ def main():
     source_report = args.supply.resolve() / 'sdk-build.json'
     producer = json.loads(source_report.read_bytes())
     package = source_report.parent / 'artifacts/qaplet-sdk.zip'
-    if producer['status'] != 'pass' or producer['controlled_probe'] or not matches(package, producer['package']):
+    if (producer['status'] != 'pass' or producer['controlled_probe'] is not args.controlled_probe
+            or not matches(package, producer['package'])):
         raise ValueError('successful frozen SDK ZIP and its exact report are required')
     report = {'status': 'fail', 'host': host_facts(), 'source': producer['sdk_recipe']['git_commit'],
               'frozen_sdk_report': identity(source_report), 'sdk_zip': identity(package), 'commands': []}
     try:
+        consume_scoped_identity(producer, report, args.controlled_probe)
+        if args.controlled_probe:
+            report['controlled_probe'] = True
         with ZipFile(package) as archive:
             for member in MEMBERS:
                 path = work / member
@@ -76,7 +81,7 @@ def main():
         source = work / 'consumer.c'
         shutil.copyfile(CONSUMER_SOURCE, source)
         report['consumer_source'] = identity(source)
-        tree, original, lock = pinned_toolchain(producer, args.toolchain_cache)
+        tree, original, lock = pinned_toolchain(producer, args.toolchain_cache, controlled_probe=args.controlled_probe)
         validate_lock(lock)
         check_cache(lock, original, report)
         native = {**producer['native_toolchain'], 'tree': str(tree)}

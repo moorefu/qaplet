@@ -246,7 +246,7 @@ class ActualCoreEvidence(unittest.TestCase):
         self.assertEqual(result["core"]["status"], "fail")
 
     def test_mutated_real_io_and_deep_semantics_are_rejected(self):
-        original = json.loads(Path(os.environ["QAPLET_GATE_MANIFEST"]).read_text(encoding="utf-8"))
+        original = self.selection()
         mutations = (
             ("io_reports", lambda report: report["cases"][1]["actual"].update(send=0)),
             ("io_reports", lambda report: report["cases"].pop()),
@@ -278,7 +278,7 @@ class ActualCoreEvidence(unittest.TestCase):
         self.assertIn("FileNotFoundError", " ".join(report["core"]["errors"]))
 
     def test_offline_missing_build_refusal_trace_or_inventory_is_nonpassing(self):
-        original = json.loads(Path(os.environ["QAPLET_GATE_MANIFEST"]).read_text(encoding="utf-8"))
+        original = self.selection()
         mutations = (
             lambda report: report["builds"].pop(),
             lambda report: report["cases"].pop(),
@@ -316,12 +316,26 @@ class ActualCoreEvidence(unittest.TestCase):
             guest_path = root / "guest.json"
             guest = json.loads(guest_path.read_text(encoding="utf-8"))
             old_guest_sha = hashlib.sha256(guest_path.read_bytes()).hexdigest()
-            old = guest["qemu"]["serial_log"].copy()
+            # Use the stream consumed by protocol_stream, including transported v2 journals.
+            protocol = guest["qemu"].get("protocol")
+            old = guest["qemu"]["serial_log"] if protocol is None else protocol["log"]
             serial = selected_path(self.manifest, old)
             self.assertTrue(serial.is_relative_to(root))
             token = "QAPLET_" + guest["report_id"].replace("-", "")
             raw = serial.read_bytes()
-            raw = b"\n".join(line for line in raw.split(b"\n") if not line.startswith((token + " DONE ").encode()))
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), old["sha256"])
+            if protocol is not None:
+                self.assertEqual(protocol["version"], 2)
+                raw, separator, footer = raw.rpartition((token + " JOURNAL ").encode())
+                self.assertTrue(separator)
+                self.assertEqual(footer, f"{len(raw)} {hashlib.sha256(raw).hexdigest()}\n".encode())
+            done = (token + " DONE ").encode()
+            records = raw.split(b"\n")
+            self.assertEqual(sum(line.startswith(done) for line in records), 1)
+            raw = b"\n".join(line for line in records if not line.startswith(done))
+            if protocol is not None:
+                # A correct seal forces the gate to reject the missing execution record itself.
+                raw += separator + f"{len(raw)} {hashlib.sha256(raw).hexdigest()}\n".encode()
             serial.write_bytes(raw)
             replacement = {**old, "sha256": hashlib.sha256(raw).hexdigest(), "size_bytes": len(raw)}
 

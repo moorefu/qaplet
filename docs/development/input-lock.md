@@ -1,5 +1,71 @@
 # 统一 v3 构建输入锁
 
+## M3.1 与 M3.2 的固定来源
+
+重发的 5.1.0 固定在提交 `3b5cef4ad7a0c6b5e7517491d97eaeae9565278c` 和资产 `880037446`。归档使用原始 Unix 权限及包内工具别名。原版资产 `877709509` 独有的 44 项权限修复和派生链接仅适用于[旧归档](../../toolchains/history/m31-877709509-cosmocc.lock.json)。原始 ZIP 不改写。归档或配方不符时拒绝使用缓存。
+
+组件清单分别记录 `bin/ape-aarch64.elf` 的链接文本和 `bin/ape-arm64.elf` 的文件内容。分发时保留 aarch64 文件名，按目标文件核验原版加载器。64 KiB 路径继续绑定另行构建的加载器。Apple Silicon 的 SYSLIB 11、四项 pthread TLS 接口与源码绑定独立于 ZIP 权限策略。
+
+本分支的唯一当前入口仍为 `toolchains/qaplet.lock.json`。当前 C 已 `pinned`，固定 QuickJS `1cbb32a0b5d235b04cfffb55889958b4ea147fed`。B 在 `ebf883f3` 保留。锁内 `selection.cosmocc` 只取两种来源之一。历史 Actions 使用 `run`，含仓库、工作流、Run、Artifact 和 HEAD。正式发行包使用 `release`，含仓库、tag、commit、Release ID、asset ID、名称、字节数和 SHA-256。两者都绑定原始 ZIP、组件清单和 acquisition 原件。tag、Workflow HEAD、GitHub digest 各有其证明范围。两组的完整 libc 源码映射均为 unproven，签名证明均为 false。
+
+依照[固定来源决策](../adr/0013-cosmocc-release-candidates.md)，后续优先选明确批准的 Release。Nightly 只用于定向调查，不能自动晋级或回退。新 Release 在 Ubuntu 上用 `nightly_toolchain.py select-release` 显式传入原件、元数据、独立批准的 SHA 和 tag commit，仅向 `out/` 新路径写候选。重新检查 loader 和 helper 绑定、必要配方后使用原迁移入口。旧锁、回滚提交和实测见[升级记录](../reviews/qaplet-cosmopolitan-5.1.0-upgrade.md)。
+
+### C1 候选校验
+
+仅在历史提交 `4ec3f1e3` 回放。该检出的 C1 保持 `selected_pending_validation`。限 Ubuntu 该检出的独立子进程，执行以下命令。授权只适用于[已核对的 C1 锁](../../toolchains/m32-1cbb32a0-c1.lock.json)，不得从待验证文件派生。变更输入需另行核准。CI 还逐字校验事件与分支。正式基线禁止传候选授权。
+
+```sh
+(
+  set -e
+  export QAPLET_VALIDATION_LOCK_SHA256=6d6e12c4f782ead33a40891b783b3da8f0e2e5f82967f0392ae10aa6be4e822b
+  python3 scripts/input_lock.py audit --purpose build --report out/m32-candidate-audit.json
+  make check
+)
+```
+
+### 历史候选回放
+
+以下命令只适用于 `e71e35c2` 的 B5 输入锁候选快照。请在该提交的 Ubuntu 仓库根运行。仅在本次验收进程中传入下面独立核对过的字面值，不要从待验文件自动取值。使用普通构建和严格回读路径，包含候选身份 `validation_scope=candidate`，不得与轻量探针混用。改动锁后需重新核准。已晋级输入的 build 路径拒绝非空的候选授权。
+
+```sh
+(
+  set -e
+  export QAPLET_VALIDATION_LOCK_SHA256=28773cd64c323663a459f4c718fbef5760423c632659799a842a914e193a510d
+  python3 scripts/input_lock.py audit --purpose build --report out/m31-candidate-audit.json
+  make check
+)
+```
+
+轻量探针可单独使用下列命令。缓存完整时直接从核对开始。缺件时先用 `python3 scripts/fetch_locked_toolchain.py --archive .cache/downloads/m31-5.1.0/asset-880037446.zip --report out/m31-fetch.json` 获取指定输入，再用 `python3 scripts/nightly_toolchain.py fetch --archive .cache/downloads/m31-5.1.0/asset-880037446.zip --report out/m31-import.json`。不要覆盖旧 ZIP。已有 QuickJS、Zig、helper 与客体缓存仍按原流程校验。
+
+```sh
+python3 scripts/input_lock.py audit --purpose probe --report out/m31-audit.json
+python3 scripts/nightly_toolchain.py verify --controlled-probe --report out/m31-verify.json
+ref=$(git rev-parse --verify HEAD)
+git diff --exit-code "$ref:toolchains/m31-5.1.0-b5.lock.json" "$ref:toolchains/qaplet.lock.json" || exit 1
+test "$(git show "$ref:toolchains/qaplet.lock.json" | sha256sum | cut -d" " -f1)" = "28773cd64c323663a459f4c718fbef5760423c632659799a842a914e193a510d" || exit 1
+python3 scripts/dev.py build-sdk --controlled-probe --source-ref "$ref" --output-dir out/m31-replay
+```
+
+受控运行使用对应的 `source/` 冻结脚本、`sdk-build.json` 和 `artifacts/`。普通入口仍拒绝 selected。候选可以显式运行 SDK、独立 loader、来宾、断网双构建、Commander、Clack 和耐久工作负载。不得把受控原件改标后送入正式判定。
+
+未指定 `--report` 的 `select-release` 在 `out/release-selections/` 生成独立文件，命令输出列明其路径。组件锁和选型回执均使用新路径。其他工具链操作拒绝覆盖已存在的发行包选型回执或组件锁。
+
+### 受控 Node 差分
+
+在已核对的供应和签名 Node 缓存上执行。以下为 Linux x64，`ORACLE_RECEIPT` 指向实际获取报告。`LOADER` 指向锁定的 x64 ELF loader。目标机保留同一目录下的 workflow.json、sdk-build.json、artifacts 原件。Windows x64 使用 `--target win-x64` 直接执行 PE，省略 `--loader`。跨平台路径用 `--path-map 原供应目录=本机目录` 指向同一份证据。Darwin 须额外提供 `--loader-manifest`。在对应冻结源码中运行验证脚本，使用全新的输出目录。
+
+```sh
+d="$PWD/out/m31-replay"
+python3 scripts/m3_native_matrix.py oracle --controlled-probe --target linux-x64 \
+  --handoff "$d/workflow.json" --cli "$d/artifacts/qaplet.com" --loader "$LOADER" \
+  --cache .cache/node-oracle/v24.21.0 --acquisition "$ORACLE_RECEIPT" --output-dir "$d/matrix-linux-x64"
+```
+
+不传 `--suite` 时使用当前目标的全部适用组。显式指定用于故障复测。原始差异、不可执行项及复测分别保留。采集使用原有预算，索引和执行报告分别标识受控范围，正式读取拒绝该范围。
+
+## 历史迁移
+
 `toolchains/qaplet.lock.json` 是唯一当前输入入口，schema 为
 `qaplet.toolchain-lock.v3`。任务 01 迁移的是已验 M0 组合：QuickJS
 `e621135dc542e000e31038bedc52944aa0adaf1a`、Tree
@@ -87,7 +153,7 @@ input ID 为 `a8e91c45d818d294b96cabfd852ea43814a233de9606a6ecb4bb33ab8566f8ef`�
 | `lock_state` | `pinned` 或 `selected_pending_validation`；普通构建只接受前者 |
 | `manifests` | QuickJS、cosmocc、APE helper 源码、startup loader/Zig 四份旧清单的路径、原始字节长度、SHA-256；旧文件不再独立选版本 |
 | `selection.quickjs` | repository、Commit、原始 Git Tree、VERSION、upstream/source 内容清单摘要和有序 patchset 摘要，分别保留 |
-| `selection.cosmocc` | 原始 ZIP 长度/SHA、完整组件清单摘要、Run/Artifact 关联、`libc_source: unproven`、无独立签名 attestation |
+| `selection.cosmocc` | 原始 ZIP 长度/SHA、完整组件清单摘要、Release/asset 或 Run/Artifact 关联、`libc_source: unproven`、无独立签名 attestation |
 | `selection.ape_helpers` | 独立源 Commit/Tree、组件清单摘要、provider 原 ZIP SHA；不作为原 Nightly helper/libc 的源码证明 |
 | `selection.startup_loaders` | Zig 原件/编译器、Mac helper 源码及目标/flags 配方 |
 | `selection.native_toolchain_recipe` | `official-assimilate-linux-x86_64-v1`；每次实际派生的原始/结果 SHA、模式、布局及转换命令继续由 native helper 报告记录 |
@@ -133,7 +199,7 @@ Git Commit/Tree 和 VERSION，保留 Git 命令、退出码及原始日志；所
 断网消费后记录证据。后续任何源码/patch/provider/recipe 变动先成为候选。晋级需要完整统一锁、
 原件/组件/模式/链接及 source/patch 身份验证、实际工具链与目标引擎探针，并在同次受审查变更
 中记录证据、更新 state；迁移工具没有“跳过验证并 pin”选项。普通 builder、离线构建和 Core
-consumer 拒绝 selected。源码和 Nightly CLI 的显式 `fetch` 以及 `verify --controlled-probe`
+consumer 拒绝 selected。源码和工具链 CLI 的显式 `fetch` 以及 `verify --controlled-probe`
 可验证完整候选输入；这些不是普通产品构建成绩，不能签发 release-ready。
 
 任务 02 增加 builder 的显式 `--controlled-probe`：仍逐次完整验证供应输入、派生 helper
@@ -157,7 +223,7 @@ v3 身份，拒绝把 fixture 报告用作构建输入。生产 `bump` 和 rolli
 导入 producer 的派生启动 helper 和分发 `helpers.json` 必须携带当前 v3 身份；显式候选或其他
 组合会在使用前拒绝。派生 helper 的源 Commit/Tree、独立来源范围、原清单与有序 patch 身份
 另与 v3 对照。旧派生 bundle 保留原验收记录，须重新生成后才能作为当前组合分发；官方原版
-loader 的直接消费仍按绑定的 Nightly 组件清单验证。Core 同时核对供应报告、host context、
+loader 的直接消费仍按绑定的工具链组件清单验证。Core 同时核对供应报告、host context、
 bundle 以及选中 producer 的实际派生 loader 身份。
 helper 校验按目标与原件字节区分官方组件、Linux ARM64 派生物和 Zig 生成的 Apple ARM64
 派生物，各自强制所需来源和配方字段，不能通过删除 `source` 改变类别。
@@ -170,7 +236,7 @@ helper 校验按目标与原件字节区分官方组件、Linux ARM64 派生物�
 | 入口 | v3 解析与验证落点 |
 | --- | --- |
 | Makefile 的 check-ci / CI 中的 make check | `input_lock.py audit`；dev preflight 也验证锁与旧权威读取扫描 |
-| QuickJS verify/fetch、toolchains bootstrap/verify、Nightly verify/fetch/path | 供应 CLI 先解析完整 v3，随后验证缓存；QuickJS 另核对实际 Commit/Tree/VERSION |
+| QuickJS verify/fetch、toolchains bootstrap/verify、cosmocc verify/fetch/path | 供应 CLI 先解析完整 v3，随后验证缓存。QuickJS 另核对实际 Commit/Tree/VERSION |
 | `fetch_locked_toolchain.py` | 从 v3 解析固定 Artifact 原件；令牌仍只在环境/stdin 中传递 |
 | `build_ape.py`、native I/O、pages64k、SCM/Job producer | 共用 `verify_inputs`，构建前后比较同一 v3 身份，拒绝不一致的供应报告 |
 | `ape_helpers.py`、`startup_loaders.py`、`native_toolchain.py` | helper 清单从 v3 解析；imported producer/bundle 强制当前 v3 与独立源/patch；native derivation 接收上游已验组件，保留独立派生身份 |
@@ -184,7 +250,7 @@ CI workflow 继续调用这些共享入口，本任务不改变分级调度或�
 
 现有 `.cache/quickjs/<commit>-<patch-prefix>/source`、
 `.cache/toolchains/cosmocc/<archive-sha>/{archive.zip,tree}`、派生 native view、
-`.cache/sources/ape-loader/<commit>` 和 Zig 布局不变，不重打包 ZIP、不搬迁缓存或补做 chmod。
+`.cache/sources/ape-loader/<commit>` 和 Zig 布局不变。5.1.0 仅在新候选解包时对批准清单赋执行位。不得重新打包 ZIP、搬迁已有缓存或对旧缓存补做 chmod。派生工具逐个核对 0555 和可执行性，保留实测模式。
 缺失/损坏只会拒绝；普通构建不隐式联网或修复。复用缓存仍逐次验证完整内容、模式/链接与
 实际工具行为；DrvFS 限制遵循[环境合同](environment.md)。新构建在 `.cache/build/` 的唯一
 工作目录生成，不混用旧对象。回退时恢复消费者和旧入口版本，保留新锁、原清单及所有原始缓存

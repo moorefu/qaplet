@@ -1,5 +1,9 @@
 # Qaplet
 
+Cosmopolitan 5.1.0 采用[上游 Windows 10 最低版本](https://github.com/jart/cosmopolitan/blob/3b5cef4ad7a0c6b5e7517491d97eaeae9565278c/README.md)。本次在 Windows x64 内核 10.0.22000 和 Windows Server 2022 CI 上验证。未逐版验证 Windows 10 或更早的 Windows Server。
+
+M3 于 2026-12-04 通过 [PR #5](https://github.com/moorefu/qaplet/pull/5) 合入。升级分支的 [M4–M8 开发基线 C](docs/reviews/qaplet-m32-full-validation.md) 固定 Cosmopolitan 5.1.0 重发包及 QuickJS 1cbb32a0。CLI 仍报告 `qaplet 0.1.0 (Embed SDK ABI 1)`。公开范围见 [Node 能力矩阵](compat/README.md)。[固定构建输入](docs/development/input-lock.md) 无需候选授权。
+
 可移植 JavaScript 应用运行时与应用交付平台。当前路线见[文档入口](docs/INDEX.md)和 [v1.5 执行计划](docs/plans/qaplet-v1-implementation-plan-v1.5.md)。既有 v1.4 M0 已完成固定输入、Ubuntu fat APE、六目标启动/I/O、ARM64 64K 和断网合同；原结论由 [Core gate](.scratch/qaplet-m0/core-evidence-gate-validation.md) 保留。
 
 [统一 v3 锁、QuickJS 目标升级和 M0-A ESM/Promise 增量](.scratch/qaplet-v15-alignment/README.md)已完成。正式 M1 已实现 Runtime、公开静态 Embed SDK、共用执行器的最小 CLI 和完整纯 C 应用；[M1 索引](.scratch/qaplet-m1/README.md)与[最终集成记录](.scratch/qaplet-m1/final-review-validation.md)记录已完成的源码、五宿主、64K、独立审查和清理后严格重放。构建使用 pinned v3 统一入口，旧分锁只作摘要绑定的组件清单。具体业务应用继续作为参考，长期原 ZIP 镜像仍是独立发布门禁。
@@ -29,15 +33,15 @@ make test-bootstrap OUT=out/wsl
 make doctor OUT=out/wsl
 ```
 
-产品构建统一在 Ubuntu 中执行；其他平台消费同一制品并验证 SDK。所需输入和构建中间文件统一保存在本仓库 `.cache/` 实体目录，报告和分发制品保存在 `out/`。首次先显式获取锁定输入；Nightly 原 ZIP 必须匹配 `toolchains/cosmocc.lock.json`，不能换成任意最新版本：
+产品构建统一在 Ubuntu 中执行。其他平台消费同一制品并验证 SDK。所需输入和构建中间文件保存在本仓库 `.cache/` 实体目录，报告和分发制品保存在 `out/`。首次显式获取锁定输入。原 ZIP 必须匹配 `toolchains/cosmocc.lock.json` 中指定来源、长度和摘要。
 
 ```sh
 make quickjs-fetch OUT=out/inputs
-# 已有匹配 ZIP 时直接使用；也可显式用下列 helper 获取锁中 GitHub artifact。
-# GH_TOKEN 仅从进程环境读取；归档过期/不可访问会失败，不切换滚动通道。
+# 已有匹配 ZIP 时直接使用。缺件时由下列 helper 按锁获取。
+# Release 公开资产无需令牌。Actions 原件只从进程环境读取 GH_TOKEN。失败时不切换通道。
 python3 scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/inputs/acquisition.json
 make toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/inputs
-# 只有缓存实际依赖 VHD 时才显式提供对应 backing 卷；当前缓存位于仓库 .cache。
+# 只有缓存实际依赖 VHD 时才显式提供对应 backing 卷。以下普通构建要求 pinned。
 make build-ape OUT=out/m0
 ```
 

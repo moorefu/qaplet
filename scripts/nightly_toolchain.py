@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Explicit Nightly acquisition and offline, fail-closed toolchain resolution."""
+"""Explicit cosmocc acquisition and offline, fail-closed toolchain resolution."""
 
 import argparse
 from datetime import datetime
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 from pathlib import PurePosixPath
 import shutil
@@ -27,17 +28,24 @@ NIGHTLY_URL = "https://cosmo.zip/pub/cosmocc/cosmocc.zip"
 UPSTREAM_REPOSITORY = "jart/cosmopolitan"
 UPSTREAM_WORKFLOW = ".github/workflows/nightly-cosmocc.yml"
 TOOLS = ("bin/cosmocc", "bin/x86_64-linux-cosmo-gcc", "bin/aarch64-linux-cosmo-gcc")
+RELEASE_API = "https://api.github.com/repos/" + UPSTREAM_REPOSITORY
 
 
 class Unavailable(Exception):
     pass
 
 
-def write_json(path, value):
+def write_json(path, value, *, exclusive=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     staged = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
-    staged.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(staged, path)
+    try:
+        staged.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        if exclusive:
+            os.link(staged, path)
+        else:
+            os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def safe_name(name):
@@ -47,9 +55,57 @@ def safe_name(name):
             and PurePosixPath(name).as_posix() == name.rstrip("/"))
 
 
+def release_source(receipt_path, archive):
+    """Bind the original GitHub responses to the measured ZIP. No signature claim."""
+    receipt = read_json(receipt_path)
+    release, ref = receipt["github_release"], receipt["github_ref"]
+    tag = release["tag_name"]
+    name = f"cosmocc-{tag}.zip"
+    assets = [item for item in release["assets"] if item["name"] == name]
+    if (type(receipt["schema_version"]) is not int or receipt["schema_version"] != 1
+            or receipt["downloaded_archive"] != archive
+            or release["draft"] is not False or release["prerelease"] is not False
+            or release["url"] != f"{RELEASE_API}/releases/{release['id']}"
+            or ref["ref"] != "refs/tags/" + tag or ref["object"]["type"] != "commit"
+            or ref["url"] != f"{RELEASE_API}/git/refs/tags/{tag}"
+            or ref["object"]["url"] != f"{RELEASE_API}/git/commits/{ref['object']['sha']}"
+            or len(assets) != 1 or assets[0]["state"] != "uploaded"):
+        raise ValueError("Release, tag or asset metadata conflict")
+    asset = assets[0]
+    acquisition = receipt["acquisition"]
+    if (acquisition["http_status"] != 200 or acquisition["url"] != asset["url"]
+            or acquisition["accept"] != "application/octet-stream"):
+        raise ValueError("Release acquisition differs from asset API")
+    if asset["url"] != f"{RELEASE_API}/releases/assets/{asset['id']}" or asset["digest"] != "sha256:" + archive["sha256"]:
+        raise ValueError("Release asset URL or digest differs")
+    github = {"repository": UPSTREAM_REPOSITORY, "tag": tag, "tag_commit": ref["object"]["sha"],
+              "release_id": release["id"], "asset_id": asset["id"], "asset_name": name,
+              "asset_sha256": archive["sha256"], "asset_size_bytes": asset["size"]}
+    source = {"kind": "official-release", "provider": "github-release", "github": github,
+              "retrieved_at": receipt["retrieved_at"], "url": asset["browser_download_url"],
+              "acquisition_report_sha256": sha256(receipt_path)}
+    validate_official_source(source, archive)
+    return source
+
+
 def validate_official_source(source, archive):
     provider = source.get("provider", "cosmo.zip")
-    if provider == "cosmo.zip":
+    if provider == "github-release":
+        github = source["github"]
+        tag = github["tag"]
+        name = f"cosmocc-{tag}.zip"
+        if (source["kind"] != "official-release" or github["repository"] != UPSTREAM_REPOSITORY
+                or set(github) != {"repository", "tag", "tag_commit", "release_id", "asset_id",
+                                   "asset_name", "asset_sha256", "asset_size_bytes"}
+                or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", tag)
+                or not re.fullmatch("[0-9a-f]{40}", github["tag_commit"]) or len(set(github["tag_commit"])) == 1
+                or any(type(github[k]) is not int or github[k] <= 0 for k in ("release_id", "asset_id", "asset_size_bytes"))
+                or github["asset_name"] != name
+                or source["url"] != f"https://github.com/{UPSTREAM_REPOSITORY}/releases/download/{tag}/{name}"):
+            raise ValueError("Invalid GitHub Release identity")
+        if {"sha256": github["asset_sha256"], "size_bytes": github["asset_size_bytes"]} != archive:
+            raise ValueError("GitHub API digest/length differs from original archive")
+    elif provider == "cosmo.zip":
         if source["url"] != NIGHTLY_URL:
             raise ValueError("official Nightly URL differs")
     elif provider == "github-actions":
@@ -74,16 +130,34 @@ def validate_official_source(source, archive):
         raise ValueError("unsupported official Nightly provider")
 
 
+def extraction_policy(identity):
+    # The original 5.1.0 asset stores 44 native tools as regular 0644 files.
+    # Never infer permissions from a filename pattern or an untrusted lock.
+    if identity != {"sha256": "cae69b5f44f1252082c8a7800c7b525dc9770ce53be2759e05b24f9c88338f17",
+                    "size_bytes": 443714885}:
+        return {"execute_bit_policy": "archive-unix-modes-v1", "normalized_executable_paths": []}
+    paths = ["bin/ape-aarch64.elf", "bin/ape-x86_64.elf", "bin/ape-x86_64.macho", "bin/assimilate",
+             "bin/clang-format", "bin/ctags", "bin/dedupe", "bin/mktemper", "bin/tlscc", "libexec/clang",
+             "bin/x86_64-linux-cosmo-elfedit", "bin/x86_64-linux-cosmo-readelf"]
+    for target in ("x86_64-linux-cosmo", "aarch64-linux-cosmo"):
+        paths.extend(f"bin/{target}-{tool}" for tool in
+                     ("addr2line", "ar", "c++", "c++filt", "gcc", "nm", "objcopy", "objdump", "ranlib", "size", "strip"))
+        paths.extend(f"libexec/gcc/{target}/16.2.0/{tool}" for tool in ("as", "cc1", "cc1plus", "collect2", "ld"))
+    return {"execute_bit_policy": "cosmocc-5.1.0-tools-v1", "normalized_executable_paths": sorted(paths)}
+
+
 def validate_lock(lock):
     try:
-        if type(lock["schema_version"]) is not int or lock["schema_version"] != 1 or lock["kind"] != "cosmocc-nightly":
-            raise ValueError("unsupported schema/kind")
         source = lock["source"]
-        if source["kind"] not in {"official-nightly", "local-import"}:
+        release = source.get("provider") == "github-release"
+        if (type(lock["schema_version"]) is not int or lock["schema_version"] != 1
+                or lock["kind"] != ("cosmocc-release" if release else "cosmocc-nightly")):
+            raise ValueError("unsupported schema/kind")
+        if source["kind"] not in ({"official-release"} if release else {"official-nightly", "local-import"}):
             raise ValueError("unknown source kind")
         if not isinstance(source["url"], str) or not isinstance(source["retrieved_at"], str):
             raise ValueError("source URL/retrieval timestamp must be strings")
-        if source["kind"] == "official-nightly":
+        if source["kind"] != "local-import":
             validate_official_source(source, lock["archive"])
         if source["kind"] == "local-import" and not source["url"].startswith("file:"):
             raise ValueError("local import requires a file URI")
@@ -119,20 +193,18 @@ def validate_lock(lock):
             if (entry["sha256"], entry["size_bytes"], entry["executable"]) != (tool["sha256"], tool["size_bytes"], True):
                 raise ValueError("compiler differs from file manifest")
         extraction = lock["extraction"]
-        if extraction["execute_bit_policy"] != "archive-unix-modes-v1":
+        if extraction != extraction_policy(lock["archive"]):
             raise ValueError("unsupported extraction execute-bit policy")
         normalized = extraction["normalized_executable_paths"]
-        if not isinstance(normalized, list) or len(set(normalized)) != len(normalized):
-            raise ValueError("invalid normalized executable manifest")
         for name in normalized:
-            if not safe_name(name) or not any(entry["path"] == name and entry["executable"] for entry in files):
+            if not any(entry["path"] == name and entry["kind"] == "file" and entry["executable"] for entry in files):
                 raise ValueError("normalized executable differs from file manifest")
         if lock["libc_source"]["status"] != "unproven" or lock["libc_source"]["commit"] is not None:
             raise ValueError("unsupported libc source mapping; separate provenance proof is required")
         if lock["source_head"] is not None:
             raise ValueError("source-head observation is unsupported by this lock version")
-    except (KeyError, TypeError, ValueError, StopIteration) as error:
-        raise ValueError("Invalid Nightly lock: " + str(error)) from error
+    except (KeyError, TypeError, ValueError, StopIteration, AttributeError) as error:
+        raise ValueError("Invalid cosmocc lock: " + str(error)) from error
 
 
 def safe_link_target(target):
@@ -220,7 +292,11 @@ def measure_tools(tree, directory, report, timeout):
     return tools
 
 
-def extract(archive, tree):
+def executable_member(item, normalized):
+    return bool(item.external_attr >> 16 & 0o111) or item.filename in normalized
+
+
+def extract(archive, tree, normalized=()):
     # Canonicalize the extraction parent too (macOS /var aliases /private/var).
     # Compare link destinations and the allowed root in the same namespace.
     tree = tree.resolve()
@@ -257,7 +333,7 @@ def extract(archive, tree):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with bundle.open(item) as source, target.open("xb") as output:
                     shutil.copyfileobj(source, output)
-                target.chmod(0o755 if mode & 0o111 else 0o644)
+                target.chmod(0o755 if executable_member(item, normalized) else 0o644)
         root = tree.resolve()
         for name, value in links.items():
             path = tree / name
@@ -335,15 +411,15 @@ def filesystem_permissions(cache_root, report):
     if not permissions["file_execute_bits_enforced"] or not permissions["directory_readonly_enforced"]:
         permissions["policy"] = "drvfs-no-metadata-v1"
         if not permissions["file_execute_bits_enforced"]:
-            permissions["limits"].append("File execute bits use original ZIP metadata because this mount cannot represent them")
+            permissions["limits"].append("File execute bits use ZIP metadata and the locked extraction policy on this mount")
         if not permissions["directory_readonly_enforced"]:
             permissions["limits"].append("Directory no-write is not representable; full entry/content/link verification remains enforced")
     return permissions
 
 
-def archive_executable_modes(archive):
+def archive_executable_modes(archive, normalized=()):
     with zipfile.ZipFile(archive) as bundle:
-        return {item.filename: bool(item.external_attr >> 16 & 0o111) for item in bundle.infolist()
+        return {item.filename: executable_member(item, normalized) for item in bundle.infolist()
                 if not item.is_dir() and not stat.S_ISLNK(item.external_attr >> 16)}
 
 
@@ -465,16 +541,18 @@ def acquire(args, report, directory):
     if args.operation == "fetch" and args.lock.exists():
         locked = supply_lock(args)
         validate_lock(locked)
+        report["expected_url"] = locked["source"]["url"]
         if (args.cache_dir / locked["archive"]["sha256"]).exists():
             return resolve(args, report, directory)
-        if locked["source"].get("provider") == "github-actions" and not args.archive:
-            raise Unavailable("GitHub Nightly cache missing: explicitly obtain the locked artifact URL and import with --archive and its acquisition receipt; canonical rolling-channel fallback is forbidden")
+        if locked["source"].get("provider") in ("github-actions", "github-release") and not args.archive:
+            kind = "release asset" if locked["kind"] == "cosmocc-release" else "Actions artifact"
+            raise Unavailable(f"GitHub {kind} cache missing: obtain the locked ZIP and import with --archive; rolling-channel fallback is forbidden")
     if args.operation == "bump" and not args.lock.is_file():
         raise Unavailable("No existing lock to bump; use explicit fetch")
     if args.operation == "bump":
         validate_lock(supply_lock(args))
         report["previous_lock_sha256"] = sha256(args.lock)
-    official_input = not args.archive or args.acquisition_report or (locked and locked["source"]["kind"] == "official-nightly")
+    official_input = not args.archive or args.acquisition_report or (locked and locked["source"]["kind"] != "local-import")
     filesystem = mounted_filesystem(args.cache_dir)
     if (official_input and "wsl" in report["host"]["kernel"].lower() and args.backing_dir is None
             and not (filesystem and filesystem["drvfs"])):
@@ -492,7 +570,16 @@ def acquire(args, report, directory):
             source = download(args, report, directory, archive)
         identity = {"sha256": sha256(archive), "size_bytes": archive.stat().st_size}
         report["downloaded_archive"] = identity
-        if args.acquisition_report:
+        if args.operation == "select-release":
+            source = release_source(args.acquisition_report, identity)
+            report["expected_url"] = source["url"]
+            if identity["sha256"] != args.expected_sha256 or source["github"]["tag_commit"] != args.tag_commit:
+                raise ValueError("Release differs from approved archive or tag commit")
+        elif args.acquisition_report and locked and locked["kind"] == "cosmocc-release":
+            source = release_source(args.acquisition_report, identity)
+            if source != locked["source"]:
+                raise ValueError("Release receipt differs from locked source")
+        elif args.acquisition_report:
             source = import_receipt(args, identity)
         if locked and identity != locked["archive"]:
             raise ValueError("Downloaded/imported archive differs from locked SHA-256/length; only explicit bump may change inputs")
@@ -501,10 +588,11 @@ def acquire(args, report, directory):
         check_space(args, report, max(args.min_free_bytes, expanded_bytes + 512 * 1024**2))
         tree = candidate / "tree"
         tree.mkdir()
-        extract(archive, tree)
-        extraction = {"execute_bit_policy": "archive-unix-modes-v1", "normalized_executable_paths": []}
+        extraction = extraction_policy(identity)
+        normalized = extraction["normalized_executable_paths"]
+        extract(archive, tree, normalized)
         permissions = filesystem_permissions(args.cache_dir, report)
-        modes = archive_executable_modes(archive) if not permissions["file_execute_bits_enforced"] else None
+        modes = archive_executable_modes(archive, normalized) if not permissions["file_execute_bits_enforced"] else None
         files = manifest(tree, modes)
         if any(not next((entry["executable"] for entry in files if entry["path"] == tool), False) for tool in TOOLS):
             raise ValueError("Required compiler is missing or not executable in archive metadata")
@@ -513,6 +601,9 @@ def acquire(args, report, directory):
                 "tools": tools, "files": files, "source_head": None, "extraction": extraction,
                 "libc_source": {"status": "unproven", "commit": None,
                     "reason": "No verified mapping from this Nightly archive to a Cosmopolitan source commit"}}
+        if args.operation == "select-release":
+            lock["kind"] = "cosmocc-release"
+            lock["libc_source"]["reason"] = "Release metadata does not independently prove the bundled libc source"
         if locked:
             if tools != locked["tools"] or lock["files"] != locked["files"] or extraction != locked["extraction"]:
                 raise ValueError("Restored compiler/extracted content differs from lock")
@@ -520,15 +611,25 @@ def acquire(args, report, directory):
             lock = locked
         validate_lock(lock)
         destination = args.cache_dir / identity["sha256"]
-        if destination.exists():
-            check_cache(lock, destination, report)
-        else:
-            os.rename(candidate, destination)
-            freeze(destination)
-            check_cache(lock, destination, report)
+        publish_cache(lock, candidate, destination, report)
         if not locked:
-            write_json(args.lock, lock)
+            write_json(args.lock, lock, exclusive=args.operation == "select-release")
         return lock, destination / "tree"
+
+
+def publish_cache(lock, candidate, destination, report):
+    if destination.exists() or destination.is_symlink():
+        check_cache(lock, destination, report)
+        return
+    freeze(candidate)
+    check_cache(lock, candidate, report)
+    try:
+        os.rename(candidate, destination)
+    except OSError:
+        if not destination.exists():
+            raise
+        # Another supplier may have published the same digest concurrently.
+        check_cache(lock, destination, report)
 
 
 def check_cache(lock, cache, report):
@@ -541,7 +642,8 @@ def check_cache(lock, cache, report):
     if archive.stat().st_size != lock["archive"]["size_bytes"] or sha256(archive) != lock["archive"]["sha256"]:
         raise ValueError("Locked archive length/SHA-256 mismatch")
     permissions = filesystem_permissions(cache.parent, report)
-    modes = archive_executable_modes(archive) if not permissions["file_execute_bits_enforced"] else None
+    normalized = extraction_policy(lock["archive"])["normalized_executable_paths"]
+    modes = archive_executable_modes(archive, normalized) if not permissions["file_execute_bits_enforced"] else None
     if manifest(tree, modes) != lock["files"]:
         raise ValueError("Extracted cache manifest mismatch")
     if os.name != "nt" and any(path.stat().st_mode & 0o222 for path in [cache, archive, tree, *tree.rglob("*")]
@@ -551,10 +653,11 @@ def check_cache(lock, cache, report):
 
 def resolve(args, report, directory):
     if not args.lock.is_file():
-        raise Unavailable("Nightly lock is missing; run explicit fetch")
+        raise Unavailable("Toolchain lock is missing; run explicit fetch")
     lock = supply_lock(args)
     validate_lock(lock)
-    if lock["source"]["kind"] != "official-nightly" and not args.allow_local_import:
+    report["expected_url"] = lock["source"]["url"]
+    if lock["source"]["kind"] == "local-import" and not args.allow_local_import:
         raise ValueError("Local-import lock is not official Nightly; fixture use requires --allow-local-import")
     cache = args.cache_dir / lock["archive"]["sha256"]
     check_cache(lock, cache, report)
@@ -564,14 +667,29 @@ def resolve(args, report, directory):
     return lock, cache / "tree"
 
 
+def protect_selection_report(path):
+    if not path.is_file():
+        return
+    try:
+        previous = read_json(path)
+    except (ValueError, UnicodeError):
+        # Ordinary commands replace stale failure reports as before.
+        return
+    if isinstance(previous, dict) and (previous.get("operation") == "select-release"
+                                       or previous.get("kind") == "cosmocc-release"):
+        raise ValueError("Existing Release selection must be retained, choose a new report path")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("download", "fetch", "bump", "verify", "path"))
+    parser.add_argument("operation", choices=("download", "fetch", "bump", "verify", "path", "select-release"))
+    parser.add_argument("--expected-sha256", help="independently approved original Release ZIP")
+    parser.add_argument("--tag-commit", help="independently approved Release commit")
     parser.add_argument("--lock", type=Path, default=ROOT / "toolchains/cosmocc.lock.json")
     parser.add_argument("--fixture-lock", action="store_true", help="isolated historical supply tests only; cannot select product inputs")
     parser.add_argument("--controlled-probe", action="store_true", help="verify complete candidate inputs without a product build claim")
     parser.add_argument("--cache-dir", type=Path, default=ROOT / ".cache/toolchains/cosmocc")
-    parser.add_argument("--report", type=Path, default=ROOT / "out/nightly-toolchain.json")
+    parser.add_argument("--report", type=Path)
     parser.add_argument("--archive", type=Path, help="explicit local ZIP import; cannot authenticate official origin")
     parser.add_argument("--acquisition-report", type=Path, help="successful official download receipt, rechecked against imported bytes")
     parser.add_argument("--download-to", type=Path, help="output ZIP for explicit download-only operation")
@@ -582,10 +700,28 @@ def main():
                         help="free-space safety floor; ZIP expansion is checked separately")
     parser.add_argument("--backing-dir", type=Path, help="mounted physical volume containing the WSL VHD, e.g. /mnt/c")
     args = parser.parse_args()
+    if args.report is None:
+        args.report = (ROOT / "out" / "release-selections" / (uuid.uuid4().hex + ".json")
+                       if args.operation == "select-release" else ROOT / "out/nightly-toolchain.json")
+    # Version subprocesses run at the checkout root, which may differ from the caller.
+    args.cache_dir = args.cache_dir.absolute()
     if not 1 <= args.timeout <= 300 or not 1 <= args.download_timeout <= 3600 or args.min_free_bytes < 1:
         parser.error("timeout must be 1–300, download-timeout 1–3600 and min-free-bytes positive")
     if args.acquisition_report and not args.archive:
         parser.error("--acquisition-report requires --archive")
+    from workflow_support import guard_evidence_outputs
+    fresh_report = args.operation == "select-release" or not args.report.exists()
+    try:
+        guard_evidence_outputs([args.report], [], roots=[ROOT / "toolchains", args.cache_dir],
+                               files=[args.lock, args.archive, args.acquisition_report, args.download_to])
+        protect_selection_report(args.report)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.operation == "select-release":
+        target = args.report.absolute()
+        if (target.exists() or target.is_symlink() or target != target.resolve() or not target.is_relative_to(ROOT / "out")
+                or target in {p.resolve() for p in (args.lock, args.archive, args.acquisition_report) if p}):
+            parser.error("Release selection requires a new separate physical report under out/")
     directory = args.report.resolve().parent / "evidence" / str(uuid.uuid4())
     directory.mkdir(parents=True)
     report = {"report_kind": "nightly-toolchain", "schema_version": 1,
@@ -603,13 +739,21 @@ def main():
             "runner_arch": "RUNNER_ARCH", "image_os": "ImageOS", "image_version": "ImageVersion",
         }.items()}
     try:
-        if args.fixture_lock:
+        if args.operation == "select-release":
+            if platform.system() != "Linux" or platform.freedesktop_os_release().get("ID") != "ubuntu":
+                raise Unavailable("Release component selection requires an Ubuntu producer")
+            if (args.fixture_lock or not args.archive or not args.acquisition_report or not args.expected_sha256
+                    or not args.tag_commit or args.lock.exists() or args.lock.is_symlink()
+                    or args.lock.absolute() != args.lock.resolve()
+                    or not args.lock.resolve().is_relative_to((ROOT / "out").resolve())):
+                raise ValueError("Release selection requires approved inputs and a new component manifest under out/")
+        elif args.fixture_lock:
             fixture_only(args.lock, ROOT / "toolchains/cosmocc.lock.json")
             report["fixture_only"] = True
         else:
             locked = attach(report, consumption_purpose(args.operation, args.controlled_probe))
             report["controlled_probe"] = args.controlled_probe
-            locked.component("cosmocc", args.lock)
+            report["expected_url"] = locked.component("cosmocc", args.lock)["source"]["url"]
             if args.operation in ("bump", "download"):
                 raise ValueError("Production acquisition uses the v3 fixed artifact; rolling Nightly download/bump is forbidden")
         if args.operation == "download":
@@ -630,7 +774,7 @@ def main():
             report.update(status="pass", reason="Official HTTPS bytes measured only; compiler/cache validation has not run",
                           download_path=str(args.download_to.resolve()))
         else:
-            lock, tree = (acquire(args, report, directory) if args.operation in {"fetch", "bump"}
+            lock, tree = (acquire(args, report, directory) if args.operation in {"fetch", "bump", "select-release"}
                           else resolve(args, report, directory))
             report.update(status="pass", reason="Archive, full extracted content and compiler versions measured; product probes remain unexecuted",
                           toolchain=lock, resolved_path=str(tree.resolve()))
@@ -642,13 +786,22 @@ def main():
     report["cases"] = [case_record("nightly." + args.operation, report["status"], report["reason"],
         started_at=report["started_at"], finished_at=report["finished_at"],
         commands=report["commands"], toolchain=report["toolchain"],
-        expected={"official_url": NIGHTLY_URL, "operation": args.operation},
+        expected={"official_url": (report.get("toolchain") or {}).get("source", {}).get("url", report.get("expected_url")),
+                  "operation": args.operation},
         actual={key: report[key] for key in ("downloaded_archive", "resolved_path") if key in report},
         artifact=({**report["downloaded_archive"], "path": report.get("download_path"), "kind": "cosmocc-original-zip"}
                   if "downloaded_archive" in report else None),
         exit_code=(report["commands"][-1]["exit_code"] if report["commands"] else None),
         timeout_seconds=args.timeout)]
-    write_json(args.report, report)
+    try:
+        protect_selection_report(args.report)
+        write_json(args.report, report, exclusive=fresh_report)
+    except ValueError as error:
+        parser.error(str(error))
+    except FileExistsError:
+        parser.error("Report was created concurrently, refusing to replace it")
+    if args.operation == "select-release":
+        print("Release selection report", args.report, file=sys.stderr)
     if report["status"] == "pass" and args.operation == "path":
         print(report["resolved_path"])
     else:

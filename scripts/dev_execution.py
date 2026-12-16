@@ -73,7 +73,10 @@ def frozen_sdk(args, context, output, report, environment):
     source = output / 'source'
     report['source_snapshot'] = {'commit': commit, 'source_checkout': str(repo), 'path': str(source),
                                  'scope': 'Explicit committed source; uncommitted work is outside this build'}
-    report['planned_commands'] = [sdk_command(source, cache, output)]
+    build = sdk_command(source, cache, output)
+    if args.controlled_probe:
+        build.append('--controlled-probe')
+    report['planned_commands'] = [build]
     if args.plan:
         return
     source.mkdir()
@@ -86,13 +89,15 @@ def frozen_sdk(args, context, output, report, environment):
     rows = inventory(source)
     report['source_snapshot']['files'] = rows
     write_json(output / 'source-snapshot.json', report['source_snapshot'])
-    record_command(report, output, 'sdk-build', sdk_command(source, cache, output), args.timeout, source, environment)
+    record_command(report, output, 'sdk-build', build, args.timeout, source, environment)
     verify_inventory(source, rows)
     # Successful compiler exit alone is not a successful SDK producer.
     import json
     producer = json.loads((output / 'sdk-build.json').read_text(encoding='utf-8'))
     if producer.get('status') != 'pass' or producer.get('sdk_recipe', {}).get('git_commit') != commit:
         raise ValueError('Frozen SDK producer did not prove the selected source')
+    if producer.get('controlled_probe', False) is not args.controlled_probe:
+        raise ValueError('Frozen SDK producer used a different validation scope')
 
 
 def native_check(args, context, output, report, environment):

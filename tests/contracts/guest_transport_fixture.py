@@ -34,7 +34,7 @@ body = "".join(token + " " + line + "\n" for line in (
     "CASE probe STDOUT Zml4dHVyZQo=", "CASE probe STDERR ", "CASE probe END 2026-11-03T10:55:26Z",
     "HASH_AFTER /payload/probe " + hashlib.sha256(files["payload/probe"]).hexdigest(), "DONE "))
 mode = os.environ.get("QAPLET_TRANSPORT_FIXTURE", "console-loss")
-if mode in ("sdk-late-success", "sdk-valid"):
+if mode in ("sdk-late-success", "sdk-valid", "sdk-overlap"):
     sdk_payloads = sorted((name, content) for name, content in files.items()
                           if name.startswith("payload/") and name != "payload/probe")
     body = token + " INIT_SHA256 " + hashlib.sha256(files["init"]).hexdigest() + "\n" + body
@@ -43,18 +43,21 @@ if mode in ("sdk-late-success", "sdk-valid"):
         for record in ("HASH", "HASH_AFTER"):
             boundary = token + " " + record + " /payload/probe "
             body = body.replace(boundary, f"{token} {record} /{name} {digest}\n" + boundary)
-    end = "11.01" if mode == "sdk-late-success" else "10.25"
-    body = body.replace("CASE probe EXIT 7", f"CASE probe UPTIME 10.00 {end}\n" + token + " CASE probe EXIT 7")
-    cases = ["qaplet-host.m3-cjs"]
-    if b"qaplet-host.facts" in files["init"]:
-        cases.append("qaplet-host.facts")
-    for case in cases:
-        body = body.replace(token + " DONE ", "".join(token + " " + line + "\n" for line in (
-            "CASE " + case + " CWD /", "CASE " + case + " START 2026-11-03T10:55:28Z",
-            "CASE " + case + " UPTIME 12.00 12.10", "CASE " + case + " EXIT 0",
-            "CASE " + case + " STDOUT ", "CASE " + case + " STDERR ",
-            "CASE " + case + " END 2026-11-03T10:55:28Z",
-        )) + token + " DONE ")
+    # The combined SDK and standalone deadline fixtures order their commands differently.
+    prefix = body[:body.index(token + " CASE probe CWD")]
+    suffix = body[body.index(token + " HASH_AFTER"):]
+    cases = re.findall(r"CASE ([\w.-]+) CWD ", files["init"].decode("utf-8"))
+    records = []
+    for index, case in enumerate(cases):
+        start = 10 if mode == "sdk-overlap" else 10 + 2 * index
+        late = case == "probe" and mode == "sdk-late-success"
+        end = f"{start + 1}.01" if late else f"{start}.25"
+        stamp = f"2026-11-03T10:55:{26 + 2 * index}Z"
+        for value in ("CWD /", "START " + stamp, f"UPTIME {start}.00 {end}",
+                      "EXIT 7" if case == "probe" else "EXIT 0",
+                      "STDOUT Zml4dHVyZQo=" if case == "probe" else "STDOUT ", "STDERR ", "END " + stamp):
+            records.append(f"{token} CASE {case} {value}\n")
+    body = prefix + "".join(records) + suffix
 console = "\n".join(line for line in body.splitlines() if " CASE probe START " not in line) + "\n"
 if mode == "missing-channel":
     console = body

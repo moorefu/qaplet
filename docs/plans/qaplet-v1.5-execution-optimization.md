@@ -1,5 +1,11 @@
 # Qaplet v1.5 执行与交付优化
 
+2026-12-16 [Profile V2](qaplet-ci-execution-profile-v2.md) 的 [P0 托管结果](../reviews/qaplet-ci-p0-hosted.md)已验证开发定向、普通集成和高风险 Full。保留[现行入口](../development/ci.md#fast--cross--full)、双端候选长测和独立 RC 责任。以下旧策略及耗时用于历史对照。
+
+[B](../reviews/qaplet-m31-full-validation.md) 和 [C](../reviews/qaplet-m32-full-validation.md) 已完成各自的依赖验收。M4–M8 从 C 开发，保留 A 和 B 回滚入口。继续按本地 Fast、受影响的 Cross 和稳定候选 Full 分层执行。
+
+2026-12-14 补充。M3 已提交正式原件并合入，下面关于早期 CI 暂停的记载仅描述当时状态。[两次升级](qaplet-m3-dependency-upgrade-plan.md)各自冻结输入和 Ubuntu 供应，优先本地热缓存及同字节定向验证。选定候选后再做五原生、64 KiB、离线、长测、严格回读和审查。组内变更配方必须另记身份。缺少原生结果保留 blocked，不以旧 CI 或来宾替代。
+
 2026-11-05。依据用户工程效率任务书实施，覆盖旧计划中关于开发调度的过期描述；不修改 M2 Q1–Q53、M0/M1 已验收合同或已声明平台。当前开发以本地 Ubuntu 构建、Linux/Windows 消费同一供应字节为主。远程 CI 因用户确认的付款前置问题暂不执行；本地通过不能代替远端通过。
 
 ## 当前基线

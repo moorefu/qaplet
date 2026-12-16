@@ -41,7 +41,7 @@
           "if": "${{ steps.scope.outputs.svc_job == 'true' }}"
         },
         {
-          "name": "Acquire exact locked Nightly",
+          "name": "Acquire exact locked cosmocc archive",
           "env": {
             "GH_TOKEN": "${{ github.token }}"
           },

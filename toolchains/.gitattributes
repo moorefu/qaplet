@@ -1,2 +1,5 @@
 *.sh text eol=lf
 cosmocc.acquisition.json -text
+history/*-cosmocc.acquisition.json -text
+# The original Actions receipt includes CRLF in the digest-bound bytes.
+history/m3-998e8a41-cosmocc.acquisition.json whitespace=cr-at-eol

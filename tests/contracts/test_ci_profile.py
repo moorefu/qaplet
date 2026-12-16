@@ -1,0 +1,279 @@
+"""Execution Profile V2: feedback is not a candidate qualification."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import ci_tiers
+
+
+class Profile(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        directory = Path(temp.name)
+        self.args = SimpleNamespace(event_json=directory / "event.json", changed_paths=directory / "paths.json",
+                                    needs_json=directory / "jobs.json")
+
+    def select(self, path, name="push", ref="refs/heads/topic", **inputs):
+        self.args.event_name, self.args.ref = name, ref
+        self.args.event_json.write_text(json.dumps({"inputs": inputs}), encoding="utf-8")
+        self.args.changed_paths.write_text(json.dumps([path] if path else []), encoding="utf-8")
+        return ci_tiers.plan(self.args)
+
+    def test_scope_and_dependencies(self):
+        for path, groups, targets in (
+            ("src/node_path_prelude.js", {"files", "modules"}, ["linux-x64", "win-x64"]),
+            ("src/node_files_windows.inc", {"files", "modules", "endurance"}, ["win-x64"]),
+            ("src/node_stream.js", {"buffer-stream", "process"}, ["linux-x64"]),
+            ("src/node_readline.c", {"terminal", "applications"}, ["linux-x64"]),
+            ("src/node_package_resolver.c", {"modules", "files"}, ["linux-x64", "win-x64"]),
+            ("src/modules.c", {"modules", "files", "applications", "sdk", "endurance"}, ["linux-x64", "win-x64"]),
+            ("src/host_module.c", {"modules", "process"}, ["linux-x64", "win-x64"]),
+        ):
+            with self.subTest(path=path):
+                value = self.select(path)
+                self.assertTrue(groups <= set(value["m3_groups"].split(",")))
+                self.assertEqual([row["target"] for row in value["m3_matrix"]["include"]], targets)
+                self.assertEqual(value["extended_targets"], [])
+                self.assertEqual(value["pending_required"], ["integration"])
+                self.assertEqual(value["planned_groups"], ["network", "packaging", "large-assets"])
+                self.assertEqual(value["execution_status"], "not_run")
+                integration = self.select(path, "pull_request")
+                self.assertEqual((integration["tier"], integration["m3_mode"]), ("cross", "native"))
+                self.assertEqual(len(integration["m3_matrix"]["include"]), 5)
+        for name in ("push", "pull_request"):
+            for path in ("README.md", "docs/guides/intro.md", ".scratch/demo/README.md"):
+                docs = self.select(path, name)
+                self.assertEqual(docs["m3_mode"], "none")
+                self.assertFalse(any(docs["workflow_scope"].values()))
+        self.args.changed_paths.write_text(json.dumps(["src/values.c", "tests/native/sdk_process_winchild.c"]),
+                                           encoding="utf-8")
+        self.args.event_name = "push"
+        mixed = ci_tiers.plan(self.args)
+        self.assertEqual([row["target"] for row in mixed["m3_matrix"]["include"]], ["linux-x64", "win-x64"])
+
+    def test_development_cannot_grant_qualification(self):
+        for path in (".scratch/qaplet-m2/issues/27-strict-m2-evidence-gate.md", ".scratch/demo/issues/01-demo.md",
+                     "include/qaplet.h", "scripts/ci_tiers.py", "scripts/sdk.py", "src/loop.c", "src/process.c",
+                     "src/work.c", "src/new.c", "toolchains/qaplet.lock.json", "third_party/quickjs/source.lock.json",
+                     "docs/development/node-files.md", "docs/plans/qaplet-release-roadmap.md",
+                     "examples/SDK-README.md", "scripts/evidence_m3_native.py", "scripts/m2_process.py",
+                     ".github/workflows/m0.yml", None):
+            with self.subTest(path=path):
+                feedback = self.select(path, ref="refs/heads/codex/m3.1-cosmocc-5.1.0")
+                self.assertEqual(feedback["m3_mode"], "targeted")
+                self.assertEqual(feedback["pending_required"], ["full-qualification"])
+                self.assertFalse(feedback["run_full"])
+                self.assertFalse(feedback["release_ready"])
+                admission = self.select(path, "pull_request")
+                self.assertTrue(admission["run_full"])
+                self.assertEqual(admission["m3_mode"], "extended")
+                self.assertEqual(admission["extended_targets"], ["linux-x64", "win-x64"])
+
+    def test_real_diff_keeps_both_sides_of_rename_and_blocks_missing_base(self):
+        directory = self.args.event_json.parent
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=CI", "-c", "user.email=ci@localhost",
+                                            *args], cwd=directory, text=True).strip()
+        git("init", "-q")
+        (directory / "contract.h").write_text("public", encoding="utf-8")
+        git("add", "contract.h")
+        git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        git("mv", "contract.h", "README.md")
+        git("commit", "-qm", "rename")
+        head = git("rev-parse", "HEAD")
+        self.args.changed_paths = None
+        self.args.ref = "refs/heads/topic"
+        environment = dict(os.environ, GITHUB_ACTIONS="false")
+        with patch.object(ci_tiers, "ROOT", directory), patch.object(ci_tiers, "identity", return_value={"sha256": "lock"}), \
+                patch.object(os, "environ", environment):
+            for name, payload in (("push", {"before": base, "after": head}),
+                                  ("pull_request", {"pull_request": {"base": {"sha": base}, "head": {"sha": head}}})):
+                self.args.event_name = name
+                tested = head if name == "push" else "a" * 40
+                environment["GITHUB_SHA"] = tested
+                event = dict(payload, repository={"default_branch": "main", "token": "private"}, commits=["private"])
+                if name == "pull_request":
+                    event["pull_request"] = dict(payload["pull_request"], body="private")
+                self.args.event_json.write_text(json.dumps(event), encoding="utf-8")
+                result = ci_tiers.plan(self.args)
+                self.assertEqual(result["event_inputs"], dict(payload, repository={"default_branch": "main"}))
+                self.assertNotIn("private", json.dumps(result))
+                self.assertEqual(result["commit"], tested)
+                self.assertEqual(result["changed_paths"], ["README.md", "contract.h"])
+                self.assertEqual(result["deleted_paths"], ["contract.h"])
+                self.assertEqual(result["admission_tier"], "full")
+                jobs = self.jobs(result)
+                self.args.event_json.write_text(json.dumps(result), encoding="utf-8")
+                del environment["GITHUB_SHA"]
+                self.assertEqual(self.gate(jobs)["plan_id"], result["plan_id"])
+                result["event_inputs"]["repository"]["default_branch"] = "other"
+                self.args.event_json.write_text(json.dumps(result), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "plan_id"):
+                    self.gate(jobs)
+            self.args.event_name = "push"
+            (directory / "src").mkdir()
+            (directory / "src/node_stream_new.c").write_text("new", encoding="utf-8")
+            git("add", "src/node_stream_new.c")
+            git("commit", "-qm", "add")
+            self.args.event_json.write_text(json.dumps({"before": head, "after": git("rev-parse", "HEAD")}),
+                                            encoding="utf-8")
+            added = ci_tiers.plan(self.args)
+            self.assertEqual(added["added_paths"], ["src/node_stream_new.c"])
+            self.assertEqual(added["admission_tier"], "full")
+            for invalid in (None, "1" * 40, "--stat"):
+                self.args.event_json.write_text(json.dumps({"before": invalid, "after": head}), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    ci_tiers.plan(self.args)
+
+    def test_local_plan_replays_only_validated_dispatch_inputs(self):
+        directory = self.args.event_json.parent
+        retained = directory / "plan.json"
+        replayed = directory / "replayed.json"
+        command = [sys.executable, str(ROOT / "scripts/ci_tiers.py"), "plan", "--event-name", "workflow_dispatch",
+                   "--ref", "refs/heads/main", "--event-json"]
+        environment = dict(os.environ, GITHUB_ACTIONS="false", GITHUB_SHA="a" * 40)
+        for inputs in ({"tier": "full"}, {"workload": "native-and-soak"}):
+            event = {"inputs": dict(inputs, token="private"), "repository": {"default_branch": "main", "url": "private"}}
+            self.args.event_json.write_text(json.dumps(event), encoding="utf-8")
+            subprocess.run([*command, self.args.event_json, "--report", retained], env=environment, check=True,
+                           capture_output=True, timeout=20)
+            original = json.loads(retained.read_text(encoding="utf-8"))
+            self.assertEqual(original["event_inputs"], {"inputs": inputs, "repository": {"default_branch": "main"}})
+            self.assertTrue(original["write_cache"])
+            self.assertNotIn("private", json.dumps(original))
+            subprocess.run([*command, retained, "--commit", original["commit"], "--report", replayed],
+                           env=dict(environment, GITHUB_SHA="b" * 40), check=True, capture_output=True, timeout=20)
+            self.assertEqual(json.loads(replayed.read_text(encoding="utf-8"))["plan_id"], original["plan_id"])
+
+    def test_actions_gate_requires_runner_event_even_for_a_matching_retained_plan(self):
+        tested = "a" * 40
+        runner_event = self.args.event_json
+        self.args.changed_paths = self.args.needs_json = self.args.commit = None
+        self.args.event_name, self.args.ref = "workflow_dispatch", "refs/heads/main"
+        runner_event.write_text('{"inputs":{"tier":"full"}}', encoding="utf-8")
+        runner = dict(os.environ, GITHUB_ACTIONS="true", GITHUB_SHA=tested, GITHUB_REF=self.args.ref,
+                      GITHUB_EVENT_NAME=self.args.event_name, GITHUB_EVENT_PATH=str(runner_event))
+        with patch.object(os, "environ", runner), \
+                patch.object(ci_tiers, "git_read", return_value=tested.encode()):
+            original = ci_tiers.plan(self.args)
+            runner["CI_JOB_RESULTS"] = json.dumps(self.jobs(original))
+            retained = runner_event.with_name("plan.json")
+            retained.write_text(json.dumps(original), encoding="utf-8")
+            self.args.event_json = retained
+            self.assertEqual(ci_tiers.m3_gate(self.args)["plan_id"], original["plan_id"])
+            runner["GITHUB_EVENT_PATH"] = str(retained)
+            with self.assertRaisesRegex(ValueError, "local replay"):
+                ci_tiers.m3_gate(self.args)
+            self.args.needs_json = runner_event.with_name("unused.json")
+            for gate in (ci_tiers.m3_gate, ci_tiers.required_gate):
+                with self.assertRaisesRegex(ValueError, "actual job results"):
+                    gate(self.args)
+
+    def jobs(self, selection):
+        outputs = {key: ci_tiers.output_value(selection[key]) for key in ci_tiers.M3_OUTPUTS}
+        jobs = {"m3-plan": {"result": "success", "outputs": outputs}}
+        selected = {"none": [], "native": ["native"], "targeted": ["targeted"],
+                    "extended": ["native", "extended-endurance"]}[selection["m3_mode"]]
+        if selection["stage"] == "integration" and selection["m3_mode"] != "none":
+            selected.append("pr-replay")
+        for name in ("supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"):
+            run = name in selected or bool(selected) and name in ("supply", "oracle-inputs")
+            jobs[name] = {"result": "success" if run else "skipped"}
+        jobs["pr-replay"]["outputs"] = {"plan_id": selection["plan_id"], "mode": selection["m3_mode"]}
+        for name, prefixes, start in (("supply", ("", "sdk-", "c-"), 1), ("oracle-inputs", ("", "npm-", "typescript-"), 4)):
+            jobs[name]["outputs"] = {key + "artifact-id": str(index) for index, key in enumerate(prefixes, start)}
+        return jobs
+
+    def gate(self, jobs):
+        self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
+        return ci_tiers.m3_gate(self.args)
+
+    def test_gate_requires_exact_jobs_artifacts_and_plan(self):
+        for name, path, mode, inputs in (
+                ("push", "README.md", "none", {}),
+                ("push", "src/node_files_windows.inc", "targeted", {}),
+                ("pull_request", "src/node_stream.js", "native", {}),
+                ("pull_request", "include/qaplet.h", "extended", {}),
+                ("workflow_dispatch", None, "native", {"workload": "native"}),
+                ("workflow_dispatch", None, "targeted", {"tier": "fast"}),
+                ("workflow_dispatch", None, "extended", {"workload": "native-and-soak"}),
+                ("workflow_dispatch", None, "extended", {"tier": "full"}),
+                ("push", None, "extended", {})):
+            ref = "refs/tags/v1.0-rc1" if name == "push" and not path else "refs/heads/topic"
+            selection = self.select(path, name, ref, **inputs)
+            self.assertEqual(selection["m3_mode"], mode)
+            if name == "workflow_dispatch" and mode != "extended":
+                self.assertIn("full-qualification", selection["pending_required"])
+            if "workload" in inputs:
+                self.assertIn("m0-full", selection["pending_required"])
+            result = self.gate(self.jobs(selection))
+            self.assertFalse(result["release_ready"])
+            for job in result["selected_jobs"]:
+                for state in ("cancelled", "failure", "skipped", "timed_out", "not_run", None):
+                    jobs = self.jobs(selection)
+                    jobs[job]["result"] = state
+                    with self.assertRaises(ValueError):
+                        self.gate(jobs)
+            for key in ci_tiers.M3_OUTPUTS:
+                jobs = self.jobs(selection)
+                jobs["m3-plan"]["outputs"][key] = "forged"
+                with self.assertRaises(ValueError):
+                    self.gate(jobs)
+            jobs = self.jobs(selection)
+            del jobs["extended-endurance"]
+            with self.assertRaises(ValueError):
+                self.gate(jobs)
+            if mode != "none":
+                jobs = self.jobs(selection)
+                del jobs["supply"]["outputs"]["sdk-artifact-id"]
+                with self.assertRaises(ValueError):
+                    self.gate(jobs)
+
+    def test_build_rejects_successful_but_inconsistent_workflow(self):
+        for path, wrong_mode in (("src/modules.c", "extended"), ("include/qaplet.h", "native")):
+            jobs = self.jobs(self.select(path, "pull_request"))
+            for mode in (None, wrong_mode):
+                jobs["pr-replay"]["outputs"]["mode"] = mode
+                with self.assertRaisesRegex(ValueError, "strict PR replay"):
+                    self.gate(jobs)
+        self.args.commit = "a" * 40
+        value = self.select("include/qaplet.h", "pull_request")
+        jobs = self.jobs(value)
+        self.assertEqual(self.gate(jobs)["plan_id"], value["plan_id"])
+        jobs["pr-replay"]["outputs"]["plan_id"] = "forged"
+        with self.assertRaisesRegex(ValueError, "strict PR replay"):
+            self.gate(jobs)
+        self.args.commit = "b" * 40
+        with self.assertRaisesRegex(ValueError, "plan_id"):
+            self.gate(self.jobs(value))
+        self.args.commit = value["commit"]
+        outputs = {key: ci_tiers.output_value(value[key]) for key in ci_tiers.TIER_OUTPUTS}
+        jobs = {name: {"result": "success"} for name in
+                ("tier-plan", "m3", "portable-build", "native-startup", "startup-matrix", "full-core",
+                 "page-plan", "arm64-page-gaps", "offline-rebuild")}
+        jobs["fast"] = {"result": "skipped"}
+        jobs["tier-plan"]["outputs"] = outputs
+        jobs["page-plan"]["outputs"] = {"needs_guest": "true"}
+        jobs["m3"]["outputs"] = {"plan_id": value["plan_id"]}
+        self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
+        self.assertFalse(ci_tiers.required_gate(self.args)["evidence_verified"])
+        for job, key in (("m3", "plan_id"), ("tier-plan", "native_matrix"), ("tier-plan", "run_full")):
+            previous = jobs[job]["outputs"].pop(key)
+            self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                ci_tiers.required_gate(self.args)
+            jobs[job]["outputs"][key] = previous
+        jobs["m3"]["result"] = "skipped"
+        self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            ci_tiers.required_gate(self.args)

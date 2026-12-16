@@ -7,14 +7,63 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from input_fixtures import current_input_identity
+from input_fixtures import current_fixture_scope
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/native_io.py"
 
 
 class NativeIOContract(unittest.TestCase):
+    @patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path])
+    def test_arm64_loader_route_never_falls_back_to_the_official_file_on_64k(self):
+        from startup import BuildError, probe_arm_loader, probe_loader
+        from types import SimpleNamespace
+        identity, controlled, _ = current_fixture_scope()
+        producer = dict(report_kind="native-io", input_lock=identity, controlled_probe=controlled)
+        official = probe_arm_loader(producer, 4096, controlled)
+        self.assertEqual(official["size_bytes"], 9072)
+        host = dict(os="Linux", execution_arch="aarch64", page_size=65536)
+        with self.assertRaisesRegex(BuildError, "derived portable helper"):
+            probe_arm_loader(producer, 65536, controlled)
+        with self.assertRaisesRegex(BuildError, "derived portable helper"):
+            probe_loader(SimpleNamespace(loader=Path("unused"), controlled_probe=controlled),
+                         {"host": host}, producer)
+
+    def test_shared_delete_preserves_handle_and_denial_preserves_both_names(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from native_io_windows import RenameScenario, replacement_matches
+        for source in (True, False):
+            held = "new.tmp" if source else "target.dat"
+            old = "new" if source else "old"
+            success = dict(held=held, share_mask=7, handle=old, rc=0, errno=0, source=None, target="new")
+            denied = dict(held=held, share_mask=3, handle=old, rc=-1, errno=13, source="new", target="old")
+            for row, shared in ((success, True), (denied, False)):
+                scenario = RenameScenario(hold_source=source, share_delete=shared)
+                self.assertTrue(replacement_matches(row, scenario))
+                for key in row:
+                    self.assertFalse(replacement_matches({**row, key: "invalid"}, scenario), key)
+
+    def test_tls_evidence_requires_key_isolation_destructor_and_deletion(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from native_io import matches_contract
+        actual = dict(pthread_create=0, pthread_join=0, thread_initial=17, thread_final=99,
+                      parent_tls=7, joined=True, key_create=0, key_store=0, isolated=True,
+                      destructors_after_join=1, worker_key_cleaned=True, destructors=1, key_delete=0)
+        self.assertTrue(matches_contract(dict(case_id="pthread.tls", actual=actual), {}))
+        for key, value in actual.items():
+            with self.subTest(key=key, error="missing"):
+                partial = actual.copy()
+                del partial[key]
+                self.assertFalse(matches_contract(dict(case_id="pthread.tls", actual=partial), {}))
+            wrong = False if value is True else (22 if value == 0 else 0)
+            wrong_type = int(value) if type(value) is bool else float(value)
+            for invalid in (wrong, wrong_type):
+                with self.subTest(key=key, invalid=invalid):
+                    damaged = {**actual, key: invalid}
+                    self.assertFalse(matches_contract(dict(case_id="pthread.tls", actual=damaged), {}))
+
     @unittest.skipUnless(os.environ.get("QAPLET_TEST_IO_PRODUCER") and os.environ.get("QAPLET_TEST_IO_LOADER_DIR"),
                          "Explicit actual I/O producer and distributed loader directory required")
     def test_loader_directory_uses_pinned_inputs_without_a_candidate_probe_option(self):
@@ -63,6 +112,25 @@ class NativeIOContract(unittest.TestCase):
             self.assertEqual(report["scope"], "manifest")
             self.assertEqual(report["commands"], [])
             self.assertEqual(report["cases"], [])
+            for key in ("portable_helpers", "loader", "sha256"):
+                damaged = json.loads(producer.read_bytes())
+                if key == "portable_helpers":
+                    del damaged[key]
+                elif key == "loader":
+                    del damaged["portable_helpers"][key]
+                else:
+                    damaged["portable_helpers"][key] = "1" * 64
+                bad = work / (key + ".json")
+                bad.write_text(json.dumps(damaged), encoding="utf-8")
+                output = work / (key + "-manifest.json")
+                rejected = subprocess.run([sys.executable, CLI, "guest-manifest", "--build-report", bad,
+                                           "--artifact", producer.parent / "artifacts/native-io.com",
+                                           "--loader", producer.parent / "artifacts/ape-aarch64.elf",
+                                           "--page-size", "65536", "--manifest", output,
+                                           "--report", work / (key + "-result.json")],
+                                          capture_output=True, timeout=30)
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertFalse(output.exists())
 
     def changed_guest(self, mutate):
         producer = Path(os.environ["QAPLET_TEST_IO_PRODUCER"])
@@ -175,10 +243,11 @@ class NativeIOContract(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="qaplet-io-corrupt-") as temp:
             work = Path(temp)
             (work / "native-io.com").write_bytes(b"MZ-corrupt-zip-resource")
-            producer = {"report_kind": "native-io", "status": "pass", "input_lock": current_input_identity(), "artifacts": [
+            current, probe, options = current_fixture_scope()
+            producer = {"report_kind": "native-io", "status": "pass", "input_lock": current, "controlled_probe": probe, "artifacts": [
                 {"name": "native-io", "sha256": "1" * 64, "size_bytes": 22}]}
             (work / "build.json").write_text(json.dumps(producer), encoding="utf-8")
-            result = subprocess.run([sys.executable, CLI, "run", "--artifact", work / "native-io.com",
+            result = subprocess.run([sys.executable, CLI, "run", *options, "--artifact", work / "native-io.com",
                                      "--build-report", work / "build.json", "--report", work / "io.json"],
                                     capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -191,11 +260,12 @@ class NativeIOContract(unittest.TestCase):
             work = Path(temp)
             data = b"native I/O malformed identity fixture"
             (work / "native-io.com").write_bytes(data)
-            producer = {"schema_version": 1, "report_kind": "native-io", "scope": "build", "status": "pass", "input_lock": current_input_identity(),
+            current, probe, options = current_fixture_scope()
+            producer = {"schema_version": 1, "report_kind": "native-io", "scope": "build", "status": "pass", "input_lock": current, "controlled_probe": probe,
                         "source": None, "build": {"sha256": "2" * 64}, "artifacts": [
                             {"name": "native-io", "sha256": hashlib.sha256(data).hexdigest(), "size_bytes": len(data)}]}
             (work / "build.json").write_text(json.dumps(producer), encoding="utf-8")
-            result = subprocess.run([sys.executable, CLI, "run", "--artifact", work / "native-io.com",
+            result = subprocess.run([sys.executable, CLI, "run", *options, "--artifact", work / "native-io.com",
                                      "--build-report", work / "build.json", "--report", work / "io.json"],
                                     capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

@@ -1,6 +1,10 @@
 # 开发与验证入口
 
-当前规划和迁移范围见[文档入口](INDEX.md)。[统一 v3 锁](development/input-lock.md)已晋级 `pinned`；正式 M1 的 Runtime、公开静态 SDK、最小 CLI 与纯 C 应用已实现。历史 M1 产品源码 `43193d6e9163aaccece5e3c30d96bcbabd3cd260` 的成功 Full `41542426189` 提供五个原生宿主、实际 64K 和独立 M0 Full；[M1 严格入口](development/evidence.md#正式-m1-严格入口)只读重放显式选择的原件和语义。逐票验收见[M1 索引](../.scratch/qaplet-m1/README.md)，已完成的独立审查、证据保存与清理后 98 项严格重放见[最终集成记录](../.scratch/qaplet-m1/final-review-validation.md)，旧 M0/对齐成绩保留原范围。当前 M2 开发按[父规格](../.scratch/qaplet-m2/spec.md)推进；配方变化必须重新验收，历史成绩不晋级为当前成绩。06 发布镜像由用户暂缓，`release_ready=false`。
+M3 已通过 [PR #5](https://github.com/moorefu/qaplet/pull/5) 合入 `998e8a41`，保留为 A。2026-12-15 的 M3.1 开发基线 B 使用 Cosmopolitan 5.1.0 资产 880037446 与 QuickJS 28335104。[统一 v3 锁](development/input-lock.md) 在 `ebf883f3` 晋级。详见[验收与回滚](reviews/qaplet-m31-full-validation.md)。
+
+M3.2 已完成[开发基线 C 的验收](reviews/qaplet-m32-full-validation.md)。M4–M8 从 C 开发，固定 QuickJS `1cbb32a0`，Cosmopolitan 输入沿用 B。普通构建和 `make check` 不传候选授权。[候选校验](development/input-lock.md#c1-候选校验) 只用于历史检出。
+
+历史入口保留在[文档索引](INDEX.md)、[M1 最终集成](../.scratch/qaplet-m1/final-review-validation.md)、[M1 严格回读](development/evidence.md#正式-m1-严格入口)和 [M2 父规格](../.scratch/qaplet-m2/spec.md)。旧成绩仅限各自配方。M2 欠项、原件不可变镜像与 M8 发布长测独立跟踪，`release_ready=false`。
 
 构建制品和SDK发行物统一在Ubuntu执行；其他平台消费同一字节制品和SDK。可复用输入和构建缓存使用主工作区物理 `.cache/`，报告与最终制品使用 `out/`；`toolchains/evidence/` 保持Git忽略。
 

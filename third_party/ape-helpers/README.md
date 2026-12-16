@@ -1,15 +1,17 @@
 # Source-built APE helpers
 
 `source.lock.json` independently pins official Cosmopolitan commit
-`aefad27c09ffda64c6ac64bd69f758e9f9c7b91d` and all 26 acquired source, header,
-license and recipe files by SHA-256 and Git blob identity. This identifies the
-new helpers; bundled Nightly libc provenance remains `unproven`.
+`3b5cef4ad7a0c6b5e7517491d97eaeae9565278c` and 27 source, header,
+license and recipe files by SHA-256 and Git blob identity. The Git blob for
+`ape/ape-m1.c` also matches the 5.1.0 ZIP input to the separate Apple Silicon
+loader. Its recipe checks SYSLIB 11 and all four pthread TLS bindings. The
+bundled libc source mapping remains `unproven`.
 
 Explicit acquisition and offline verification:
 
 ```sh
 python3 scripts/ape_helpers.py fetch --report out/ape-helper-fetch.json
-python3 scripts/ape_helpers.py verify --report out/ape-helper-verify.json
+python3 scripts/ape_helpers.py verify --controlled-probe --report out/ape-helper-verify.json
 ```
 
 The default source root is `.cache/sources/ape-loader/<commit>/`. Worktrees pass

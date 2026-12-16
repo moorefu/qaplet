@@ -29,7 +29,7 @@ def context(repo):
     return result
 
 
-def preflight(repo, receipt=None):
+def preflight(repo, receipt=None, *, controlled_probe=False):
     generated = [name for name in git_read(repo, "ls-files", "-z").decode().split("\x00")
                  if name.startswith(("out/", ".cache/", "toolchains/evidence/"))]
     if generated:
@@ -85,7 +85,8 @@ def preflight(repo, receipt=None):
     result["text_encoding"] = check(repo)
     if (repo / "toolchains/qaplet.lock.json").is_file():
         from input_lock import InputLock, audit_consumers
-        result["input_lock"] = InputLock(repo / "toolchains/qaplet.lock.json").identity()
+        purpose = "probe" if controlled_probe else "build"
+        result["input_lock"] = InputLock(repo / "toolchains/qaplet.lock.json", purpose).identity()
         result["input_consumers"] = audit_consumers(repo)
     workflow = repo / ".github/workflows/workflow-tools.yml"
     if (repo / "scripts/dev.py").is_file() and not workflow.is_file():
@@ -185,6 +186,7 @@ def main():
     parser.add_argument("--min-temp-free-bytes", type=int, default=64 * 1024**2)
     parser.add_argument("--native-fs", action="store_true", help="Run make check in a one-use POSIX filesystem snapshot")
     parser.add_argument("--source-ref", help="Explicit committed input for frozen build-sdk")
+    parser.add_argument("--controlled-probe", action="store_true", help="build-sdk only, explicitly measure a selected input")
     args = parser.parse_args()
     output = (args.output_dir or args.repo / "out/dev" / uuid.uuid4().hex).resolve()
     target = (args.report or output / "workflow.json").resolve()
@@ -210,8 +212,11 @@ def main():
             raise ValueError('--native-fs is only available for check')
         if args.source_ref and args.operation != 'build-sdk':
             raise ValueError('--source-ref is only available for build-sdk')
+        if args.controlled_probe and args.operation != "build-sdk":
+            raise ValueError("--controlled-probe is only available for build-sdk")
         if args.operation != "context":
-            report["preflight"] = preflight(repo, args.recipe_receipt)
+            report["controlled_probe"] = args.controlled_probe
+            report["preflight"] = preflight(repo, args.recipe_receipt, controlled_probe=args.controlled_probe)
         from dev_execution import child_environment, frozen_sdk, native_check, temporary_root
         selected_temp = (args.temp_root or Path(ctx['host']['temporary_directory'])).resolve()
         if special and selected_temp.is_relative_to(output):

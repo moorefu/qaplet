@@ -1,8 +1,8 @@
 --- a/quickjs.c
 +++ b/quickjs.c
 @@ -928,6 +928,7 @@
-     int import_entries_size;
  
+     JSValue attributes;
      JSValue module_ns;
 +    JSValue require_ns; /* Node require facade, retaining the same live var refs */
      JSValue func_obj; /* only used for JS modules */
@@ -47,9 +47,9 @@
  
 +    if (synthetic != JS_ATOM_NULL) {
 +        ExportedNameEntry *en;
-+        if (js_resize_array(ctx, (void **)&s->exported_names,
-+                            sizeof(s->exported_names[0]),
-+                            &s->exported_names_size, s->exported_names_count + 1))
++        if (js_expand_array(ctx, &s->exported_names,
++                            &s->exported_names_size,
++                            s->exported_names_count + 1))
 +            goto fail;
 +        en = &s->exported_names[s->exported_names_count++];
 +        memset(en, 0, sizeof(*en));

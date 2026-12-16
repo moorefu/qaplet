@@ -8,8 +8,10 @@ import sys
 import tempfile
 import unittest
 
+from input_lock import InputLock
 from node_oracle import DARWIN_PS
 from sdk_node_endurance import (FIXTURE, HOST, PERSISTENT, QUIET, ROOT, SOURCE, Barriers, check_open_identity,
+                                inspect_run, probe_inputs, verify_darwin_bundle,
                                 verify_cycle_batch_timing, verify_cycle_timings, verify_darwin_command, verify_endurance_source,
                                 verify_finished, verify_logs, verify_open_end_clock, verify_outer_elapsed,
                                 verify_sequential_timings)
@@ -17,6 +19,34 @@ from workflow_support import identity
 
 
 class EnduranceLaunch(unittest.TestCase):
+    def test_controlled_workflow_requires_matching_producer_archive_and_commit(self):
+        supplier = dict(path='/out/sdk-build.json')
+        archive = dict(sha256='b' * 64, size_bytes=123)
+        cli = dict(name='qaplet', audit=dict(status='pass'))
+        recipe = dict(git_commit='a' * 40, working_tree_dirty=False, sha256='c' * 64)
+        supply = dict(report_kind='qaplet-sdk', status='pass', scope='build', controlled_probe=True,
+                      sdk_recipe=recipe, package=archive, artifacts=[cli], sdk=dict(sha256='d' * 64))
+        command = dict(argv=['sdk.py', 'build', '--report', supplier['path'], '--controlled-probe'],
+                       exit_code=0, timed_out=False)
+        workflow = dict(report_kind='workflow-command', status='pass', controlled_probe=True, commands=[command],
+                        source_snapshot=dict(commit=recipe['git_commit']))
+        self.assertEqual(probe_inputs(workflow, supply, supplier, archive)['source'], recipe['git_commit'])
+        for change in (dict(controlled_probe=False), dict(status='fail'), dict(source_snapshot=dict(commit='f' * 40)),
+                       dict(commands=[dict(command, timed_out=True)])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                probe_inputs({**workflow, **change}, supply, supplier, archive)
+        with self.assertRaises(ValueError):
+            probe_inputs(workflow, supply, dict(path='/elsewhere'), archive)
+        with self.assertRaises(ValueError):
+            probe_inputs(workflow, supply, supplier, dict(archive, size_bytes=122))
+
+    def test_controlled_workload_cannot_enter_ordinary_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / 'run.json'
+            report.write_text('{"controlled_probe":true}', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'scope differs'):
+                inspect_run(report, Path)
+
     @unittest.skipUnless(sys.platform == 'linux', 'Linux POSIX launch and temporary file permissions required')
     def test_transported_host_launches_after_its_bytes_are_verified(self):
         with tempfile.TemporaryDirectory(prefix='qaplet-endurance-0644-') as directory:
@@ -33,12 +63,21 @@ class EnduranceLaunch(unittest.TestCase):
             producer = work / 'producer.json'
             producer.write_text(json.dumps(dict(
                 schema='qaplet-node-endurance-build.v1', status='pass', host={'os': 'Linux'},
+                input_lock=InputLock().identity(),
                 host_artifact=dict(artifact, audit={'status': 'pass'}), fixture=identity(fixture),
                 host_source=identity(source), source='a' * 40, recipe='b' * 64, sdk='c' * 64,
                 supplier={}, handoff={}, archive={}, cli={})), encoding='utf-8')
             command = [sys.executable, str(ROOT / 'scripts/sdk_node_endurance.py'), 'run',
                        '--producer', str(producer), '--mode', 'lifecycle', '--count', '1', '--short']
 
+            original = producer.read_bytes()
+            producer.write_text(json.dumps(dict(json.loads(original), input_lock={})), encoding='utf-8')
+            rejected = subprocess.run([*command, '--output-dir', str(work / 'wrong-lock')],
+                                      capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn('different unified v3 inputs', rejected.stderr)
+            self.assertFalse((work / 'wrong-lock').exists())
+            producer.write_bytes(original)
             host.write_bytes(host_bytes.replace(b'fixture', b'tampered'))
             rejected = subprocess.run([*command, '--output-dir', str(work / 'rejected')],
                                       capture_output=True, text=True, timeout=30)
@@ -225,6 +264,12 @@ class OpenApplication(unittest.TestCase):
 
 
 class DarwinLifecycle(unittest.TestCase):
+    def test_darwin_loader_rejects_a_different_probe_scope_before_using_artifacts(self):
+        bundle = dict(schema_version=1, report_kind='ape-loaders', operation='build', status='pass')
+        for probe in (True, False):
+            with self.subTest(probe=probe), self.assertRaisesRegex(ValueError, 'loader probe scope differs'):
+                verify_darwin_bundle(dict(bundle, controlled_probe=not probe), controlled_probe=probe)
+
     def test_darwin_supervisor_verifies_raw_process_group_retirement(self):
         with tempfile.TemporaryDirectory() as directory:
             capture = Path(directory) / 'command-capture'

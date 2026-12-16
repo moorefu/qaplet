@@ -1,5 +1,19 @@
 # CI 编排与证据收集
 
+[Actions 表达式的字符串比较忽略大小写](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions)。候选工作流另传固定的 `QAPLET_VALIDATION_REF`。共享入口用 runner 的 `GITHUB_REF` 和 `GITHUB_EVENT_NAME` 逐字核对，缺失或不符时拒绝候选构建和回读。离线构建的 sudo 同样保留这些字段。
+
+5.1.0 的补充 Windows 观察沿用 Ubuntu 构建的 `native-io.com` 和生产报告。在 Windows x64 的 NTFS 卷上执行以下命令，使用独立报告路径。它检查跨进程共享删除、回环 TCP/UDP、pthread 及私有控制台，不能替代原有 `run` 或计入 M0 原生矩阵。
+
+```powershell
+python scripts/native_io.py windows-abi --controlled-probe --build-report out/io/build-info.json --artifact out/io/artifacts/native-io.com --expected-os Windows --expected-arch x86_64 --report out/io/windows-abi.json
+```
+
+M3.1 候选的执行方式见[统一锁](input-lock.md)。M0、M3、SVC 使用同一 `fetch_locked_toolchain.py`，按锁选择精确的 Release asset 或 Actions artifact。保留原有工作流、缓存键和报告路径。Release 下载不发送认证头，Actions 原件仍需授权。`acquire-nightly.yml` 只做显式实验获取，不能作为正式缺件回退。
+
+B 和 C 完成各自验收后均撤下六个工作流的候选授权。仅在历史检出 `e71e35c2` 或 `4ec3f1e3` 使用对应的[独立授权](input-lock.md)。当时 `codex/m3.1-cosmocc-5.1.0` 推送会触发扩展长测。下述 P0 候选不追改这些运行。固定输入、回读、集中推送前的双轴审查和显式晋级要求不变。工作流不接纳探针证明。
+
+M3 回读时从固定提交提取 LF 快照，直接调用该快照的 `scripts/evidence_m3_native.py`，以 `--repo` 指定含 Git 对象的主工作区。来宾导出和执行使用同一源码根。在 Windows 混合检出中分别核对 TypeScript 夹具和无扩展名 companion 的字节，不能对原件或摘要做行尾归一化。
+
 日常检查和工具合同使用现有 foundation workflow 与独立 `workflow-tools.yml`；两者均在 Ubuntu 执行。新工具 CI 先拒绝已跟踪的生成输出、检查 Python 语法与自身编排，再执行公共CLI合同，并在失败时保留报告。完整 M0/SVC 仍由各独立workflow调度。foundation中的 RESERVED 占位不等于这些独立workflow被禁用。
 
 ## 小输出与可重放结果
@@ -70,13 +84,48 @@ CLI 相关 Cross 和所有 Full 设置 run_cli：Ubuntu portable producer 执行
 选择层级，并输出可重放的 JSON 与 GitHub outputs；计划中的 `status=pass` 只表示选择有效，
 `execution_status=not_run` 和 `evidence_verified=false` 不表示执行通过。
 
-- 普通 Engine/JS/应用 push（包括 M2 integration）选择 Fast；一般共享原生 OS 改动选择 Cross，五个声明目标均保留；公开 SDK 头无法证明非 ABI 编辑时保守选择 Full，手工 Cross/Fast 不可降低，仍含五 native、实际 64K/offline/Core；Windows 专用 fixture 选择真实 Windows。工具链、CI 关键路径或未知风险升级 Full。实际 push before/after 与 PR merge-base diff 不可取得时失败，手工层级不可降低已知风险。
-- 每日 03:17 UTC、RC tag、显式 full 继续完整原生/实际 64K/Core；Release 加长测与发布合同单独判定。Node/soak/network 未实现项不冒称通过。
+[Profile V2](../plans/qaplet-ci-execution-profile-v2.md) 已在验证分支和草稿 PR [实跑](../reviews/qaplet-ci-p0-hosted.md)，未合入默认分支。执行边界如下。
+
+| 入口 | 本次执行 | 仍需证明 |
+| --- | --- | --- |
+| 普通 push | 纯说明（README、INDEX、GLOSSARY、AGENTS）只留作用域收据；产品默认 Fast + 定向 M3，Windows 专属改动选择 Windows Cross；Path/FS 补 Windows | `admission_tier` 和 `pending_required` 分别记录准入层级和欠项，反馈成功不能晋级 |
+| PR | 普通产品 Cross + M3 五原生（含每端 1000 生命周期、100 混合）。高风险 Full + 双端扩展 + 同次原件严格回读 | 只判本次执行，不签发历史认证 |
+| 每日 03:17 UTC | M0 Full + M3 五原生 | 非扩展资格 |
+| M0 手工 fast / cross | 诊断，不能降低已知风险或签发 Full | 缺少真实差异时仍欠完整资格 |
+| M0 手工 full / RC tag | Full + M3 五原生、Linux/Windows x64 各 10000 mixed + 一小时 Soak | 固定提交、独立严格回读；发行另判，不能替代 M8 24 小时 |
+| M3 单独手工 native / native-and-soak | 仅 M3 原生 / 加双端扩展，保留原有手工入口 | 不能单独替代 M0 或授予资格 |
+
+以实际 push before/after 和 PR merge-base 取差异，禁用 rename 合并以保留旧路径。新增非说明文件、删除、类型变化、空差异、未知路径、公共 ABI、共享资源、配方与评估器要求 Full 准入。缺失提交拒绝计划。新分支用实际树。轻量名单还包括 docs/guides 和 docs/notes 下的 Markdown 以及 .scratch 下各任务的 README 与 map。问题票据可能定义验收合同，按未知风险保守处理。构建输入、合同与发布政策须单独核对。M4–M7 仍为 planned，新增实现时同时登记路径、能力组、真实执行与失败用例。
+
+```sh
+python scripts/ci_tiers.py plan --event-name push --event-json out/event.json --ref refs/heads/topic --report out/plan.json
+python scripts/dev.py check-fast --profile all --output-dir out/fast
+python scripts/m3_ci.py groups --groups files --supply out/m3-ci/supply --commit FULL_SHA --target win-x64 --runner local-windows --output out/files --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json
+```
+
+命令按平台分别执行。事件文件取保留原件；`--changed-paths FILE` 是本地 string[] 诊断，不向实际门禁供证。组名可用逗号组合：engine、modules、files、buffer-stream、process、terminal、sdk、applications、endurance。由 Ubuntu 按 M3 supply 步骤封存 SDK、启动器、所选 C 消费者及适用长测 Host；输入来自 oracle-inputs。SDK 组另传 TypeScript、应用组传 npm，参数见 `groups --help`。使用新输出目录；`groups.json` 索引到各 `lane.json` 及原件。短测/部分矩阵永不作为正式资格。
+
+定向 endurance 在 Linux 运行 10 次生命周期和 9 次混合。Windows 分别运行 100 和 30 次，给独立进程采样器留出观测时间。Windows 和 Linux 都采用相应原生作业的默认 shell，从环境读取计划选组。签名 Node 仍须实测权限拒绝与恢复，采样器失败仍阻断。五原生每端 1000/100 和扩展 10000/1h 的合同保持原样。
+
 - Fast 的独立 Ubuntu job 只构建当前 SDK 并运行相关 Runtime/ESM/Promise/生命周期与最小公开 C 合同，不构建历史 M0/四类 OS probes或执行 offline pair。Cross/Full portable producer 一次供应，同字节给选中真实 native；测试宿主不重编译。
 - Full offline pair/refusal/seal 位于独立 `offline-rebuild`，和 native consumer 并行，Core仍等待其原件。Fast/Targeted 新提交取消同范围旧运行；Full/RC/手工证据运行使用独立 run ID，不能自动取消。
-- 既有五个 workflow 与检查 job 继续创建。统一 scope action 选择相关重作业，非相关范围只保留选择报告，不能把它当产品执行通过；SCM/Job按共享依赖传播。无需改变保护设置。详细规则、前后对照与复测命令见[当前执行优化](../plans/qaplet-v1.5-execution-optimization.md)。
+- foundation、workflow-tools、SCM、Job 仍共享作用域决策。M0 无路径过滤，调用同提交的 M3 可复用工作流，不再另起一次 M3 push。定向阶段仍复用整套现有供件，尚未实施 P1 公共 Producer 去重。
 
-M0保留原`build`作为always最终required gate，原producer改为`portable-build`。它核对计划和本次选中Fast/Cross/Full的真实job结果，任何必需作业failed/cancelled/skipped均失败（Full实际page-gap可skip，但Core必须成功）。这是为了兼容只要求旧build名称的保护配置，避免新Fast失败却旧build条件skip通过。效率观测job单独容许观测失败，不豁免产品门禁。
+M0 保留 `build` 作为 always 最终检查。M3 的 `m3-gate` 与 build 从实际事件、检出提交和锁重新计算选择，核对输出并传递同一 plan_id。选中 Job 非成功、缺少所需供应 ID、Full 缺离线或 Core 等均不通过。page-gap 按真实缺口判定。用 `ci_tiers.py gate` 或 `m3-gate` 加 `--needs-json FILE --commit TESTED_SHA` 和相同事件参数离线复验。使用原检出和原事件，PR 传被测合并 SHA。复验只判给定数据，不认证来源。
+
+选中 M3 的 PR 的 `pr-replay` 使用只读 Actions 权限和 `ci_m3_replay.py`。只接受同仓库的 `refs/pull/N/merge`，核对受测 Git 对象的两个有序父提交、事件、PR head、run 和 attempt。分支路径仍要求 catalog 与受测提交完全一致。普通 PR 核对 6 件供应与输入及 5 对原生归档的 provider、摘要和长度，调用原 `evidence_m3_native.py` 逐项复验五原生和连续性。高风险 PR 另需 2 件扩展归档和双端各两项耐久，以及下列真实来宾。门禁同时核对计划和实际回读模式。缺原件、错父提交、过期、fork、错 attempt 或任一读回失败均阻断。手工 M3 仍欠 M0，手工完整资格和 RC 仍须独立回读。计划与 Job 成功不能代替原 ZIP、逐项严格回读或发行授权。
+
+若打开、重新打开或同步中的开放 PR 事件明确给出 `merge_commit_sha: null`，通过同仓只读 Git API 获取 `git/ref/pull/N/merge`，逐字保留事件及 ref 响应。在线和离线都要求 ref 名、仓库 URL、commit 类型、对象 URL 与受测 SHA 完全相符，并验证双亲。ref 已移动、响应缺失、事件缺字段或非空值冲突时均阻断。分支和标签不接受此补件。
+
+M3 普通 PR 回读使用 Ubuntu 24.04。扩展 PR 回读沿用 M0 页大小补测的 Ubuntu 22.04 与同一 QEMU 安装命令。两处都按 `guests/arm64.lock.json` 校验实际 QEMU 6.2.0，版本不同即阻断。SDK 和原生供件的构建镜像不变。
+
+定向差分结果同时留存该目标的 Node 可执行文件。严格回读归档含目标选择、各矩阵报告、读取器双流及阶段收据。预检错误保留异常类型、源位置和适用的 HTTP 状态，不记录下载凭据。两份 64 KiB 选择及逐项原件按路径、摘要、长度和报告 ID 复核。
+
+两份计划在 `event_inputs` 中保留重算需要的差异端点、默认分支或调度输入。离线可直接将原计划 JSON 作为 `--event-json`，传相同 `--event-name`、`--ref` 及原 `--needs-json`。读取器用原提交重新计算摘要，Actions 门禁只接受实际事件。RC 的 M3 计划归档还保留原始 `push-event.json`，对标签回读另传 `push_event` 的绝对路径、长度和 SHA-256，并提供可按原名解引用的真实 Git 标签。只有 `v*rc*` 和 `v*RC*` 匹配的标签推送适用。分支原件仍使用原合同。同仓 PR 的独立严格路径绑定经授权的仓库身份，不接受 fork 或无有效双亲的提交。
+
+高风险 PR 使用现有 QEMU、`guests/ci-inputs.json` 和补充数据提交 `d656f4423fc8db0e676cbac9d3a95d7a84b1860b`。后者只含 20 件 ARM64 观察器与库的锁定输入，复用基础提交的 libc 和更新索引。两个现行 [Python](../../guests/arm64-m3-python.lock.json) 与 [Oracle](../../guests/arm64-m3-oracle-libraries.lock.json) 锁保持不变。原脚本作为来源核对，不在宿主执行。新选择在 `guest-support` 下按原摘要物化，`guest-bindings.json` 记录与只读原件的对应。全部来宾及严格回读在同一 Ubuntu 文件系统执行。
+
+`ci_m3_replay.py --output-dir out/m3-replay --run-actual-64k` 验证同次供件，在同提交 LF 快照中调用 `m3_ci_guest.py`。九条轨迹包括单进程生命周期、混合、公开合同、checkpoint、mixed-c、TTY、两侧应用和签名 Node。公开轨迹在公开合同与差分中复用同一原件。两份来宾清单、双端耐久、五原生与原有 M0 Full 全部适用。未选择、缺件、读回矛盾、错误身份或报告 ID 冲突均不能通过。M0 的实际 64 KiB 结果不能代替这四组 M3 补充。手工回放入口和原件格式见[证据合同](evidence.md)。
 
 恢复输入缓存之后仍无条件执行原件 SHA/长度、源码、完整 toolchain tree 与 helper 验证。
 cache key 绑定统一锁原始字节，不使用宽松 restore prefix；只有可信默认分支的 push、schedule、
@@ -90,7 +139,7 @@ consumer 判定；startup Cross aggregate 不等于完整 Core。
 
 ## M3 分支验收
 
-`m3-acceptance.yml` 在 `codex/m3-acceptance` 分支推送时运行。Ubuntu x64 为同一提交构建一份
+`m3-acceptance.yml` 由 M0 按当前事件调用，也支持手工选择。选中产品验证时，Ubuntu x64 为同一提交构建一份
 SDK、M0 探针、原生加载器和包外 Node 耐久 Host。供应拆为三个独立归档。
 `m3-ubuntu-sdk` 包含 `sdk/` 内的文件。`m3-ubuntu-c-supply` 包含 `execution-c/`、`exit-finish-c/`、
 `process-diagnostics/` 和 `util-console-c/`。`m3-ubuntu-supply` 包含其余供应文件。原生目标与扩展耐久
@@ -192,7 +241,7 @@ Host 同时验证用户回调抑制和 Runtime 关闭、静止及销毁。
 并影响使用该读取器的消费者源身份。旧 Ubuntu SDK 与夹具的本地复验保留其原供件提交和配方。
 GitHub 同运行复验须使用新提交的 Ubuntu 供件和对应的原生作业。
 
-独立分支推送执行原生矩阵。`native-and-soak` 的 GitHub 手动输入在工作流进入默认分支后可用。
+分支推送根据共享计划选择定向反馈。`native-and-soak` 的 GitHub 手动输入在工作流进入默认分支后可用。
 [GitHub 手动运行条件](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 
 Full 的 `seal-offline` 在实际 pair 成功后重新核对 recipe 与 helper 原字节，保留四个 helper 比较

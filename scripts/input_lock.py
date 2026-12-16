@@ -10,9 +10,10 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+from typing import NamedTuple
 import uuid
 
-from evidence import read_json
+from evidence import parse_json, read_json
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "toolchains/qaplet.lock.json"
@@ -26,7 +27,7 @@ RECIPE_PATHS = (
     "Makefile", "scripts/ape_helpers.py", "scripts/build_ape.py", "scripts/evidence.py",
     "scripts/foundation.py", "scripts/input_lock.py", "scripts/native_toolchain.py",
     "scripts/nightly_toolchain.py", "scripts/quickjs_source.py", "scripts/startup_loaders.py",
-    "tests/native/ape_hello.c", "tests/native/quickjs_eval.c",
+    "scripts/workflow_support.py", "tests/native/ape_hello.c", "tests/native/quickjs_eval.c",
 )
 
 
@@ -48,17 +49,41 @@ def exact_hash(value, width=64):
         raise ValueError("Missing, malformed or placeholder input digest/object ID")
 
 
+class ProviderFields(NamedTuple):
+    selection: str
+    archive_digest: str
+    loader_manifest: str
+    loader_origin: str
+
+
+PROVIDER_FIELDS = {
+    "github-actions": ProviderFields("run", "nightly_archive_sha256", "nightly_lock",
+                                     "unchanged official Nightly loader"),
+    "github-release": ProviderFields("release", "toolchain_archive_sha256", "cosmocc_lock",
+                                     "unchanged official cosmocc loader"),
+}
+
+
+def provider_fields(toolchain):
+    fields = PROVIDER_FIELDS.get(toolchain["source"].get("provider"))
+    if fields is None:
+        raise ValueError("Unified inputs require a fixed GitHub artifact or release")
+    return fields
+
+
 def selected_inputs(components, tree, version):
     q, n, h, s = (components[key] for key in MANIFESTS)
+    fields = provider_fields(n)
     return {
         "quickjs": {"repository": q["repository"], "commit": q["commit"], "git_tree_oid": tree,
                     "version_file": version, "upstream_sha256": q["upstream"]["sha256"],
                     "source_sha256": q["source"]["sha256"], "patchset_sha256": q["patch_manifest_sha256"]},
         "cosmocc": {"archive": n["archive"], "component_manifest_sha256": sha(canonical(n["files"])),
-                    "run": n["source"]["github"], "libc_source": n["libc_source"], "signed_attestation": False},
+                    fields.selection: n["source"]["github"],
+                    "libc_source": n["libc_source"], "signed_attestation": False},
         "ape_helpers": {"commit": h["commit"], "git_tree_oid": h["git_tree"],
                         "component_manifest_sha256": sha(canonical(h["files"])),
-                        "nightly_archive_sha256": h["toolchain_archive_sha256"]},
+                        fields.archive_digest: h["toolchain_archive_sha256"]},
         "startup_loaders": {"zig": s["zig"], "source": s["source"], "recipe": s["recipe"]},
         "native_toolchain_recipe": "official-assimilate-linux-x86_64-v1"}
 
@@ -92,15 +117,31 @@ class InputLock:
         self.root = lock_root(self.path)
         if self.path.is_symlink() or self.path.resolve() != self.path:
             raise ValueError("Unified input lock must be physical")
-        self.value = value = read_json(self.path)
+        raw = self.path.read_bytes()
+        self.digest = sha(raw)
+        self.value = value = parse_json(raw.decode("utf-8"))
         if not isinstance(value, dict) or value.get("schema") != "qaplet.toolchain-lock.v3":
             raise ValueError("Unsupported unified input lock schema")
         if value.get("lock_state") not in ("pinned", "selected_pending_validation"):
             raise ValueError("Unknown input lock state")
         if purpose not in ("build", "fetch", "probe"):
             raise ValueError("Unknown input consumption purpose")
-        if value["lock_state"] != "pinned" and purpose == "build":
-            raise ValueError("selected_pending_validation is restricted to explicit fetch or controlled probe")
+        # Full validation uses the regular producers and strict readers. The
+        # approved digest comes from the caller, never from the file under test.
+        self.validation = purpose == "build" and value["lock_state"] == "selected_pending_validation"
+        approved = os.environ.get("QAPLET_VALIDATION_LOCK_SHA256")
+        if self.validation:
+            if self.path.name != LOCK.name or approved != self.digest:
+                raise ValueError("selected_pending_validation requires an explicit probe or exact validation lock SHA-256")
+            # Actions expression equality folds case. Recheck the runner's real
+            # event and full ref here, including subprocesses under sudo.
+            ref = os.environ.get("QAPLET_VALIDATION_REF")
+            if os.environ.get("GITHUB_ACTIONS") == "true" or ref is not None:
+                if (not ref or not ref.startswith("refs/heads/") or os.environ.get("GITHUB_REF") != ref
+                        or os.environ.get("GITHUB_EVENT_NAME") not in ("push", "workflow_dispatch")):
+                    raise ValueError("Candidate validation needs the exact approved branch and event")
+        elif purpose == "build" and approved:
+            raise ValueError("Candidate validation conflicts with a pinned input")
         if set(value["manifests"]) != set(MANIFESTS):
             raise ValueError("Incomplete component/helper manifest inventory")
         self.components = {}
@@ -122,14 +163,21 @@ class InputLock:
 
     def validate_selection(self):
         from quickjs_source import SourceError, validate_lock as validate_source
-        from nightly_toolchain import validate_lock as validate_nightly
+        from nightly_toolchain import release_source, validate_lock as validate_toolchain
         value, components = self.value, self.components
         q, n, h, s = (components[key] for key in MANIFESTS)
         try:
             validate_source(q)
         except SourceError as error:
             raise ValueError("Invalid bound QuickJS manifest: " + str(error)) from error
-        validate_nightly(n)
+        validate_toolchain(n)
+        receipt = self.root / "toolchains/cosmocc.acquisition.json"
+        provider_key = provider_fields(n).archive_digest
+        if n["source"].get("provider") == "github-release":
+            if release_source(receipt, n["archive"]) != n["source"]:
+                raise ValueError("Release receipt differs from component source")
+        elif sha(receipt.read_bytes()) != n["source"]["acquisition_report_sha256"]:
+            raise ValueError("Nightly receipt differs from component source")
         selection = value["selection"]
         quickjs = selection["quickjs"]
         exact_hash(quickjs["git_tree_oid"], 40)
@@ -145,8 +193,21 @@ class InputLock:
             raise ValueError("QuickJS VERSION conflicts with source manifest")
         exact_hash(h["commit"], 40)
         exact_hash(h["git_tree"], 40)
-        if h["toolchain_archive_sha256"] != n["archive"]["sha256"] or s["source"]["nightly_archive_sha256"] != n["archive"]["sha256"]:
+        if h["toolchain_archive_sha256"] != n["archive"]["sha256"] or s["source"][provider_key] != n["archive"]["sha256"]:
             raise ValueError("Helper provider archive conflict")
+        loader = next(item for item in n["files"] if item["path"] == "bin/ape-m1.c")
+        if s["source"]["path"] != loader["path"] or s["source"]["sha256"] != loader["sha256"]:
+            raise ValueError("Mac loader source differs from toolchain manifest")
+        if n["source"]["provider"] == "github-release" and n["source"]["github"]["tag"] == "5.1.0":
+            loader_inputs(n)
+            mac = [item for item in h["files"] if item["path"] == "ape/ape-m1.c"]
+            if (len(mac) != 1 or not same_content(mac[0], loader)
+                    or mac[0]["git_blob_sha1"] != s["source"]["git_blob_sha1"]
+                    or s["source"]["upstream_file_commit"] != h["commit"]
+                    or h["commit"] != n["source"]["github"]["tag_commit"]
+                    or s["recipe"]["syslib_version"] != 11 or s["recipe"]["pthread_tls"] != [
+                        "pthread_key_create", "pthread_key_delete", "pthread_getspecific", "pthread_setspecific"]):
+                raise ValueError("Apple Silicon loader provenance or SYSLIB 11 contract differs")
         required = set()
         for key, parent in (("quickjs", "third_party/quickjs"), ("ape_helpers", "third_party/ape-helpers")):
             patches = read_json(self.root / parent / "patches.json")
@@ -178,7 +239,12 @@ class InputLock:
         return self.components[key]
 
     def identity(self):
-        return {**file_identity(self.path, self.path.relative_to(self.root).as_posix()), "schema": self.value["schema"],
+        current = file_identity(self.path, self.path.relative_to(self.root).as_posix())
+        if current["sha256"] != self.digest:
+            raise ValueError("Unified input lock changed after resolution")
+        if self.validation:
+            current["validation_scope"] = "candidate"
+        return {**current, "schema": self.value["schema"],
                 "lock_state": self.value["lock_state"],
                 "input_id": sha(canonical({key: self.value[key] for key in
                                          ("selection", "manifests", "metadata", "recipes", "policy")}))}
@@ -210,6 +276,13 @@ def consume_identity(producer, report, purpose="build"):
     return locked
 
 
+def consume_scoped_identity(producer, report, controlled_probe):
+    locked = consume_identity(producer, report, consumption_purpose("build", controlled_probe))
+    if producer.get("controlled_probe", False) is not controlled_probe:
+        raise ValueError("Validation scope differs from producer")
+    return locked
+
+
 def check_helper_source(source, locked):
     expected = locked.component("ape_helpers")
     if (not isinstance(source, dict) or source.get("commit") != expected["commit"] or
@@ -237,6 +310,24 @@ def check_portable_helper(portable, locked):
         raise ValueError("Derived helper recipe differs from unified inputs")
 
 
+def loader_inputs(toolchain):
+    """Bind distributed loader names to file bytes without altering the raw ZIP inventory."""
+    files = {entry["path"]: entry for entry in toolchain["files"]}
+    if len(files) != len(toolchain["files"]):
+        raise ValueError("Duplicate toolchain path in loader inputs")
+    name = "bin/ape-aarch64.elf"
+    alias = files.get(name, {})
+    if alias.get("kind") == "symlink":
+        target = "ape-arm64.elf"
+        physical = files.get("bin/" + target, {})
+        if (alias.get("target") != target or alias.get("sha256") != sha(target.encode())
+                or alias.get("size_bytes") != len(target) or physical.get("kind") != "file"
+                or physical.get("executable") is not True):
+            raise ValueError("Invalid official ARM64 loader alias or target")
+        files[name] = {**physical, "path": name}
+    return files
+
+
 def check_loader_bundle(bundle, locked, selected_loader=None):
     """Classify helpers by target and locked bytes; missing provenance cannot change their class."""
     targets = {("Linux", "x86_64"): "ape-x86_64.elf", ("Linux", "aarch64"): "ape-aarch64.elf",
@@ -245,13 +336,15 @@ def check_loader_bundle(bundle, locked, selected_loader=None):
     keys = [(entry["os"], entry["arch"]) for entry in entries]
     if len(keys) != len(targets) or set(keys) != set(targets):
         raise ValueError("Distributed helper target inventory is incomplete or conflicting")
-    nightly = {entry["path"]: entry for entry in locked.component("cosmocc")["files"]}
+    toolchain = locked.component("cosmocc")
+    fields = provider_fields(toolchain)
+    nightly = loader_inputs(toolchain)
     for entry, target in zip(entries, keys):
         filename = targets[target]
         if entry["file"] != filename:
             raise ValueError("Distributed helper filename differs from its locked target")
         official = nightly.get("bin/" + filename)
-        if (official and same_content(entry, official) and entry.get("origin") == "unchanged official Nightly loader"
+        if (official and same_content(entry, official) and entry.get("origin") == fields.loader_origin
                 and "source" not in entry):
             continue
         if target == ("Linux", "aarch64"):
@@ -265,7 +358,7 @@ def check_loader_bundle(bundle, locked, selected_loader=None):
         elif target == ("Darwin", "aarch64"):
             startup = locked.component("startup_loaders")
             if (entry.get("origin") != "Ubuntu Zig cross-build of unchanged locked ape-m1.c" or
-                    not same_content(bundle["source"]["nightly_lock"], locked.value["manifests"]["cosmocc"]) or
+                    not same_content(bundle["source"][fields.loader_manifest], locked.value["manifests"]["cosmocc"]) or
                     not same_content(bundle["source"]["helper_lock"], locked.value["manifests"]["startup_loaders"]) or
                     not same_content(bundle["toolchain"]["archive"], startup["zig"]) or
                     bundle["toolchain"]["zig"]["sha256"] != startup["zig"]["compiler_sha256"] or

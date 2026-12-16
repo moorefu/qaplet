@@ -10,6 +10,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 
@@ -18,6 +19,59 @@ CLI = ROOT / "scripts/nightly_toolchain.py"
 
 
 class NightlyToolchainContract(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Executable modes and derived tool links are checked on Ubuntu")
+    def test_posix_and_drvfs_agree_on_repaired_tools_and_reject_a_redirected_linker(self):
+        with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+            import native_toolchain
+            import nightly_toolchain as toolchain
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            archive, tree = root / "fixture.zip", root / "tree"
+            tree.mkdir()
+            linker = "libexec/gcc/aarch64-linux-cosmo/16.2.0/ld"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                for name in (linker, "bin/ape-m1.c"):
+                    info = zipfile.ZipInfo(name)
+                    info.external_attr = 0o100644 << 16
+                    bundle.writestr(info, name.encode())
+            toolchain.extract(archive, tree, [linker])
+            self.assertTrue(os.access(tree / linker, os.X_OK))
+            self.assertFalse(os.access(tree / "bin/ape-m1.c", os.X_OK))
+            modes = toolchain.archive_executable_modes(archive, [linker])
+            self.assertEqual(toolchain.manifest(tree), toolchain.manifest(tree, modes))
+            self.assertFalse(toolchain.archive_executable_modes(archive)[linker])
+            view = root / "view"
+            view.mkdir()
+            (view / "ld.bfd").symlink_to("other")
+            plan = [{"path": "ld.bfd", "kind": "tool-link", "target": "ld"}]
+            with self.assertRaisesRegex(ValueError, "safe link changed"):
+                native_toolchain.check_view(view, tree, {}, {}, plan)
+            payload = b"fixture linker"
+            (view / "ld").write_bytes(payload)
+            (view / "ld.bfd").unlink()
+            (view / "ld.bfd").symlink_to("ld")
+            plan.append({"path": "ld", "kind": "native-executable"})
+            inputs = {"ld": {"size_bytes": len(payload)}}
+            derived = {"ld": {"derived_sha256": hashlib.sha256(payload).hexdigest()}}
+            (view / "ld").chmod(0o555)
+            native_toolchain.check_view(view, tree, inputs, derived, plan)
+            (view / "ld").chmod(0o444)
+            with self.assertRaisesRegex(ValueError, "mode"):
+                native_toolchain.check_view(view, tree, inputs, derived, plan)
+
+    def test_failed_freeze_or_validation_cannot_publish_a_partial_cache(self):
+        with patch.object(sys, "path", [str(CLI.parent), *sys.path]):
+            import nightly_toolchain as toolchain
+        for operation in ("freeze", "check_cache"):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory(dir=self.work) as scratch:
+                staged = Path(scratch)
+                destination = self.work / "digest"
+                with patch.object(toolchain, operation, side_effect=OSError(operation)), \
+                        self.assertRaisesRegex(OSError, operation):
+                    toolchain.publish_cache({}, staged, destination, {})
+                self.assertFalse(destination.exists())
+                self.assertTrue(staged.is_dir())
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="qaplet-nightly-contract-")
         self.addCleanup(self.temp.cleanup)
@@ -26,11 +80,11 @@ class NightlyToolchainContract(unittest.TestCase):
         self.cache = self.work / "cache"
         self.output = self.work / "report.json"
 
-    def run_cli(self, operation, *args, env=None):
+    def run_cli(self, operation, *args, env=None, cwd=ROOT):
         completed = subprocess.run([sys.executable, str(CLI), operation,
             "--fixture-lock", "--lock", str(self.lock), "--cache-dir", str(self.cache),
             "--report", str(self.output), *map(str, args)],
-            cwd=ROOT, env=env, capture_output=True, text=True, timeout=45)
+            cwd=cwd, env=env, capture_output=True, text=True, timeout=45)
         report = json.loads(self.output.read_text(encoding="utf-8")) if self.output.exists() else None
         return completed, report
 
@@ -69,8 +123,28 @@ class NightlyToolchainContract(unittest.TestCase):
         self.assertIn("lock", report["reason"].lower())
         self.assertEqual(report["cases"][0]["case_id"], "nightly.verify")
         self.assertEqual(report["cases"][0]["status"], "blocked")
+        self.assertIsNone(report["cases"][0]["expected"]["official_url"])
         self.assertEqual(report["m0_core_status"], "not_run")
         self.assertFalse(self.cache.exists())
+
+    @unittest.skipIf(os.name == "nt", "Tool execution is verified in WSL")
+    def test_relative_cache_is_measured_from_the_invoking_directory(self):
+        self.cache = Path("cache")
+        completed, report = self.run_cli("fetch", "--archive", self.archive(), cwd=self.work)
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertEqual(Path(report["cache_root"]), self.work / "cache")
+        self.assertTrue(all(Path(command["argv"][0]).is_absolute() for command in report["commands"]))
+
+    def test_missing_release_cache_preserves_release_url_without_downloading(self):
+        current = (ROOT / "toolchains/cosmocc.lock.json").read_bytes()
+        self.lock.write_bytes(current)
+        for operation in ("verify", "fetch"):
+            with self.subTest(operation=operation):
+                completed, report = self.run_cli(operation)
+                self.assertEqual(completed.returncode, 2, completed.stderr)
+                self.assertEqual(report["cases"][0]["expected"]["official_url"], json.loads(current)["source"]["url"])
+                self.assertEqual(report["commands"], [])
+                self.assertFalse(self.cache.exists())
 
     def test_malformed_lock_cannot_select_a_path_outside_the_cache(self):
         malformed = [{"archive": {"sha256": "../../foreign", "size_bytes": 1}},
@@ -221,6 +295,9 @@ class NightlyToolchainContract(unittest.TestCase):
         completed, report = self.run_cli("fetch")
         self.assertEqual(completed.returncode, 2, completed.stderr)
         self.assertIn("artifact", report["reason"].lower())
+        self.assertIn("locked ZIP", report["reason"])
+        self.assertIn("--archive", report["reason"])
+        self.assertIn("fallback is forbidden", report["reason"])
         self.assertEqual(report["commands"], [])
         completed, report = self.run_cli("fetch", "--archive", archive, "--backing-dir", self.work)
         self.assertEqual(completed.returncode, 0, completed.stderr)

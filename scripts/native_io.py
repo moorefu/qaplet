@@ -17,12 +17,12 @@ import zipfile
 
 from build_ape import (BuildError, audit, identity, native_toolchain, run, verify_inputs,
                        prepare_portable_helpers, link_portable)
-from input_lock import component, consume_identity
+from input_lock import component, consume_scoped_identity, consumption_purpose, check_portable_helper
 from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
 from native_toolchain import recheck
 from nightly_toolchain import write_json
-from startup import ci_facts, check_ci_commit
+from startup import ci_facts, check_ci_commit, measured_host, probe_loader, probe_arm_loader
 
 RESOURCE = b"qaplet M0 I/O ZIP\n"
 REQUIRED = {"facts", "socket.readiness", "socket.halfclose", "socket.invalid", "socket.cleanup",
@@ -48,7 +48,10 @@ EXPECTED = {
                            "argv": ["--child", "参数 空格", 'quote"slash\\', "literal&|;$()"]},
     "process.missing": {"posix_spawn": "ENOENT", "live_child_remaining": False},
     "process.timeout-cleanup": {"observed_running": True, "killed": True, "reaped": True, "deadline_ms": 150},
-    "pthread.tls": {"thread_initial": 17, "thread_final": 99, "parent_tls": 7, "joined": True},
+    "pthread.tls": {"pthread_create": 0, "pthread_join": 0, "joined": True,
+                    "thread_initial": 17, "thread_final": 99, "parent_tls": 7,
+                    "key_create": 0, "key_store": 0, "isolated": True, "destructors_after_join": 1,
+                    "worker_key_cleaned": True, "key_delete": 0, "destructors": 1},
     "zipos.read-eof": {"read": 18, "eof_read": 0, "content_matches": True},
     "zipos.readonly": {"write_open": -1, "errno": "EROFS"},
     "zipos.cleanup": {"reader_closed": 1, "unexpected_writer_closed": True},
@@ -80,7 +83,8 @@ def build(args, report, directory):
     (work / "tmp").mkdir()
     output.mkdir(parents=True, exist_ok=True)
     source = ROOT / "tests/native/native_io.c"
-    recipe_files = [source, *(ROOT / "scripts" / name for name in
+    windows_abi = source.with_name("windows_abi.h")
+    recipe_files = [source, windows_abi, *(ROOT / "scripts" / name for name in
         ("native_io.py", "native_io_terminal.py", "build_ape.py", "ape_helpers.py", "native_toolchain.py", "foundation.py", "evidence.py", "nightly_toolchain.py"))]
     files = [identity(p) for p in recipe_files]
     git = shutil.which("git")
@@ -97,6 +101,7 @@ def build(args, report, directory):
     environment["BUILDLOG"] = str(output / "native-io.build-commands.log")
     own = work / source.name
     shutil.copyfile(source, own)
+    shutil.copyfile(windows_abi, work / windows_abi.name)
     flags = ["-Os", "-D_GNU_SOURCE", "-ffile-prefix-map=" + str(work) + "=build", *args.cflag]
     report["build"] = {"flags": flags, "recipe_files": files,
                        "portable_helpers_sha256": helpers["sha256"],
@@ -111,14 +116,15 @@ def build(args, report, directory):
         args.compile_timeout, work, environment)
     link_portable(args, report, directory, tree, helpers, "native-io", [work / "native-io.o"], work / "native-io.com",
                   work, environment, libraries=("-lpthread",))
-    publish_ape(work, output, "native-io", helpers, ape_helpers.source_cache(args.helper_source_cache.resolve()))
+    purpose = consumption_purpose("build", args.controlled_probe)
+    publish_ape(work, output, "native-io", helpers, ape_helpers.source_cache(args.helper_source_cache.resolve(), purpose))
     report["distributed_helpers"] = [identity(output / "ape-aarch64.elf")]
     append_resource(output / "native-io.com")
     artifact = audit(args, report, directory, tree, "native-io", output)
     artifact["build_commands"] = identity(output / "native-io.build-commands.log")
     report["artifacts"].append(artifact)
     verify_inputs(args, report, directory, source=False, stage="after")
-    recheck(report["native_toolchain"], original, component("cosmocc"))
+    recheck(report["native_toolchain"], original, component("cosmocc", purpose=purpose))
     report.update(status="pass", reason="Independent native I/O fat APE built and audited on Ubuntu; run evidence is separate")
 
 
@@ -126,7 +132,7 @@ def producer_inputs(args, report):
     if not args.artifact or not args.artifact.is_file() or not args.build_report or not args.build_report.is_file():
         raise BuildError("Supplied artifact and producer build report are required; no compilation on validation hosts", "blocked")
     producer = read_json(args.build_report)
-    consume_identity(producer, report)
+    locked = consume_scoped_identity(producer, report, args.controlled_probe)
     if not isinstance(producer, dict) or producer.get("report_kind") != "native-io" or producer.get("status") != "pass":
         raise BuildError("Invalid or nonpassing native I/O producer report")
     artifacts = [a for a in producer["artifacts"] if a["name"] == "native-io"]
@@ -144,32 +150,20 @@ def producer_inputs(args, report):
         raise BuildError("Producer schema/source/build identity is missing")
     if artifact.get("audit", {}).get("status") != "pass" or [s.get("machine") for s in artifact.get("headers", {}).get("slices", [])] != [62, 183]:
         raise BuildError("Producer does not prove audited fat x86_64/AArch64 content")
+    if args.controlled_probe:
+        check_portable_helper(producer["portable_helpers"], locked)
     report.update(source=producer["source"], toolchain=producer["toolchain"], build=producer["build"],
                   producer_report=identity(args.build_report), artifacts=[{**artifact, "path": str(args.artifact.resolve())}])
-    if args.operation == "run":
+    if args.operation in ("run", "windows-abi"):
         check_ci_commit(producer, report)
     return producer, artifact
 
 
 def consume(args, report, directory):
     producer, artifact = producer_inputs(args, report)
-    from startup import measured_host, select_loader
     measured_host(args, report, directory)
-    loader = args.loader
-    if not loader:
-        selected = select_loader(args, report)
-        loader = Path(selected[0]) if selected else None
-    if report["host"]["os"] != "Windows" and not loader:
-        raise BuildError("Linux/macOS validation requires an explicit supplied native APE loader", "blocked")
-    if loader:
-        if args.loader:
-            suffix = "elf" if report["host"]["os"] == "Linux" else "macho"
-            expected_path = "bin/ape-" + report["host"]["execution_arch"] + "." + suffix
-            locked = [f for f in component("cosmocc")["files"] if f["path"] == expected_path]
-            if len(locked) != 1 or sha256(loader) != locked[0]["sha256"]:
-                raise BuildError("Explicit loader differs from the official Nightly identity; use a supplied helpers.json bundle for derived loaders")
-            loader.chmod(loader.stat().st_mode | 0o111)
-            report["loader"] = {**identity(loader), "origin": "official Nightly lock"}
+    selected = probe_loader(args, report, producer)
+    loader = Path(selected[0]) if selected else None
     fixture = directory / "进程 空格 fixture"
     fixture.mkdir()
     executable = fixture / ("native io.exe" if os.name == "nt" else "native io.com")
@@ -257,6 +251,9 @@ def matches_contract(record, execution):
                 continue
             if isinstance(value, str) and value in ("EBADF", "EPIPE", "ENOTTY", "ENOENT", "EROFS"):
                 value = getattr(errno, value)
+            # JSON booleans must not stand in for pthread return codes or counts.
+            if case == "pthread.tls" and type(actual.get(key)) is not type(value):
+                return False
             if actual.get(key) != value:
                 return False
     if case in ("pipe.cleanup", "tty.cleanup"):
@@ -355,8 +352,8 @@ def import_guest(args, report):
     loader = suite["argv"][0]
     if suite["argv"] != [loader, target, "--suite", "--launcher", loader] or loader not in before:
         raise BuildError("Guest I/O must use explicit loader/program argv with no shell")
-    expected_loader = producer.get("portable_helpers", {}).get("loader", {}).get("sha256")
-    if expected_loader and before[loader] != expected_loader:
+    expected_loader = probe_arm_loader(producer, guest["page_size"], args.controlled_probe)["sha256"]
+    if before[loader] != expected_loader:
         raise BuildError("Guest loader differs from producer's derived portable helper")
     if suite["status"] != "pass" or suite["exit_code"] != 0 or suite["actual"]["exit_code"] != 0 or suite["actual"]["stderr"]:
         raise BuildError("Guest native I/O command did not return a clean success")
@@ -388,10 +385,7 @@ def guest_manifest(args, report):
     if not args.manifest or not args.loader or not args.loader.is_file():
         raise BuildError("Guest manifest output and supplied ARM64 loader are required", "blocked")
     loader = identity(args.loader)
-    expected_loader = producer.get("portable_helpers", {}).get("loader", {}).get("sha256")
-    if not expected_loader:
-        entries = [item for item in component("cosmocc")["files"] if item["path"] == "bin/ape-aarch64.elf"]
-        expected_loader = entries[0]["sha256"] if len(entries) == 1 else None
+    expected_loader = probe_arm_loader(producer, args.page_size, args.controlled_probe)["sha256"]
     if loader["sha256"] != expected_loader:
         raise BuildError("Guest loader SHA-256 differs from producer's supplied/locked ARM64 helper")
     arm = next(item for item in artifact["headers"]["slices"] if item["machine"] == 183)
@@ -409,7 +403,8 @@ def guest_manifest(args, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("build", "run", "import-guest", "guest-manifest"))
+    parser.add_argument("operation", choices=("build", "run", "windows-abi", "import-guest", "guest-manifest"))
+    parser.add_argument("--controlled-probe", action="store_true")
     parser.add_argument("--artifact", type=Path)
     parser.add_argument("--build-report", type=Path)
     parser.add_argument("--guest-report", type=Path)
@@ -437,19 +432,27 @@ def main():
     directory = args.report.parent / "evidence" / str(uuid.uuid4())
     directory.mkdir(parents=True)
     report = {"schema_version": 1, "report_kind": "native-io", "report_id": directory.name,
-              "scope": {"build": "build", "run": "host", "import-guest": "guest", "guest-manifest": "manifest"}[args.operation],
+              "scope": {"build": "build", "run": "host", "windows-abi": "supplemental",
+                        "import-guest": "guest", "guest-manifest": "manifest"}[args.operation],
               "started_at": now(), "finished_at": None, "status": "not_run", "m0_core_status": "not_run",
               "reason": "", "host": host_facts(), "ci": ci_facts(), "qemu": None, "source": None,
               "toolchain": None, "build": None, "artifacts": [], "cases": [], "commands": [],
-              "input_reports": {}, "evidence_directory": str(directory)}
+              "input_reports": {}, "evidence_directory": str(directory), "controlled_probe": args.controlled_probe}
     report["required_cases"] = sorted(REQUIRED) if args.operation == "run" else []
     report["runner"] = [identity(ROOT / "scripts" / name) for name in ("native_io.py", "native_io_terminal.py", "startup.py")]
     report["requested_host"] = {"os": args.expected_os, "arch": args.expected_arch, "runner_label": args.runner_label}
     try:
-        if args.operation in ("run", "build") and (args.expected_os and args.expected_os != report["host"]["os"] or args.expected_arch and args.expected_arch != report["host"]["execution_arch"]):
+        if args.operation in ("run", "build", "windows-abi") and (args.expected_os and args.expected_os != report["host"]["os"] or args.expected_arch and args.expected_arch != report["host"]["execution_arch"]):
             raise BuildError("Actual host OS/execution architecture differs from scheduled target")
         if args.operation == "run":
             consume(args, report, directory)
+        elif args.operation == "windows-abi":
+            from native_io_windows import validate
+            from startup import measured_host
+            report["runner"].append(identity(ROOT / "scripts/native_io_windows.py"))
+            _, artifact = producer_inputs(args, report)
+            measured_host(args, report, directory)
+            validate(args, report, directory, artifact)
         elif args.operation == "import-guest":
             import_guest(args, report)
         elif args.operation == "guest-manifest":

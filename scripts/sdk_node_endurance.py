@@ -10,7 +10,7 @@ import time
 
 from build_ape import identity
 from foundation import host_facts
-from input_lock import check_loader_bundle, check_portable_helper, consume_identity
+from input_lock import loader_inputs, check_loader_bundle, check_portable_helper, consume_identity, consume_scoped_identity
 from node_oracle import DARWIN_PS, darwin_group_state, measured_host, require_native_host, supervised
 from sdk_m2_soak import observe_command, sample_summary, validate_duration
 from sdk_node_mixed import compile_host, require_identity
@@ -70,12 +70,49 @@ def check_open_identity(expected, actual):
 
 
 
+def probe_inputs(workflow, supply, supplier, archive):
+    """Bind a frozen dev.py workflow without manufacturing a formal CI handoff."""
+    command = workflow['commands'][-1]
+    argv = command['argv']
+    recipe = supply['sdk_recipe']
+    require(workflow['report_kind'] == 'workflow-command' and workflow['status'] == 'pass' and
+            workflow['controlled_probe'] is True and supply['controlled_probe'] is True and
+            supply['report_kind'] == 'qaplet-sdk' and supply['scope'] == 'build' and supply['status'] == 'pass' and
+            recipe['working_tree_dirty'] is False and workflow['source_snapshot']['commit'] == recipe['git_commit'] and
+            command['exit_code'] == 0 and command['timed_out'] is False and '--controlled-probe' in argv and
+            argv.count('--report') == 1 and argv[argv.index('--report') + 1] == supplier['path'],
+            'Expected the exact frozen controlled SDK producer')
+    cli, = (row for row in supply['artifacts'] if row['name'] == 'qaplet')
+    require(cli['audit']['status'] == 'pass' and
+            values(archive, ('sha256', 'size_bytes')) == values(supply['package'], ('sha256', 'size_bytes')),
+            'Controlled SDK ZIP or CLI differs from the audited producer')
+    return dict(status='pass', source=recipe['git_commit'], recipe=recipe['sha256'], sdk=supply['sdk']['sha256'],
+                primary_artifacts=[cli], supplier=supplier, archive=archive)
+
+
 def build(args):
     directory = args.output_dir.resolve()
     directory.mkdir(parents=True, exist_ok=False)
     handoff = json.loads(args.handoff.read_bytes())
-    require_identity(args.supplier, handoff['supplier'])
     supply = json.loads(args.supplier.read_bytes())
+    locked = consume_scoped_identity(supply, {}, args.controlled_probe)
+    if args.controlled_probe:
+        from native_toolchain import recheck
+        from nightly_toolchain import check_cache
+        from sdk import check_package
+        handoff = probe_inputs(handoff, supply, identity(args.supplier), identity(args.archive))
+        check_portable_helper(supply['portable_helpers'], locked)
+        check_package(supply, args.archive.resolve().parent)
+        native = supply['native_toolchain']
+        original = Path(native['original_tree'])
+        toolchain = locked.component('cosmocc')
+        cache_facts = {}
+        check_cache(toolchain, original.parent, cache_facts)
+        recheck(native, original, toolchain)
+        for key in ('loader', 'packer'):
+            entry = supply['portable_helpers'][key]
+            require_identity(Path(entry['path']), entry)
+    require_identity(args.supplier, handoff['supplier'])
     status = (handoff['status'], supply['status'], supply['host']['os'], supply['sdk_recipe']['working_tree_dirty'])
     if status != ('pass', 'pass', 'Linux', False):
         raise ValueError('Expected the passing frozen Ubuntu #42 supplier')
@@ -87,9 +124,14 @@ def build(args):
                   handoff=identity(args.handoff), supplier=identity(args.supplier), archive=archive,
                   source=handoff['source'], recipe=handoff['recipe'], sdk=handoff['sdk'],
                   cli=next(row for row in handoff['primary_artifacts'] if row['path'].endswith('qaplet.com')),
-                  commands=[])
+                  commands=[], input_lock=locked.identity())
     try:
+        if args.controlled_probe:
+            report.update(controlled_probe=True,
+                          filesystem_permissions=cache_facts['filesystem_permissions'])
         compile_host(supply, Path(archive['path']), directory, report, name=HOST, source_path=SOURCE, fixture_path=FIXTURE)
+        if args.controlled_probe:
+            recheck(native, original, toolchain)
         source_copy = directory / SOURCE.name
         source_copy.write_bytes(SOURCE.read_bytes())
         report['host_source'] = require_identity(source_copy, report['host_source'])
@@ -415,6 +457,7 @@ def verify_open(raw, final, phase_ms, count, start_rows, os_baseline, warmup_sta
 def run_host(args):
     selection = args.producer.resolve(strict=True)
     producer = json.loads(selection.read_bytes())
+    consume_scoped_identity(producer, {}, args.controlled_probe)
     if (producer['schema'], producer['status'], producer['host']['os'],
             producer['host_artifact']['audit']['status']) != ('qaplet-node-endurance-build.v1', 'pass', 'Linux', 'pass'):
         raise ValueError('A successful Ubuntu portable Host build is required')
@@ -436,9 +479,22 @@ def run_host(args):
     manifest = identity(args.loader_manifest.resolve(strict=True)) if args.loader_manifest else None
     if darwin:
         require(args.mode in PLATFORM_LIMITS, 'Darwin supports lifecycle and mixed platform evidence')
-        darwin_loader_route({'host': measured, 'loader': loader, 'loader_manifest': manifest}, Path)
+        darwin_loader_route({'host': measured, 'loader': loader, 'loader_manifest': manifest}, Path,
+                            controlled_probe=args.controlled_probe)
     else:
         require(manifest is None, 'Only Darwin workloads select a loader manifest')
+        # A short sensitivity run may use a native Linux test script without an APE loader.
+        if measured['os'] != 'Linux' or loader or not args.short:
+            authority = producer
+            if measured['os'] == 'Linux' and measured['execution_arch'] == 'aarch64' and measured['page_size'] == 65536:
+                # CI stages Ubuntu originals beside the transported endurance directory.
+                sdk = selection.parent.parent / 'sdk/build.json'
+                if not sdk.is_file():
+                    sdk = Path(producer['supplier']['path'])
+                require_identity(sdk, producer['supplier'])
+                authority = read_json(sdk)
+            loader_route({'host': measured, 'loader': loader}, authority, Path,
+                         controlled_probe=args.controlled_probe)
     directory = args.output_dir.resolve()
     directory.mkdir(parents=True, exist_ok=False)
     seed = directory / 'input.bin'
@@ -453,6 +509,9 @@ def run_host(args):
                   argv=argv, input=identity(seed), cwd=str(directory))
     if darwin:
         report['loader_manifest'] = manifest
+    report['input_lock'] = producer['input_lock']
+    if args.controlled_probe:
+        report.update(controlled_probe=True)
     driver_copy = directory / 'run-driver.py'
     driver_copy.write_bytes(Path(__file__).read_bytes())
     report['driver_snapshot'] = require_identity(driver_copy, report['driver'])
@@ -622,7 +681,15 @@ def selected_file(record, resolve):
     return path
 
 
-def darwin_loader_route(receipt, resolve):
+def verify_darwin_bundle(bundle, *, controlled_probe):
+    require(values(bundle, ('schema_version', 'report_kind', 'operation', 'status')) ==
+            (1, 'ape-loaders', 'build', 'pass'), 'A passing native loader build manifest is required')
+    require(bundle.get('controlled_probe', False) is controlled_probe, 'Darwin loader probe scope differs')
+    locked = consume_identity(bundle, {}, 'probe' if controlled_probe else 'build')
+    check_loader_bundle(bundle, locked)
+
+
+def darwin_loader_route(receipt, resolve, *, controlled_probe=False):
     host = receipt['host']
     arch = host['execution_arch']
     target = {'x86_64': 'darwin-x64', 'aarch64': 'darwin-arm64'}.get(arch)
@@ -631,9 +698,7 @@ def darwin_loader_route(receipt, resolve):
     loader, manifest = receipt.get('loader'), receipt.get('loader_manifest')
     require(loader and manifest, 'Darwin requires explicit Mach-O loader and audited loader manifest')
     bundle = read_json(selected_file(manifest, resolve))
-    require(values(bundle, ('schema_version', 'report_kind', 'operation', 'status')) ==
-            (1, 'ape-loaders', 'build', 'pass'), 'A passing native loader build manifest is required')
-    check_loader_bundle(bundle, consume_identity(bundle, {}, 'build'))
+    verify_darwin_bundle(bundle, controlled_probe=controlled_probe)
     expected, = [row for row in bundle['helpers'] if (row['os'], row['arch']) == ('Darwin', arch)]
     path = selected_file(loader, resolve)
     require(values(loader, ('sha256', 'size_bytes')) == values(expected, ('sha256', 'size_bytes')),
@@ -676,16 +741,16 @@ def verify_darwin_command(command, resolve):
                 'Darwin process-group originals do not establish native exit')
 
 
-def loader_route(receipt, supplier, resolve):
+def loader_route(receipt, supplier, resolve, *, controlled_probe=False):
     host = receipt['host']
     system, arch, page = values(host, ('os', 'execution_arch', 'page_size'))
     require(host['execution_mode'] == 'native' and host['kernel'] and type(page) is int and
             page > 0 and page & (page - 1) == 0, 'Missing native OS, kernel, architecture or page facts')
     require(system in ('Linux', 'Windows', 'Darwin') and arch in ('x86_64', 'aarch64'),
             'Host is outside the supported native evidence scope')
-    locked = consume_identity(supplier, {}, 'build')
+    locked = consume_identity(supplier, {}, 'probe' if controlled_probe else 'build')
     if system == 'Darwin':
-        return darwin_loader_route(receipt, resolve)
+        return darwin_loader_route(receipt, resolve, controlled_probe=controlled_probe)
     if system == 'Windows':
         require(arch == 'x86_64' and receipt['loader'] is None, 'Windows x64 must launch the supplied PE directly')
         return [], 'Windows PE CreateProcess'
@@ -693,22 +758,38 @@ def loader_route(receipt, supplier, resolve):
     loader = receipt['loader']
     selected_file(loader, resolve)
     name = f'ape-{arch}.elf'
-    official = next(entry for entry in locked.component('cosmocc')['files'] if entry['path'] == 'bin/' + name)
+    official = loader_inputs(locked.component('cosmocc'))['bin/' + name]
     if arch == 'aarch64' and page == 65536:
         portable = supplier['portable_helpers']
         check_portable_helper(portable, locked)
-        expected, origin = portable['loader'], 'pinned SDK 64 KiB compatible loader'
+        expected, origin = portable['loader'], 'SDK 64 KiB compatible loader'
     else:
-        expected, origin = official, 'pinned official Nightly loader'
+        expected, origin = official, 'official cosmocc loader'
     require(values(loader, ('sha256', 'size_bytes')) == values(expected, ('sha256', 'size_bytes')),
             'Native loader differs from its lock')
-    return [loader['path']], origin
+    state = 'pinned' if not controlled_probe and locked.value['lock_state'] == 'pinned' else 'selected'
+    return [loader['path']], f'{state} {origin}'
+
+
+def verify_application_loader(report, supplier, loader, manifest):
+    """Apply the native endurance loader contract to a controlled CLI consumer."""
+    require(supplier.get('controlled_probe') is True and report.get('controlled_probe') is True,
+            'Controlled application and SDK required')
+    if manifest:
+        require(report['host']['os'] == 'Darwin', 'Only Darwin selects a separate Mach-O manifest')
+        report['loader_manifest'] = identity(manifest)
+    receipt = dict(host=report['host'], loader=identity(loader) if loader else None,
+                   loader_manifest=report.get('loader_manifest'))
+    _, report['loader_route'] = loader_route(receipt, supplier, Path, controlled_probe=True)
+    if loader:
+        report['loader'] = receipt['loader']
 
 
 
 def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expected_handoff=None, *,
-                historical_driver=None):
+                historical_driver=None, controlled_probe=False):
     receipt = read_json(run_path)
+    require(receipt.get('controlled_probe', False) is controlled_probe, 'Endurance run scope differs')
     require(values(receipt, ('schema', 'status')) == ('qaplet-node-endurance-run.v1', 'observed'),
             'Incomplete or failed workload')
     short = receipt['scope'] == 'sensitivity'
@@ -737,6 +818,17 @@ def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expe
     require_identity(driver_path, receipt['driver'])
     handoff = read_json(selected_file(receipt['handoff'], resolve))
     supplier = read_json(selected_file(receipt['supplier'], resolve))
+    require(all(row.get('controlled_probe', False) is controlled_probe for row in (producer, supplier, handoff)),
+            'Endurance input scope differs')
+    if not controlled_probe and (supplier['input_lock'].get('validation_scope') or 'input_lock' in producer):
+        require(receipt.get('input_lock') == producer.get('input_lock') == supplier['input_lock'],
+                'Endurance validation identity differs')
+    if controlled_probe:
+        require(receipt['input_lock'] == producer['input_lock'] == supplier['input_lock'] and
+                receipt['handoff'] == producer['handoff'] and receipt['supplier'] == producer['supplier'],
+                'Controlled endurance lineage differs')
+        handoff = probe_inputs(handoff, supplier, receipt['supplier'], receipt['archive'])
+        require(producer['cli'] == handoff['primary_artifacts'][0], 'Controlled CLI differs from the SDK')
     for label in ('source', 'recipe', 'sdk'):
         require(receipt[label] == producer[label] == handoff[label], f'Mismatched supplied {label} identity')
     require(supplier['sdk_recipe']['git_commit'] == receipt['source'] and
@@ -757,7 +849,7 @@ def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expe
         require(receipt['source'] == expected_source, 'Receipt differs from the selected product source')
     if expected_handoff:
         require(receipt['handoff']['sha256'] == expected_handoff, 'Receipt differs from the selected #42 handoff')
-    launcher, route = loader_route(receipt, supplier, resolve)
+    launcher, route = loader_route(receipt, supplier, resolve, controlled_probe=controlled_probe)
     artifact, fixture = (receipt[key]['path'] for key in ('host_artifact', 'fixture'))
     expected_argv = [*launcher, artifact, 'path=' + fixture, 'path=' + artifact,
                      launcher[0] if launcher else '-', mode, str(count), str(phase_ms)]
@@ -794,13 +886,17 @@ def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expe
     result.update(status='pass', scope=receipt['scope'], source=receipt['source'], recipe=receipt['recipe'],
                   sdk=receipt['sdk'], host=receipt['host'], producer=receipt['producer'], loader_route=route,
                   run=identity(run_path))
+    if 'input_lock' in receipt:
+        result.update(input_lock=receipt['input_lock'], release_ready=False)
+    if controlled_probe:
+        result.update(controlled_probe=True)
     return result
 
 
 def verify_run(args):
     require(not args.report.exists(), 'Verification report path already exists')
     result = inspect_run(args.run, path_resolver(args.path_map), args.allow_short,
-                         args.expect_source, args.expect_handoff)
+                         args.expect_source, args.expect_handoff, controlled_probe=args.controlled_probe)
     write_json(args.report, result)
     print(result['status'], args.report)
     return 0
@@ -889,6 +985,9 @@ def main():
     consumer.add_argument('--timeout', type=float, default=4800)
     consumer.add_argument('--interval', type=float, default=1.0)
     evaluator = sub.add_parser('verify-run')
+    for command in (producer, consumer, evaluator):
+        command.add_argument('--controlled-probe', action='store_true',
+                             help='Use the selected SDK and its frozen dev.py workflow, never Local Full')
     evaluator.add_argument('--run', type=Path, required=True)
     evaluator.add_argument('--report', type=Path, required=True)
     evaluator.add_argument('--allow-short', action='store_true')
