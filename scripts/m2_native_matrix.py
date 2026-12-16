@@ -29,7 +29,10 @@ SCOPES = {
     "m2-mixed-cycles": {("qaplet-m2-cycles", "run")}}
 
 
-def inventory():
+PREVIEW_NODE_CASES = ("qaplet-cli.node-file", "qaplet-cli.node-eval-refused", "qaplet-cli.node-mode-invalid")
+
+
+def inventory(*, preview=False):
     import sdk_matrix
     import m2_waker
     import m2_process
@@ -51,6 +54,8 @@ def inventory():
                     "m2-lifecycle": ["m2-lifecycle"], "m2-mixed-cycles": ["m2-mixed"]}
         catalogs["examples"] = [value for value in catalogs["normal"] if value.startswith(("qaplet-example.", "qaplet-m2-example."))]
         catalogs.update(names["platforms"]["Windows" if windows else "POSIX"])
+        if preview:
+            catalogs["cli"] = [*catalogs["cli"], *PREVIEW_NODE_CASES]
         scopes = {}
         for scope in MANDATORY:
             optional = ["qaplet-host.module-symlinks"] if windows and scope == "normal" else []
@@ -262,27 +267,124 @@ def preview_contract(args, producer, producer_path, distribution, report):
     return facts["cli_version_contract"].encode("utf-8")
 
 
-def validate_cli(incoming, oracle, evidence, *, preview_stdout=None):
+def preview_launcher(incoming, evidence, producer, loader_dir):
+    import sdk_matrix
+    from core_gate import require
+
+    host, loader = incoming["host"], incoming.get("loader")
+    system, arch = host["os"], host.get("execution_arch")
+    require((system, arch) in {(os, cpu) for _, os, cpu in TARGETS} and host.get("cpu") == arch
+            and host.get("execution_mode") == "native" and type(host.get("page_size")) is int
+            and host["page_size"] > 0 and isinstance(loader, dict), "Preview native platform or loader missing")
+    if system == "Darwin":
+        facts = host["translation"]
+        require(facts["sysctl.proc_translated"]["stdout"].strip() != "1"
+                and (facts["hw.optional.arm64"]["stdout"].strip() != "1" or arch == "aarch64"),
+                "Preview macOS requires native execution")
+    sdk_matrix.validate_loader(SimpleNamespace(loader_dir=loader_dir, loader_manifest=None),
+                               incoming, evidence, producer)
+    if system == "Windows":
+        return []
+    # validate_loader checks the distribution. Also read the actual execution path,
+    # including when the runner's original was relocated by an evidence mapping.
+    filename = "ape-" + arch + (".elf" if system == "Linux" else ".macho")
+    require((loader.get("os"), loader.get("arch")) == (system, arch)
+            and loader["path"].replace("\\", "/").endswith("/" + filename)
+            and evidence.resolve(loader["path"]) == (loader_dir / filename).resolve(),
+            "Preview loader target or path differs")
+    evidence.read(loader)
+    return [loader["path"]]
+
+
+def preview_modules(incoming, producer, evidence):
+    from pathlib import PurePosixPath, PureWindowsPath
+    from core_gate import require, same, unique
+
+    name = "sdk/modules/node-minimal.mjs"
+    member = unique(producer["package"]["members"], "file").get(name)
+    require(member is not None, "Preview Node module missing from selected SDK")
+    # sdk_cli substitutes the native modules directory into a literal "{modules}/..." argument.
+    cli = incoming["cli_artifact"]["path"]
+    native = PureWindowsPath if "\\" in cli else PurePosixPath
+    if incoming["scope"] == "cli-consume":
+        external = incoming["external_consumer"]
+        path = native(external["directory"]) / name
+        inputs = [item for item in external["retained_inputs"] if item["package_member"]["file"] == name]
+        require(len(inputs) == 1 and inputs[0]["package_member"] == member
+                and inputs[0]["original"]["path"] == str(path)
+                and same(inputs[0]["original"], member) and same(inputs[0]["retained"], member),
+                "Preview external Node module differs from selected SDK")
+        evidence.read(inputs[0]["retained"])
+    else:
+        path = native(cli).parent / name
+        evidence.read(dict(member, path=str(path)))
+    return str(path.parent)
+
+
+def preview_cli_cases(incoming, expected, evidence, producer, loader_dir, preview_stdout):
+    """Extend only the accepted stdout fields and the three M3 process contracts."""
+    import sdk
+    from core_gate import require
+    from sdk_cli import digest
+
+    version, help_id = "qaplet-cli.version", "qaplet-cli.help"
+    require(all("expected" in expected.get(key, {}) for key in (version, help_id))
+            and not set(expected).intersection(PREVIEW_NODE_CASES), "Preview requires the historical CLI oracle")
+    launcher = preview_launcher(incoming, evidence, producer, loader_dir)
+    artifact = incoming["cli_artifact"]
+    evidence.read(artifact)
+    modules = preview_modules(incoming, producer, evidence)
+    catalog = {"qaplet-cli." + name: (args, code, stdout.encode(), stderr.encode())
+               for name, args, code, stdout, stderr in sdk.producer_cli_cases()}
+    checks = {}
+    for name in (version, help_id, *PREVIEW_NODE_CASES):
+        args, code, stdout, stderr = catalog[name]
+        if name == version:
+            stdout = preview_stdout
+        if name in PREVIEW_NODE_CASES:
+            contract = dict(exit_code=code, stdout=digest(stdout), stderr=digest(stderr), stderr_contains=bool(stderr))
+            expected[name] = dict(expected=contract)
+        else:
+            baseline = expected[name]["expected"]
+            require(baseline["exit_code"] == code == 0, "Preview version and help must succeed")
+            expected[name] = dict(expected[name], expected=dict(baseline, stdout=digest(stdout)))
+        argv = [*launcher, artifact["path"], *[arg.replace("{modules}", modules) for arg in args]]
+        checks[name] = (argv, stdout, stderr)
+    return checks
+
+
+def check_preview_command(incoming, row, argv, evidence):
+    from core_gate import normalized, require
+    from input_lock import canonical
+
+    commands = row.get("commands", [])
+    require("command" not in row and len(commands) == 1 and row.get("native_cleanup_complete") is True,
+            "Preview CLI execution is incomplete")
+    command = commands[0]
+    listed = [item for item in incoming["commands"] if item == command]
+    require(len(listed) == 1 and canonical(listed[0]) == canonical(command), "Preview CLI command missing or duplicated")
+    require(command["argv"] == argv, "Preview CLI command differs from selected CLI or inputs")
+    evidence.command(command, expected=row["expected"]["exit_code"])
+    work = normalized(command["cwd"])
+    stdin = row.get("stdin")
+    require(work.endswith("/" + row["case_id"].split(".", 1)[1])
+            and all(normalized(command[key + "_log"]) == work + "/" + key + ".log" for key in ("stdout", "stderr"))
+            and isinstance(stdin, dict) and normalized(stdin["path"]) == work + "/stdin.bin"
+            and "sha256" in stdin and type(stdin.get("size_bytes")) is int and evidence.read(stdin) == b"",
+            "Preview CLI input or log binding differs")
+
+
+def validate_cli(incoming, oracle, evidence, *, preview_stdout=None, producer=None, loader_dir=None):
     import ast
     from hashlib import sha256
     from core_gate import require, unique
     actual, expected = unique(incoming["cases"], "case_id"), unique(oracle["cases"], "case_id")
-    require(set(actual) == set(expected), "Complete public CLI case inventory required")
-    version = "qaplet-cli.version"
+    checks = {}
     if preview_stdout is not None:
         from input_lock import canonical
-        require(version in actual and "expected" in expected[version], "Missing preview CLI version case")
-        artifact = incoming["cli_artifact"]
-        evidence.read(artifact)
-        row = actual[version]
-        commands = row.get("commands", [])
-        require("command" not in row and len(commands) == 1 and incoming["commands"].count(commands[0]) == 1
-                and row.get("native_cleanup_complete") is True, "Preview version execution is incomplete")
-        command = commands[0]
-        loader = [] if incoming["host"]["os"] == "Windows" else [incoming["loader"]["path"]]
-        require(command["argv"] == [*loader, artifact["path"], "--version"],
-                "Preview version command differs from selected CLI")
-        evidence.command(command, expected=0)
+        require(set(actual) == set(expected).union(PREVIEW_NODE_CASES), "Complete preview CLI case inventory required")
+        checks = preview_cli_cases(incoming, expected, evidence, producer, loader_dir, preview_stdout)
+    require(set(actual) == set(expected), "Complete public CLI case inventory required")
     needles = set()
     # The existing public CLI executor records digests for expected byte needles.
     # Recover only literal public expectations from its pinned calling sources;
@@ -300,16 +402,18 @@ def validate_cli(incoming, oracle, evidence, *, preview_stdout=None):
             require(schemas.intersection(row) == schemas.intersection(expected[name]), "Preview CLI case schema differs")
         if "expected" in row:
             contract = expected[name]["expected"]
-            if preview_stdout is not None and name == version:
-                contract = dict(contract, stdout=digest(preview_stdout))
             matches = canonical(row["expected"]) == canonical(contract) if preview_stdout is not None else row["expected"] == contract
             require(matches, "CLI public expectation differs from accepted contract oracle")
+            if name in checks:
+                argv, output, diagnostic = checks[name]
+                check_preview_command(incoming, row, argv, evidence)
             command = command_for(row)
             require(not command["timed_out"] and command["exit_code"] == row["expected"]["exit_code"], "CLI native exit differs")
             stdout, stderr = (evidence.read(command[key + "_log"]) for key in ("stdout", "stderr"))
-            if preview_stdout is not None and name == version:
-                require(stdout == preview_stdout and canonical(row["actual"]) == canonical(
-                    {"stdout": digest(stdout), "stderr": digest(stderr)}), "Preview CLI version stdout or actual digests differ")
+            if name in checks:
+                require(stdout == output and diagnostic in stderr and b"native cleanup incomplete" not in stderr
+                        and b"standard stream restoration incomplete" not in stderr and canonical(row["actual"]) == canonical(
+                            {"stdout": digest(stdout), "stderr": digest(stderr)}), "Preview CLI raw output or cleanup differs")
             require(digest(stdout) == row["expected"]["stdout"] and digest(stdout) == row["actual"]["stdout"] and
                     digest(stderr) == row["actual"]["stderr"], "CLI original bytes/digests differ")
             if row["expected"]["stderr_contains"]:
@@ -681,7 +785,7 @@ def evaluate(args, report):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
         evaluator_inputs.append({"file": source.relative_to(ROOT).as_posix(), "original": identity(source), "retained": identity(target)})
-    report.update(coverage=inventory(), release_ready=False, selected_inputs=[], evidence_index=[],
+    report.update(coverage=inventory(preview=preview), release_ready=False, selected_inputs=[], evidence_index=[],
                   selection=identity(snapshot), evaluator_sources=evaluator_inputs,
                   evaluator_source_scope="Explicit repository-script over-approximation, catalog, cycle C and matrix test; not an invented child import trace")
     try:
@@ -808,9 +912,10 @@ def evaluate(args, report):
                             "Public CLI contract oracle was not accepted")
                     oracle = evidence.json(oracle_ref) if preview else json.loads(evidence.read(oracle_ref))
                     if preview:
+                        historical = set(slot["mandatory"][scope]["case_ids"]).difference(PREVIEW_NODE_CASES)
                         require(same(incoming["producer_report"], report["producer_report"])
                                 and not incoming.get("controlled_probe")
-                                and {row["case_id"] for row in oracle["cases"]} == set(slot["mandatory"][scope]["case_ids"]),
+                                and {row["case_id"] for row in oracle["cases"]} == historical,
                                 "Preview CLI producer or accepted platform catalog differs")
                         consumer = incoming if incoming["scope"] == "cli-consume" else evidence.json(incoming["consumer_report"])
                         require((consumer["report_kind"], consumer["scope"], consumer["status"]) ==
@@ -822,7 +927,9 @@ def evaluate(args, report):
                                 and consumer["consumer_identity"]["contract"] == producer["build_input_snapshot"]["contract"]
                                 and same(consumer["cli_artifact"], incoming["cli_artifact"]),
                                 "Preview CLI consumer differs from selected producer")
-                    count = validate_cli(incoming, oracle, evidence, preview_stdout=preview_stdout)
+                    loader_dir = evidence.resolve(selection["loader_dir"]) if preview and slot["os"] != "Windows" else None
+                    count = validate_cli(incoming, oracle, evidence, preview_stdout=preview_stdout,
+                                         producer=producer, loader_dir=loader_dir)
                 elif signal and scope not in ("signal-sender", "signal-strong"):
                     count = validate_signal_special(incoming, scope.removeprefix("signal-"), slot["os"] == "Windows", evidence, path,
                                                     slot["mandatory"][scope]["case_ids"])

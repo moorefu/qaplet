@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Offline Alpha supply checks. Only the integration cases require a real producer."""
+import argparse
 import copy
 import hashlib
 import json
@@ -73,6 +74,103 @@ class AlphaCLI(unittest.TestCase):
         self.assertIs(report["preview_ready"], False)
         self.assertIs(report["release_ready"], False)
         return report
+
+
+class AlphaInvocation(unittest.TestCase):
+    """Ubuntu paths are producer data, even when the reader runs on Windows."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        try:
+            import release_alpha
+        finally:
+            sys.path.pop(0)
+        cls.reader = release_alpha
+        cls.locked = release_alpha.input_lock.InputLock()
+
+    checkout = "/home/runner/work/qaplet/qaplet"
+    m3 = "out/m3-ci/supply/sdk"
+    caller = "M0 Fast / Cross / Full (locked inputs)"
+
+    def producer(self, target):
+        root = self.checkout
+        cache = root + "/.cache"
+        run = "239ad098-c93a-4fde-944a-746f256ba42d"
+        output = f"{root}/{target}/artifacts"
+        evidence = f"{root}/{target}/evidence/{run}"
+        entry = self.reader.identity(ROOT / "scripts/sdk.py")
+        invocation = dict(argv=["scripts/sdk.py", "build", "--output-dir", target + "/artifacts",
+                                "--report", target + "/build.json"], cwd=root,
+                          entrypoint=dict(original=dict(entry, path=root + "/scripts/sdk.py"),
+                                          retained=dict(entry, path=evidence + "/consumer-entrypoint.py")))
+        engine = self.locked.component("quickjs")
+        source = self.reader.quickjs_source.cache_path(
+            argparse.Namespace(cache=PurePosixPath(cache) / "quickjs"), engine)
+        helper = cache + "/sources/ape-loader/" + self.locked.component("ape_helpers")["commit"]
+        ci = dict(run_id="49638892736", run_attempt="1", workflow=self.caller, commit="ab" * 20,
+                  runner_name="GitHub Actions 1000146811", runner_os="Linux", runner_arch="X64",
+                  image_os="ubuntu24", image_version="20261129.29.1")
+        member = dict(file="sdk/application.c", path=output + "/sdk/application.c")
+        return dict(ci=ci, sdk_recipe=dict(git_commit=ci["commit"]), report_id=run,
+                    build_input_snapshot=dict(invocation=invocation), evidence_directory=evidence,
+                    input_reports={"before-source": dict(path=evidence + "/before-quickjs-source.json")},
+                    build_directory=cache + "/build/sdk/" + run, source=dict(path=str(source)),
+                    native_toolchain=dict(original_tree=cache + "/toolchains/cosmocc/hash/tree"),
+                    portable_helpers=dict(source=dict(files=[dict(path=helper + "/LICENSE")])),
+                    artifacts=[dict(path=output + "/qaplet-host.com")],
+                    distribution=[member], sdk=dict(components=[member.copy()]))
+
+    def check(self, producer):
+        return self.reader.check_invocation(producer, self.checkout, self.locked)
+
+    def test_direct_sdk_layouts(self):
+        # The same caller dispatches both portable-build and the reusable M3 workflow.
+        for target, workflow in (("out/sdk", None), ("out/sdk", self.caller),
+                                 (self.m3, self.caller), (self.m3, "M3 acceptance evidence")):
+            with self.subTest(target=target, workflow=workflow):
+                producer = self.producer(target)
+                if workflow is None:
+                    producer["ci"] = None
+                else:
+                    producer["ci"]["workflow"] = workflow
+                self.assertEqual(str(self.check(producer)), producer["evidence_directory"])
+
+    def test_standalone_m3_cannot_claim_default_sdk_layout(self):
+        producer = self.producer("out/sdk")
+        producer["ci"]["workflow"] = "M3 acceptance evidence"
+        with self.assertRaisesRegex(ValueError, "invocation"):
+            self.check(producer)
+
+    def test_m3_requires_complete_ci_identity(self):
+        producer = self.producer(self.m3)
+        ci = producer["ci"]
+        for field, other in dict(run_id="0", run_attempt="01", workflow="Fast", commit="cd" * 20,
+                                 runner_os="Windows", runner_arch="ARM64", image_os="windows22",
+                                 runner_name=" ", image_version=" ").items():
+            missing = ci.copy()
+            del missing[field]
+            for changed in (missing, dict(ci, **{field: other}), dict(ci, **{field: True})):
+                with self.subTest(field=field, changed=changed), self.assertRaisesRegex(ValueError, "invocation"):
+                    self.check(dict(producer, ci=changed))
+        for changed in (None, {}, dict(ci, workflow="M3 acceptance"), dict(ci, extra="unbound")):
+            with self.subTest(ci=changed), self.assertRaisesRegex(ValueError, "invocation"):
+                self.check(dict(producer, ci=changed))
+
+    def test_m3_paths_are_not_interchangeable(self):
+        for target in ("out/other", self.m3 + "-copy", "out/m3-ci/supply/./sdk"):
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "invocation"):
+                self.check(self.producer(target))
+        local = self.producer("out/sdk")
+        for field in ("evidence_directory", "input_reports", "artifacts", "distribution", "sdk"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.check(dict(self.producer(self.m3), **{field: local[field]}))
+        for index, replacement in ((3, "out/sdk/artifacts"), (5, "out/sdk/build.json"), (6, "--controlled-probe")):
+            producer = self.producer(self.m3)
+            argv = producer["build_input_snapshot"]["invocation"]["argv"]
+            argv[index:index + 1] = [replacement]
+            with self.subTest(argument=replacement), self.assertRaisesRegex(ValueError, "invocation"):
+                self.check(producer)
 
 
 class AlphaContract(AlphaCLI):

@@ -840,7 +840,7 @@ class M3WorkflowContract(unittest.TestCase):
             if name == 'native':
                 self.assertCountEqual(lanes, [*m3_ci.NATIVE_PUBLIC_CASES, 'startup', 'legacy', 'lifecycle', 'mixed',
                                               'oracle', 'numeric-nan-profile', 'commander', 'clack', 'signals-cli',
-                                              'm2-c9', 'typed-capabilities'])
+                                              'm2-c9', 'm2-darwin-c9', 'typed-capabilities'])
                 control, diagnostic = other
                 self.assertEqual(control['run'],
                                  'python -B -m unittest discover -s tests/contracts -p test_node_oracle.py -k darwin_process_group')

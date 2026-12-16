@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""R1-03 changes only the version stdout of the accepted #23 CLI oracle."""
+"""R1-03 keeps the accepted #23 oracle and verifies the Preview CLI delta."""
 from copy import deepcopy
 import hashlib
 import json
@@ -8,11 +8,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import m2_native_matrix as matrix
+import sdk
 from core_gate import Evidence
 from input_lock import InputLock
 from workflow_support import identity
@@ -34,43 +36,229 @@ class PreviewCLI(unittest.TestCase):
         self.evidence = Evidence({}, self.root)
         self.cli = self.root / "qaplet.com"
         self.cli.write_bytes(b"fixture")
-        self.execution = dict(host={"os": "Windows"}, cli_artifact=identity(self.cli), commands=[], cases=[])
+        self.module = self.root / "sdk/modules/node-minimal.mjs"
+        self.module.parent.mkdir(parents=True)
+        self.module.write_bytes(b"// sealed fixture\n")
+        self.member = dict(digest(self.module.read_bytes()), file="sdk/modules/node-minimal.mjs")
+        self.producer = {"package": {"members": [self.member]}}
+        self.execution = dict(scope="run", cli_artifact=identity(self.cli), commands=[], cases=[],
+                              host=dict(os="Windows", cpu="x86_64", execution_arch="x86_64",
+                                        execution_mode="native", page_size=4096, kernel="fixture"),
+                              loader=dict(status="not_applicable", route="Windows PE CreateProcess"))
         self.add_case("version", OLD)
         self.add_case("help", b"original help\n")
+        self.add_case("unchanged", b"historical\n")
         self.oracle = deepcopy(self.execution)
         self.output(PREVIEW)
+        for name, argv, code, stdout, stderr in sdk.producer_cli_cases():
+            if name == "help":
+                self.assertEqual(digest(stdout.encode()), dict(size_bytes=467,
+                    sha256="a2b93c9f58a0d36639eb2ef94cb37fa4c07a0d5730c438cf11a2269063575d37"))
+                self.output(stdout.encode(), 1)
+            elif name in ("node-file", "node-eval-refused", "node-mode-invalid"):
+                self.add_case(name, stdout.encode(), argv, code, stderr.encode())
 
-    def add_case(self, name, raw):
+    def add_case(self, name, raw, argv=None, code=0, error=b""):
         work = self.root / name
         work.mkdir()
+        (work / "stdin.bin").write_bytes(b"")
         (work / "stdout.log").write_bytes(raw)
-        (work / "stderr.log").write_bytes(b"")
-        command = dict(argv=[str(self.cli), "--" + name], cwd=str(work), timed_out=False, exit_code=0,
+        stderr = error + b"\n" if error else b""
+        (work / "stderr.log").write_bytes(stderr)
+        args = [value.replace("{modules}", str(self.module.parent)) for value in (argv or ["--" + name])]
+        command = dict(argv=[str(self.cli), *args], cwd=str(work), timed_out=False, exit_code=code,
                        stdout_log=str(work / "stdout.log"), stderr_log=str(work / "stderr.log"),
                        started_at="2026-12-15T00:00:00Z", finished_at="2026-12-15T00:00:01Z", timeout_seconds=30)
-        actual = dict(stdout=digest(raw), stderr=digest(b""))
+        actual = dict(stdout=digest(raw), stderr=digest(stderr))
         self.execution["commands"].append(command)
         self.execution["cases"].append(dict(case_id="qaplet-cli." + name, required=True, status="pass",
                                             commands=[command], actual=actual, native_cleanup_complete=True,
-                                            expected=dict(actual, exit_code=0, stderr_contains=False)))
+                                            stdin=identity(work / "stdin.bin"),
+                                            expected=dict(stdout=digest(raw), stderr=digest(error),
+                                                          exit_code=code, stderr_contains=bool(error))))
 
-    def output(self, raw):
-        (self.root / "version/stdout.log").write_bytes(raw)
+    def output(self, raw, index=0):
+        row = self.execution["cases"][index]
+        Path(row["commands"][0]["stdout_log"]).write_bytes(raw)
         for key in ("expected", "actual"):
-            self.execution["cases"][0][key]["stdout"] = digest(raw)
+            row[key]["stdout"] = digest(raw)
 
     def validate(self, incoming):
-        return matrix.validate_cli(incoming, self.oracle, self.evidence, preview_stdout=PREVIEW)
+        return matrix.validate_cli(incoming, self.oracle, self.evidence, preview_stdout=PREVIEW,
+                                   producer=self.producer, loader_dir=self.root)
+
+    def test_preview_inventory_only_extends_cli(self):
+        extra = ["qaplet-cli.node-file", "qaplet-cli.node-eval-refused", "qaplet-cli.node-mode-invalid"]
+        historical = matrix.inventory()
+        for slot in historical:
+            cli = slot["mandatory"]["cli"]
+            self.assertEqual(len(cli["case_ids"]), 72 if slot["os"] == "Windows" else 67)
+            for key in ("case_ids", "required_case_ids"):
+                cli[key] = [*cli[key], *extra]
+        self.assertEqual(matrix.inventory(preview=True), historical)
+
+    def test_arm64_64k_requires_selected_source_built_loader_and_mapped_original(self):
+        loader = self.root / "ape-aarch64.elf"
+        loader.write_bytes(b"selected source-built loader")
+        original = "/native/loaders/" + loader.name
+        self.evidence = Evidence({"path_mappings": [{"source": "/native/loaders", "root": str(self.root)}]}, self.root)
+        self.execution["host"].update(os="Linux", cpu="aarch64", execution_arch="aarch64", page_size=65536)
+        self.execution["loader"] = dict(identity(loader), os="Linux", arch="aarch64", path=original)
+        for command in self.execution["commands"]:
+            command["argv"].insert(0, original)
+        entry = dict(self.execution["loader"], file=loader.name, source={"fixture": True})
+        self.producer["portable_helpers"] = {"loader": identity(loader)}
+        with patch("sdk_matrix.loader_bundle", return_value={"helpers": [entry]}):
+            self.assertEqual(self.validate(self.execution), 6)
+            self.assertIn((original, str(loader)), self.evidence.index)
+            self.producer["portable_helpers"]["loader"] = identity(self.cli)
+            with self.assertRaises(ValueError):
+                self.validate(self.execution)
+            self.producer["portable_helpers"]["loader"] = identity(loader)
+            del entry["source"]
+            with self.assertRaises(ValueError):
+                self.validate(self.execution)
+
+    def test_preview_refuses_missing_node_inventory(self):
+        for index in (3, 4, 5):
+            current = deepcopy(self.execution)
+            current["cases"].pop(index)
+            current["commands"].pop(index)
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                self.validate(current)
+
+    def test_preview_refuses_synchronized_loader_and_argv_substitution(self):
+        for _, system, arch in matrix.TARGETS:
+            with self.subTest(system=system, arch=arch):
+                current = deepcopy(self.execution)
+                current["host"].update(os=system, cpu=arch, execution_arch=arch)
+                if system == "Windows":
+                    self.assertEqual(self.validate(current), 6)
+                    current["loader"]["route"] = "other"
+                    with self.assertRaises(ValueError):
+                        self.validate(current)
+                    continue
+                if system == "Darwin":
+                    current["host"]["translation"] = {"sysctl.proc_translated": {"stdout": "0"},
+                        "hw.optional.arm64": {"stdout": "1" if arch == "aarch64" else "0"}}
+                name = f"ape-{arch}." + ("elf" if system == "Linux" else "macho")
+                loader = self.root / name
+                loader.write_bytes(name.encode())
+                current["loader"] = dict(identity(loader), os=system, arch=arch)
+                for command in current["commands"]:
+                    command["argv"].insert(0, str(loader))
+                # Only the published lock digest is synthetic. Exercise the real resolver and checks.
+                with patch("sdk_matrix.loader_inputs", return_value={"bin/" + name: digest(name.encode())}):
+                    self.assertEqual(self.validate(current), 6)
+                    for key, value in (("os", "other"), ("arch", "other"), ("sha256_after", "0" * 64)):
+                        changed = deepcopy(current)
+                        changed["loader"][key] = value
+                        with self.assertRaises(ValueError):
+                            self.validate(changed)
+                    if system == "Darwin":
+                        translated = deepcopy(current)
+                        translated["host"]["translation"]["sysctl.proc_translated"]["stdout"] = "1"
+                        with self.assertRaises(ValueError):
+                            self.validate(translated)
+                    wrong = self.root / "other" / name
+                    wrong.parent.mkdir(exist_ok=True)
+                    wrong.write_bytes(loader.read_bytes())
+                    current["loader"]["path"] = str(wrong)
+                    for command in current["commands"]:
+                        command["argv"][0] = str(wrong)
+                    with self.assertRaises(ValueError):
+                        self.validate(current)
+                    wrong.write_bytes(b"substitute")
+                    current["loader"].update(identity(wrong))
+                    with self.assertRaises(ValueError):
+                        self.validate(current)
 
     def test_old_and_preview_cannot_select_each_other(self):
         original = deepcopy(self.oracle)
         self.execution["preview"] = True
+        with self.assertRaises(ValueError):
+            matrix.validate_cli(self.execution, self.oracle, self.evidence)
+        self.assertEqual(self.validate(self.execution), 6)
+        self.assertEqual(self.oracle, original)
+        self.execution["cases"] = self.execution["cases"][:3]
+        self.execution["commands"] = self.execution["commands"][:3]
+        self.output(b"original help\n", 1)
         with self.assertRaisesRegex(ValueError, "accepted contract oracle"):
             matrix.validate_cli(self.execution, self.oracle, self.evidence)
-        self.assertEqual(self.validate(self.execution), 2)
-        self.assertEqual(self.oracle, original)
         self.output(OLD)
-        self.assertEqual(matrix.validate_cli(self.execution, self.oracle, self.evidence), 2)
+        self.assertEqual(matrix.validate_cli(self.execution, self.oracle, self.evidence), 3)
+        with self.assertRaises(ValueError):
+            self.validate(self.execution)
+
+    def test_preview_rejects_altered_help_and_unchanged_contract(self):
+        for index, raw in ((1, b"original help\n"), (2, b"changed\n")):
+            saved = Path(self.execution["commands"][index]["stdout_log"]).read_bytes()
+            self.output(raw, index)
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                self.validate(self.execution)
+            self.output(saved, index)
+
+    def test_delta_requires_real_inputs_outputs_exit_and_cleanup(self):
+        for row in self.execution["cases"][1:]:
+            if row["case_id"] == "qaplet-cli.unchanged":
+                continue
+            for change in ("argv", "stdin", "missing-stdin", "stdin-digest", "exit", "stdout", "stderr", "cleanup",
+                           "cleanup-log", "timeout", "unlisted", "reused-log", "actual"):
+                with self.subTest(case=row["case_id"], change=change), self.assertRaises(ValueError):
+                    current = deepcopy(self.execution)
+                    case = next(item for item in current["cases"] if item["case_id"] == row["case_id"])
+                    command = case["commands"][0]
+                    saved = None
+                    if change == "argv":
+                        command["argv"][-1] += "/"
+                    elif change == "stdin-digest":
+                        del case["stdin"]["sha256"]
+                    elif change == "missing-stdin":
+                        del case["stdin"]
+                    elif change == "exit":
+                        command["exit_code"] = case["expected"]["exit_code"] = 3
+                    elif change == "cleanup":
+                        case["native_cleanup_complete"] = False
+                    elif change == "timeout":
+                        command["timed_out"] = True
+                    elif change == "unlisted":
+                        current["commands"].remove(command)
+                    elif change == "reused-log":
+                        command["stderr_log"] = str(self.root / "version/stderr.log")
+                    elif change == "actual":
+                        case["actual"]["stdout"] = digest(b"forged")
+                    else:
+                        stream = "stderr" if change == "cleanup-log" else change
+                        path = Path(case["stdin"]["path"] if stream == "stdin" else command[stream + "_log"])
+                        saved = path.read_bytes()
+                        path.write_bytes(saved + b"native cleanup incomplete" if change == "cleanup-log" else b"wrong")
+                        if stream == "stdin":
+                            case["stdin"] = identity(path)
+                        else:
+                            case["actual"][stream] = digest(path.read_bytes())
+                    try:
+                        self.validate(current)
+                    finally:
+                        if saved is not None:
+                            path.write_bytes(saved)
+
+    def test_node_module_original_and_retained_consumer_copy(self):
+        self.module.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.validate(self.execution)
+        self.module.write_bytes(b"// sealed fixture\n")
+        saved = identity(self.module)
+        external = self.root / "temporary"
+        original = dict(saved, path=str(external / self.member["file"]))
+        self.execution.update(scope="cli-consume", external_consumer=dict(directory=str(external),
+            retained_inputs=[dict(package_member=self.member, original=original, retained=saved)]))
+        with self.assertRaises(ValueError):
+            self.validate(self.execution)
+        for command in self.execution["commands"]:
+            if command["argv"][-1].endswith("node-minimal.mjs"):
+                command["argv"][-1] = str(external / "sdk/modules") + "/node-minimal.mjs"
+        self.assertEqual(self.validate(self.execution), 6)
+        self.module.write_bytes(b"changed")
         with self.assertRaises(ValueError):
             self.validate(self.execution)
 
@@ -90,7 +278,7 @@ class PreviewCLI(unittest.TestCase):
                        "duplicate", "missing", "schema", "boolean-exit", "historical-cli"):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 current = deepcopy(self.execution)
-                row, help_row = current["cases"]
+                row, help_row = current["cases"][:2]
                 command = row["commands"][0]
                 if change == "exit":
                     row["expected"]["exit_code"] = command["exit_code"] = 1
@@ -111,7 +299,7 @@ class PreviewCLI(unittest.TestCase):
                 elif change == "duplicate":
                     current["cases"].append(row)
                 elif change == "missing":
-                    current["cases"].pop()
+                    current["cases"].pop(0)
                 elif change == "boolean-exit":
                     row["expected"]["exit_code"] = False
                 elif change == "schema":

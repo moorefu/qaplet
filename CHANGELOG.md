@@ -7,4 +7,4 @@
 - Try Commander file conversion and the interactive Clack wizard with locked, bundled npm packages.
 - The runtime, SDK manifest and generated headers use the version from the capability matrix.
 
-See the [preview notes](docs/releases/v0.1.0-alpha.1/RELEASE-NOTES.md) for installation, limitations and rollback. This candidate has not been published.
+See `RELEASE-NOTES.md` in the distribution or `docs/releases/v0.1.0-alpha.1/RELEASE-NOTES.md` in the source tree for installation, limitations and rollback. This candidate has not been published.

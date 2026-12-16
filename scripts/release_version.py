@@ -39,12 +39,26 @@ def check_source():
 
 def check_documents(directory, facts):
     version, abi = facts["version"], facts["sdk_abi"]
-    component = parse_evidence_json((directory / "SBOM.json").read_bytes())["metadata"]["component"]
+    sbom = parse_evidence_json((directory / "SBOM.json").read_bytes())
+    component = sbom["metadata"]["component"]
     if component["version"] != version:
         raise ValueError("SBOM version differs from the capability matrix")
-    for name, value in (("qaplet:sdk_abi", str(abi)), ("qaplet:matrix_sha256", facts["matrix_sha256"])):
+    sources_raw = (directory / "SOURCES.json").read_bytes()
+    for name, value in (("qaplet:sdk_abi", str(abi)), ("qaplet:matrix_sha256", facts["matrix_sha256"]),
+                        ("qaplet:sources_sha256", hashlib.sha256(sources_raw).hexdigest())):
         if [p["value"] for p in component["properties"] if p["name"] == name] != [value]:
-            raise ValueError("SBOM property differs from the capability matrix: " + name)
+            raise ValueError("SBOM property differs from the release inputs: " + name)
+    sources = parse_evidence_json(sources_raw)
+    if (sources["version"] != version or type(sources["sdk_abi"]) is not int or sources["sdk_abi"] != abi
+            or sources["files"]["compat/matrix.json"]["sha256"] != facts["matrix_sha256"]):
+        raise ValueError("Source inventory differs from the capability matrix")
+    for ref in ("cli", "sdk", "lib-x86_64", "lib-aarch64", "examples"):
+        selected = [c for c in sbom["components"] if c["bom-ref"] == ref]
+        if len(selected) != 1 or selected[0]["version"] != version:
+            raise ValueError("Missing, duplicate or inconsistent SBOM component: " + ref)
+        if ref == "sdk" and [p["value"] for p in selected[0]["properties"]
+                             if p["name"] == "qaplet:sdk_abi"] != [str(abi)]:
+            raise ValueError("SBOM SDK component ABI differs from the public header")
     notes = (directory / "RELEASE-NOTES.md").read_text(encoding="utf-8")
     if (not notes.startswith(f"# Qaplet v{version} · Runtime Preview\n")
             or f"`{facts['cli_version_contract'].rstrip()}`" not in notes

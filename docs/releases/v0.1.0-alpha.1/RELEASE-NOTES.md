@@ -44,6 +44,21 @@ Extract `qaplet-sdk-0.1.0-alpha.1.zip` with its complete directory structure. Pr
 - Only claim a platform after the corresponding binary and loader have been exercised on it. Consult the accompanying validation record before deployment. A guest result cannot establish native support. ARM64 Linux loaders do not provide macOS support.
 - This candidate uses Bellard QuickJS at `1cbb32a0b5d235b04cfffb55889958b4ea147fed`. The locked Cosmopolitan asset is `880037446`. Exact libc source mapping remains unproven. Checksums detect changes and do not authenticate the publisher. No signed attestation or v1.0 qualification is claimed.
 
+## Reading the capability matrix
+
+The bundled `compat/matrix.json` lists 72 builtin identifiers. Only 21 are registered. The 602 entries describe individual exports, options and behaviors. Of these, 572 are partial, 28 are unsupported and 2 are experimental. The experimental entries cover JSON modules and a controlled engine retention probe. The `execution` field records selected comparisons with Node v24.21.0. It is not a platform certification. The matrix leaves 590 entries marked `not_run`.
+
+Two comparisons are explicitly marked `fail`. Both describe observable differences.
+
+- `29-filehandle-close-promise-hooks` covers a file handle with an attached read stream and a throwing Promise constructor getter. Node calls the getter and rejects the close promise. Qaplet completes the close without calling the getter. Both release the descriptor.
+- `20-node-process-unsettled-custom-diagnostic` covers an unsettled entry with exit code -1. Qaplet emits `UNSETTLED_ENTRY` on standard error while Node is silent. The application and OS exit codes agree.
+
+Windows Console signal delivery covers CTRL_C_EVENT. Registering a SIGTERM handler does not provide OS delivery of that signal. Network APIs and native Node addons are outside the preview.
+
+## Platform validation
+
+Local delivery rehearsals used Windows x64 and Ubuntu x86-64 under WSL2 with the same original CLI. A Linux run needs the matching ELF loader. Neither ELF loader works on macOS. Native CI, 64 KiB page coverage and the selected distribution each require their own validation records. The preview ZIP contains no macOS loader. Do not infer support for a host from a name in the matrix.
+
 ## Upgrade, rollback and withdrawal
 
 Keep versions in separate directories. Stop the old process, back up application data and keep the previous verified binaries, loader and SDK together. Verify and try the new version before updating launch paths. To roll back, stop the new process, restore the earlier launch path and matching SDK, and rerun its version and file checks. Restore application data from the backup separately. If this is your first installation, stop using the preview and remove its launch path. No older public Qaplet release is assumed. Never replace published bytes under the same version.

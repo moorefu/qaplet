@@ -9,6 +9,7 @@ import argparse
 import json
 from pathlib import Path, PurePosixPath
 import posixpath
+import re
 import stat
 import struct
 from types import SimpleNamespace
@@ -118,8 +119,37 @@ def check_helper_dependencies(portable, original, locked, base):
     return {"count": len(dependencies), "sha256": digest, "basis": "locked-recipe-depfiles"}
 
 
+def direct_sdk_target(producer, argv):
+    # M0 runs portable-build and also calls M3. Both jobs record the caller's workflow.
+    portable = "out/sdk"
+    m3 = "out/m3-ci/supply/sdk"
+    caller = "M0 Fast / Cross / Full (locked inputs)"
+    for target in (portable, m3):
+        if argv == ["scripts/sdk.py", "build", "--output-dir", target + "/artifacts",
+                    "--report", target + "/build.json"]:
+            break
+    else:
+        raise ValueError("Unproven direct SDK invocation")
+
+    ci = producer["ci"]
+    if ci is None:
+        require(target == portable, "M3 SDK invocation requires CI identity")
+        return target
+    fields = {"run_id", "run_attempt", "workflow", "commit", "runner_name", "runner_os",
+              "runner_arch", "image_os", "image_version"}
+    require(isinstance(ci, dict) and ci.keys() == fields
+            and all(isinstance(v, str) and v.isprintable() and v == v.strip() and v for v in ci.values())
+            and all(re.fullmatch(r"[1-9][0-9]*", ci[key]) for key in ("run_id", "run_attempt"))
+            and (ci["workflow"] == caller or (target == m3 and ci["workflow"] == "M3 acceptance evidence"))
+            and ci["commit"] == producer["sdk_recipe"]["git_commit"]
+            and ci["runner_os"] == "Linux" and ci["runner_arch"] == "X64"
+            and ci["image_os"] == "ubuntu24",
+            "Incomplete or inconsistent SDK invocation identity")
+    return target
+
+
 def check_invocation(producer, checkout, locked):
-    """Accept only the default Fast, portable-build or frozen SDK producer invocation."""
+    """Accept only the default Fast, portable-build, M3 or frozen SDK producer invocation."""
     call = producer["build_input_snapshot"].get("invocation")
     require(isinstance(call, dict) and isinstance(call.get("argv"), list) and call["argv"],
             "Missing SDK invocation")
@@ -135,8 +165,8 @@ def check_invocation(producer, checkout, locked):
     else:
         script = "scripts/sdk.py"
         if entry == script:
-            argv = [script, "build", "--output-dir", "out/sdk/artifacts", "--report", "out/sdk/build.json"]
-            target = root / "out/sdk"
+            argv = call["argv"]
+            target = root / direct_sdk_target(producer, argv)
         else:
             # dev_execution.frozen_sdk runs from the snapshot but shares its workspace cache.
             require(root.name == "source" and entry == str(root / script), "Unproven SDK invocation")

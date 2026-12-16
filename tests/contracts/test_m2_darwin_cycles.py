@@ -44,3 +44,51 @@ class DarwinPreview(unittest.TestCase):
             child = {"commands": []}
             with self.assertRaisesRegex(ValueError, "Darwin native architecture"):
                 continuity.verify_darwin_host(None, lane, child, "/repo", "/result", "darwin-arm64", raw="/raw")
+
+    def test_darwin_requires_ordered_raw_probes_in_parent_and_child(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from evidence_m3_legacy_continuity import verify_darwin_host
+        from types import SimpleNamespace
+        from copy import deepcopy
+        keys = ("sysctl.proc_translated", "hw.optional.arm64")
+        for target in ("darwin-x64", "darwin-arm64"):
+            data = {}
+            translation = {}
+            outer, inner = [], []
+            for i, key in enumerate(keys):
+                if target == "darwin-arm64":
+                    result = dict(exit_code=0, stdout=f"{i}\n", stderr="")
+                else:
+                    result = dict(exit_code=1, stdout="", stderr=f"sysctl: unknown oid '{key}'\n")
+                translation[key] = result
+                for commands, root in ((outer, "/outer"), (inner, "/inner")):
+                    record = dict(argv=["/usr/sbin/sysctl", "-n", key], cwd="/repo", timed_out=False,
+                                  exit_code=result["exit_code"])
+                    for stream in ("stdout", "stderr"):
+                        path = f"{root}/{key}.{stream}.log"
+                        record[stream + "_log"] = path
+                        data[path] = result[stream].encode()
+                    commands.append(record)
+            lane = {"host": {"translation": translation}, "commands": outer}
+            child = {"commands": [*inner, {"argv": ["cycles"]}]}
+
+            def verify(parent, incoming):
+                return verify_darwin_host(SimpleNamespace(read=data.__getitem__), parent, incoming,
+                                          "/repo", "/outer", target, raw="/inner")
+
+            self.assertEqual(verify(lane, child), inner)
+            for role in ("lane", "child"):
+                for mistake in ("missing", "reordered", "log"):
+                    with self.subTest(target=target, role=role, mistake=mistake):
+                        parent, incoming = deepcopy(lane), deepcopy(child)
+                        commands = (parent if role == "lane" else incoming)["commands"]
+                        original = data.copy()
+                        if mistake == "missing":
+                            del commands[0]
+                        elif mistake == "reordered":
+                            commands[0], commands[1] = commands[1], commands[0]
+                        else:
+                            data[commands[1]["stdout_log"]] += b"extra"
+                        with self.assertRaises(ValueError):
+                            verify(parent, incoming)
+                        data = original

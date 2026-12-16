@@ -188,7 +188,7 @@ class RuntimeVersionContract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             release = ROOT / "docs/releases" / ("v" + ALPHA)
-            for name in ("SBOM.json", "RELEASE-NOTES.md"):
+            for name in ("SBOM.json", "RELEASE-NOTES.md", "SOURCES.json"):
                 shutil.copyfile(release / name, directory / name)
             check_documents(directory, facts)
             for name, value in (("SBOM.json", ALPHA), ("SBOM.json", facts["matrix_sha256"]),
@@ -201,6 +201,25 @@ class RuntimeVersionContract(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         check_documents(directory, facts)
                     path.write_bytes(original)
+
+            path = directory / "SBOM.json"
+            raw = path.read_bytes()
+            for ref in ("sdk", "cli", "examples", "lib-x86_64", "lib-aarch64", "sdk_abi"):
+                with self.subTest(component=ref):
+                    sbom = json.loads(raw)
+                    components = {c["bom-ref"]: c for c in sbom["components"]}
+                    if ref == "sdk_abi":
+                        prop, = [p for p in components["sdk"]["properties"] if p["name"] == "qaplet:sdk_abi"]
+                        prop["value"] = "2"
+                    else:
+                        components[ref]["version"] = "0.1.0"
+                    path.write_bytes(json.dumps(sbom).encode())
+                    with self.assertRaises(ValueError):
+                        check_documents(directory, facts)
+            path.write_bytes(raw)
+            (directory / "SOURCES.json").write_bytes(b"{}")
+            with self.assertRaises(ValueError):
+                check_documents(directory, facts)
 
     def test_stale_headers_and_regenerated_non_target_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
