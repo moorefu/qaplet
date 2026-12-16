@@ -416,9 +416,10 @@ def preview_cli_cases(incoming, expected, evidence, producer, loader_dir, previe
     if "qaplet-cli.process-dual-channel" in expected:
         from sdk_cli import dual_channel_source
         host = preview_fixture(incoming, evidence, "qaplet-cli-host.com")
-        source = dual_channel_source([*launcher, host, "--m2-cli-emit"], True)
         binary = bytes(range(256)) * 512
-        checks[PREVIEW_READ] = ([*launcher, artifact["path"], "eval", "--source", source], binary + b"ENTRY\n", binary)
+        for controlled, case_id in ((False, "qaplet-cli.process-dual-channel"), (True, PREVIEW_READ)):
+            source = dual_channel_source([*launcher, host, "--m2-cli-emit"], controlled)
+            checks[case_id] = ([*launcher, artifact["path"], "eval", "--source", source], binary + b"ENTRY\n", binary)
         expected[PREVIEW_READ] = dict(expected=dict(exit_code=0, stdout=digest(binary + b"ENTRY\n"),
                                                    stderr=digest(binary), stderr_contains=False))
         if incoming["host"]["os"] == "Windows":
@@ -448,7 +449,7 @@ def check_preview_command(incoming, row, argv, evidence):
             "Preview CLI input or log binding differs")
 
 
-def check_preview_execution(incoming, actual, checks, producer, evidence):
+def check_preview_execution(incoming, actual, expected, checks, producer, evidence):
     """Bind old and new CLI observations to one execution tree and supplied executables."""
     import posixpath
     from core_gate import interval, normalized, require
@@ -472,6 +473,14 @@ def check_preview_execution(incoming, actual, checks, producer, evidence):
         catalog = {"qaplet-cli." + name: [*launch, cli, *[s.replace("{modules}", modules) for s in args]]
                    for name, args, *_ in sdk.producer_cli_cases()}
         catalog["qaplet-cli.sdk-results"] = [*launch, host, "--m2-cli-results"]
+        # These two commands share the current read/write helpers, which changed
+        # since #23. Their exact raw output contract remains the accepted one.
+        from sdk_cli import io_helpers
+        source = ("Promise.all([import('qaplet:stdio'),import('qaplet:timers')]).then(([s,t])=>{" +
+                  io_helpers() + "(async()=>{for(;;){let r=await take(s.stdin,65536);if(r.eof)break;"
+                  "await Promise.all([put(s.stdout,r.bytes),put(s.stderr,r.bytes)]);r.bytes.fill(7)}})();return 'ENTRY'})")
+        for kind in ("file", "pipe"):
+            catalog[f"qaplet-cli.{kind}-binary-background"] = [*launch, cli, "eval", "--source", source]
         from pathlib import PurePosixPath, PureWindowsPath
         native = PureWindowsPath if "\\" in cli else PurePosixPath
         terminal_modules = native(preview_modules(incoming, producer, evidence, "sdk/modules/cli-terminal.mjs"))
@@ -484,7 +493,8 @@ def check_preview_execution(incoming, actual, checks, producer, evidence):
             artifact = cli if leaf.startswith("overlapped-normal-") else preview_fixture(
                 incoming, evidence, "qaplet-cli-output-observer.com")
             require(normalized(row["native_record"]["path"]) == work + "/result.json"
-                    and command["argv"][0] == artifact and row["artifact"]["path"] == artifact,
+                    and command["argv"] == [artifact, *expected[name]["actual"]["argv"][1:]]
+                    and row["artifact"]["path"] == artifact,
                     "Preview native CLI execution differs")
             evidence.read(row["artifact"])
         else:
@@ -498,9 +508,9 @@ def check_preview_execution(incoming, actual, checks, producer, evidence):
                 require(begin <= start <= finish <= end, "Preview command outside execution interval")
             if terminal:
                 require(full, "Preview terminal requires the CLI host")
-                expected = [*launch, host, "--m2-cli-terminal", cli, host, launch[0] if launch else "-",
+                terminal_argv = [*launch, host, "--m2-cli-terminal", cli, host, launch[0] if launch else "-",
                             str(terminal_modules / "cli-terminal.mjs"), leaf.removeprefix("terminal-")]
-                require(command["argv"] == expected
+                require(command["argv"] == terminal_argv
                         and normalized(row["terminal_readback"]["path"]) == work + "/cli-terminal.ndjson",
                         "Preview terminal execution differs")
                 if row.get("startup_observations"):
@@ -511,7 +521,13 @@ def check_preview_execution(incoming, actual, checks, producer, evidence):
                 if full and name in catalog:
                     require(argv == catalog[name], "Preview public argv differs")
                 else:
-                    require(argv[:len(launch) + 1] == [*launch, cli], "Preview CLI executable differs")
+                    # Static specialty arguments come from the accepted #23
+                    # original. Replace only the selected host launch prefix.
+                    original = command_for(expected[name])["argv"]
+                    old_prefix = [i for i, arg in enumerate(original[:2])
+                                  if posixpath.basename(normalized(arg)) == "qaplet.com"]
+                    require(len(old_prefix) == 1 and argv == [*launch, cli, *original[old_prefix[0] + 1:]],
+                            "Preview CLI executable or argv differs")
             if row.get("stdin"):
                 require(normalized(row["stdin"]["path"]) == work + "/stdin.bin", "Preview CLI stdin differs")
         prefix = (work + "/conpty." if windows else work + ".") if terminal else work + "/"
@@ -531,7 +547,7 @@ def validate_cli(incoming, oracle, evidence, *, preview_stdout=None, producer=No
                      if "qaplet-cli.process-dual-channel" in expected else PREVIEW_NODE_CASES)
         require(set(actual) == set(expected).union(additions), "Complete preview CLI case inventory required")
         checks = preview_cli_cases(incoming, expected, evidence, producer, loader_dir, preview_stdout)
-        check_preview_execution(incoming, actual, checks, producer, evidence)
+        check_preview_execution(incoming, actual, expected, checks, producer, evidence)
     require(set(actual) == set(expected), "Complete public CLI case inventory required")
     needles = set()
     # The existing public CLI executor records digests for expected byte needles.
@@ -889,7 +905,7 @@ def mixed_run(args, report):
 
 def preview_backend_producer(module, incoming, producer, evidence, commit):
     """Replay the probe's own producer checks against mapped, retained bytes."""
-    from core_gate import digest, interval, normalized, require, same
+    from core_gate import digest, interval, normalized, require, same, validate_ci_identity
     from input_lock import canonical, exact_hash
 
     ref = incoming["producer_report"]
@@ -897,6 +913,19 @@ def preview_backend_producer(module, incoming, producer, evidence, commit):
     origin = evidence.json(ref)
     interval(origin)
     kind = incoming["report_kind"]
+    # TODO: Local builds need a common, independently verifiable supply identity.
+    # Two absent CI records cannot establish a shared build.
+    for ci in (origin["ci"], producer["ci"]):
+        require(isinstance(ci, dict) and ci.get("commit") == commit, "Missing preview backend supply identity")
+        validate_ci_identity(ci)
+        require(all(isinstance(ci[key], str) and ci[key].isascii() and ci[key].isdecimal()
+                    and not ci[key].startswith("0") for key in ("run_id", "run_attempt")),
+                "Invalid backend CI run or attempt")
+    require(all(origin["ci"][key] == producer["ci"][key] for key in ("run_id", "run_attempt", "commit")),
+            "Preview backend and SDK builds must share a CI run and attempt")
+    if kind == "m2-stdio":
+        require(origin["host"].get("distribution", {}).get("ID") == "ubuntu",
+                "Preview stdio requires an Ubuntu producer")
     require(type(incoming["schema_version"]) is int and incoming["schema_version"] == 1
             and type(origin["schema_version"]) is int and origin["report_kind"] == kind
             and origin["host"]["os"] == "Linux" and not incoming.get("controlled_probe")
@@ -971,7 +1000,7 @@ def preview_backend_records(evidence, command, argv, directory, label, results=N
 
 
 def validate_preview_backend(module, incoming, producer, evidence, commit, loader_dir, bindings):
-    from core_gate import normalized, require, same
+    from core_gate import interval, normalized, require, same
     from input_lock import canonical
     import posixpath
     import sdk_matrix
@@ -986,6 +1015,10 @@ def validate_preview_backend(module, incoming, producer, evidence, commit, loade
     commands = incoming["commands"]
     offset = 2 if host["os"] == "Darwin" else 0
     require(len(commands) == offset + 1 + int(split), "Unexpected or missing backend command")
+    begin, end = interval(incoming)
+    for command in commands:
+        start, finish = interval(command)
+        require(begin <= start <= finish <= end, "Backend command outside execution interval")
     suite = commands[offset]
     directory = incoming["evidence_directory"]
     if offset:
@@ -1032,6 +1065,17 @@ def validate_preview_backend(module, incoming, producer, evidence, commit, loade
     elif kind == "m2-tty":
         argv += ["--fixture-root", directory]
     records = preview_backend_records(evidence, suite, argv, directory, "suite")
+    if kind == "m2-process":
+        from pathlib import PurePosixPath, PureWindowsPath
+        # Replay m2_process.consume using the recorded OS, independent of the verifier host.
+        actual, = [row["actual"] for row in records if row["case_id"] == "process.path"]
+        observed = bytes.fromhex(actual["temporary_directory_hex"]).decode("utf-8").replace("\\", "/")
+        if windows and len(observed) > 2 and observed[0] == observed[2] == "/":
+            observed = observed[1] + ":" + observed[2:]
+        path = PureWindowsPath if windows else PurePosixPath
+        root, child_dir = path(fixture["root"]), path(observed)
+        require(root.is_absolute() and ".." not in child_dir.parts and child_dir.parent == root
+                and child_dir != root, "Process temporary directory outside supplied fixture")
     replay = {"cases": []}
     if stdio:
         module.collect(replay, records, suite, module.COMMON if split else module.COMMON | module.TTY, host)
@@ -1049,6 +1093,17 @@ def validate_preview_backend(module, incoming, producer, evidence, commit, loade
             module.collect(replay, rows, terminal, module.TTY, host)
         else:
             fixture = incoming["terminal_fixture"]
+            # Replay m2_tty.consume against the actual ConPTY calls, including every byte written.
+            expected = [dict(operation="ResizePseudoConsole", cols=cols, rows=rows, hresult=0)
+                        for cols, rows in ((90, 31), (100, 33))]
+            for phase, payload in ((None, "41e4b8ad5a"), ("invalid", "c0afeda08051"),
+                                   ("supplementary", "f09f998251")):
+                for byte in bytes.fromhex(payload):
+                    action = dict(operation="WriteFile", byte=byte, written=1)
+                    if phase is not None:
+                        action["phase"] = phase
+                    expected.append(action)
+            require(canonical(terminal["actions"]) == canonical(expected), "Backend ConPTY actions differ")
             copy = fixture["executable"]
             require(normalized(copy["path"]) == normalized(directory) + "/tty fixture.exe" and same(copy, probe)
                     and fixture["results_log"]["path"] == result and fixture["actions_verified"] is True

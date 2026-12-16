@@ -34,7 +34,10 @@ class PreviewBackend(unittest.TestCase):
         self.commit = "0123456789" * 4
         locked = lock.component("cosmocc")
         toolchain = {key: locked[key] for key in ("archive", "source", "tools", "libc_source", "source_head")}
-        common = dict(self.clock, schema_version=1, scope="build", status="pass", ci=None,
+        ci = dict(run_id="123", run_attempt="1", workflow="preview", commit=self.commit,
+                  runner_name="builder", runner_os="Linux", runner_arch="X64",
+                  image_os="ubuntu24", image_version="20261212.1")
+        common = dict(self.clock, schema_version=1, scope="build", status="pass", ci=ci,
                       input_lock=lock.identity(), toolchain=toolchain,
                       toolchain_lock=identity(ROOT / "toolchains/cosmocc.lock.json"))
         self.sdk = dict(common, report_id="sdk", report_kind="qaplet-sdk", sdk={},
@@ -65,6 +68,7 @@ class PreviewBackend(unittest.TestCase):
         self.exe = self.run_dir / "m2-stdio.exe"
         self.exe.write_bytes(original.read_bytes())
         self.host = dict(self.build, host=host, scope="host", report_id="host", execution=host,
+                         ci=dict(ci, runner_name="consumer", runner_os="Windows", image_os="win25"),
                          loader={"status": "not_applicable", "route": "Windows PE CreateProcess"},
                          evidence_directory=str(self.run_dir), required_cases=sorted(m2_stdio.COMMON | m2_stdio.TTY),
                          commands=[], cases=[], producer_report=self.save("backend.json", self.build))
@@ -143,6 +147,9 @@ class PreviewBackend(unittest.TestCase):
                 m2_stdio.collect(self.host, rows, suite, m2_stdio.COMMON | m2_stdio.TTY, host)
                 with patch("sdk_matrix.validate_loader"):
                     self.assertEqual(self.evaluate(), "pass")
+                    for probe in self.host["commands"][:2]:
+                        with patch.dict(probe, started_at="2026-12-11T23:59:59Z"), self.assertRaises(ValueError):
+                            self.evaluate()
                     Path(command["stderr_log"]).write_bytes(b"wrong oid\n")
                     with self.assertRaises(ValueError):
                         self.evaluate()
@@ -177,6 +184,103 @@ class PreviewBackend(unittest.TestCase):
                 host["runner"] = []
                 with self.assertRaises(ValueError):
                     matrix.preview_backend_producer(module, host, self.sdk, evidence, self.commit)
+
+    def replay_fixture(self, module):
+        from core_gate import Evidence
+        # Isolate fixture replay from the separate full inventory and producer contracts.
+        with patch.object(matrix, "preview_backend_producer", return_value=self.build), \
+                patch.object(module, "collect_observations", side_effect=StopIteration):
+            matrix.validate_preview_backend(module, self.host, self.sdk, Evidence({}, self.root),
+                                            self.commit, None, {})
+
+    def test_process_fixture_parent(self):
+        import m2_process
+        child = self.root / "m2-process-winchild.exe"
+        child.write_bytes(b"native child")
+        self.host["windows_child"] = self.build["windows_child"] = identity(child)
+        root = r"C:\Temp\qaplet-m2-process-123"
+        self.host.update(report_kind="m2-process", commands=self.host["commands"][:1],
+                         temporary_fixture=dict(root=root, created_before_execution=True, removed_after_execution=True))
+        suite, = self.host["commands"]
+        suite["argv"] = [self.host["artifacts"][0]["path"], "--suite", "--native-child", str(child),
+                         "--fixture-root", root]
+        for parent, error in (("/C/Temp/qaplet-m2-process-123", StopIteration),
+                              ("/C/Temp/qaplet-m2-process-1234", ValueError),
+                              ("/C/Temp/qaplet-m2-process-123/sub", ValueError)):
+            actual = dict(same_bytes=True, unicode_space_executable=True, unicode_space_cwd=True,
+                          temporary_directory_hex=(parent + "/test \u4e2d").encode().hex())
+            row = dict(case_id="process.path", actual=actual, status="pass")
+            Path(suite["stdout_log"]).write_text(json.dumps(row) + "\n", encoding="utf-8")
+            with self.subTest(parent=parent), self.assertRaises(error):
+                self.replay_fixture(m2_process)
+
+    def test_tty_fixture_actions(self):
+        import m2_tty
+        suite, terminal = self.host["commands"]
+        directory = str(self.run_dir)
+        self.host["report_kind"] = "m2-tty"
+        suite["argv"] = [self.host["artifacts"][0]["path"], "--suite", "--fixture-root", directory]
+        copy = self.run_dir / "tty fixture.exe"
+        copy.write_bytes(self.exe.read_bytes())
+        result = self.run_dir / "console-results.ndjson"
+        result.write_bytes(b'{"case_id":"text.chunks","status":"pass","actual":{"output_exact":true}}\n')
+        output = Path(terminal["stdout_log"])
+        output.write_bytes(bytes.fromhex("41e4b8adf09f99825a"))
+        self.host["terminal_fixture"] = dict(executable=identity(copy), results_log=identity(result),
+                                             raw_output=identity(output), cleanup=terminal["cleanup"], actions_verified=True)
+        terminal["argv"] = [str(copy), "--console", "--result", str(result), "--gate", directory]
+        actions = [dict(operation="ResizePseudoConsole", cols=cols, rows=rows, hresult=0)
+                   for cols, rows in ((90, 31), (100, 33))]
+        for phase, data in ((None, "41e4b8ad5a"), ("invalid", "c0afeda08051"), ("supplementary", "f09f998251")):
+            actions.extend(dict(operation="WriteFile", byte=b, written=1, **({"phase": phase} if phase else {}))
+                           for b in bytes.fromhex(data))
+        terminal["actions"] = actions
+        with self.assertRaises(StopIteration):
+            self.replay_fixture(m2_tty)
+        for index, change in ((0, {"hresult": 1}), (1, {"rows": 31}), (2, {"written": 0}),
+                              (7, {"phase": "supplementary"}), (-1, {"byte": 0})):
+            with self.subTest(index=index), patch.dict(actions[index], change), self.assertRaises(ValueError):
+                self.replay_fixture(m2_tty)
+
+    def test_supply_identity(self):
+        for key, value in (("run_id", "124"), ("run_attempt", "2"), ("commit", "a" * 40)):
+            with self.subTest(key=key), patch.dict(self.sdk, ci=dict(self.sdk["ci"], **{key: value})):
+                with self.assertRaises(ValueError):
+                    self.evaluate()
+        with patch.dict(self.sdk, ci=None), self.assertRaises(ValueError):
+            self.evaluate()
+        self.build["ci"] = self.host["ci"] = None
+        self.host["producer_report"] = self.save("backend.json", self.build)
+        with self.assertRaises(ValueError):
+            self.evaluate()
+        self.sdk["ci"] = None
+        with self.assertRaises(ValueError):
+            self.evaluate()
+
+    def test_stdio_ubuntu(self):
+        for dist in ({}, {"ID": "debian"}):
+            with self.subTest(dist=dist), patch.dict(self.build["host"], distribution=dist):
+                self.host["producer_report"] = self.save("backend.json", self.build)
+                with self.assertRaises(ValueError):
+                    self.evaluate()
+
+    def test_stdio_build_records_distribution(self):
+        report = {"host": {"os": "Linux"}}
+        release = dict(ID="ubuntu", VERSION_ID="24.04", PRETTY_NAME="Ubuntu 24.04")
+        with patch("platform.freedesktop_os_release", return_value=release), \
+                patch.object(m2_stdio, "verify_inputs", side_effect=StopIteration), self.assertRaises(StopIteration):
+            m2_stdio.build(None, report, None)
+        self.assertEqual(report["host"]["distribution"], release)
+
+    def test_backend_intervals(self):
+        for command in self.host["commands"]:
+            with self.subTest(argv=command["argv"]), patch.dict(command, finished_at="2026-12-12T00:00:02Z"):
+                # Keep case timestamps and bound command copies consistent with the changed event.
+                for case in self.host["cases"]:
+                    if case["commands"][0] is command:
+                        case["finished_at"] = command["finished_at"]
+                with self.assertRaisesRegex(ValueError, "outside execution interval"):
+                    self.evaluate()
 
     def test_changed_input_lock(self):
         self.host["input_lock"] = dict(self.host["input_lock"], input_id=digest("other"))

@@ -1,5 +1,15 @@
 # R1-03 · Runtime Preview 的 M2 原件与补验
 
+## 发行冲刺增量核对
+
+以下为历史审计之后的本机验证。按各自供件身份保留，未授予提交间等价、托管验收或预览资格。
+
+- 在 `88d8deab4a6a89b83f33560fc29563e6d9e57aea` 的 Ubuntu 供件上执行 CLI，实测 Linux x86-64 71 项、Windows x64 78 项。首次回读分别按 70、75 项严格拒绝。对照执行器发现还包括受控读背压及 Windows 线程释放、保留两种结果。预览通道现核对这些额外原件。历史 #23 的 67/72 项仍独立保留，版本与帮助输出按批准的预览判据逐字核对，另强制三项 Node 用例。缺件或命令错配仍拒绝。
+- `d396bd0b17eb5d7defa9fb0b2985f91773798b72` 的内部试用包 SHA-256 为 `f96e15da806610f6613fe697a70831c4e340c6a54855889f3e5380305cb8631f`，SDK ZIP 为 `65a3d47f4bf2df6e594abaca9a28048d59e8ee465c46975251edf39f979fae06`。两端从回环地址下载同一归档，各核对 42 个文件，运行版本、矩阵、文件模式、Commander 正负例、Clack 确认与取消、回滚和恢复。Ubuntu WSL2 使用只有本机回环的独立网络命名空间。禁用回环时已复现 `CONTROL_FAILURE`。Windows 未建立断网证据。Ubuntu 在仓库外消费密封 SDK 的两个 C 示例共 14 项通过。这些不代替独立平台及正式离线构建。
+- 使用 `m2_native_matrix.py evaluate` 时，预览必须同时指定 `--preview-source-commit`、`--preview-supply-report`、`--preview-supply-sha256`，并提供现有 selection 及只写入新位置的 report。未指定预览参数时仍按原入口回读。原生探针须与选定供应一致，后续的提供方原件、#24–27 联合判定、原生许可对应及公开下载均未闭合。
+
+## 初次历史审计
+
 2026-12-16，按[发行路线 §4.4](../plans/qaplet-release-roadmap.md#44-v01-发行前任务)和 [M2 父规格 T02–T04](../../.scratch/qaplet-m2/spec.md#testing-decisions)核对。基线为 `001d2a39aa6d96687b1011d151b2bef1cd3e794d`，检查时 R1 工作树为其直接子提交 `0ae3aa5111f6e15c0e8dc6bbce157fd58ef02a3f`。只读历史回放和定向合同测试，未构建或运行新产品，未改票、重签、调度平台或派发审查。
 
 **结论为阻断。** SDK4 本地成绩可复核，#24 尚缺三原生，#25、#26 缺正式验收，#27 的五项均未完成。C 的独立回归仅用于定位已有覆盖。Alpha 改动了能力矩阵、生成头、SDK 版本处理和 C 示例，不能继承原成绩。CLI 版本判据、终端及信号、取消及资源回收均涉及声明范围，未给出预览准入，`release_ready=false`。

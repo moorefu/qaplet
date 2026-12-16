@@ -134,14 +134,15 @@ class PreviewCLI(unittest.TestCase):
         receipt = self.root / "consumer.json"
         receipt.write_bytes(json.dumps(dict(artifacts=artifacts, producer_report=identity(self.cli))).encode())
         self.execution.update(artifacts=artifacts, consumer_report=identity(receipt), producer_report=identity(self.cli))
-        self.add_case("process-dual-channel", b"ok")
-        self.oracle["cases"].append(deepcopy(self.execution["cases"][-1]))
         binary = bytes(range(256)) * 512
-        source = dual_channel_source([str(host), "--m2-cli-emit"], True)
-        self.add_case("process-read-backpressure", binary + b"ENTRY\n", ["eval", "--source", source])
-        row = self.execution["cases"][-1]
-        Path(row["commands"][0]["stderr_log"]).write_bytes(binary)
-        row["actual"]["stderr"] = row["expected"]["stderr"] = digest(binary)
+        for controlled, name in ((False, "process-dual-channel"), (True, "process-read-backpressure")):
+            source = dual_channel_source([str(host), "--m2-cli-emit"], controlled)
+            self.add_case(name, binary + b"ENTRY\n", ["eval", "--source", source])
+            row = self.execution["cases"][-1]
+            Path(row["commands"][0]["stderr_log"]).write_bytes(binary)
+            row["actual"]["stderr"] = row["expected"]["stderr"] = digest(binary)
+            if not controlled:
+                self.oracle["cases"].append(deepcopy(row))
         for released in (True, False):
             name = "relay-retirement-" + ("released" if released else "held")
             help_bytes = (self.root / "help/stdout.log").read_bytes()
@@ -160,6 +161,11 @@ class PreviewCLI(unittest.TestCase):
                        native_cleanup_complete=released, native_retention_verified=not released,
                        expected=dict(exit_code=int(not released), native_cleanup_complete=released))
         self.assertEqual(self.validate(self.execution), 10)
+        for dest, src in ((-4, -3), (-3, -4)):
+            swapped = deepcopy(self.execution)
+            swapped["cases"][dest]["commands"][0]["argv"] = swapped["cases"][src]["commands"][0]["argv"]
+            with self.assertRaises(ValueError):
+                self.validate(swapped)
         for i in (-1, -2, -3):
             incomplete = deepcopy(self.execution)
             incomplete["cases"].pop(i)
