@@ -30,6 +30,12 @@ SCOPES = {
 
 
 PREVIEW_NODE_CASES = ("qaplet-cli.node-file", "qaplet-cli.node-eval-refused", "qaplet-cli.node-mode-invalid")
+PREVIEW_READ = "qaplet-cli.process-read-backpressure"
+PREVIEW_RELAY = ("qaplet-cli.relay-retirement-released", "qaplet-cli.relay-retirement-held")
+
+
+def preview_additions(windows):
+    return (*PREVIEW_NODE_CASES, PREVIEW_READ, *(PREVIEW_RELAY if windows else ()))
 
 
 def inventory(*, preview=False):
@@ -42,7 +48,7 @@ def inventory(*, preview=False):
     rows = []
     for name, system, arch in TARGETS:
         windows = system == "Windows"
-        catalogs = {"normal": [row[0] for row in sdk_matrix.catalog({"execution_arch": arch, "page_size": None})],
+        catalogs = {"normal": [row[0] for row in sdk_matrix.catalog({"os": system, "execution_arch": arch, "page_size": None})],
                     "fault": sorted(fault_catalog(windows)), "tty": sorted(tty_catalog(windows)),
                     "mixed": ["qaplet-mixed-" + stem + "." + suffix for stem, suffixes in
                               (("host", ("stop", "races", "nonreturning", "tty", "tty-races", "tty-nonreturning")),
@@ -55,7 +61,7 @@ def inventory(*, preview=False):
         catalogs["examples"] = [value for value in catalogs["normal"] if value.startswith(("qaplet-example.", "qaplet-m2-example."))]
         catalogs.update(names["platforms"]["Windows" if windows else "POSIX"])
         if preview:
-            catalogs["cli"] = [*catalogs["cli"], *PREVIEW_NODE_CASES]
+            catalogs["cli"] = [*catalogs["cli"], *preview_additions(windows)]
         scopes = {}
         for scope in MANDATORY:
             optional = ["qaplet-host.module-symlinks"] if windows and scope == "normal" else []
@@ -296,11 +302,10 @@ def preview_launcher(incoming, evidence, producer, loader_dir):
     return [loader["path"]]
 
 
-def preview_modules(incoming, producer, evidence):
+def preview_modules(incoming, producer, evidence, name="sdk/modules/node-minimal.mjs"):
     from pathlib import PurePosixPath, PureWindowsPath
     from core_gate import require, same, unique
 
-    name = "sdk/modules/node-minimal.mjs"
     member = unique(producer["package"]["members"], "file").get(name)
     require(member is not None, "Preview Node module missing from selected SDK")
     # sdk_cli substitutes the native modules directory into a literal "{modules}/..." argument.
@@ -319,6 +324,62 @@ def preview_modules(incoming, producer, evidence):
         path = native(cli).parent / name
         evidence.read(dict(member, path=str(path)))
     return str(path.parent)
+
+
+def preview_fixture(incoming, evidence, name):
+    from core_gate import normalized, require, same
+
+    def selected(report):
+        rows = [row for row in report["artifacts"] if normalized(row["path"]).endswith("/" + name)]
+        require(len(rows) == 1, "Missing or duplicate preview CLI fixture")
+        return rows[0]
+
+    fixture = selected(incoming)
+    consumer = incoming if incoming["scope"] == "cli-consume" else evidence.json(incoming["consumer_report"])
+    original = selected(consumer)
+    require(original["audit"]["status"] == "pass" and same(fixture, original)
+            and same(incoming["producer_report"], consumer["producer_report"]),
+            "Preview CLI fixture differs from audited consumer")
+    evidence.read(fixture)
+    return fixture["path"]
+
+
+def check_relay_retirement(incoming, row, evidence, help_bytes):
+    from core_gate import normalized, require
+    from input_lock import canonical
+    from workflow_support import parse_evidence_json
+
+    released = row["case_id"] == PREVIEW_RELAY[0]
+    code = 0 if released else 1
+    fixture = preview_fixture(incoming, evidence, "qaplet-cli-relay-retirement.com")
+    require(row["controlled_system_fixture"] is True and row["native_cleanup_complete"] is released
+            and row["native_retention_verified"] is (not released)
+            and canonical(row["expected"]) == canonical(dict(exit_code=code, native_cleanup_complete=released))
+            and "command" not in row and len(row["commands"]) == 1, "Relay retirement state differs")
+    command = row["commands"][0]
+    work = normalized(command["cwd"])
+    require(command["argv"] == [fixture, "--help"] and incoming["commands"].count(command) == 1
+            and work.endswith("/" + row["case_id"].split(".", 1)[1])
+            and normalized(row["trace"]["path"]) == work + "/relay-retirement.ndjson"
+            and all(normalized(command[k + "_log"]) == work + "/" + k + ".log" for k in ("stdout", "stderr")),
+            "Relay retirement command or originals differ")
+    evidence.command(command, expected=code)
+    rows = [parse_evidence_json(line) for line in evidence.read(row["trace"]).splitlines()]
+    ops = [r["operation"] for r in rows]
+    waits = [r["value"] for r in rows if r["operation"] == "relay-native-bounded-wait"]
+    error = evidence.read(command["stderr_log"])
+    require(evidence.read(command["stdout_log"]) == help_bytes and canonical(rows) == canonical(row["observations"])
+            and waits and all(type(value) is int and 0 < value <= 5000 for value in waits)
+            and "relay-return-held" in ops and "relay-native-handle" in ops, "Relay trace or output differs")
+    retired = ("relay-return-released", "relay-joined", "relay-native-handle-closed")
+    if released:
+        order = ("relay-native-handle", "relay-native-bounded-wait", *retired)
+        require(not error and "output-return-released" in ops and all(op in ops for op in order)
+                and [ops.index(op) for op in order] == sorted(ops.index(op) for op in order),
+                "Released relay retirement order differs")
+    else:
+        require(b"interrupt relay retained" in error and not set(retired).intersection(ops),
+                "Held relay must not claim cleanup")
 
 
 def preview_cli_cases(incoming, expected, evidence, producer, loader_dir, preview_stdout):
@@ -350,6 +411,19 @@ def preview_cli_cases(incoming, expected, evidence, producer, loader_dir, previe
             expected[name] = dict(expected[name], expected=dict(baseline, stdout=digest(stdout)))
         argv = [*launcher, artifact["path"], *[arg.replace("{modules}", modules) for arg in args]]
         checks[name] = (argv, stdout, stderr)
+    # The #23 dual-channel execution remains mandatory. Its newer controlled
+    # sibling uses a separate command and byte-for-byte output contract.
+    if "qaplet-cli.process-dual-channel" in expected:
+        from sdk_cli import dual_channel_source
+        host = preview_fixture(incoming, evidence, "qaplet-cli-host.com")
+        source = dual_channel_source([*launcher, host, "--m2-cli-emit"], True)
+        binary = bytes(range(256)) * 512
+        checks[PREVIEW_READ] = ([*launcher, artifact["path"], "eval", "--source", source], binary + b"ENTRY\n", binary)
+        expected[PREVIEW_READ] = dict(expected=dict(exit_code=0, stdout=digest(binary + b"ENTRY\n"),
+                                                   stderr=digest(binary), stderr_contains=False))
+        if incoming["host"]["os"] == "Windows":
+            for relay in PREVIEW_RELAY:
+                expected[relay] = dict(expected={})
     return checks
 
 
@@ -374,6 +448,77 @@ def check_preview_command(incoming, row, argv, evidence):
             "Preview CLI input or log binding differs")
 
 
+def check_preview_execution(incoming, actual, checks, producer, evidence):
+    """Bind old and new CLI observations to one execution tree and supplied executables."""
+    import posixpath
+    from core_gate import interval, normalized, require
+    from input_lock import canonical
+    import sdk
+
+    windows = incoming["host"]["os"] == "Windows"
+    versions = actual["qaplet-cli.version"]["commands"]
+    require(len(versions) == 1, "Preview version requires exactly one execution")
+    version = versions[0]
+    root = posixpath.dirname(normalized(version["cwd"]))
+    cli = incoming["cli_artifact"]["path"]
+    launch = [] if windows else [incoming["loader"]["path"]]
+    full = "qaplet-cli.sdk-results" in actual
+    if full:
+        require(normalized(incoming.get("evidence_directory", root)) == root,
+                "Preview CLI evidence directory differs")
+        begin, end = interval(incoming)
+        host = preview_fixture(incoming, evidence, "qaplet-cli-host.com")
+        modules = preview_modules(incoming, producer, evidence)
+        catalog = {"qaplet-cli." + name: [*launch, cli, *[s.replace("{modules}", modules) for s in args]]
+                   for name, args, *_ in sdk.producer_cli_cases()}
+        catalog["qaplet-cli.sdk-results"] = [*launch, host, "--m2-cli-results"]
+        from pathlib import PurePosixPath, PureWindowsPath
+        native = PureWindowsPath if "\\" in cli else PurePosixPath
+        terminal_modules = native(preview_modules(incoming, producer, evidence, "sdk/modules/cli-terminal.mjs"))
+    for name, row in actual.items():
+        leaf = name.split(".", 1)[1]
+        work = root + "/" + leaf
+        terminal = "terminal_readback" in row
+        if "native_record" in row:
+            command = row["actual"]
+            artifact = cli if leaf.startswith("overlapped-normal-") else preview_fixture(
+                incoming, evidence, "qaplet-cli-output-observer.com")
+            require(normalized(row["native_record"]["path"]) == work + "/result.json"
+                    and command["argv"][0] == artifact and row["artifact"]["path"] == artifact,
+                    "Preview native CLI execution differs")
+            evidence.read(row["artifact"])
+        else:
+            require("command" not in row and len(row["commands"]) == 1, "Preview requires one CLI command")
+            command = row["commands"][0]
+            listed = [item for item in incoming["commands"] if item == command]
+            require(len(listed) == 1 and canonical(listed[0]) == canonical(command),
+                    "Preview CLI command missing or duplicated")
+            if full:
+                start, finish = interval(command)
+                require(begin <= start <= finish <= end, "Preview command outside execution interval")
+            if terminal:
+                require(full, "Preview terminal requires the CLI host")
+                expected = [*launch, host, "--m2-cli-terminal", cli, host, launch[0] if launch else "-",
+                            str(terminal_modules / "cli-terminal.mjs"), leaf.removeprefix("terminal-")]
+                require(command["argv"] == expected
+                        and normalized(row["terminal_readback"]["path"]) == work + "/cli-terminal.ndjson",
+                        "Preview terminal execution differs")
+                if row.get("startup_observations"):
+                    require(normalized(row["startup_observations"]["path"]) == work + "/cli-startup.ndjson",
+                            "Preview terminal startup differs")
+            elif name not in checks and name not in PREVIEW_RELAY:
+                argv = command["argv"]
+                if full and name in catalog:
+                    require(argv == catalog[name], "Preview public argv differs")
+                else:
+                    require(argv[:len(launch) + 1] == [*launch, cli], "Preview CLI executable differs")
+            if row.get("stdin"):
+                require(normalized(row["stdin"]["path"]) == work + "/stdin.bin", "Preview CLI stdin differs")
+        prefix = (work + "/conpty." if windows else work + ".") if terminal else work + "/"
+        require(normalized(command["cwd"]) == work and all(normalized(command[k + "_log"]) == prefix + k + ".log"
+                for k in ("stdout", "stderr")), "Preview CLI execution logs differ")
+
+
 def validate_cli(incoming, oracle, evidence, *, preview_stdout=None, producer=None, loader_dir=None):
     import ast
     from hashlib import sha256
@@ -382,8 +527,11 @@ def validate_cli(incoming, oracle, evidence, *, preview_stdout=None, producer=No
     checks = {}
     if preview_stdout is not None:
         from input_lock import canonical
-        require(set(actual) == set(expected).union(PREVIEW_NODE_CASES), "Complete preview CLI case inventory required")
+        additions = (preview_additions(incoming["host"]["os"] == "Windows")
+                     if "qaplet-cli.process-dual-channel" in expected else PREVIEW_NODE_CASES)
+        require(set(actual) == set(expected).union(additions), "Complete preview CLI case inventory required")
         checks = preview_cli_cases(incoming, expected, evidence, producer, loader_dir, preview_stdout)
+        check_preview_execution(incoming, actual, checks, producer, evidence)
     require(set(actual) == set(expected), "Complete public CLI case inventory required")
     needles = set()
     # The existing public CLI executor records digests for expected byte needles.
@@ -398,6 +546,9 @@ def validate_cli(incoming, oracle, evidence, *, preview_stdout=None, producer=No
     for name, row in actual.items():
         require(row["required"] is True and row["status"] == "pass", "Required CLI case is incomplete")
         if preview_stdout is not None:
+            if name in PREVIEW_RELAY:
+                check_relay_retirement(incoming, row, evidence, checks["qaplet-cli.help"][1])
+                continue
             schemas = {"expected", "terminal_readback", "native_record"}
             require(schemas.intersection(row) == schemas.intersection(expected[name]), "Preview CLI case schema differs")
         if "expected" in row:
@@ -736,6 +887,185 @@ def mixed_run(args, report):
                   reason="New target SDK native mixed execution; exact auxiliary origin closure retained separately")
 
 
+def preview_backend_producer(module, incoming, producer, evidence, commit):
+    """Replay the probe's own producer checks against mapped, retained bytes."""
+    from core_gate import digest, interval, normalized, require, same
+    from input_lock import canonical, exact_hash
+
+    ref = incoming["producer_report"]
+    exact_hash(ref["sha256"])
+    origin = evidence.json(ref)
+    interval(origin)
+    kind = incoming["report_kind"]
+    require(type(incoming["schema_version"]) is int and incoming["schema_version"] == 1
+            and type(origin["schema_version"]) is int and origin["report_kind"] == kind
+            and origin["host"]["os"] == "Linux" and not incoming.get("controlled_probe")
+            and not incoming.get("qemu") and origin["source"]["git_commit"] == producer["sdk_recipe"]["git_commit"] == commit
+            and all(row["ci"] is None or row["ci"]["commit"] == commit for row in (origin, incoming)),
+            "Preview backend source or execution identity differs")
+    require(canonical(origin["input_lock"]) == canonical(incoming["input_lock"]) == canonical(producer["input_lock"])
+            and set(origin["toolchain"]) == {"archive", "source", "tools", "libc_source", "source_head"}
+            and canonical(origin["toolchain"]) == canonical(producer["toolchain"])
+            and same(origin["toolchain_lock"], producer["toolchain_lock"]),
+            "Preview backend inputs differ from selected SDK")
+    artifact, = incoming["artifacts"]
+    evidence.read(artifact)
+    checked = {"host": incoming["host"], "ci": incoming["ci"]}
+    args = SimpleNamespace(operation="run", artifact=evidence.resolve(artifact["path"]),
+                           build_report=evidence.resolve(ref["path"]))
+    actual, built = module.producer_inputs(args, checked)
+    require(canonical(actual) == canonical(origin) and same(ref, checked["producer_report"])
+            and len(origin["artifacts"]) == 1 and type(artifact["size_bytes"]) is int
+            and canonical(artifact) == canonical(dict(built, path=artifact["path"]))
+            and all(canonical(incoming[key]) == canonical(checked[key]) for key in
+                    ("input_lock", "source", "build", "toolchain")), "Preview backend producer join differs")
+
+    source, build = origin["source"], origin["build"]
+    files = source["files"]
+    recipe = {key: value for key, value in build.items() if key != "sha256"}
+    require(source["sha256"] == digest(json.dumps(files, sort_keys=True).encode())
+            and build["sha256"] == digest(json.dumps(recipe, sort_keys=True).encode())
+            and canonical(build["recipe_files"]) == canonical(files)
+            and build["toolchain_lock_sha256"] == producer["toolchain_lock"]["sha256"]
+            and build["portable_helpers_sha256"] == origin["portable_helpers"]["sha256"]
+            and build["native_helpers_sha256"] == origin["native_toolchain"]["helper_set_sha256"]
+            == producer["native_toolchain"]["helper_set_sha256"],
+            "Preview backend recipe or helper identity differs")
+    # The probe commit alone does not assert a clean build or run checkout.
+    stem = kind.replace("-", "_")
+    native = [stem + ".c"] + {"m2-process": ["m2_process_winchild.c"],
+                              "m2-tty": ["m2_tty_resize_order.h"]}.get(kind, [])
+    runner = [stem + ".py"] + {"m2-tty": ["m2_tty_terminal.py"],
+                               "m2-stdio": ["native_io_terminal.py"]}.get(kind, []) + ["startup.py"]
+    scripts = {"m2-process": [stem + ".py", "m2_process_pe.py"],
+               "m2-tty": [stem + ".py", "m2_tty_terminal.py", "native_io_terminal.py"],
+               "m2-stdio": runner}.get(kind, [stem + ".py"])
+    scripts = [*scripts, "build_ape.py", "ape_helpers.py", "native_toolchain.py", "foundation.py",
+               "evidence.py", "nightly_toolchain.py", "input_lock.py" if kind == "m2-stdio" else "workflow_support.py"]
+
+    def check_files(rows, paths):
+        from build_ape import identity
+        require(len(rows) == len(paths) and all(normalized(row["path"]).endswith("/" + path)
+                and same(row, identity(ROOT / path)) for row, path in zip(rows, paths)),
+                "Preview backend source or runner bytes differ")
+
+    check_files(files, ["tests/native/" + name for name in native] + ["scripts/" + name for name in scripts])
+    for row in (origin, incoming):
+        check_files(row["runner"], ["scripts/" + name for name in runner])
+    return origin
+
+
+def preview_backend_records(evidence, command, argv, directory, label, results=None):
+    from core_gate import normalized, require
+    from workflow_support import parse_evidence_json
+
+    _, errors = evidence.command(command, 0)
+    require(not errors and command["argv"] == argv and all(
+            normalized(command[stream + "_log"]) == normalized(directory) + "/" + label + "." + stream + ".log"
+            for stream in ("stdout", "stderr")), "Preview backend command or logs differ")
+    raw = evidence.read(results if results is not None else command["stdout_log"])
+    records = [parse_evidence_json(line) for line in raw.splitlines() if line.strip()]
+    require(records and all(isinstance(row, dict) and "terminal_command" not in row and "command" not in row
+                            for row in records), "Invalid raw backend observations")
+    return records
+
+
+def validate_preview_backend(module, incoming, producer, evidence, commit, loader_dir, bindings):
+    from core_gate import normalized, require, same
+    from input_lock import canonical
+    import posixpath
+    import sdk_matrix
+
+    origin = preview_backend_producer(module, incoming, producer, evidence, commit)
+    kind, host = incoming["report_kind"], incoming["host"]
+    ref = incoming["producer_report"]
+    require(same(bindings.setdefault(kind, ref), ref), "Different backend producers across native targets")
+    windows = host["os"] == "Windows"
+    stdio = kind == "m2-stdio"
+    split = windows and kind in ("m2-stdio", "m2-tty")
+    commands = incoming["commands"]
+    offset = 2 if host["os"] == "Darwin" else 0
+    require(len(commands) == offset + 1 + int(split), "Unexpected or missing backend command")
+    suite = commands[offset]
+    directory = incoming["evidence_directory"]
+    if offset:
+        from evidence_m3_legacy_continuity import verify_darwin_host
+        target = "darwin-arm64" if host["cpu"] == "aarch64" else "darwin-x86_64"
+        lane = {"host": host, "commands": commands[:offset]}
+        for command in verify_darwin_host(evidence, lane, incoming, suite["cwd"], normalized(directory), target):
+            evidence.command(command)
+        require(all(type(row["exit_code"]) is int for row in host["translation"].values()),
+                "Invalid Darwin probe exit code")
+    artifact, = incoming["artifacts"]
+    probe = {key: artifact[key] for key in ("path", "sha256", "size_bytes")}
+    sdk_matrix.validate_loader(SimpleNamespace(loader_dir=loader_dir, loader_manifest=None), incoming, evidence, producer)
+
+    def argument(index, path):
+        value = suite["argv"][index]
+        require(normalized(value) == normalized(path) or
+                posixpath.normpath(posixpath.join(normalized(suite["cwd"]), normalized(value))) == normalized(path),
+                "Backend executable path differs")
+        return value
+
+    prefix = []
+    if not windows:
+        evidence.read(incoming["loader"])
+        prefix = [argument(0, incoming["loader"]["path"])]
+    executable = probe["path"]
+    if stdio:
+        executable = normalized(directory) + ("/m2-stdio.exe" if windows else "/m2-stdio.com")
+        evidence.read(dict(probe, path=executable))
+    argv = [*prefix, argument(len(prefix), executable), "--suite"]
+    if kind == "m2-process":
+        if windows:
+            child = incoming["windows_child"]
+            require(normalized(child["path"]) == posixpath.dirname(normalized(executable)) + "/m2-process-winchild.exe"
+                    and same(child, origin["windows_child"]), "Preview backend Windows child differs")
+            evidence.read(child)
+            argv += ["--native-child", child["path"]]
+        else:
+            argv += ["--launcher", *prefix]
+        fixture = incoming["temporary_fixture"]
+        require(fixture["created_before_execution"] is True and fixture["removed_after_execution"] is True,
+                "Incomplete process fixture")
+        argv += ["--fixture-root", fixture["root"]]
+    elif kind == "m2-tty":
+        argv += ["--fixture-root", directory]
+    records = preview_backend_records(evidence, suite, argv, directory, "suite")
+    replay = {"cases": []}
+    if stdio:
+        module.collect(replay, records, suite, module.COMMON if split else module.COMMON | module.TTY, host)
+    if split:
+        terminal = commands[-1]
+        cleanup = ("process_reaped", "pseudoconsole_closed", "handles_closed", "reader_finished")
+        require(terminal["cwd"] == directory and terminal["error"] is None
+                and all(terminal["cleanup"][key] is True for key in cleanup), "Backend ConPTY incomplete")
+        result = terminal["argv"][3]
+        require(normalized(result) == normalized(directory) + ("/terminal.ndjson" if stdio else "/console-results.ndjson"),
+                "Wrong ConPTY result file")
+        if stdio:
+            rows = preview_backend_records(evidence, terminal, [argv[0], "--tty", "--result", result],
+                                           directory, "conpty", result)
+            module.collect(replay, rows, terminal, module.TTY, host)
+        else:
+            fixture = incoming["terminal_fixture"]
+            copy = fixture["executable"]
+            require(normalized(copy["path"]) == normalized(directory) + "/tty fixture.exe" and same(copy, probe)
+                    and fixture["results_log"]["path"] == result and fixture["actions_verified"] is True
+                    and fixture["cleanup"] == terminal["cleanup"] and fixture["raw_output"]["path"] == terminal["stdout_log"]
+                    and bytes.fromhex("41e4b8adf09f99825a") in evidence.read(fixture["raw_output"]),
+                    "Backend Console fixture differs")
+            evidence.read(copy)
+            rows = preview_backend_records(evidence, terminal, [copy["path"], "--console", "--result", result,
+                                           "--gate", directory], directory, "conpty", fixture["results_log"])
+            records.extend(dict(row, terminal_command=terminal) for row in rows)
+    if not stdio:
+        module.collect_observations(replay, records, suite, probe, host, suite["timeout_seconds"])
+    require(canonical(replay["cases"]) == canonical(incoming["cases"])
+            and incoming["required_cases"] == sorted(row["case_id"] for row in replay["cases"]),
+            "Backend raw probe observations or case commands differ")
+
+
 def evaluate(args, report):
     import sdk
     import sdk_matrix
@@ -912,7 +1242,8 @@ def evaluate(args, report):
                             "Public CLI contract oracle was not accepted")
                     oracle = evidence.json(oracle_ref) if preview else json.loads(evidence.read(oracle_ref))
                     if preview:
-                        historical = set(slot["mandatory"][scope]["case_ids"]).difference(PREVIEW_NODE_CASES)
+                        historical = set(slot["mandatory"][scope]["case_ids"]).difference(
+                            preview_additions(slot["os"] == "Windows"))
                         require(same(incoming["producer_report"], report["producer_report"])
                                 and not incoming.get("controlled_probe")
                                 and {row["case_id"] for row in oracle["cases"]} == historical,
@@ -963,6 +1294,10 @@ def evaluate(args, report):
                     count = validate_mixed(incoming, evidence)
                 elif scope.startswith("backend-"):
                     module = __import__("m2_" + scope.removeprefix("backend-"))
+                    if preview:
+                        loader_dir = evidence.resolve(selection["loader_dir"]) if slot["os"] != "Windows" else None
+                        validate_preview_backend(module, incoming, producer, evidence, args.preview_source_commit,
+                                                 loader_dir, bindings)
                     cases = incoming["cases"]
                     required = set(incoming["required_cases"])
                     if scope == "backend-stdio":
@@ -986,9 +1321,11 @@ def evaluate(args, report):
                     else:
                         for row in cases:
                             require(module.matches_contract(row, observed), "Actual backend semantics differ")
-                    for command in incoming["commands"]:
-                        require(not command["timed_out"] and command["exit_code"] == 0, "Backend command incomplete")
-                        evidence.read(command["stdout_log"]);evidence.read(command["stderr_log"])
+                    if not preview:
+                        for command in incoming["commands"]:
+                            require(not command["timed_out"] and command["exit_code"] == 0, "Backend command incomplete")
+                            evidence.read(command["stdout_log"])
+                            evidence.read(command["stderr_log"])
                 elif scope in ("m2-lifecycle", "m2-mixed-cycles"):
                     mode, minimum = ("lifecycle", 1000) if scope == "m2-lifecycle" else ("mixed", 100)
                     validate_cycle(incoming, producer, evidence, mode, minimum)
@@ -1065,7 +1402,7 @@ def main():
             if not args.selection:
                 raise ValueError("Explicit selection required")
             evaluate(args, report)
-    except (OSError, ValueError, KeyError, TypeError, StopIteration, BuildError) as error:
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, StopIteration, BuildError) as error:
         report.update(status="fail", reason=str(error))
     report["finished_at"] = now()
     write_evidence_report(args.report, report)

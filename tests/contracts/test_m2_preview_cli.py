@@ -94,7 +94,12 @@ class PreviewCLI(unittest.TestCase):
             cli = slot["mandatory"]["cli"]
             self.assertEqual(len(cli["case_ids"]), 72 if slot["os"] == "Windows" else 67)
             for key in ("case_ids", "required_case_ids"):
-                cli[key] = [*cli[key], *extra]
+                # Keep every #23 and Node contract, plus the current runner's
+                # mandatory controlled read and Windows retirement exercises.
+                supplements = ["qaplet-cli.process-read-backpressure"]
+                if slot["os"] == "Windows":
+                    supplements.extend(["qaplet-cli.relay-retirement-released", "qaplet-cli.relay-retirement-held"])
+                cli[key] = [*cli[key], *extra, *supplements]
         self.assertEqual(matrix.inventory(preview=True), historical)
 
     def test_arm64_64k_requires_selected_source_built_loader_and_mapped_original(self):
@@ -118,6 +123,75 @@ class PreviewCLI(unittest.TestCase):
             del entry["source"]
             with self.assertRaises(ValueError):
                 self.validate(self.execution)
+
+    def test_preview_requires_controlled_read_and_both_windows_retirement_outcomes(self):
+        from sdk_cli import dual_channel_source
+        host = self.root / "qaplet-cli-host.com"
+        relay = self.root / "qaplet-cli-relay-retirement.com"
+        host.write_bytes(b"fixture host")
+        relay.write_bytes(b"fixture relay")
+        artifacts = [dict(identity(path), audit={"status": "pass"}) for path in (host, relay)]
+        receipt = self.root / "consumer.json"
+        receipt.write_bytes(json.dumps(dict(artifacts=artifacts, producer_report=identity(self.cli))).encode())
+        self.execution.update(artifacts=artifacts, consumer_report=identity(receipt), producer_report=identity(self.cli))
+        self.add_case("process-dual-channel", b"ok")
+        self.oracle["cases"].append(deepcopy(self.execution["cases"][-1]))
+        binary = bytes(range(256)) * 512
+        source = dual_channel_source([str(host), "--m2-cli-emit"], True)
+        self.add_case("process-read-backpressure", binary + b"ENTRY\n", ["eval", "--source", source])
+        row = self.execution["cases"][-1]
+        Path(row["commands"][0]["stderr_log"]).write_bytes(binary)
+        row["actual"]["stderr"] = row["expected"]["stderr"] = digest(binary)
+        for released in (True, False):
+            name = "relay-retirement-" + ("released" if released else "held")
+            help_bytes = (self.root / "help/stdout.log").read_bytes()
+            self.add_case(name, help_bytes, ["--help"], int(not released),
+                          b"" if released else b"interrupt relay retained")
+            row = self.execution["cases"][-1]
+            row["commands"][0]["argv"][0] = str(relay)
+            operations = ["relay-native-handle", "relay-return-held", "relay-native-bounded-wait"]
+            if released:
+                operations.extend(["relay-return-released", "relay-joined", "relay-native-handle-closed",
+                                   "output-return-released"])
+            observations = [dict(operation=op, value=10) for op in operations]
+            trace = self.root / name / "relay-retirement.ndjson"
+            trace.write_bytes(b"\n".join(json.dumps(record).encode() for record in observations))
+            row.update(trace=identity(trace), observations=observations, controlled_system_fixture=True,
+                       native_cleanup_complete=released, native_retention_verified=not released,
+                       expected=dict(exit_code=int(not released), native_cleanup_complete=released))
+        self.assertEqual(self.validate(self.execution), 10)
+        for i in (-1, -2, -3):
+            incomplete = deepcopy(self.execution)
+            incomplete["cases"].pop(i)
+            with self.assertRaises(ValueError):
+                self.validate(incomplete)
+        for index, field, value in ((-1, "native_cleanup_complete", True), (-2, "observations", []),
+                                    (-3, "native_cleanup_complete", False)):
+            changed = deepcopy(self.execution)
+            changed["cases"][index][field] = value
+            with self.assertRaises(ValueError):
+                self.validate(changed)
+
+    def test_preview_refuses_relocated_unchanged_commands_and_logs(self):
+        for change in ("executable", "directory", "log"):
+            with self.subTest(change=change):
+                entered = deepcopy(self.execution)
+                command = entered["cases"][2]["commands"][0]
+                if change == "executable":
+                    command["argv"][0] = str(self.root / "old" / "qaplet.com")
+                elif change == "directory":
+                    command["cwd"] = str(self.root / "old" / "unchanged")
+                else:
+                    output = self.root / "old.log"
+                    output.write_bytes(Path(command["stdout_log"]).read_bytes())
+                    command["stdout_log"] = str(output)
+                with self.assertRaises(ValueError):
+                    self.validate(entered)
+
+    def test_windows_normal_inventory_respects_platform(self):
+        for slot in matrix.inventory(preview=True):
+            cases = slot["mandatory"]["normal"]["required_case_ids"]
+            self.assertEqual("qaplet-host.m3-execfile-held" in cases, slot["os"] != "Windows")
 
     def test_preview_refuses_missing_node_inventory(self):
         for index in (3, 4, 5):
