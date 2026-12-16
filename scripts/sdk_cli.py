@@ -54,6 +54,47 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
     link_portable(args,report,directory,tree,helpers,'qaplet-cli-relay-retirement',[observed/'cli.o',relay/'fixture.o',sdk/'lib/libqaplet.a'],relay/'qaplet-cli-relay-retirement.com',relay,env,libraries=(*('-Wl,--wrap='+s for s in symbols),'-lm','-lpthread'))
     publish_ape(relay,output,'qaplet-cli-relay-retirement',helpers,ape_helpers.source_cache(args.helper_source_cache.resolve(),consumption_purpose('build',args.controlled_probe)))
     report['artifacts'].append(audit(args,report,directory,tree,'qaplet-cli-relay-retirement',output))
+    posix = work / "posix-relay"
+    (posix / "tmp").mkdir(parents=True)
+    name = "qaplet-cli-posix-relay"
+    source = ROOT / "tests/native/cli_posix_relay.c"
+    env = dict(env, TMPDIR=str(posix / "tmp"), BUILDLOG=str(output / (name + ".build-commands.log")))
+    symbols = ("pthread_create", "pthread_tryjoin_np", "qaplet_destroy")
+    report["controlled_posix_relay"] = dict(fixture=identity(source), cli=identity(ROOT / "src/cli.c"),
+                                             wrapped_symbols=list(symbols), observations=[])
+    run(report, directory, name + "-compile", [tree / "bin/cosmocc", "-Os", "-I" + str(sdk / "include"),
+        "-c", source, "-o", posix / "gate.o"], args.compile_timeout, posix, env)
+    link_portable(args, report, directory, tree, helpers, name,
+                  [observed / "cli.o", posix / "gate.o", sdk / "lib/libqaplet.a"], posix / (name + ".com"),
+                  posix, env, libraries=(*("-Wl,--wrap=" + s for s in symbols), "-lm", "-lpthread"))
+    publish_ape(posix, output, name, helpers, ape_helpers.source_cache(args.helper_source_cache.resolve(),
+                consumption_purpose("build", args.controlled_probe)))
+    report["artifacts"].append(audit(args, report, directory, tree, name, output))
+
+
+def check_posix_relay(report, directory, loader, fixture, entry):
+    import time
+
+    gate = report["controlled_posix_relay"]
+    gate["artifact"] = identity(fixture)
+    for mode in ("release", "hold"):
+        start = time.monotonic()
+        record, out, err = run(report, directory, "posix-relay-" + mode, [*loader, fixture, "run", entry],
+                               12, environment=dict(os.environ, QAPLET_TEST_RELAY=mode), expected=1)
+        elapsed = time.monotonic() - start
+        lines = err.splitlines()
+        busy = lines.count("busy")
+        gate["observations"].append(dict(mode=mode, command=record, elapsed_seconds=elapsed, busy=busy))
+        if mode == "release":
+            passed = elapsed < 2 and lines == ["busy"] * busy + ["joined", "destroy", "qaplet: UNSETTLED_ENTRY"]
+        else:
+            # One final nonblocking check in finish() after the shared budget expires.
+            passed = elapsed >= 4.9 and busy >= 3 and lines == ["busy"] * (busy - 1) + [
+                "qaplet: UNSETTLED_ENTRY", "qaplet: native cleanup incomplete code=4", "busy",
+                "qaplet: native cleanup incomplete (interrupt relay retained)"]
+        if out or not 1 <= busy <= 20 or not passed or identity(fixture) != gate["artifact"]:
+            raise BuildError("Controlled POSIX relay retirement differs: " + mode)
+    gate["status"] = "pass"
 
 
 def digest(data):
@@ -253,6 +294,9 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
         from m2_cli_relay import append_cases as relay_cases
         help_bytes=next(stdout.encode() for name,_,_,stdout,_ in sdk.CLI_CASES if name=='help')
         relay_cases(args,report,directory,artifacts/'qaplet-cli-relay-retirement.com',help_bytes)
+    elif report["scope"] == "cli-consume":
+        check_posix_relay(report, directory, loader, artifacts / "qaplet-cli-posix-relay.com",
+                          modules / "cli-unsettled.mjs")
     record_supplied_cli(report, cli)
 
 

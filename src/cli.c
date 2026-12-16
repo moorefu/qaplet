@@ -359,7 +359,10 @@ static int retire_relay(void){
   struct timespec deadline={deadline_ns/1000000000,deadline_ns%1000000000};
   pthread_mutex_lock(&relay_mutex);
   int error=0,joined=0;
+  uint64_t retry_ns=1000000,observed=before;
   for(;;){
+    struct timespec until=deadline;
+    int retry=0;
     if(relay_done){
       if(IsWindows()){
         /* The function's notification precedes pthread/TLS retirement. Wait
@@ -375,12 +378,22 @@ static int retire_relay(void){
         pthread_mutex_lock(&relay_mutex);joined=!error;break;
       }
       error=pthread_tryjoin_np(relay_thread,NULL);if(!error){joined=1;break;}if(error!=EBUSY)break;
+      /* The relay has sent its last notification, but pthread/TLS teardown
+       * can still be running. Recheck only after EBUSY, backing off within
+       * the original cleanup deadline. Only a real join releases ownership. */
+      uint64_t now;
+      if(!clock_ns(&now) || now<observed){cleanup_clock_failed=1;break;}
+      observed=now;
+      if(now>=deadline_ns)break;
+      if(retry_ns<deadline_ns-now){
+        uint64_t next=now+retry_ns;
+        until=(struct timespec){next/1000000000,next%1000000000};
+        retry_ns*=2;retry=1;
+      }
     }
-    /* A done notification precedes actual pthread/TLS retirement. Never hide
-     * an unbounded join behind it. A rare EBUSY waits the remaining deadline
-     * without polling, then rechecks physical retirement once. */
     if(!cleanup_remaining_ns)break;
-    error=pthread_cond_timedwait(&relay_condition,&relay_mutex,&deadline);
+    error=pthread_cond_timedwait(&relay_condition,&relay_mutex,&until);
+    if(error==ETIMEDOUT && retry)continue;
     if(error){if(error==ETIMEDOUT && relay_done)joined=!pthread_tryjoin_np(relay_thread,NULL);break;}
   }
   pthread_mutex_unlock(&relay_mutex);end_native_wait(before);
