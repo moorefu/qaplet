@@ -63,7 +63,6 @@ import m3_stream_budget_c
 import m3_stream_c
 import m3_util_console_c
 import m3_tty
-from m2_fixture_binding import verify_link_inputs
 from m2_native_matrix import validate_cycle
 from m3_native_matrix import (CURRENT_CI_SCOPE, Originals, TARGETS, catalog, current_ci_suites,
                              recorded_path, same_actual_leaf, verify_profile_probe, verify_signed_acquisition)
@@ -271,7 +270,7 @@ def verify_cycle_supply(supply, lineage, evidence, *, product_checkout=ROOT, ori
 
     external = PurePosixPath(fixture['external_directory'])
     expected = {row['file']: row for row in producer['sdk']['components']}
-    from sdk_m2_cycles import cycle_sources
+    from sdk_m2_cycles import cycle_sources, verify_cycle_sources
     expected.update(cycle_sources(product_checkout))
     retained = set()
     for row in fixture['compiler_inputs']:
@@ -281,20 +280,7 @@ def verify_cycle_supply(supply, lineage, evidence, *, product_checkout=ROOT, ori
         evidence.read(row['retained'])
         retained.add(name)
     require(retained == set(expected), 'C9 retained compiler inputs must include the complete SDK and both CPU archives')
-    compiler = str(PurePosixPath(fixture['native_toolchain']['tree']) / 'bin/cosmocc')
-    calls = [row for row in fixture['commands'] if row['argv'][0] == compiler]
-    require(len(calls) == 2 and all(row['exit_code'] == 0 and row['timed_out'] is False for row in calls),
-            'Historical C9 source compile/link commands are incomplete')
-    compile_call, link = calls
-    sdk_root = external / 'sdk'
-    work = PurePosixPath(compile_call['cwd'])
-    obj = str(work / 'cycles.o')
-    require(compile_call['argv'] == [compiler, '-Os', '-D_GNU_SOURCE', '-I' + str(sdk_root / 'include'),
-            '-I' + str(sdk_root), '-ffile-prefix-map=' + str(external) + '=external', '-c', str(sdk_root / 'cycles.c'),
-            '-o', obj], 'Historical C9 compiler argv differs from the fixed fixture inputs')
-    require(link['cwd'] == str(work) and link['argv'][-1] == packing['repacked_output']['path'] ==
-            str(work / 'qaplet-m2-cycles.com'), 'Historical C9 link output differs from the audited repack destination')
-    verify_link_inputs(link['argv'], compiler, [obj], str(sdk_root / 'lib/libqaplet.a'), ())
+    verify_cycle_sources(fixture, product_checkout)
     return producer_id, producer, fixture_id, artifact_id
 
 

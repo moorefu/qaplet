@@ -16,7 +16,6 @@ from workflow_support import guard_evidence_outputs, normalized_evidence_path, w
 import sdk
 import sdk_m2_cycles
 from sdk_m2_guest import inspect_capture
-from m2_fixture_binding import verify_link_inputs
 
 
 def evaluate(args, report):
@@ -47,7 +46,7 @@ def evaluate(args, report):
             require(same(actual[name]["retained"], members["sdk/" + name]), "Cycle C/header/target archive differs from selected target SDK: " + name)
             evidence.read({**members["sdk/" + name], "path": str(supplied / "sdk" / name)})
             binding.append({"file": "sdk/" + name, "actual_compiler_input": actual[name]["retained"], "target_package_member": members["sdk/" + name]})
-        sdk_m2_cycles.verify_cycle_sources(producer, ROOT)
+        compile, link = sdk_m2_cycles.verify_cycle_sources(producer, ROOT)
         for row in producer["evaluator_inputs"]:
             evidence.read(row["retained"])
         for row in producer["packing"]:
@@ -55,22 +54,12 @@ def evaluate(args, report):
         for command in producer["commands"]:
             evidence.command(command, 0)
         artifact, = producer["artifacts"]
-        compiler=producer["native_toolchain"]["tree"]+"/bin/cosmocc"
-        compiles=[row for row in producer["commands"] if row["argv"][0]==compiler and "-c" in row["argv"]]
-        require(len(compiles)==1,"One exact cycle C compiler command required")
-        compile=compiles[0];argv=compile["argv"];source=actual["cycles.c"]["original"]["path"]
-        sdk_root=str(Path(source).parent);external=producer["external_directory"]
-        obj=argv[argv.index("-o")+1]
-        require(argv==[compiler,"-Os","-D_GNU_SOURCE","-I"+sdk_root+"/include","-I"+sdk_root,
-                       "-ffile-prefix-map="+external+"=external","-c",source,"-o",obj],"Cycle compiler inputs/flags differ")
-        links=[row for row in producer["commands"] if row["argv"][0]==compiler and "-o" in row["argv"] and
-               row["argv"][row["argv"].index("-o")+1].endswith("/qaplet-m2-cycles.com")]
-        require(len(links)==1,"One exact cycle archive/object link required")
+        sdk_root = producer["external_directory"] + "/sdk"
         require(actual["lib/libqaplet.a"]["original"]["path"]==sdk_root+"/lib/libqaplet.a" and
                 actual["lib/.aarch64/libqaplet.a"]["original"]["path"]==sdk_root+"/lib/.aarch64/libqaplet.a",
                 "Actual cycle dual archive protocol differs")
-        verify_link_inputs(links[0]["argv"],compiler,[obj],sdk_root+"/lib/libqaplet.a",())
-        report["actual_compiler_link_binding"]={"compile":compile,"link":links[0],"implicit_arm64_archive":actual["lib/.aarch64/libqaplet.a"]}
+        report["actual_compiler_link_binding"] = {"compile": compile, "link": link,
+                                                  "implicit_arm64_archive": actual["lib/.aarch64/libqaplet.a"]}
         evidence.read(artifact)
         for row in artifact["headers"]["sidecars"] + artifact["audit"]["maps"]:
             evidence.read(row)

@@ -131,8 +131,11 @@ def verify_native_cycle_observer(samples, mode, windows):
     require(all(type(ready[key]) is int and ready[key] > 0 for key in resources) and
             all(type(sample[key]) is int and sample[key] > 0 and sample[key] == baseline[key]
                 for sample in (baseline, *progress, final) for key in resources) and
-            all(final['os_initial_' + key] == ready['os_' + key + '_before'] and
-                type(final['os_' + key + '_after']) is int and
+            all(type(row['os_initial_' + key]) is int and row['os_initial_' + key] == ready['os_' + key + '_before']
+                for row in (baseline, *progress, final) for key in ('handles', 'threads')) and
+            all(type(row[key]) is int and row[key] == 0 for row in (ready, baseline)
+                for key in ('completed', 'failed', 'created', 'runtime_instances', 'closed', 'quiescent', 'destroyed')) and
+            all(type(final['os_' + key + '_after']) is int and
                 0 < final['os_' + key + '_after'] <= baseline['os_' + key + '_before'] for key in ('handles', 'threads')) and
             all(sample['warmup_instances'] == 3 for sample in (baseline, *progress, final)),
             'C9 initial/frozen OS handle or thread observations differ')
@@ -197,12 +200,21 @@ def validate_cycle(incoming, producer, evidence, mode, minimum, *, product_check
         evidence.read(retained["retained"])
     for packing in fixture["packing"]:
         evidence.read(packing["original_packer_output"])
-    raw = evidence.read(case.get("progress", command["stdout_log"]))
+    from pathlib import PurePosixPath, PureWindowsPath
+
+    system = incoming["host"]["os"]
+    path_type = PureWindowsPath if PureWindowsPath(command["cwd"]).drive else PurePosixPath
+    progress = case.get("progress")
+    require(isinstance(progress, dict) and progress.get("path") == str(path_type(command["cwd"]) / "cycles-progress.ndjson")
+            and isinstance(progress.get("sha256"), str) and type(progress.get("size_bytes")) is int,
+            "Missing or unbound cycle progress original")
+    raw = evidence.read(progress)
+    if system != "Windows" or mode != "mixed":
+        require(evidence.read(command["stdout_log"]) == raw, "Cycle progress differs from direct stdout")
     errors = evidence.read(command["stderr_log"])
     actual = inspect(raw, errors, command["exit_code"], mode, case["observations"]["requested"])
     require(actual == case["observations"] and actual["completed"] >= minimum and command["timed_out"] is False,
             "Actual M2 cycle minimum/observations differ")
-    system = incoming["host"]["os"]
     verify_cycle_samples(raw, mode, actual["requested"], windows=system == "Windows", darwin=system == "Darwin")
     return actual
 

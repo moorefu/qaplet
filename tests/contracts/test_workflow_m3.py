@@ -325,9 +325,15 @@ class M3WorkflowContract(unittest.TestCase):
             source = m3_ci.identity(ROOT / 'tests/native/sdk_m2_cycles.c')
             observer = m3_ci.identity(ROOT / 'tests/native/sdk_node_endurance.c')
             m3_ci.write_json(fixture, dict(producer, status='pass', report_kind='qaplet-m2-cycles', scope='build',
-                artifacts=[dict(artifact_id, audit={'status': 'pass'})], packing=[],
-                external_directory='/external', native_toolchain={'tree': '/toolchain'},
-                commands=[{'argv': ['/toolchain/bin/cosmocc', '-c', '/external/sdk/cycles.c']}],
+                artifacts=[dict(artifact_id, audit={'status': 'pass'})],
+                external_directory='/external', native_toolchain={"tree": "/toolchain"},
+                packing=[{"repacked_output": dict(artifact_id, path="/build/qaplet-m2-cycles.com"), "original_packer_output": artifact_id}],
+                commands=[dict(cwd="/build", exit_code=0, timed_out=False, argv=[
+                    "/toolchain/bin/cosmocc", "-Os", "-D_GNU_SOURCE", "-I/external/sdk/include", "-I/external/sdk",
+                    "-ffile-prefix-map=/external=external", "-c", "/external/sdk/cycles.c", "-o", "/build/cycles.o"]),
+                    dict(cwd="/build", exit_code=0, timed_out=False, argv=[
+                        "/toolchain/bin/cosmocc", "-Os", "-Wl,-z,max-page-size=65536", "-Wl,-Map=%.map",
+                        "/build/cycles.o", "/external/sdk/lib/libqaplet.a", "-lm", "-lpthread", "-o", "/build/qaplet-m2-cycles.com"])],
                 compiler_inputs=[{'original': dict(source, path='/external/sdk/cycles.c'), 'retained': source},
                                  {'original': dict(observer, path='/external/sdk/sdk_node_endurance.c'), 'retained': observer}]))
             fixture_id = m3_ci.identity(fixture)

@@ -39,13 +39,28 @@ def verify_cycle_sources(fixture, checkout):
             require(path in expected and same(row['original'], row['retained']) and
                     same(row['retained'], expected.pop(path)), 'Unexpected cycle source identity or directory')
     require(not expected, 'Missing actual cycle compiler input')
-    compiler = fixture['native_toolchain']['tree'] + '/bin/cosmocc'
-    compiles = [row['argv'] for row in fixture['commands'] if row['argv'][0] == compiler and '-c' in row['argv']]
-    require(len(compiles) == 1, 'One cycle compiler invocation required')
-    argv, = compiles
-    start = argv.index('-c')
-    require(argv.count('-c') == 1 and argv[start + 1:start + 2] == [str(root / 'sdk/cycles.c')],
-            'Cycle source is not the external compiler input')
+    from m2_fixture_binding import verify_link_inputs
+
+    external = root
+    packing, = fixture['packing']
+    require(same(packing['repacked_output'], fixture['artifacts'][0]), 'Cycle repacked output differs')
+    compiler = str(PurePosixPath(fixture['native_toolchain']['tree']) / 'bin/cosmocc')
+    calls = [row for row in fixture['commands'] if row['argv'][0] == compiler]
+    require(len(calls) == 2 and all(type(row['exit_code']) is int and row['exit_code'] == 0 and row['timed_out'] is False for row in calls),
+            'Historical C9 source compile/link commands are incomplete')
+    compile_call, link = calls
+    sdk_root = external / 'sdk'
+    work = PurePosixPath(compile_call['cwd'])
+    require(work.is_absolute() and '..' not in work.parts and compile_call['cwd'] == str(work),
+            'Invalid cycle compilation directory')
+    obj = str(work / 'cycles.o')
+    require(compile_call['argv'] == [compiler, '-Os', '-D_GNU_SOURCE', '-I' + str(sdk_root / 'include'),
+            '-I' + str(sdk_root), '-ffile-prefix-map=' + str(external) + '=external', '-c', str(sdk_root / 'cycles.c'),
+            '-o', obj], 'Historical C9 compiler argv differs from the fixed fixture inputs')
+    require(link['cwd'] == str(work) and link['argv'][-1] == packing['repacked_output']['path'] ==
+            str(work / 'qaplet-m2-cycles.com'), 'Historical C9 link output differs from the audited repack destination')
+    verify_link_inputs(link['argv'], compiler, [obj], str(sdk_root / 'lib/libqaplet.a'), ())
+    return compile_call, link
 
 
 def inspect(stdout, stderr, exit_code, mode, requested):

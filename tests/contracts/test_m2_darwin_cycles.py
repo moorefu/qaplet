@@ -30,8 +30,15 @@ class DarwinPreview(unittest.TestCase):
     @staticmethod
     def fixture(checkout):
         from sdk_m2_cycles import cycle_sources
-        return dict(external_directory="/work", native_toolchain={"tree": "/compiler"},
-                    commands=[{"argv": ["/compiler/bin/cosmocc", "-c", "/work/sdk/cycles.c"]}],
+        artifact = dict(size_bytes=1, sha256="a" * 64, audit={"status": "pass"})
+        return dict(external_directory="/work", artifacts=[artifact], native_toolchain={"tree": "/compiler"},
+                    packing=[{"repacked_output": dict(artifact, path="/build/qaplet-m2-cycles.com"), "original_packer_output": artifact}],
+                    commands=[dict(cwd="/build", exit_code=0, timed_out=False, argv=[
+                        "/compiler/bin/cosmocc", "-Os", "-D_GNU_SOURCE", "-I/work/sdk/include", "-I/work/sdk",
+                        "-ffile-prefix-map=/work=external", "-c", "/work/sdk/cycles.c", "-o", "/build/cycles.o"]),
+                        dict(cwd="/build", exit_code=0, timed_out=False, argv=[
+                            "/compiler/bin/cosmocc", "-Os", "-Wl,-z,max-page-size=65536", "-Wl,-Map=%.map",
+                            "/build/cycles.o", "/work/sdk/lib/libqaplet.a", "-lm", "-lpthread", "-o", "/build/qaplet-m2-cycles.com"])],
                     compiler_inputs=[dict(original=dict(src, path="/work/" + key), retained=src)
                                      for key, src in cycle_sources(checkout).items()])
 
@@ -49,7 +56,11 @@ class DarwinPreview(unittest.TestCase):
             for row in supplied["compiler_inputs"]:
                 with patch.dict(row["original"], path="/other/sdk/" + Path(row["original"]["path"]).name), self.assertRaises(ValueError):
                     verify_cycle_sources(supplied, ROOT)
-            supplied["commands"][0]["argv"][-1] = "/other/sdk/cycles.c"
+            for cmd in supplied["commands"]:
+                for change in (dict(exit_code=1), dict(timed_out=True), dict(argv=cmd["argv"] + ["-O3"])):
+                    with patch.dict(cmd, change), self.assertRaises(ValueError):
+                        verify_cycle_sources(supplied, ROOT)
+            supplied["commands"][0]["argv"][-3] = "/other/sdk/cycles.c"
             with self.assertRaises(ValueError):
                 verify_cycle_sources(supplied, ROOT)
 
@@ -60,7 +71,8 @@ class DarwinPreview(unittest.TestCase):
             fixture = self.fixture(ROOT)
             from sdk_node_endurance import DARWIN_RESOURCE_SOURCE
         ready = dict(type="ready", process_id=3, owner_thread_id=2**33 + 43, mode="lifecycle",
-                     requested=100, completed=0, elapsed_ms=0, helper_limit=4,
+                     requested=100, completed=0, elapsed_ms=0, helper_limit=4, failed=0, created=0,
+                     runtime_instances=0, closed=0, quiescent=0, destroyed=0,
                      fixture_protocol_version=9, observer_identity_verified=True, observer_resolutions=0,
                      baseline_keepalive_tokens=0, quiescent_helpers=0, quiescent_workers=0,
                      quiescent_keepalive_tokens=0, os_resource_source=DARWIN_RESOURCE_SOURCE,
@@ -72,20 +84,31 @@ class DarwinPreview(unittest.TestCase):
                     quiescent=100, destroyed=100)
         final = dict(last, type="final", os_handles_after=5, os_threads_after=1)
 
-        def replay():
+        def replay(mistake=None):
+            import hashlib
             data = b"".join(json.dumps(row).encode() + b"\n" for row in (ready, frozen, last, final))
-            artifact = dict(size_bytes=1, sha256="a" * 64, audit={"status": "pass"})
-            fixture.update(status="pass", report_kind="qaplet-m2-cycles", scope="build", artifacts=[artifact],
-                           sdk={}, sdk_recipe={}, packing=[])
-            command = dict(stdout_log="out", stderr_log="err", exit_code=0, timed_out=False)
-            case = dict(case_id="m2-lifecycle", artifact=artifact, command=command, observations=final)
+            fixture.update(status="pass", report_kind="qaplet-m2-cycles", scope="build", sdk={}, sdk_recipe={})
+            command = dict(cwd="/run", stdout_log="out", stderr_log="err", exit_code=0, timed_out=False)
+            case = dict(case_id="m2-lifecycle", artifact=fixture["artifacts"][0], command=command, observations=final)
+            if mistake != "missing":
+                case["progress"] = dict(path="/run/cycles-progress.ndjson", size_bytes=len(data),
+                                        sha256=hashlib.sha256(data).hexdigest())
             incoming = dict(cases=[case], host={"os": "Darwin"}, fixture_producer="fixture")
-            evidence = SimpleNamespace(json=lambda _: fixture, read=lambda p: data if p == "out" else b"")
+            def read(p):
+                if p == "out":
+                    return b"conflict" if mistake == "stdout" else data
+                return data if p == case.get("progress") else b""
+            evidence = SimpleNamespace(json=lambda _: fixture, read=read)
             with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
                 validate_cycle(incoming, fixture, evidence, "lifecycle", 100)
 
         replay()
+        for mistake in ("missing", "stdout"):
+            with self.assertRaises(ValueError):
+                replay(mistake)
         for row, key, value in ((ready, "os_resource_source", "not_measured"),
+                                (frozen, "os_initial_handles", 99), (last, "os_initial_threads", 4),
+                                (frozen, "completed", 1), (frozen, "failed", 1), (ready, "failed", 1),
                                 (frozen, "os_resource_source", "/proc/self/fd+/proc/self/task"),
                                 (last, "owner_thread_id", 43), (last, "os_threads_before", 3),
                                 (last, "observer_identity_verified", False), (last, "observer_resolutions", 1),
