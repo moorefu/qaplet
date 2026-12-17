@@ -3,6 +3,7 @@
 """Risk-directed CI selection; plans are never execution evidence."""
 import argparse
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -84,8 +85,8 @@ ROADMAP = "docs/plans/qaplet-release-roadmap.md"
 
 
 def documentation(path):
-    if re.search(r"(?:^|/)(?:licen[cs]e|copying|notice|third.party|sbom|security|contract|manifest|release-notes)(?:[./_-]|$)",
-                 path, re.I):
+    if re.search(r"(?:^|[./_-])(?:licen[cs](?:es?|ing)|copyright|copying|notices?|third.party|sbom|security|sdk|"
+                 r"contracts?|manifests?|releases?|recipes?|build|abi|attestations?|executable)(?:[./_-]|$)", path, re.I):
         return False
     return (path in DOCUMENTATION or
             re.fullmatch(r"README\.[a-z]{2}(?:-[A-Za-z0-9]{2,8})*\.md", path) is not None or
@@ -874,7 +875,7 @@ def push_feedback_owner(selection, expected=None, observation=None):
     default = selection["event_inputs"].get("repository", {}).get("default_branch")
     sha, ref = selection["commit"], selection["ref"]
     if not (selection["event"] == "push" and selection["stage"] == "development"
-            and selection["m3_mode"] == "targeted" and default and ref.startswith("refs/heads/")
+            and selection["m3_mode"] == "targeted" and not selection["deleted_paths"] and default and ref.startswith("refs/heads/")
             and ref != "refs/heads/" + default and sha and sha == selection["event_inputs"].get("after")
             and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "push"
             and os.environ.get("GITHUB_SHA") == sha and os.environ.get("GITHUB_REF") == ref):
@@ -912,7 +913,7 @@ def push_feedback_owner(selection, expected=None, observation=None):
                     and selection["sensitive_paths"]
                     and set(selection["sensitive_paths"]) <= set(coverage["sensitive_paths"])):
                 return str(run["id"])
-    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+    except (HTTPException, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
         pass  # Missing or ambiguous ownership keeps normal feedback. Gate rechecks fail closed.
     return ""
 
@@ -938,7 +939,9 @@ def required_gate(args):
             results["m3"].get("outputs", {}).get("plan_id") == selection["plan_id"],
             "M3 must complete the same plan before build can succeed")
     if selection["execution_profile"] == "Docs":
-        require(all(row.get("result") == "skipped" for key, row in results.items()
+        # Legacy path-only replays can include surplus successes. Live gates require actual skips.
+        allowed = ("skipped", "success") if args.needs_json and args.changed_paths else ("skipped",)
+        require(all(row.get("result") in allowed for key, row in results.items()
                     if key not in ("tier-plan", "m3")), "Docs cannot hide unexpected product jobs")
     outputs = results["tier-plan"].get("outputs", {})
     flags = [outputs.get(key) for key in ("run_fast", "run_cross", "run_full", "run_cli")]

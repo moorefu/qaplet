@@ -204,7 +204,7 @@ Look for host-survived.
 """
         self.write("README.md", text)
         ci_docs.check(self.root, ["README.md"])
-        for old in ("880037446", "443880999", "5b315854a170", "34,198,632", ci_docs.INNER_SHA, "0.1.0-alpha.1", "--compat=node", "--version",
+        for old in ("sha256sum --strict -c SHA256SUMS", "880037446", "443880999", "5b315854a170", "34,198,632", ci_docs.INNER_SHA, "0.1.0-alpha.1", "--compat=node", "--version",
                     "--json", "unavailable", "trusted code", "qaplet_post_event", "sdk/lib/.aarch64",
                     "qaplet-sdk-", "libqaplet.a", "HELLO QAPLET", "no macOS loader", "SDK ABI 1"):
             with self.subTest(old=old), self.assertRaises(ValueError):

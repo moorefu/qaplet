@@ -145,7 +145,11 @@ def _examples(root, blocks):
     for block, hashes in ((win, [OUTER_SHA, ZIP_SHA, INNER_SHA]), (linux, [OUTER_SHA, INNER_SHA])):
         if re.findall(r"'([0-9a-f]{64})'", block) != hashes:
             raise ValueError("installation checksums missing or out of order")
-    _require(linux, f"unzip -q {ARCHIVE} -d preview", "sha256sum --strict -c SHA256SUMS")
+    before, extract, after = linux.partition(f"unzip -q {ARCHIVE} -d preview")
+    if not extract:
+        raise ValueError("missing preview extraction")
+    for stage, digest in ((before, OUTER_SHA), (after, INNER_SHA)):
+        _require(stage, digest, "sha256sum --strict -c SHA256SUMS")
     examples = f"qaplet-examples-{VERSION}.zip"
     _require(ps, f"Expand-Archive .\\{examples} .", "Get-Content .\\upper.txt")
     _require(sh, f"unzip -q {examples}", "chmod +x ape-x86_64.elf qaplet.com", "cat upper.txt")

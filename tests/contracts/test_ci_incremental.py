@@ -63,6 +63,26 @@ class Incremental(unittest.TestCase):
         self.args.event_json.write_text(json.dumps(payload), encoding="utf-8")
         return ci.plan(self.args)
 
+    def test_docs_gate_requires_planner_and_unexecuted_product_jobs(self):
+        self.select("push")
+        os.environ.update(GITHUB_EVENT_NAME="push", GITHUB_ACTIONS="true", GITHUB_SHA=self.head,
+                          GITHUB_REF=self.args.ref, GITHUB_EVENT_PATH=str(self.args.event_json))
+        plan = self.select("push")
+        jobs = {name: {"result": "skipped"} for name in ("fast", "portable-build", "native-startup",
+                "page-plan", "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild")}
+        outputs = {key: ci.output_value(plan[key]) for key in ci.TIER_OUTPUTS}
+        jobs["tier-plan"] = {"result": "success", "outputs": outputs}
+        jobs["m3"] = {"result": "success", "outputs": {"plan_id": plan["plan_id"]}}
+        os.environ["CI_JOB_RESULTS"] = json.dumps(jobs)
+        gate = ci.required_gate(self.args)
+        self.assertEqual(gate["product_scope"], "not_applicable")
+        self.assertFalse(gate["evidence_verified"])
+        for name, outcome in (("fast", "success"), ("fast", "failure"), ("tier-plan", "failure"),
+                              ("m3", "cancelled")):
+            os.environ["CI_JOB_RESULTS"] = json.dumps(dict(jobs, **{name: dict(jobs[name], result=outcome)}))
+            with self.assertRaises(ValueError):
+                ci.required_gate(self.args)
+
     def test_pr14_and_first_push(self):
         for event in ("push", "pull_request"):
             result = self.select(event)
@@ -122,7 +142,7 @@ class Incremental(unittest.TestCase):
         self.head = self.commit()
         self.assertIn("CHANGELOG.md", self.select()["deleted_paths"])
         self.assertTrue(self.select()["run_full"])
-        for name in ("unknown.md", "docs/guides/LICENSE.md", "docs/releases/v1/README.md",
+        for name in ("docs/tutorials/SDK-README.md", "docs/adr/LICENSES/MIT.md", "unknown.md", "docs/guides/LICENSE.md", "docs/releases/v1/README.md",
                      "docs/development/node-files.md", "docs/guides/NOTICE.md", "examples/SDK-README.md",
                      "README.sdk.md", "docs/plans/qaplet-ci-execution-profile-v2.md"):
             self.assertEqual(ci.classify([name])[0], 3, name)
@@ -155,8 +175,11 @@ class Incremental(unittest.TestCase):
                            {"conclusion": "cancelled"}, {"path": "other"}):
                 metadata.return_value = json.dumps({"workflow_runs": [dict(run, **change)]})
                 self.assertEqual(ci.push_feedback_owner(plan), "")
-            metadata.side_effect = TimeoutError()
-            self.assertEqual(ci.push_feedback_owner(plan), "")
+            from http.client import IncompleteRead
+            for error in (TimeoutError(), IncompleteRead(b"partial")):
+                metadata.side_effect = error
+                self.assertEqual(ci.push_feedback_owner(plan), "")
+            self.assertEqual(ci.push_feedback_owner(dict(plan, deleted_paths=["README.zh-CN.md"])), "")
             metadata.side_effect = None
             metadata.return_value = json.dumps({"workflow_runs": [run]})
             self.assertEqual(ci.push_feedback_owner(plan), "17")
@@ -180,6 +203,10 @@ class Incremental(unittest.TestCase):
                 metadata.return_value = json.dumps(dict(run, **change))
                 with self.assertRaises(ValueError):
                     ci.required_gate(self.args)
+            metadata.side_effect = IncompleteRead(b"partial")
+            with self.assertRaises(ValueError):
+                ci.required_gate(self.args)
+            metadata.side_effect = None
             metadata.return_value = json.dumps(run)
             jobs["fast"]["result"] = "failure"
             os.environ["CI_JOB_RESULTS"] = json.dumps(jobs)
