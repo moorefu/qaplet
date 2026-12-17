@@ -1,5 +1,14 @@
 # CI 编排与证据收集
 
+## 快速迭代期的四级验证
+
+- Development 在普通 Push 和 main 合入后执行 Linux Fast，文档继续按 Docs 分流。精确同头且覆盖全部变更的 PR 可接管开发反馈。
+- Integration 由 Ubuntu 生产一次 M3 供件，Linux x64 和 Windows x64 复用。按实际影响选择既有组，engine 提供启动覆盖。涉及控制台时保留两种终端、NUL 正反例、子进程双通道、背压和短生命周期。每端核对源提交、输入锁、配方、SDK 和 CLI 摘要并回读实际 lane 结果。必需作业或原件缺失、失败、取消均阻断。统一 build 只确认本级准入，完整资格记为 deferred。
+- Qualification 为重大 ABI、工具链、公共资源所有权等变更保留完整矩阵与实际 64 KiB 检查。普通 PR 不准备 Guest。暂停每日自动 Full，手动选择 m0 的 full 可运行完整功能合同。高风险 Full 仍需既有回读作业执行四组 M3 Guest 补验。普通 PR 需要主动提升时，由维护者在下一次 PR 触发前显式添加 `ci:full-replay` 标签。只加标签不会自动触发，也不能用旧事件的重跑改变原计划。该选择同时提升为完整功能矩阵。
+- Release 仍须固定正式发行身份、适用完整资格及独立回读。Extended Endurance、万轮、Soak 和性能基准继续单独手动选择，不在本地自动补跑。
+
+历史 #19 还修改了共享 I/O 与 SDK 评估器，按原始九文件差异仍需 Qualification。普通 CLI 与终端夹具改动可走 Integration。对照试验在已合入 #19 的同一产品源码上重新执行对应合同，无按提交号、分支名或 PR 号降级的规则。本次策略过渡按完整 Git 差异摘要限定，使用与 #19 控制台变更相同的双端 Integration 分组，另执行基础和工作流检查。任何额外文件或内容修改均不继承此次调度。
+
 [Actions 表达式的字符串比较忽略大小写](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions)。候选工作流另传固定的 `QAPLET_VALIDATION_REF`。共享入口用 runner 的 `GITHUB_REF` 和 `GITHUB_EVENT_NAME` 逐字核对，缺失或不符时拒绝候选构建和回读。离线构建的 sudo 同样保留这些字段。
 
 5.1.0 的补充 Windows 观察沿用 Ubuntu 构建的 `native-io.com` 和生产报告。在 Windows x64 的 NTFS 卷上执行以下命令，使用独立报告路径。它检查跨进程共享删除、回环 TCP/UDP、pthread 及私有控制台，不能替代原有 `run` 或计入 M0 原生矩阵。
@@ -88,9 +97,10 @@ CLI 相关 Cross 和所有 Full 设置 run_cli：Ubuntu portable producer 执行
 
 | 入口 | 本次执行 | 仍需证明 |
 | --- | --- | --- |
-| 普通 push | 普通说明执行离线文档检查并保留作用域收据；产品默认 Fast + 定向 M3，Windows 专属改动选择 Windows Cross；Path/FS 补 Windows | `admission_tier` 和 `pending_required` 分别记录准入层级和欠项，反馈成功不能晋级 |
-| PR | 普通产品 Cross + M3 五原生（含每端 1000 生命周期、100 混合）。高风险 Full 功能回归 + 实际 64 KiB + 同次原件严格回读 | 只判本次执行，不签发历史认证 |
-| 每日 03:17 UTC | M0 Full + M3 五原生 | 非扩展资格 |
+| 普通 push | 说明走 Docs，产品走 Fast，PR 可接管精确匹配的开发反馈 | 未执行 M3 记为未验证 |
+| 普通 PR | 一份 M3 供件，Linux x64 与 Windows x64 定向执行并回读 | 可用于 Integration，完整资格 deferred |
+| 高风险 PR | Full 功能回归与五原生，实际 64 KiB 和配套严格回读 | 不签发历史认证 |
+| 每日自动 Full | 暂停 | 保留手工选择 |
 | M0 手工 fast / cross | 诊断，不能降低已知风险或签发 Full | 缺少真实差异时仍欠完整资格 |
 | M0 手工 full 或 functional-full / RC tag | Full + M3 五原生，长期资格另行手动验证 | 固定提交、独立严格回读；发行另判，不能替代 M8 24 小时 |
 | M3 单独手工 native / native-and-soak | 仅 M3 原生 / 加双端扩展，保留原有手工入口 | 不能单独替代 M0 或授予资格 |
@@ -109,15 +119,15 @@ python scripts/m3_ci.py groups --groups files --supply out/m3-ci/supply --commit
 
 - Fast 的独立 Ubuntu job 只构建当前 SDK 并运行相关 Runtime/ESM/Promise/生命周期与最小公开 C 合同，不构建历史 M0/四类 OS probes或执行 offline pair。Cross/Full portable producer 一次供应，同字节给选中真实 native；测试宿主不重编译。
 - Full offline pair/refusal/seal 位于独立 `offline-rebuild`，和 native consumer 并行，Core仍等待其原件。Fast/Targeted 新提交取消同范围旧运行；Full/RC/手工证据运行使用独立 run ID，不能自动取消。
-- foundation、workflow-tools、SCM、Job 仍共享作用域决策。M0 无路径过滤，调用同提交的 M3 可复用工作流，不再另起一次 M3 push。定向阶段仍复用整套现有供件，尚未实施 P1 公共 Producer 去重。
+- foundation、workflow-tools、SCM、Job 仍共享作用域决策。M0 无路径过滤，调用同提交的 M3 可复用工作流，不再另起一次 M3 push。Integration 仅构建一次 M3 供件，Qualification 保留独立 Portable Build。
 
 M0 保留 `build` 作为 always 最终检查。M3 的 `m3-gate` 与 build 从实际事件、检出提交和锁重新计算选择，核对输出并传递同一 plan_id。选中 Job 非成功、缺少所需供应 ID、Full 缺离线或 Core 等均不通过。page-gap 按真实缺口判定。用 `ci_tiers.py gate` 或 `m3-gate` 加 `--needs-json FILE --commit TESTED_SHA` 和相同事件参数离线复验。使用原检出和原事件，PR 传被测合并 SHA。复验只判给定数据，不认证来源。
 
-选中 M3 的 PR 的 `pr-replay` 使用只读 Actions 权限和 `ci_m3_replay.py`。只接受同仓库的 `refs/pull/N/merge`，核对受测 Git 对象的两个有序父提交、事件、PR head、run 和 attempt。分支路径仍要求 catalog 与受测提交完全一致。普通 PR 核对 6 件供应与输入及 5 对原生归档的 provider、摘要和长度，调用原 `evidence_m3_native.py` 逐项复验五原生和连续性。高风险 PR 的 functional 模式另需下列真实来宾。原 extended 回读仍要求两件扩展归档和双端各两项耐久。门禁同时核对计划和实际回读模式。缺原件、错父提交、过期、fork、错 attempt 或任一读回失败均阻断。手工 M3 仍欠 M0，手工完整资格和 RC 仍须独立回读。计划与 Job 成功不能代替原 ZIP、逐项严格回读或发行授权。
+普通 PR 在两端回读本机运行结果。完整资格 PR 的 `pr-replay` 使用只读 Actions 权限和 `ci_m3_replay.py`。只接受同仓库的 `refs/pull/N/merge`，核对受测 Git 对象的两个有序父提交、事件、PR head、run 和 attempt。分支路径仍要求 catalog 与受测提交完全一致。完整回读核对 6 件供应与输入及 5 对原生归档的 provider、摘要和长度，调用原 `evidence_m3_native.py` 逐项复验五原生和连续性。高风险 PR 的 functional 模式另需下列真实来宾。原 extended 回读仍要求两件扩展归档和双端各两项耐久。门禁同时核对计划和实际回读模式。缺原件、错父提交、过期、fork、错 attempt 或任一读回失败均阻断。手工 M3 仍欠 M0，手工完整资格和 RC 仍须独立回读。计划与 Job 成功不能代替原 ZIP、逐项严格回读或发行授权。
 
 若打开、重新打开或同步中的开放 PR 事件明确给出 `merge_commit_sha: null`，通过同仓只读 Git API 获取 `git/ref/pull/N/merge`，逐字保留事件及 ref 响应。在线和离线都要求 ref 名、仓库 URL、commit 类型、对象 URL 与受测 SHA 完全相符，并验证双亲。ref 已移动、响应缺失、事件缺字段或非空值冲突时均阻断。分支和标签不接受此补件。
 
-M3 普通 PR 回读使用 Ubuntu 24.04。扩展 PR 回读沿用 M0 页大小补测的 Ubuntu 22.04 与同一 QEMU 安装命令。两处都按 `guests/arm64.lock.json` 校验实际 QEMU 6.2.0，版本不同即阻断。SDK 和原生供件的构建镜像不变。
+原生矩阵的独立回读使用 Ubuntu 24.04。Full 的回读沿用 M0 页大小补测的 Ubuntu 22.04 与同一 QEMU 安装命令。两处都按 `guests/arm64.lock.json` 校验实际 QEMU 6.2.0，版本不同即阻断。SDK 和原生供件的构建镜像不变。
 
 定向差分结果同时留存该目标的 Node 可执行文件。严格回读归档含目标选择、各矩阵报告、读取器双流及阶段收据。预检错误保留异常类型、源位置和适用的 HTTP 状态，不记录下载凭据。两份 64 KiB 选择及逐项原件按路径、摘要、长度和报告 ID 复核。
 

@@ -26,7 +26,7 @@ class EfficiencyReportContract(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(original.read_bytes(), before)
 
-    def report(self, runner, steps, *, inherited=False, conclusion="failure", recreated=False, reversed_skip=False, expected_code=0):
+    def report(self, runner, steps, *, tier="full", inherited=False, conclusion="failure", recreated=False, reversed_skip=False, expected_code=0):
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
             run = {"id": 17, "head_sha": "a" * 40, "run_attempt": 2,
@@ -44,9 +44,14 @@ class EfficiencyReportContract(unittest.TestCase):
                 (work / (name + ".json")).write_text(json.dumps(value), encoding="utf-8")
             result = subprocess.run([sys.executable, str(ROOT / "scripts/ci_evidence.py"), "efficiency",
                 "--input-response", str(work / "run.json"), "--jobs-response", str(work / "jobs.json"),
-                "--tier", "full", "--report", str(work / "report.json")], capture_output=True, text=True, timeout=20)
+                "--tier", tier, "--report", str(work / "report.json")], capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
             return json.loads((work / "report.json").read_text(encoding="utf-8"))
+
+    def test_integration_timing_is_only_observation(self):
+        value = self.report(0, [], tier="integration")
+        self.assertEqual(value["tier"], "integration")
+        self.assertFalse(value["evidence_verified"])
 
     def test_runnerless_interval_is_not_product_execution_or_queue(self):
         value = self.report(0, [])

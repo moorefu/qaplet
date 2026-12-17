@@ -422,6 +422,31 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
         report['evidence_index'] = list(evidence.index.values())
 
 
+def windows_console(args, output, supply, lineage, report):
+    """Run the Windows CLI regressions on the same measured SDK as stdio-c."""
+    from sdk_cli import check_windows_null_stdin, check_child_channels
+    from sdk_node_stdio import windows_cli_streams
+
+    report['status'] = 'fail'
+    records = report['console_cli'] = {'cases': [], 'commands': []}
+    root = (supply / CLI).parent
+    sdk = supplier(supply, args.commit)
+    check_package(sdk, root)
+    host = root / 'qaplet-host.com'
+    child, = [item for item in sdk['artifacts'] if item['name'] == 'qaplet-host']
+    require(child['audit']['status'] == 'pass', 'Missing audited child host')
+    require_identity(host, child)
+    options = SimpleNamespace(timeout=30)
+    check_child_channels(options, records, output, [], supply / CLI, host)
+    require_identity(host, child)
+    check_windows_null_stdin(options, records, output, supply / CLI, root / 'sdk/modules')
+    records['cases'].extend(windows_cli_streams(output, supply / CLI, root / 'sdk/node-stdio/windows-cli.mjs'))
+    require_identity(supply / CLI, lineage['primary_artifacts'][0])
+    check_package(sdk, root, check_archive=False)
+    m3_groups.check_console(records)
+    report['status'] = 'pass'
+
+
 def run(args, *, group=None):
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -440,6 +465,10 @@ def run(args, *, group=None):
                 'Supplemental C9 requires native Darwin x64 or ARM64')
         require(args.lane != 'm2-c9' or args.target in CYCLE_TARGETS,
                 'Historical C9 CI runs on native Linux x64, Linux ARM64 and Windows x64')
+        if group is not None and report['ci'] is not None:
+            from ci_tiers import M3_TARGETS, NATIVE
+            require(args.runner == NATIVE[M3_TARGETS.index(args.target)]['runner'],
+                    'Wrong targeted runner for this platform')
         supply, lineage, loader = native_supply(args, report, output)
         oracle_public = {m3_signals_cli.SCOPE: m3_signals_cli, m3_numeric_nan_profile.SCOPE: m3_numeric_nan_profile,
                          m3_typed_capabilities.SCOPE: m3_typed_capabilities}
@@ -456,6 +485,9 @@ def run(args, *, group=None):
                 case_inputs = (dict(oracle_cache=args.oracle_cache, oracle_receipt=args.oracle_receipt)
                                if args.lane == m3_process_diagnostics.SCOPE else {})
                 NATIVE_PUBLIC_CASES[args.lane].run(output, supply, loader, report, lineage, originals, **case_inputs)
+            if (group == 'process' and args.lane == 'stdio-c' and args.target == 'win-x64'
+                    and report['status'] == 'pass'):
+                windows_console(args, output, supply, lineage, report)
             return int(report['status'] != 'pass')
         if args.lane in ('m2-c9', 'm2-darwin-c9'):
             run_legacy_cycles(args, report, output, supply, lineage, loader)

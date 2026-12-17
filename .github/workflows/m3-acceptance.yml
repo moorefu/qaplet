@@ -553,7 +553,6 @@
         },
         {
           "name": "Run selected M3 groups",
-          "if": "${{ success() && steps.download-supply.outcome == 'success' && steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' && steps.download-typescript.outcome == 'success' && ((matrix.target == 'linux-x64' && matrix.runner == 'ubuntu-24.04') || (matrix.target == 'win-x64' && matrix.runner == 'windows-2022')) }}",
           "env": {
             "M3_GROUPS": "${{ needs.m3-plan.outputs.m3_groups }}"
           },
@@ -1066,7 +1065,7 @@
         "native",
         "extended-endurance"
       ],
-      "if": "${{ always() && !cancelled() && github.event_name == 'pull_request' && needs.m3-plan.result == 'success' && needs.native.result == 'success' && (needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'functional') && needs.extended-endurance.result == 'skipped' }}",
+      "if": "${{ always() && !cancelled() && github.event_name == 'pull_request' && (needs.m3-plan.outputs.m3_mode == 'functional' || contains(github.event.pull_request.labels.*.name, 'ci:full-replay')) && needs.m3-plan.result == 'success' && needs.native.result == 'success' && (needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'functional') && needs.extended-endurance.result == 'skipped' }}",
       "runs-on": "${{ needs.m3-plan.outputs.m3_mode == 'functional' && 'ubuntu-22.04' || 'ubuntu-24.04' }}",
       "timeout-minutes": 170,
       "permissions": {

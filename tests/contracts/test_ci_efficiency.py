@@ -117,13 +117,14 @@ class EfficiencyContract(unittest.TestCase):
 
     def test_windows_fixture_selects_real_windows_and_shared_process_selects_all_hosts(self):
         value = self.plan(["tests/native/sdk_process_winchild.c"])
-        self.assertEqual(value["tier"], "cross")
+        self.assertEqual(value["tier"], "fast")
         self.assertEqual(value["native_matrix"]["include"],
                          [{"runner": "windows-2022", "os": "Windows", "arch": "x86_64"}])
         self.assertEqual(len(self.plan(["src/process.c"])["native_matrix"]["include"]), 5)
 
     def test_targeted_sdk_matrix_keeps_missing_target_blocked_and_full_cannot_narrow(self):
-        selected = self.plan(["tests/native/sdk_process_winchild.c"])
+        selected = self.plan(["src/node_files_windows.inc"], "workflow_dispatch", inputs={"tier": "cross"})
+        selected["native_matrix"]["include"] = [r for r in selected["native_matrix"]["include"] if r["os"] == "Windows"]
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
             plan_path, report = work / "plan.json", work / "matrix.json"
@@ -169,7 +170,11 @@ class EfficiencyContract(unittest.TestCase):
                 self.assertTrue(self.plan([path], 'workflow_dispatch', inputs={'tier': 'cross'})['run_cli'])
         self.assertFalse(self.plan(['docs/INDEX.md'])['run_cli'])
         self.assertTrue(self.plan(['docs/INDEX.md'], 'schedule')['run_cli'])
-        self.assertTrue(self.plan(['tests/fixtures/modules/cli-terminal.mjs'], 'pull_request')['run_cli'])
+        for path in ('tests/fixtures/modules/cli-terminal.mjs', 'tests/native/sdk_cli_relay_retirement.c'):
+            selected = self.plan([path], 'pull_request')
+            self.assertTrue(selected['run_cli'] and selected['run_full'])
+            self.assertEqual(selected['m3_mode'], 'functional')
+            self.assertEqual(selected['independent_replay'], 'selected')
 
 
 class RequiredGateContract(unittest.TestCase):
@@ -187,7 +192,10 @@ class RequiredGateContract(unittest.TestCase):
                     if mode.startswith("full-"):
                         source = "include/qaplet.h"
                     changed.write_text(json.dumps([source]), encoding="utf-8")
-                    event_name = "pull_request" if mode.startswith(("cross-", "full-")) else "push"
+                    event_name = "pull_request" if mode.startswith("full-") else "push"
+                    if mode.startswith("cross-"):
+                        event_name = "workflow_dispatch"
+                        event.write_text(json.dumps({"inputs": {"tier": "cross"}}), encoding="utf-8")
                     context = ["--event-name", event_name, "--event-json", str(event), "--changed-paths", str(changed)]
                     output.write_text("", encoding="utf-8")
                     subprocess.run([sys.executable, str(ROOT / "scripts/ci_tiers.py"), "plan", *context,

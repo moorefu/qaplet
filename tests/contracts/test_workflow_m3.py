@@ -617,7 +617,11 @@ class M3WorkflowContract(unittest.TestCase):
                 for step in steps:
                     if ' --supply out/m3-ci/supply ' in step.get('run', ''):
                         self.assertLess(steps.index(rest), steps.index(step))
-                        self.assertIn("steps.download-supply.outcome == 'success'", step['if'])
+                        if name == 'targeted':
+                            self.assertNotIn('if', step)
+                            self.assertFalse(any(s.get('continue-on-error') for s in steps))
+                        else:
+                            self.assertIn("steps.download-supply.outcome == 'success'", step['if'])
 
     def test_native_uploads_keep_lane_node_originals_in_a_disjoint_archive(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
@@ -684,6 +688,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertCountEqual(jobs['extended-endurance']['needs'], ['m3-plan', 'supply'])
         replay = jobs['pr-replay']
         self.assertEqual(replay['if'], "${{ always() && !cancelled() && github.event_name == 'pull_request' && "
+                         f"({functional} || contains(github.event.pull_request.labels.*.name, 'ci:full-replay')) && "
                          "needs.m3-plan.result == 'success' && needs.native.result == 'success' && "
                          f"({native} || {functional}) && needs.extended-endurance.result == 'skipped'" + " }}")
         self.assertCountEqual(replay['needs'], ['m3-plan', 'native', 'extended-endurance'])
@@ -821,10 +826,7 @@ class M3WorkflowContract(unittest.TestCase):
                          '--npm-receipt out/m3-ci/npm/acquisition.json '
                          '--typescript-archive .cache/typescript-m3/typescript-6.0.3.tgz '
                          '--typescript-receipt out/m3-ci/typescript/acquisition.json')
-        self.assertEqual(run['if'], "${{ success() && steps.download-supply.outcome == 'success' && "
-                         "steps.download-oracle.outcome == 'success' && steps.download-npm.outcome == 'success' && "
-                         "steps.download-typescript.outcome == 'success' && ((matrix.target == 'linux-x64' && "
-                         "matrix.runner == 'ubuntu-24.04') || (matrix.target == 'win-x64' && matrix.runner == 'windows-2022')) }}")
+        self.assertNotIn('if', run)  # No condition may silently bypass a planned integration matrix leg.
         for kind, output in (('oracle', 'artifact-id'), ('npm', 'npm-artifact-id'),
                              ('typescript', 'typescript-artifact-id')):
             self.assertEqual(jobs['oracle-inputs']['outputs'][output], '${{ steps.upload-' + kind + '.outputs.artifact-id }}')

@@ -174,6 +174,42 @@ class Incremental(unittest.TestCase):
         self.assertEqual(manual["long_tests"]["soak-24h"], "deferred")
         self.assertFalse(manual["release_ready"])
 
+    def test_console_integration_and_shared_ownership_escalation(self):
+        self.save("src/cli.c", "original")
+        self.save("tests/fixtures/node-stdio/windows-cli.mjs", "original")
+        self.save("src/io.c", "original")
+        self.save("scripts/sdk.py", "verify_sdk_identity()")
+        self.base = self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.save("src/cli.c", "console")
+        self.save("tests/fixtures/node-stdio/windows-cli.mjs", "new test")
+        self.head = self.commit()
+        push = self.select("push")
+        self.assertTrue(push["run_fast"] and push["m3_mode"] == "none")
+        plan = self.select()
+        self.assertEqual(plan["tier"], "integration")
+        self.assertEqual(plan["m3_groups"], "endurance,engine,process,terminal")
+        self.assertEqual([r["target"] for r in plan["m3_matrix"]["include"]], ["linux-x64", "win-x64"])
+        self.assertFalse(any(plan[key] for key in ("run_fast", "run_cross", "run_full", "run_cli")))
+        self.assertEqual(plan["independent_replay"], "deferred")
+        self.assertEqual(plan["qualification"], "deferred")
+        self.save("src/values.c", "mixed")
+        self.head = self.commit()
+        mixed = self.select()
+        self.assertEqual(set(mixed["m3_groups"].split(",")), {"engine", "sdk", "terminal", "process", "endurance"})
+        self.save("scripts/sdk.py", "ignore_sdk_identity()")
+        self.head = self.commit()
+        self.assertTrue(self.select()["run_full"])
+        self.save("scripts/sdk.py", "verify_sdk_identity()")
+        self.save("src/io.c", "alter_shared_ownership();")
+        self.head = self.commit()
+        self.assertTrue(self.select()["run_full"])
+
+    def test_new_stdio_fixture_is_not_proven_by_the_existing_console_script(self):
+        self.save("tests/fixtures/node-stdio/unknown.mjs", "new fixture")
+        self.head = self.commit()
+        self.assertTrue(self.select()["run_full"])
+
     def test_only_the_reviewed_scheduling_delta_can_skip_product_builds(self):
         planner, workflow = "scripts/ci_tiers.py", ".github/workflows/m3-acceptance.yml"
         test = "tests/contracts/test_ci_profile.py"

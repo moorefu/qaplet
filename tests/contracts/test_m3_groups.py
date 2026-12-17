@@ -25,11 +25,12 @@ class GroupContracts(unittest.TestCase):
         self.root = Path(temporary.name).resolve()
         self.output = self.root / 'results'
         self.supply = self.root / 'supply'
-        self.common = ['--supply', str(self.supply), '--commit', 'a' * 40, '--runner', 'test']
+        self.common = ['--supply', str(self.supply), '--commit', 'a' * 40, '--runner', 'windows-2022']
         self.oracle = ['--oracle-cache', str(self.root / 'cache'), '--oracle-receipt', str(self.root / 'acquisition.json')]
 
     def cli(self, *args, target='win-x64', output=None):
-        argv = ['m3_ci.py', *args, *self.common, '--target', target, '--output', str(output or self.output)]
+        runner = 'ubuntu-24.04' if target == 'linux-x64' else 'windows-2022'
+        argv = ['m3_ci.py', *args, *self.common[:-1], runner, '--target', target, '--output', str(output or self.output)]
         with patch.object(sys, 'argv', argv), \
                 redirect_stdout(StringIO()), redirect_stderr(StringIO()):
             return m3_ci.main()
@@ -49,6 +50,18 @@ class GroupContracts(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.cli('run', '--lane', 'startup', '--groups', 'engine')
         self.assertFalse(self.output.exists())
+
+    def test_console_requires_every_case_once(self):
+        names = [prefix + mode for prefix in ('windows-console-', 'windows-cli-')
+                 for mode in ('control', 'log', 'wait', 'menu', 'destroy')]
+        names.extend('qaplet-cli.node-null-stdin-' + mode for mode in ('write-only', 'readable', 'eof'))
+        names.extend(['qaplet-cli.process-read-backpressure', 'qaplet-cli.process-dual-channel'])
+        cases = [dict(case_id=name, status='pass', required=True) for name in names]
+        m3_groups.check_console(dict(cases=cases))
+        for bad in (cases[:-1], cases[:-1] + cases[:1], cases + cases[:1],
+                    cases[:-1] + [dict(cases[-1], status='not_run')], [dict(cases[0], required=False)] + cases[1:]):
+            with self.assertRaises(ValueError):
+                m3_groups.check_console(dict(cases=bad))
 
     def test_all_groups_select_existing_native_routes_on_both_targets(self):
         expected = {'engine', 'modules', 'files', 'buffer-stream', 'process', 'terminal', 'sdk',
