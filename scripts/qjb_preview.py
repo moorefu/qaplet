@@ -65,11 +65,17 @@ def build(output):
                     [tree / "bin/cosmocc", "-Os", "-DQAPLET_CLI_CONSOLE_BOOTSTRAP", "-DQAPLET_PORTABLE",
                      *options, "-I" + str(ROOT / "include"), "-c", ROOT / "src/cli.c", "-o", obj],
                     90, work, env)
-            ape.link_portable(args, report, logs, tree, helpers, name, [obj, archive], binary, work, env,
+            link_tmp = work / (name + "-link")
+            link_tmp.mkdir()
+            ape.link_portable(args, report, logs, tree, helpers, name, [obj, archive], binary, work,
+                              dict(env, TMPDIR=str(link_tmp)),
                               libraries=("-Wl,--wrap=WinMain", "-lm", "-lpthread"))
             ape.headers(binary, ())
-            for link_map in work.glob(name + ".*.map"):
-                shutil.copyfile(link_map, logs / link_map.name)
+            for arch, suffix in (("x86_64", "*.com.dbg.map"), ("aarch64", "*.aarch64.elf.map")):
+                maps = list(link_tmp.glob(suffix))
+                if len(maps) != 1:
+                    raise ape.BuildError(f"Expected one {arch} link map, got {list(link_tmp.iterdir())}")
+                shutil.copyfile(maps[0], logs / f"{name}.{arch}.map")
             shutil.copy(binary, output / binary.name)
             print(ape.sha256(binary), binary.name)
 
