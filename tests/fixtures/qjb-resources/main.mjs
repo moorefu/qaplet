@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { readFile as callbackRead, lstatSync, readFileSync, readdirSync, writeFileSync, existsSync, statSync } from 'node:fs';
+import { open, unlink, readFile as callbackRead, lstatSync, readFileSync, readdirSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { readFile, readdir, lstat, stat, writeFile } from 'node:fs/promises';
 import { URL } from 'node:url';
 
@@ -24,9 +24,19 @@ check(entries.length === 3 && entries.some(e => e.name === 'nested' && e.isDirec
 check(statSync(dir).isDirectory() && (await stat(text)).isFile(), 'stat');
 check(existsSync(bin) && !existsSync(resource('absent')), 'exists');
 check(readFileSync(resource('nested/a.txt'), 'utf8') === 'alpha', 'nested');
-await new Promise((resolve, reject) => {
+const sentinel = Object.assign(new Error('getter'), { code: 'EROFS' });
+let thrown;
+try {
+  callbackRead('ordinary.txt', { get encoding() { throw sentinel; } }, () => { throw sentinel; });
+} catch (error) { thrown = error; }
+check(thrown === sentinel, 'getter error identity');
+for (const start of [
+  cb => open(text, 'w', cb),
+  cb => unlink(text, cb),
+  cb => callbackRead(text, {flag: 'r+'}, cb),
+]) await new Promise((resolve, reject) => {
   let returned = false;
-  callbackRead(text, {flag: 'r+'}, error => {
+  start(error => {
     if (!returned || error?.code !== 'EROFS') reject(new Error('callback EROFS'));
     else resolve();
   });
@@ -41,6 +51,7 @@ for (const lookup of [lstat, lstatSync]) {
 for (const [code, action] of [
   ['ENOTDIR', () => statSync(resource('payload.bin/child'))],
   ['ERR_QAPLET_LIMIT', () => readFileSync(dir.href + '字'.repeat(65536))],
+  ['ERR_QAPLET_LIMIT', () => writeFileSync(dir.href + '字'.repeat(16384), 'no')],
   ['EROFS', () => writeFileSync(text, 'no')],
   ['EROFS', () => writeFile(text, 'no')],
   ['EROFS', () => readFileSync(text, { flag: 'r+' })],

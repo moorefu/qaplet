@@ -827,13 +827,13 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     if(!active(r))return JS_EXCEPTION;
     if (check_path_units(r, argv[1])) return JS_EXCEPTION;
     size_t bytes;const char *text=JS_ToCStringLen(c,&bytes,argv[1]);if(!text)return JS_EXCEPTION;
+    if(bytes>r->node.limits.path_bytes){JS_FreeCString(c,text);return qaplet_node_limit_error(c);}
     /* All unhandled operations on mounted URLs stay read-only. */
     if(r->module_provider && mount_url(text)){
       JS_FreeCString(c,text);
       return os_error(c,EROFS,"open",argv[1],FILE_ERROR_ADAPTER);
     }
     int valid=qaplet_utf8_valid(text,bytes)&&!memchr(text,0,bytes);JS_FreeCString(c,text);
-    if(bytes>r->node.limits.path_bytes)return qaplet_node_limit_error(c);
     return valid?JS_UNDEFINED:bad(c,"ERR_INVALID_ARG_VALUE",0);
   }
   if(op==FILE_VALIDATE_FLAGS){int result;if(flags(c,argv[1],&result))return JS_EXCEPTION;return JS_UNDEFINED;}

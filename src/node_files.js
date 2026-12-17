@@ -71,6 +71,16 @@
     return apply(fileURLToPath,undefined,[{__proto__:null,href,protocol,hostname,pathname}]);
   }
   function validated(v){const p=filepath(v);native(VALIDATE_PATH,p);return p;}
+  // Only errors from native path validation belong to the async operation.
+  // A user getter that throws an error with the same code must still escape.
+  function asyncHostPath(p,callback){
+    try{native(VALIDATE_PATH,p);return true;}
+    catch(error){
+      if(error?.code!=='EROFS')throw error;
+      nextTick(callback,error);
+      return false;
+    }
+  }
   function location(p){return [p,p===''?'':windows?apply(resolve,undefined,[p]):p[0]==='/'?p:apply(resolve,undefined,[])+'/'+p];}
   function options(v,defaults){
     if(v===undefined||v===null||typeof v==='function')return defaults;
@@ -86,7 +96,9 @@
     else if(typeof m==='function'){callback=m;m=undefined;}
     if(typeof callback!=='function')type();
     try{
-      p=validated(p);native(VALIDATE_FLAGS,flags);m=mode(m);
+      p=filepath(p);
+      if(!asyncHostPath(p,callback))return;
+      native(VALIDATE_FLAGS,flags);m=mode(m);
       const loc=location(p);
       native(OPEN_ASYNC,loc[1],flags,m,loc[0],(error,value)=>{
         if(error)callback(error);else callback(null,value);
@@ -620,12 +632,11 @@
     const length=reading?0:size(data);
     if(length>maximum)limit();
     if(acceptFD&&fileDescriptor(p))return {operation,p:fd(p),data,length,codec,signal};
-    if(reading){
-      p=filepath(p);
-      if(isResource(p)){
-        resourceFlag(p,o.flag??defaultFlag);
-        return {__proto__:null,operation,p,codec,signal};
-      }
+    p=filepath(p);
+    if(isResource(p)){
+      const flags=o.flag??defaultFlag;
+      if(reading)native(VALIDATE_FLAGS,flags);
+      return {__proto__:null,operation,p,codec,signal,flags};
     }
     const loc=location(validated(p));
     const flag=o.flag??defaultFlag;
@@ -671,7 +682,8 @@
         if(settled){remove();return;}
         if(signal.aborted){onAbort();return;}
       }
-      if(operation===WHOLE_READ && typeof p==='string' && isResource(p)){
+      if(typeof p==='string' && isResource(p)){
+        if(operation!==WHOLE_READ||flags!=='r'&&flags!==0)native(VALIDATE_PATH,p);
         nextTick(()=>{
           if(settled)return;
           let value;
@@ -688,7 +700,7 @@
     if(typeof callback!=='function')type();
     let request;
     try{request=prepareWhole(p,data,o,operation,flag,true);}
-    catch(error){if(error?.code!=='ERR_QAPLET_LIMIT'&&error?.code!=='EROFS')throw error;nextTick(callback,error);return;}
+    catch(error){if(error?.code!=='ERR_QAPLET_LIMIT')throw error;nextTick(callback,error);return;}
     runWhole(request,(error,value)=>{
       if(error||operation===WHOLE_WRITE)callback(error);else callback(null,value);
     });
@@ -785,9 +797,13 @@
         });
         return p;
       }
-      native(VALIDATE_PATH,p);
+      if (!asyncHostPath(p, complete)) return;
       const source = operation === REALPATH ? [p, apply(resolve, undefined, [p])] : location(p);
-      const target = operation === RENAME ? location(validated(dest)) : [];
+      if (operation === RENAME) {
+        dest = filepath(dest);
+        if (!asyncHostPath(dest, complete)) return;
+      }
+      const target = operation === RENAME ? location(dest) : [];
       const display = windows ? 1 : 0;
       const id = native(METADATA_ASYNC, operation, source[1], source[display], complete, target[1], target[display], mode, work !== undefined);
       if (work !== undefined) work.id = id;
@@ -893,8 +909,10 @@
       return;
     }
     if (typeof signal !== 'object' || typeof signal.aborted !== 'boolean') type();
-    try { p = validated(p); }
-    catch (error) {
+    try {
+      p = filepath(p);
+      if (!asyncHostPath(p, callback)) return;
+    } catch (error) {
       if (error?.code !== 'ERR_QAPLET_LIMIT') throw error;
       nextTick(callback, error);
       return;
