@@ -2,6 +2,10 @@
 
 ## 开发、集成、候选晋级与发布分级实施任务书
 
+> 2026-12-17 快速迭代决策优先于下文旧调度要求，适用于开发、main、Nightly、Alpha 与 Beta，至 RC 或新决策为止。Full 只执行功能回归。长期资源验证、万轮混合、1h/24h Soak、Extended Endurance 与完整 Benchmark 均须独立手动选择，不在 CI 或本地自动补跑。未执行记为 deferred 或 not-run，已有失败保留。RC 与稳定版仍需另行完成全部适用资格。
+>
+> 墙钟预算为 Docs 2 分钟、普通 Push 5 分钟、一般功能 PR 15 分钟、核心 PR 30 分钟、Alpha 验收 45 分钟。记录实际耗时，超预算不裁剪测试。
+
 - 2026-12-16 [S0 基线](qaplet-release-roadmap.md#s0)保持 C。[CI01–CI04 托管验收](../reviews/qaplet-ci-p0-hosted.md)已完成，C 与 P0 经 #12 合入 main。保护配置未确认，P1 另行验收。当前入口见[现行 CI](../development/ci.md)。
 - 适用仓库为 <https://github.com/moorefu/qaplet>。#12 合入后的 main 基线为 `001d2a39`。受验 C 为 `4ec3f1e3`，本地 `f49e1778` 晋级 C，`b4a4f44e` 仅追加 `AGENTS.md`。
 - [联合实施提示词](qaplet-ci-and-release-pstack-agent-prompt.md)规定工作顺序。[发行路线](qaplet-release-roadmap.md)、[v1.5 实施计划](qaplet-v1-implementation-plan-v1.5.md)、[现行执行优化](qaplet-v1.5-execution-optimization.md)、[输入锁](../development/input-lock.md)和[证据合同](../development/evidence.md)界定验证责任。
@@ -242,13 +246,13 @@ Intel macOS 样本包含 Legacy 9.9 分钟、Oracle 15.6 分钟、独立 CJS roo
 |---|---|---|
 | 普通开发分支 push | L1，必要 L2 | 不自动万轮/一小时；明确未完成的准入计划 |
 | 文档/无关改动 | 适用轻量检查 | required check 必须有明确不适用收据 |
-| PR / 合入候选 | L3 或风险要求更高 | 高风险缺少 L4/Full 证据时禁止通过合入门禁 |
-| 日常定时 | 固定 main/已批准集成 ref 的完整基础回归 | 可独立安排耐久频率；同身份有效记录不无意义重复生产 |
+| PR / 合入候选 | L3 或按风险执行 Full 功能回归 | 高风险要求五原生、实际 64 KiB、短循环、错误路径与适用完整功能证据 |
+| 日常定时 | 固定 main/已批准集成 ref 的完整基础回归 | 不自动执行长测，复用须核对身份及变更影响 |
 | 显式 candidate qualification | L4 | 精确提交、锁、范围、批准身份，执行完整适用合同 |
 | RC/tag/Release | L5 或该版本明确的发行门禁 | 固定发布组合，签发独立发布结论 |
 | 单一失败诊断 | L1/L2 定向或同 Run failed jobs rerun | 不覆盖原失败，不误称全量通过 |
 
-当前 M0 每日 `03:17 UTC` 的 Full 与 RC tag 门禁保留原义，除非经过明确政策变更。不要用本任务暗中降低定时覆盖。
+每日 `03:17 UTC` 和 RC tag 保留 M0 Full 与 M3 五原生。RC 缺少另行手动取得的适用长测原件时不得晋级。
 
 移除 `codex/m3.1-cosmocc-5.1.0` 的普通 push 无条件 `extended-endurance` 触发，应有明确 replacement（手工 qualification/发布候选/既定耐久计划）。检查 workflow_dispatch 在默认分支可用的条件、分支准确授权、固定候选摘要和 `GITHUB_REF`/`GITHUB_EVENT_NAME` 核对。不能通过伪造授权、伪装事件或改成 pinned 使候选通过。
 
@@ -266,7 +270,7 @@ Intel macOS 样本包含 Legacy 9.9 分钟、Oracle 15.6 分钟、独立 CJS roo
 
 ### P0-1. 移除日常 push 的扩展长测
 
-修改现有 M3 工作流触发逻辑，将 10,000 mixed 与 1h Soak 移到显式资格验收/发行或明确耐久调度路径。保留现有 `native-and-soak` 或等价入口，并确保必需门禁读取到真实选择和结果。
+修改现有 M3 工作流触发逻辑，将 10,000 mixed 与 1h Soak 移到独立手动路径。保留现有 `native-and-soak` 或等价入口，并确保必需门禁读取到真实选择和结果。
 
 模拟与实际普通 push 均不得启动 `extended-endurance`。显式 L4 candidate 仍选择 Linux/Windows 两端完整耐久。手工轻量调度不能签发 L4，已选固定候选不得因普通 push 被取消或降级。
 
@@ -301,8 +305,9 @@ P0 可以独立交付；不以 P1 的 producer 合并或复杂证据复用作为
 | Docs | 真实差异仅含普通文档。保留 scope、tier-plan、M3 gate、build 和效率记录。在 tier-plan 离线校验链接、锚点、格式、版本、摘要和命令示例，上传 docs.json。示例仅做静态核对，未运行产品 |
 | Fast / Targeted | 普通分支反馈和适用平台定向。仅在已找到同仓、同工作流、同分支和同头、指向默认分支且包含全部相关差异的 PR 运行时，Push 才把重复产品反馈交给该运行。build 再核对该运行与跳过状态，资格仍待验 |
 | Integration | PR 测试合并提交独立选择，M3 严格回读。Push 头的成绩不转签给 PR |
-| Full | 日常 schedule 或手选 `functional-full` 可做完整基础回归和 M3 native，保留 full-qualification 待验 |
-| Endurance | 高风险 PR、手选 `full`、`native-and-soak` 和 RC 的原有资格要求不变。双端 extended 的同次运行、尝试及原件要求照旧 |
+| CI Policy | Git 证明仅改调度、对应测试和说明才执行双架构 Foundation、全套合同和 workflow-tools。权限、构建配方、产品、未知或混合改动不得使用此范围 |
+| Full | 日常 schedule、标签、手选 `full` 或 `functional-full` 做完整基础回归及 M3 native。高风险 PR 的 functional 模式还要求同次 16 件原件、五原生、四组实际 64 KiB 回读，保留 1,000 生命周期与 100 混合。full-qualification 单独待验 |
+| Endurance | 仅手动 M3 `native-and-soak` 选择 Linux 和 Windows extended。保留同次运行、尝试和原件约束。历史 extended 回读不变 |
 
 新分支取完整历史中与默认分支的唯一 merge-base。已有分支同步默认分支时，仅排除普通文件路径、模式、状态、前后 Git 对象完全相同的上游增改，保留 imported_paths。双语预览说明随中文 README 落地启用，之前仍检查文档结构和链接。查重复算累计 PR 的敏感路径及产品范围，另存 feedback.json。缺少基线、未知输入、删除、重命名和模式变化保守处理。SDK、许可证、发行材料、机器合同及路线图的 M2 验收和 §11–12 变更保留完整准入。默认分支、手工、定时、标签和 PR 不委托。查不到对应 PR 时照常反馈，已启动的作业不取消。先 Push 后开 PR 可能仍有两次供件，需据实记录。效率观察保留每次两次元数据请求，普通产品分支查重另用一次，命中再复核一次，Docs 不查重。统计 Runner 时间按非跳过作业的实际区间求和，与账单分钟分开。
 

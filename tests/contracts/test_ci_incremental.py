@@ -155,7 +155,57 @@ class Incremental(unittest.TestCase):
         self.assertEqual((run["stage"], run["m3_mode"]), ("diagnostic", "native"))
         self.assertEqual(run["pending_required"], ["full-qualification"])
         self.assertFalse(run["release_ready"])
-        self.assertEqual(self.select("workflow_dispatch", tier="full")["m3_mode"], "extended")
+        self.assertEqual(self.select("workflow_dispatch", tier="full")["m3_mode"], "native")
+
+    def test_long_workloads_are_opt_in_only(self):
+        self.save("src/runtime.c", "new resource owner")
+        self.head = self.commit()
+        for event in ("push", "pull_request", "schedule", "workflow_dispatch"):
+            result = self.select(event, tier="full")
+            self.assertNotEqual(result["m3_mode"], "extended")
+            self.assertEqual(result["extended_targets"], [])
+            self.assertEqual(set(result["long_tests"].values()), {"deferred"})
+            self.assertFalse(any(c["required"] for c in result["contracts"] if c["id"] == "runtime-soak"))
+        self.args.ref = "refs/tags/v0.2.0-alpha.1"
+        self.assertEqual(self.select("push")["endurance"], "deferred")
+        manual = self.select("workflow_dispatch", workload="native-and-soak")
+        self.assertEqual(manual["extended_targets"], ["linux-x64", "win-x64"])
+        self.assertEqual(manual["long_tests"]["soak-1h"], "selected")
+        self.assertEqual(manual["long_tests"]["soak-24h"], "deferred")
+        self.assertFalse(manual["release_ready"])
+
+    def test_policy_requires_real_git_and_unchanged_product_and_workflow_recipes(self):
+        planner, workflow = "scripts/ci_tiers.py", ".github/workflows/m3-acceptance.yml"
+        original = json.loads((ROOT / workflow).read_text(encoding="utf-8"))
+        self.save(planner, "def decision(): return 1\n")
+        self.save(workflow, json.dumps(original))
+        self.save("scripts/ci_m3_replay.py", "reader()")
+        self.base = self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.save(planner, "def decision(): return 2\n")
+        self.head = self.commit()
+        for event in ("push", "pull_request"):
+            plan = self.select(event)
+            self.assertEqual(plan["execution_profile"], "CI Policy")
+            self.assertEqual({key for key, enabled in plan["workflow_scope"].items() if enabled},
+                             {"foundation", "workflow_tools"})
+            self.assertEqual(plan["m3_mode"], "none")
+            self.assertFalse(plan["run_cross"] or plan["run_fast"])
+        for path, value in ((workflow, json.dumps(dict(original, permissions={"contents": "write"}))),
+                            (workflow, json.dumps(original).replace("python scripts/", "other scripts/")),
+                            (planner, "def classify(): return 0\n"),
+                            ("scripts/ci_m3_replay.py", "changed()"),
+                            ("src/values.c", "changed"),
+                            (ci.ROADMAP, POLICY.replace("contracts", "changed"))):
+            self.save(path, value)
+            self.head = self.commit()
+            self.assertTrue(self.select()["run_full"], path)
+            self.git("restore", "--source", self.base, "--", path)
+            self.git("add", path)
+            self.save(planner, "def decision(): return 2\n")
+        self.save("unknown", "new")
+        self.head = self.commit()
+        self.assertTrue(self.select()["run_full"])
 
     def test_push_delegation_requires_current_pr_and_gate_recheck(self):
         self.save("src/values.c", "code")

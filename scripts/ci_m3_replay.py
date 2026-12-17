@@ -350,7 +350,7 @@ def run_guests(output, manifest, context):
 def replay(output, receipt, token, actual, cases, run_actual, mode):
     context, head = current_pr(output, token)
     receipt.update(source_commit=context["source_commit"], run_id=context["run_id"], attempt=context["attempt"], mode=mode)
-    require(mode == "extended" or not (actual or cases or run_actual), "Native replay excludes Full supplements")
+    require(mode in ("functional", "extended") or not (actual or cases or run_actual), "Native replay excludes Full supplements")
     receipt["stage"] = "toolchain"
     archive = provider.selected_file(str(ROOT / ".cache/downloads/cosmocc.zip"), ROOT)
     toolchain = provider.checked_identity(archive, InputLock().component("cosmocc")["archive"])
@@ -395,6 +395,7 @@ def replay(output, receipt, token, actual, cases, run_actual, mode):
     report = check_native_verdict(verdict, context, manifest, toolchain)
     if mode == "extended":
         check_extended_verdict(report, context, runs)
+    if mode in ("functional", "extended"):
         if not actual or not cases:
             receipt.update(status="blocked", stage="actual-64k", pending_required=sorted(GUEST_SCOPES),
                            native_evidence=identity(verdict))
@@ -409,7 +410,7 @@ def main():
     parser.add_argument("--actual-64k-manifest", type=Path)
     parser.add_argument("--actual-64k-cases-manifest", type=Path)
     parser.add_argument("--run-actual-64k", action="store_true")
-    parser.add_argument("--mode", choices=("native", "extended"), default="extended")
+    parser.add_argument("--mode", choices=("native", "functional", "extended"), default="extended")
     args = parser.parse_args()
     output = args.output_dir.absolute()
     token = os.environ.pop("GITHUB_TOKEN", "")

@@ -85,7 +85,7 @@
     },
     "supply": {
       "needs": "m3-plan",
-      "if": "${{ needs.m3-plan.outputs.m3_mode == 'targeted' || needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'extended' }}",
+      "if": "${{ needs.m3-plan.outputs.m3_mode == 'targeted' || needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'functional' || needs.m3-plan.outputs.m3_mode == 'extended' }}",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 45,
       "outputs": {
@@ -390,7 +390,7 @@
     },
     "oracle-inputs": {
       "needs": "m3-plan",
-      "if": "${{ needs.m3-plan.outputs.m3_mode == 'targeted' || needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'extended' }}",
+      "if": "${{ needs.m3-plan.outputs.m3_mode == 'targeted' || needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'functional' || needs.m3-plan.outputs.m3_mode == 'extended' }}",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 25,
       "outputs": {
@@ -578,7 +578,7 @@
         "supply",
         "oracle-inputs"
       ],
-      "if": "${{ always() && !cancelled() && needs.m3-plan.result == 'success' && (needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'extended') && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' }}",
+      "if": "${{ always() && !cancelled() && needs.m3-plan.result == 'success' && (needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'functional' || needs.m3-plan.outputs.m3_mode == 'extended') && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' }}",
       "runs-on": "${{ matrix.runner }}",
       "timeout-minutes": "${{ matrix.runner == 'macos-15-intel' && 90 || 70 }}",
       "strategy": {
@@ -982,7 +982,7 @@
         "m3-plan",
         "supply"
       ],
-      "if": "${{ always() && !cancelled() && needs.m3-plan.result == 'success' && needs.m3-plan.outputs.m3_mode == 'extended' && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' }}",
+      "if": "${{ always() && !cancelled() && needs.m3-plan.result == 'success' && github.event_name == 'workflow_dispatch' && github.event.inputs.workload == 'native-and-soak' && needs.m3-plan.outputs.m3_mode == 'extended' && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' }}",
       "runs-on": "${{ matrix.runner }}",
       "timeout-minutes": 145,
       "strategy": {
@@ -1066,8 +1066,8 @@
         "native",
         "extended-endurance"
       ],
-      "if": "${{ always() && !cancelled() && github.event_name == 'pull_request' && needs.m3-plan.result == 'success' && needs.native.result == 'success' && ((needs.m3-plan.outputs.m3_mode == 'native' && needs.extended-endurance.result == 'skipped') || (needs.m3-plan.outputs.m3_mode == 'extended' && needs.extended-endurance.result == 'success')) }}",
-      "runs-on": "${{ needs.m3-plan.outputs.m3_mode == 'extended' && 'ubuntu-22.04' || 'ubuntu-24.04' }}",
+      "if": "${{ always() && !cancelled() && github.event_name == 'pull_request' && needs.m3-plan.result == 'success' && needs.native.result == 'success' && (needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'functional') && needs.extended-endurance.result == 'skipped' }}",
+      "runs-on": "${{ needs.m3-plan.outputs.m3_mode == 'functional' && 'ubuntu-22.04' || 'ubuntu-24.04' }}",
       "timeout-minutes": 170,
       "permissions": {
         "contents": "read",
@@ -1098,13 +1098,13 @@
         {
           "name": "Install the locked QEMU major/minor runtime with repository caches",
           "run": "mkdir -p .cache/apt/cache/archives/partial .cache/apt/lists/partial\nsudo apt-get -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" update\nsudo apt-get -y --no-install-recommends -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" install qemu-system-arm",
-          "if": "${{ needs.m3-plan.outputs.m3_mode == 'extended' }}"
+          "if": "${{ needs.m3-plan.outputs.m3_mode == 'functional' }}"
         },
         {
           "name": "Select the fixed same-repository guest input supply",
           "id": "guest-input-plan",
           "run": "python scripts/guest_inputs.py plan --config guests/ci-inputs.json --github-output \"$GITHUB_OUTPUT\" --report out/guest-inputs/supply-plan.json",
-          "if": "${{ needs.m3-plan.outputs.m3_mode == 'extended' }}"
+          "if": "${{ needs.m3-plan.outputs.m3_mode == 'functional' }}"
         },
         {
           "name": "Read the pinned guest input commit from this repository",
@@ -1116,7 +1116,7 @@
             "path": ".cache/guest-base",
             "persist-credentials": false
           },
-          "if": "${{ needs.m3-plan.outputs.m3_mode == 'extended' }}"
+          "if": "${{ needs.m3-plan.outputs.m3_mode == 'functional' }}"
         },
         {
           "name": "Read the locked M3 observer and Oracle inputs",
@@ -1127,7 +1127,7 @@
             "path": ".cache/guests",
             "persist-credentials": false
           },
-          "if": "${{ needs.m3-plan.outputs.m3_mode == 'extended' }}"
+          "if": "${{ needs.m3-plan.outputs.m3_mode == 'functional' }}"
         },
         {
           "name": "Verify and explicitly import the complete locked guest profile",
@@ -1135,12 +1135,12 @@
             "CI_GUEST_INPUT_COMMIT": "${{ steps.guest-input-plan.outputs.source_commit }}"
           },
           "run": "python scripts/guest_inputs.py import --source-dir .cache/guest-base --source-commit \"$CI_GUEST_INPUT_COMMIT\" --cache .cache/guests --page-size 65536 --report out/guest-inputs/supply-import.json",
-          "if": "${{ needs.m3-plan.outputs.m3_mode == 'extended' }}"
+          "if": "${{ needs.m3-plan.outputs.m3_mode == 'functional' }}"
         },
         {
           "name": "Prepare verified guest kernel and userland offline",
           "run": "python scripts/arm64_guest.py prepare --cache .cache/guests --page-size 65536 --report out/guest-inputs/prepared.json",
-          "if": "${{ needs.m3-plan.outputs.m3_mode == 'extended' }}"
+          "if": "${{ needs.m3-plan.outputs.m3_mode == 'functional' }}"
         },
         {
           "id": "replay",
@@ -1151,7 +1151,7 @@
             "PLAN_ID": "${{ needs.m3-plan.outputs.plan_id }}",
             "M3_MODE": "${{ needs.m3-plan.outputs.m3_mode }}"
           },
-          "run": "args=(--mode \"$M3_MODE\")\nif [[ \"$M3_MODE\" == extended ]]; then args+=(--run-actual-64k); fi\npython scripts/ci_m3_replay.py --output-dir out/m3-replay \"${args[@]}\"\nprintf 'plan_id=%s\\nmode=%s\\n' \"$PLAN_ID\" \"$M3_MODE\" >> \"$GITHUB_OUTPUT\""
+          "run": "args=(--mode \"$M3_MODE\")\nif [[ \"$M3_MODE\" == functional ]]; then args+=(--run-actual-64k); fi\npython scripts/ci_m3_replay.py --output-dir out/m3-replay \"${args[@]}\"\nprintf 'plan_id=%s\\nmode=%s\\n' \"$PLAN_ID\" \"$M3_MODE\" >> \"$GITHUB_OUTPUT\""
         },
         {
           "if": "${{ always() }}",
