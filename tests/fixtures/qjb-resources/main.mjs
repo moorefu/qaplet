@@ -30,7 +30,10 @@ try {
   callbackRead('ordinary.txt', { get encoding() { throw sentinel; } }, () => { throw sentinel; });
 } catch (error) { thrown = error; }
 check(thrown === sentinel, 'getter error identity');
+let signalReads = 0;
+const signal = { get aborted() { ++signalReads; throw sentinel; } };
 for (const start of [
+  cb => callbackRead(text, {flag: 'r+', signal}, cb),
   cb => open(text, 'w', cb),
   cb => unlink(text, cb),
   cb => callbackRead(text, {flag: 'r+'}, cb),
@@ -42,6 +45,7 @@ for (const start of [
   });
   returned = true;
 });
+check(!signalReads, 'write rejection must precede signal access');
 for (const lookup of [lstat, lstatSync]) {
   let ok = false;
   try { await lookup(resource('missing')); }

@@ -675,6 +675,10 @@
       try{complete(error,value,false);}finally{retire?.();}
     };
     try {
+      const resource=typeof p==='string' && isResource(p);
+      // A denied package write never subscribes to user-provided signals.
+      if(resource && (operation!==WHOLE_READ || (flags!=='r' && flags!==0)))
+        native(VALIDATE_PATH,p);
       if(signal){
         if(signal.aborted){onAbort();return;}
         try{listenAbort(signal,onAbort);subscribed=true;}
@@ -682,8 +686,7 @@
         if(settled){remove();return;}
         if(signal.aborted){onAbort();return;}
       }
-      if(typeof p==='string' && isResource(p)){
-        if(operation!==WHOLE_READ||flags!=='r'&&flags!==0)native(VALIDATE_PATH,p);
+      if(resource){
         nextTick(()=>{
           if(settled)return;
           let value;
