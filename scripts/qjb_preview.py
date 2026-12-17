@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Build the local Portable Application Preview or embed a trusted QJB on Ubuntu."""
+"""Build hosts on Ubuntu or embed a trusted QJB on Windows or Linux."""
 import argparse
 import os
 from pathlib import Path

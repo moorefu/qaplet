@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Private Ubuntu producer for a trusted, freshly linked fat APE and stable QJB."""
+"""Embed a verified QJB into a prebuilt host without invoking a compiler."""
 import os
 from pathlib import Path
 import platform
@@ -50,8 +50,8 @@ def _restore_host_directory(host, temp, original, size):
 
 def embed(ape, package, output):
     """Preserve both input files. Publish only after checking the staged image."""
-    if platform.system() != 'Linux' or platform.freedesktop_os_release().get('ID') != 'ubuntu':
-        raise RuntimeError('APE production requires Ubuntu')
+    if platform.system() not in ('Windows', 'Linux'):
+        raise RuntimeError('QJB embedding requires Windows or Linux')
     from qjb_offsets import _host_directory, verify_embedded
 
     ape, package = Path(ape), Path(package)
@@ -82,6 +82,8 @@ def embed(ape, package, output):
         check()
         entry = zipfile.ZipInfo(RESOURCE, (1980, 1, 1, 0, 0, 0))
         entry.compress_type = zipfile.ZIP_STORED
+        # Encode the same POSIX attributes even when the producer runs on Windows.
+        entry.create_system = 3
         entry.external_attr = 0o100444 << 16
         entry.file_size = os.fstat(payload.fileno()).st_size
         with zipfile.ZipFile(temp, 'a', allowZip64=False) as archive:
@@ -101,4 +103,5 @@ def embed(ape, package, output):
                 _match(payload, member, info.file_size)
         verify_embedded(Path(temp.name))
         qjb.require(before == (_stamp(ape), _stamp(package)), 'INTEGRITY', 'input changed')
-        os.fchmod(temp.fileno(), 0o755)
+        if os.name != 'nt':
+            os.fchmod(temp.fileno(), 0o755)

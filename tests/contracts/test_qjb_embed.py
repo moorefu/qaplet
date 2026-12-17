@@ -4,7 +4,6 @@ from contextlib import contextmanager
 from functools import partial
 import os
 from pathlib import Path
-import platform
 import struct
 import sys
 import tempfile
@@ -38,8 +37,7 @@ def host_fixture(path, second_machine=183):
         z.writestr('.symtab.amd64', b'preserve me')
 
 
-@unittest.skipUnless(sys.platform == 'linux' and platform.freedesktop_os_release().get('ID') == 'ubuntu',
-                     'APE producer runs on Ubuntu')
+@unittest.skipUnless(sys.platform in ('linux', 'win32'), 'Windows or Linux host injector')
 class QjbEmbed(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -62,6 +60,7 @@ class QjbEmbed(unittest.TestCase):
             info = z.getinfo(RESOURCE)
             self.assertEqual(info.compress_type, zipfile.ZIP_STORED)
             self.assertEqual(info.date_time, (1980, 1, 1, 0, 0, 0))
+            self.assertEqual(info.create_system, 3)
             self.assertEqual(info.external_attr >> 16, 0o100444)
             self.assertEqual(z.read(info), self.package.read_bytes())
         first = self.output.read_bytes()
