@@ -56,11 +56,18 @@ static int resource_stat(const void *data, const char *url, size_t length,
   size_t n = length - trailing;
   qjb_info info;
   int error = qjb_mount_stat(&app->mount, url, n, &info);
-  if (error) return error;
-  if (trailing && !info.directory) return ENOTDIR;
+  if (error && error != ENOENT) return error;
   path[0] = '/';
-  error = qjb_mount_path(&app->mount, url, n, path + 1);
-  if (error) return error;
+  if (qjb_mount_path(&app->mount, url, n, path + 1)) return EINVAL;
+  if (error == ENOENT) {
+    for (char *slash = path + 1; (slash = strchr(slash, '/')); ++slash) {
+      *slash = 0;
+      if (qjb_index_find(app->mount.index, path + 1)) return ENOTDIR;
+      *slash = '/';
+    }
+    return ENOENT;
+  }
+  if (trailing && !info.directory) return ENOTDIR;
   *status = (struct stat){.st_mode = info.directory ? S_IFDIR | 0555 : S_IFREG | 0444,
                           .st_size = info.length, .st_nlink = 1};
   return 0;

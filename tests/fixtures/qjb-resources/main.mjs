@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { readFileSync, readdirSync, writeFileSync, existsSync, statSync } from 'node:fs';
-import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { readFile as callbackRead, lstatSync, readFileSync, readdirSync, writeFileSync, existsSync, statSync } from 'node:fs';
+import { readFile, readdir, lstat, stat, writeFile } from 'node:fs/promises';
 import { URL } from 'node:url';
 
 const dir = new URL('./assets/', import.meta.url);
@@ -24,7 +24,23 @@ check(entries.length === 3 && entries.some(e => e.name === 'nested' && e.isDirec
 check(statSync(dir).isDirectory() && (await stat(text)).isFile(), 'stat');
 check(existsSync(bin) && !existsSync(resource('absent')), 'exists');
 check(readFileSync(resource('nested/a.txt'), 'utf8') === 'alpha', 'nested');
+await new Promise((resolve, reject) => {
+  let returned = false;
+  callbackRead(text, {flag: 'r+'}, error => {
+    if (!returned || error?.code !== 'EROFS') reject(new Error('callback EROFS'));
+    else resolve();
+  });
+  returned = true;
+});
+for (const lookup of [lstat, lstatSync]) {
+  let ok = false;
+  try { await lookup(resource('missing')); }
+  catch (error) { ok = error.code === 'ENOENT' && error.syscall === 'lstat'; }
+  check(ok, 'missing lstat');
+}
 for (const [code, action] of [
+  ['ENOTDIR', () => statSync(resource('payload.bin/child'))],
+  ['ERR_QAPLET_LIMIT', () => readFileSync(dir.href + '字'.repeat(65536))],
   ['EROFS', () => writeFileSync(text, 'no')],
   ['EROFS', () => writeFile(text, 'no')],
   ['EROFS', () => readFileSync(text, { flag: 'r+' })],

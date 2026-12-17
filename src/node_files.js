@@ -688,7 +688,7 @@
     if(typeof callback!=='function')type();
     let request;
     try{request=prepareWhole(p,data,o,operation,flag,true);}
-    catch(error){if(error?.code!=='ERR_QAPLET_LIMIT')throw error;nextTick(callback,error);return;}
+    catch(error){if(error?.code!=='ERR_QAPLET_LIMIT'&&error?.code!=='EROFS')throw error;nextTick(callback,error);return;}
     runWhole(request,(error,value)=>{
       if(error||operation===WHOLE_WRITE)callback(error);else callback(null,value);
     });
@@ -762,7 +762,7 @@
     p = filepath(p);
     if (o.bigint === true) type('ERR_QAPLET_UNSUPPORTED');
     if (isResource(p)) {
-      const fields=native(RESOURCE_STAT,p,o.throwIfNoEntry === false);
+      const fields=native(RESOURCE_STAT,p,o.throwIfNoEntry === false,operation===LSTAT);
       return fields === undefined ? undefined : statsFromFields(fields);
     }
     native(VALIDATE_PATH,p);
@@ -779,7 +779,7 @@
         if (operation === READDIR && (mode & 2)) type('ERR_QAPLET_UNSUPPORTED');
         nextTick(()=>{
           let result;
-          try { result=native(operation === READDIR ? RESOURCE_LIST : RESOURCE_STAT,p); }
+          try { result=native(operation === READDIR ? RESOURCE_LIST : RESOURCE_STAT,p,false,operation===LSTAT); }
           catch (error) { complete(error); return; }
           complete(null,result);
         });

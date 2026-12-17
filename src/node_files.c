@@ -730,22 +730,35 @@ static int mount_url(const char *s) {
   return !strncasecmp(s, "qjb:", 4) || !strncasecmp(s, "qaplet:", 7);
 }
 
-static JSValue resource_operation(qaplet_runtime *r, JSValueConst url, int op, int optional) {
+static int check_path_units(qaplet_runtime *r, JSValueConst path) {
+  JSContext *c = r->context;
+  JSValue units = JS_GetPropertyStr(c, path, "length");
+  uint32_t count;
+  int failed = JS_IsException(units) || JS_ToUint32(c, &count, units);
+  JS_FreeValue(c, units);
+  if (failed) return -1;
+  if (count <= r->node.limits.path_bytes) return 0;
+  qaplet_node_limit_error(c);
+  return -1;
+}
+
+static JSValue resource_operation(qaplet_runtime *r, JSValueConst url, int op, int optional, int link_stat) {
   JSContext *c = r->context;
   const qaplet_module_provider *p = r->module_provider;
   if (!p) return JS_FALSE;
   if (!active(r)) return JS_EXCEPTION;
+  if (check_path_units(r, url)) return JS_EXCEPTION;
   size_t n;
   const char *s = JS_ToCStringLen(c, &n, url);
   if (!s) return JS_EXCEPTION;
+  if (n > r->node.limits.path_bytes) {
+    JS_FreeCString(c, s);
+    return qaplet_node_limit_error(c);
+  }
   if (op == FILE_IS_RESOURCE) {
     int yes = mount_url(s);
     JS_FreeCString(c, s);
     return JS_NewBool(c, yes);
-  }
-  if (n > r->node.limits.path_bytes) {
-    JS_FreeCString(c, s);
-    return qaplet_node_limit_error(c);
   }
   char path[QAPLET_RESOURCE_PATH_CAPACITY];
   struct stat st;
@@ -754,7 +767,8 @@ static JSValue resource_operation(qaplet_runtime *r, JSValueConst url, int op, i
   JS_FreeCString(c, s);
   if (op == FILE_RESOURCE_EXISTS) return JS_NewBool(c, !error);
   if (op == FILE_RESOURCE_STAT && optional && error == ENOENT) return JS_UNDEFINED;
-  const char *call = op == FILE_RESOURCE_LIST ? "scandir" : op == FILE_RESOURCE_STAT ? "stat" : "open";
+  const char *call = op == FILE_RESOURCE_LIST ? "scandir" :
+                     op == FILE_RESOURCE_STAT ? (link_stat ? "lstat" : "stat") : "open";
   if (error) return os_error(c, error, call, url, FILE_ERROR_ADAPTER);
   if (op == FILE_RESOURCE_STAT) return file_stat_fields(c, &st);
   if (op == FILE_RESOURCE_LIST) {
@@ -785,7 +799,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);node_files *s=r->node_files_state;int32_t op;
   if(JS_ToInt32(c,&op,argv[0]))return JS_EXCEPTION;
   if(op>=FILE_IS_RESOURCE && op<=FILE_RESOURCE_EXISTS)
-    return resource_operation(r,argv[1],op,argc>2 && JS_ToBool(c,argv[2]));
+    return resource_operation(r,argv[1],op,argc>2 && JS_ToBool(c,argv[2]),argc>3 && JS_ToBool(c,argv[3]));
   if(op==FILE_STAT || op==FILE_LSTAT)return file_stat(c,r,op,argv[1],argv[2],argv[3]);
   if(op>=FILE_MKDIR && op<=FILE_EXISTS)return file_mutation(c,r,op,argv);
   if(op==FILE_READDIR){uint32_t flags;if(JS_ToUint32(c,&flags,argv[3]))return JS_EXCEPTION;return file_readdir(c,r,argv[1],argv[2],flags);}
@@ -811,9 +825,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   }
   if(op==FILE_VALIDATE_PATH){
     if(!active(r))return JS_EXCEPTION;
-    JSValue units=JS_GetPropertyStr(c,argv[1],"length");uint32_t count;
-    if(JS_IsException(units)||JS_ToUint32(c,&count,units)){JS_FreeValue(c,units);return JS_EXCEPTION;}JS_FreeValue(c,units);
-    if(count>r->node.limits.path_bytes)return qaplet_node_limit_error(c);
+    if (check_path_units(r, argv[1])) return JS_EXCEPTION;
     size_t bytes;const char *text=JS_ToCStringLen(c,&bytes,argv[1]);if(!text)return JS_EXCEPTION;
     /* All unhandled operations on mounted URLs stay read-only. */
     if(r->module_provider && mount_url(text)){
