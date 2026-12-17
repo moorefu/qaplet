@@ -1,3 +1,4 @@
+globalThis.stringModuleEvaluations = (globalThis.stringModuleEvaluations || 0) + 1;
 exports['naïve'] = 1;
 module.exports['ni\u00f1o'] = 2;
 const computed = 'über';

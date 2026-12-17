@@ -2,6 +2,8 @@
 
 根级 MIT 许可适用于 Qaplet 自有代码和文档，不替换第三方软件的许可。
 
+Portable Application 开发 CLI 和应用宿主仅编译 [Cosmopolitan 5.1.0 的 Mbed TLS SHA-256](https://github.com/jart/cosmopolitan/tree/3b5cef4ad7a0c6b5e7517491d97eaeae9565278c/third_party/mbedtls)、zeroize 与 notice。源自 ARM Limited 和 Mbed TLS Contributors，保留 [Apache-2.0 原文](third_party/mbedtls/LICENSE)、[定制来源说明](third_party/mbedtls/README.cosmo)及[独立文件锁](third_party/mbedtls/source.lock.json)。其中 [zeroize.c](third_party/mbedtls/zeroize.c) 保留 Justine Alexandra Roberts Tunney 的 ISC 许可原文。当前未将此闭包链接到 Core 或公开 SDK，也未启用 TLS 协议。
+
 当前机器可读清单由 `scripts/core_gate.py evaluate` 的 `core.dependencies` 从选中 producer、已提交输入锁、实际 link map/symbol 日志及分发 notice 生成。它区分交付依赖、构建工具和验证环境，不是正式发行 SBOM。
 
 | 组件 | 实际身份与许可范围 |

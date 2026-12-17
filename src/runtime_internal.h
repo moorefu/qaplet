@@ -133,6 +133,7 @@ struct qaplet_runtime {
   qaplet_module *modules, *active_module;
   qaplet_module_alias *module_aliases;
   qaplet_cjs_state *cjs;
+  const struct qaplet_module_provider *module_provider;
   qaplet_package_snapshot *node_packages;
   uint64_t node_package_count,node_package_bytes;
   qaplet_node_module_snapshot node_module_snapshot;

@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "repository": "https://github.com/jart/cosmopolitan",
+  "commit": "3b5cef4ad7a0c6b5e7517491d97eaeae9565278c",
+  "directory": "third_party/mbedtls",
+  "license": "Apache-2.0 AND ISC",
+  "files": {
+    "check.inc": {
+      "sha256": "2027ee4de29f8399eb3ceb6fa10c234e7181c9256765af3cc3b1b37b360a0402",
+      "size_bytes": 28980,
+      "git_blob": "1fef483b78b17ef6bc29e361bcd9b470824ff37a"
+    },
+    "common.h": {
+      "sha256": "d37c6d8e5502cf85c4bc324673eef013f485f076beeeefa2a2de79ed3a6d7386",
+      "size_bytes": 256,
+      "git_blob": "66b36de953d89bb7777dc14d30eeab1c27391e9e"
+    },
+    "config.h": {
+      "sha256": "c445ecfb3451bc6acb27f092e000a5bd459b50515fa5c395059dea844344eefc",
+      "size_bytes": 40855,
+      "git_blob": "24f2c227b2618e781b888b099b55d57902b2631d"
+    },
+    "endian.h": {
+      "sha256": "d89344e953767ca4b70a74d412978d7ced187b23283db2f729edc77231effc8e",
+      "size_bytes": 412,
+      "git_blob": "b73fbb441fa2173d89e5253990a375d37671c898"
+    },
+    "error.h": {
+      "sha256": "25cf839c83596d9d29e6e06af5e19ce1b8c01b9c52ccb09d64705b2877219448",
+      "size_bytes": 4448,
+      "git_blob": "10678654d64fbf0b4d560c29328d85aa071a84e4"
+    },
+    "LICENSE": {
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "size_bytes": 11358,
+      "git_blob": "d645695673349e3947e8e5ae42332d0ac3164cd7"
+    },
+    "md.h": {
+      "sha256": "0575b29a176bd9fbf67c5dd713d9a1eff09a218f29b0c17beda77ea95d18515d",
+      "size_bytes": 11593,
+      "git_blob": "33f0984a172b354990bdf165607a1035eda82de9"
+    },
+    "notice.c": {
+      "sha256": "9565c43b0052f9131e2dc9a113e89451c2232b3c2be6d5d3ffd19464a63e484c",
+      "size_bytes": 117,
+      "git_blob": "efae1a05e760ca279728d4e63ef4e418bbf55690"
+    },
+    "platform.h": {
+      "sha256": "0cd33fc7c1a5a49736fb41a28b6ba0b917b02e21fc17a8b77005be325a5f587e",
+      "size_bytes": 2165,
+      "git_blob": "63ac793df99374f7d76f450558963cb393ff459d"
+    },
+    "README.cosmo": {
+      "sha256": "7dabea07615d24ef96a114406b4078827aa9a8e5f4481386cd11c6e2d59e4b06",
+      "size_bytes": 2444,
+      "git_blob": "42d4feba3716d4c1e3c2338d45cf7159a8bc22cf"
+    },
+    "sha256.c": {
+      "sha256": "ddc01c917e1332b1df04f8bfdd068c627b09246fefd291da09faa0f1c9953cab",
+      "size_bytes": 17439,
+      "git_blob": "6112e6c773e47b892febc2fe7e0e03df6386f588"
+    },
+    "sha256.h": {
+      "sha256": "2eeaad88c79fcfdde81246f255b22a73ba54d138c990f28b1ccbd0b7b9fa736a",
+      "size_bytes": 2560,
+      "git_blob": "1c00202d45552e5868bb36ae67fb22ceed7f11a1"
+    },
+    "zeroize.c": {
+      "sha256": "073c23aad8b25bfe09c7013fb523a73b942fcf655fbe8c574ecca3d4e05936b8",
+      "size_bytes": 2086,
+      "git_blob": "4ec985d42068b6d1b52f622f8b0bc8aed80067bb",
+      "license": "ISC"
+    }
+  }
+}

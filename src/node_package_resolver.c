@@ -70,8 +70,27 @@ static JSValue config(qaplet_runtime *r,const char *dir,int *present) {
   JSValue value=body?JS_ParseJSON(r->context,body,length,p->path):JS_EXCEPTION;
   if(body)JS_FreeCString(r->context,body);JS_FreeValue(r->context,text);return value;
 }
+/* Path and condition names cross a NUL-terminated boundary. Check decoded
+ * fields only, leaving unrelated JSON strings and escaped literals intact. */
+static const char *package_text(qaplet_runtime *r,JSValueConst value) {
+  size_t length;
+  const char *text=JS_ToCStringLen(r->context,&length,value);
+  if(r->module_provider && text && memchr(text,0,length)){
+    JS_FreeCString(r->context,text);
+    fail(r,"ERR_INVALID_PACKAGE_CONFIG",0);
+    return NULL;
+  }
+  return text;
+}
+static const char *package_key(qaplet_runtime *r,JSAtom key) {
+  if(!r->module_provider)return JS_AtomToCString(r->context,key);
+  JSValue value=JS_AtomToString(r->context,key);
+  const char *text=JS_IsException(value)?NULL:package_text(r,value);
+  JS_FreeValue(r->context,value);
+  return text;
+}
 static int kind(qaplet_runtime *r,const char *path) {
-  if(!active(r))return -1;struct stat st;if(stat(path,&st))return 0;
+  if(!active(r))return -1;struct stat st;if(qaplet_module_stat(r,path,&st))return 0;
   return S_ISREG(st.st_mode)?1:S_ISDIR(st.st_mode)?2:0;
 }
 static char *file_extensions(qaplet_runtime *r,const char *path) {
@@ -103,7 +122,7 @@ static void invalid_main(qaplet_runtime *r,const char *dir,const char *request) 
 static char *legacy(qaplet_runtime *r,const char *dir,JSValueConst json,const char *request) {
   JSContext *c=r->context;JSValue main=own(c,json,"main");char *result=NULL,*requested=NULL;int has_main=0,root_fallback=0;
   if(JS_IsException(main))return NULL;
-  if(JS_IsString(main)) {const char *s=JS_ToCString(c,main);if(!s){JS_FreeValue(c,main);return NULL;}
+  if(JS_IsString(main)) {const char *s=package_text(r,main);if(!s){JS_FreeValue(c,main);return NULL;}
     if(*s){has_main=1;char *joined=join(r,dir,s);requested=joined?qaplet_node_normalize_lookup(r,joined):NULL;drop(r,joined);if(requested){result=file(r,requested);if(!result&&active(r))result=index_file(r,requested);}}
     JS_FreeCString(c,s);}
   JS_FreeValue(c,main);if(!result&&active(r)){root_fallback=1;result=index_file(r,dir);}
@@ -111,7 +130,7 @@ static char *legacy(qaplet_runtime *r,const char *dir,JSValueConst json,const ch
   if(result){unsigned flag=0;const char *code=NULL;
     if(request&&has_main&&root_fallback){flag=1;code="DEP0128";}
     if(!request){const char *ext=qaplet_node_file_extension(result);int esm=ext&&!strcmp(ext,".mjs");
-      JSValue type=own(c,json,"type");const char *value=JS_IsString(type)?JS_ToCString(c,type):NULL;
+      JSValue type=own(c,json,"type");const char *value=JS_IsString(type)?package_text(r,type):NULL;
       if(ext&&!strcmp(ext,".js")&&value&&!strcmp(value,"module"))esm=1;
       if(value)JS_FreeCString(c,value);JS_FreeValue(c,type);
       if(esm&&(!has_main||!requested||strcmp(result,requested))){flag=2;code="DEP0151";}}
@@ -201,7 +220,7 @@ static void frame_free(qaplet_runtime *r,target_frame *f) {
 static int next_condition(qaplet_runtime *r,target_frame *f,int require,JSValue *value) {
   JSContext *c=r->context;
   while(f->index<f->count){if(!active(r))return -1;JSAtom atom=f->keys[f->index++].atom;
-    const char *key=JS_AtomToCString(c,atom);if(!key)return -1;
+    const char *key=package_key(r,atom);if(!key)return -1;
     int selected=!strcmp(key,"default")||!strcmp(key,"node")||!strcmp(key,"module-sync")||!strcmp(key,require?"require":"import");
     JS_FreeCString(c,key);if(selected){*value=JS_GetProperty(c,f->value,atom);return JS_IsException(*value)?-1:1;}}
   return 0;
@@ -222,7 +241,7 @@ static target_result target(qaplet_runtime *r,const char *dir,JSValueConst initi
       else if(JS_IsNull(value))result=TARGET_NULL;
       else if(JS_IsUndefined(value))result=TARGET_UNMATCHED;
       else if(JS_IsString(value)){
-        const char *text=JS_ToCString(c,value);char *expanded=text?substitute(r,text,match):NULL;if(text)JS_FreeCString(c,text);
+        const char *text=package_text(r,value);char *expanded=text?substitute(r,text,match):NULL;if(text)JS_FreeCString(c,text);
         if(!expanded)result=TARGET_ERROR;
         else if(strncmp(expanded,"./",2)){
           int url=imports?qaplet_node_url_can_parse(r,expanded):0;
@@ -239,7 +258,7 @@ static target_result target(qaplet_runtime *r,const char *dir,JSValueConst initi
           if(f->array){JSValue length=own(c,value,"length");int bad=JS_ToUint32(c,&f->count,length);JS_FreeValue(c,length);
             if(bad)result=TARGET_ERROR;else if(f->count){JS_FreeValue(c,value);value=JS_GetPropertyUint32(c,f->value,f->index++);if(JS_IsException(value))result=TARGET_ERROR;else {frames=f;enter=1;continue;}}else result=TARGET_NULL;
           }else if(JS_GetOwnPropertyNames(c,&f->keys,&f->count,value,JS_GPN_STRING_MASK|JS_GPN_ENUM_ONLY))result=TARGET_ERROR;
-          else {result=TARGET_UNMATCHED;for(uint32_t i=0;i<f->count;++i){if(!active(r)){result=TARGET_ERROR;break;}const char *key=JS_AtomToCString(c,f->keys[i].atom);if(!key){result=TARGET_ERROR;break;}
+          else {result=TARGET_UNMATCHED;for(uint32_t i=0;i<f->count;++i){if(!active(r)){result=TARGET_ERROR;break;}const char *key=package_key(r,f->keys[i].atom);if(!key){result=TARGET_ERROR;break;}
               int numeric=*key!=0&&!(key[0]=='0'&&key[1]);uint64_t n=0;for(const char *q=key;*q;++q){if(!isdigit((unsigned char)*q)||n>4294967294ULL/10){numeric=0;break;}n=n*10+(*q-'0');}if(n>4294967294ULL)numeric=0;JS_FreeCString(c,key);if(numeric){fail(r,"ERR_INVALID_PACKAGE_CONFIG",0);result=TARGET_ERROR;break;}}
             if(result==TARGET_UNMATCHED){JSValue next=JS_UNDEFINED;int found=next_condition(r,f,require,&next);if(found>0){JS_FreeValue(c,value);value=next;frames=f;enter=1;continue;}result=found<0?TARGET_ERROR:TARGET_UNMATCHED;}
           }frame_free(r,f);
@@ -265,12 +284,12 @@ static target_result mapping(qaplet_runtime *r,const char *dir,JSValueConst valu
   JSPropertyEnum *keys=NULL;uint32_t count=0;if(JS_GetOwnPropertyNames(c,&keys,&count,value,JS_GPN_STRING_MASK|JS_GPN_ENUM_ONLY))return TARGET_ERROR;
   int dots=0,conditions=0;target_result result=TARGET_UNMATCHED;uint32_t selected=UINT32_MAX;size_t best_prefix=0,best_length=0;char *match=NULL;
   for(uint32_t i=0;!imports&&i<count;++i){if(!active(r)){result=TARGET_ERROR;break;}
-    const char *s=JS_AtomToCString(c,keys[i].atom);if(!s){result=TARGET_ERROR;break;}
+    const char *s=package_key(r,keys[i].atom);if(!s){result=TARGET_ERROR;break;}
     if(*s=='.')dots=1;else conditions=1;JS_FreeCString(c,s);}
   if(result==TARGET_UNMATCHED&&!imports&&dots&&conditions){fail(r,"ERR_INVALID_PACKAGE_CONFIG",0);result=TARGET_ERROR;}
   if(result==TARGET_UNMATCHED&&!imports&&!dots){result=!strcmp(key,".")?target(r,dir,value,NULL,0,require,out):TARGET_UNMATCHED;goto done;}
   for(uint32_t i=0;result==TARGET_UNMATCHED&&i<count;++i){if(!active(r)){result=TARGET_ERROR;break;}
-    const char *s=JS_AtomToCString(c,keys[i].atom);if(!s){result=TARGET_ERROR;break;}
+    const char *s=package_key(r,keys[i].atom);if(!s){result=TARGET_ERROR;break;}
     const char *star=strchr(s,'*');size_t n=strlen(s),k=strlen(key);
     if(!strcmp(s,key)&&!star){selected=i;drop(r,match);match=NULL;JS_FreeCString(c,s);break;}
     if(star&&!strchr(star+1,'*')){size_t prefix=(size_t)(star-s),tail=n-prefix-1;
@@ -298,12 +317,12 @@ static JSValue origin_filename(qaplet_runtime *r,const char *origin,int namespac
 }
 static char *finish(qaplet_runtime *r,char *out,int require,const char *origin,int namespaced) {
   if(!out)return NULL;if(!strncmp(out,"node:",5)){if(!require)return out;drop(r,out);fail(r,"ERR_INVALID_URL_SCHEME",1);return NULL;}
-  char *path=!strncmp(out,"file:",5)?qaplet_node_url_path(r,out):copy(r,out);
+  char *path=qaplet_module_is_url(r,out)?qaplet_node_url_path(r,out):copy(r,out);
   if(!path){drop(r,out);return NULL;}int k=kind(r,path);drop(r,path);if(k==1)return out;
   if(k>=0){fail(r,require?"MODULE_NOT_FOUND":k==2?"ERR_UNSUPPORTED_DIR_IMPORT":"ERR_MODULE_NOT_FOUND",0);
     if(require){JSValue e=JS_GetException(r->context);if(origin)JS_DefinePropertyValueStr(r->context,e,"path",origin_filename(r,origin,namespaced),JS_PROP_C_W_E);JS_Throw(r->context,e);}
     else {JSValue e=JS_GetException(r->context),url;
-      if(!strncmp(out,"file:",5))url=JS_NewString(r->context,out);
+      if(qaplet_module_is_url(r,out))url=JS_NewString(r->context,out);
       else {JSValue display=qaplet_node_filename(r,out);const char *native=JS_IsException(display)?NULL:JS_ToCString(r->context,display);JS_FreeValue(r->context,display);JSValue u=native?qaplet_node_module_url(r,native,NULL,QAPLET_URL_FROM_PATH):JS_EXCEPTION;if(native)JS_FreeCString(r->context,native);url=JS_IsException(u)?JS_UNDEFINED:JS_GetPropertyStr(r->context,u,"href");JS_FreeValue(r->context,u);}
       JS_DefinePropertyValueStr(r->context,e,"url",url,JS_PROP_C_W_E);JS_Throw(r->context,e);}}
   drop(r,out);return NULL;
@@ -341,7 +360,7 @@ static char *resolve_once(qaplet_runtime *r,const char *name,const char *parent,
   char *package=alloc(r,package_length+1);if(!package)goto done;memcpy(package,name,package_length);package[package_length]=0;
   const char *sub=name+package_length;char *key=*sub?join(r,".",sub+1):copy(r,".");if(!key){drop(r,package);goto done;}
   JSValue own_name=own(c,json,"name"),exports=own(c,json,"exports");int self=0;
-  if(JS_IsString(own_name)&&!JS_IsUndefined(exports)&&!JS_IsNull(exports)){const char *n=JS_ToCString(c,own_name);if(n){self=!strcmp(n,package);JS_FreeCString(c,n);}}
+  if(JS_IsString(own_name)&&!JS_IsUndefined(exports)&&!JS_IsNull(exports)){const char *n=package_text(r,own_name);if(n){self=!strcmp(n,package);JS_FreeCString(c,n);}}
   JS_FreeValue(c,own_name);
   if(self)out=resolve_exports(r,scope_dir,exports,key,require,external,1);
   JS_FreeValue(c,exports);
