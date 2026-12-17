@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Build hosts on Ubuntu or embed a trusted QJB on Windows or Linux."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -10,6 +11,17 @@ import build_ape as ape
 import qjb
 import qjb_embed
 from foundation import ROOT
+
+
+def template_header(host, dest):
+    """Bind the command to the exact verified host produced by this build."""
+    from qjb_offsets import _host_directory
+    data = host.read_bytes()
+    with host.open("rb") as source:
+        offset, count = _host_directory(source, len(data))
+    digest = ",".join(map(str, hashlib.sha256(data).digest()))
+    dest.write_text(f"static const qjb_template app_template = "
+                    f"{{{len(data)}, {offset}, {count}, {{{{{digest}}}}}}};\n", encoding="ascii")
 
 
 def build(output):
@@ -44,7 +56,7 @@ def build(output):
                    if p.startswith("src/") and p.endswith(".c") and p != "src/cli.c"]
         sources.extend(engine / name for name in ape.SOURCES)
         sources.extend(ROOT / "src" / name for name in
-                       ("qjb_index.c", "qjb_mount.c", "qjb_app.c", "qjb_verify.c", "crypto_sha256.c"))
+                       ("qjb_build.c", "qjb_index.c", "qjb_mount.c", "qjb_app.c", "qjb_verify.c", "crypto_sha256.c"))
         vendor = crypto_sha256.VENDOR
         sources.extend(vendor / name for name in ("sha256.c", "zeroize.c", "notice.c"))
         objects = []
@@ -58,7 +70,10 @@ def build(output):
             objects.append(obj)
         archive = work / "runtime.a"
         ape.run(report, logs, "archive", [tree / "bin/cosmoar", "rcsD", archive, *objects], 120, work, env)
-        for name, options in (("qaplet", []), ("app-host", ["-DQAPLET_PORTABLE_APP"])):
+        for name, options in (("app-host", ["-DQAPLET_PORTABLE_APP"]), ("qaplet", ["-DQAPLET_BUILDER"])):
+            if name == "qaplet":
+                template_header(output / "app-host.com", work / "qjb_template.h")
+                options.append("-I" + str(work))
             obj = work / (name + ".o")
             binary = work / (name + ".com")
             ape.run(report, logs, "cli-" + name,

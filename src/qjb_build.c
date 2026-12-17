@@ -1,0 +1,145 @@
+/* SPDX-License-Identifier: MIT */
+#include "qjb_build.h"
+#include "qjb_app.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+enum { LIMIT = 16 << 20, LOCAL = 30, CENTRAL = 46, END = 22 };
+
+static void put16(unsigned char *p, uint32_t n) {
+  p[0] = n;
+  p[1] = n >> 8;
+}
+
+static void put32(unsigned char *p, uint32_t n) {
+  put16(p, n);
+  put16(p + 2, n >> 16);
+}
+
+/* Both records describe the same STORE member. Keep the original APE
+ * directory verbatim, including the UTF-8 flags on ASCII host names. */
+static void headers(unsigned char *local, unsigned char *central, const qjb_member *m,
+                    uint32_t offset, int embedded) {
+  put32(local, 0x04034b50);
+  put16(local + 4, 20);
+  put16(local + 6, embedded ? 0 : 0x800);
+  put16(local + 12, 33);
+  put32(local + 14, m->crc);
+  put32(local + 18, m->length);
+  put32(local + 22, m->length);
+  put16(local + 26, strlen(m->name));
+  put32(central, 0x02014b50);
+  put16(central + 4, 0x314);
+  memcpy(central + 6, local + 4, LOCAL - 4);
+  put32(central + 38, embedded ? 0x81240000u : 0x81a40000u);
+  put32(central + 42, offset);
+}
+
+static void footer(unsigned char *end, uint32_t count, uint32_t size, uint32_t start) {
+  put32(end, 0x06054b50);
+  put16(end + 8, count);
+  put16(end + 10, count);
+  put32(end + 12, size);
+  put32(end + 16, start);
+}
+
+static int transfer(int fd, void *data, size_t n, int writing) {
+  unsigned char *p = data;
+  while (n) {
+    ssize_t k = writing ? write(fd, p, n) : read(fd, p, n);
+    if (k < 0 && errno == EINTR) continue;
+    if (k <= 0) return -1;
+    p += k;
+    n -= k;
+  }
+  return 0;
+}
+
+static unsigned char *snapshot(const char *path, size_t limit, size_t *length) {
+  struct stat st;
+  if (lstat(path, &st) || !S_ISREG(st.st_mode)) return NULL;
+  int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) return NULL;
+  unsigned char *data = NULL, extra;
+  if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size >= 0 && (uint64_t)st.st_size <= limit) {
+    *length = st.st_size;
+    data = malloc(*length ? *length : 1);
+    if (data && (transfer(fd, data, *length, 0) || read(fd, &extra, 1) != 0)) {
+      free(data);
+      data = NULL;
+    }
+  }
+  if (close(fd)) { free(data); return NULL; }
+  return data;
+}
+
+/* Only the verified private copy is used for both the CRC and the payload.
+ * The output name becomes visible in one no-replace operation. */
+static int stage(const char *output, char **path) {
+  if (asprintf(path, "%s.tmp.XXXXXX", output) < 0) return -1;
+  int fd = mkstemp(*path);
+  if (fd < 0) { free(*path); *path = NULL; }
+  return fd;
+}
+
+static const char *verify_copy(const char *path) {
+  const char *message;
+  qjb_app *app;
+  if (qjb_app_open(path, 0, &app, &message)) return message;
+  qjb_app_close(app);
+  return NULL;
+}
+
+static int append_app(int fd, const qjb_template *t, unsigned char *host,
+                      unsigned char *package, size_t n) {
+  qjb_member m = {.length = n, .name = "qaplet/app.qjb"};
+  m.crc = ~qjb_crc_update(UINT32_MAX, package, n);
+  unsigned char local[LOCAL] = {0}, central[CENTRAL] = {0}, end[END] = {0};
+  headers(local, central, &m, t->directory, 1);
+  size_t length = strlen(m.name);
+  size_t old = t->size - END - t->directory;
+  footer(end, t->count + 1, old + CENTRAL + length, t->directory + LOCAL + length + n);
+  return transfer(fd, host, t->directory, 1) || transfer(fd, local, LOCAL, 1) ||
+         transfer(fd, m.name, length, 1) || transfer(fd, package, n, 1) ||
+         transfer(fd, host + t->directory, old, 1) || transfer(fd, central, CENTRAL, 1) ||
+         transfer(fd, m.name, length, 1) || transfer(fd, end, END, 1);
+}
+
+const char *qjb_compile(const char *source, const char *output, const char *template_path,
+                        const qjb_template *t) {
+  size_t n = 0, size = 0;
+  unsigned char *data = snapshot(source, LIMIT, &n);
+  if (!data) return "Expected a regular QJB up to 16 MiB";
+  char *copy = NULL, *image = NULL;
+  unsigned char *host = NULL;
+  const char *error = "Cannot stage package beside output";
+  int fd = stage(output, &copy);
+  if (fd < 0) goto done;
+  int failed = transfer(fd, data, n, 1);
+  if (close(fd) || failed) goto done;
+  error = verify_copy(copy);
+  if (error) goto done;
+  error = "Missing or mismatched app-host.com";
+  host = snapshot(template_path, t->size, &size);
+  if (!host || size != t->size || !qjb_digest_matches(&t->digest, host, size)) goto done;
+  error = "Cannot write application";
+  fd = stage(output, &image);
+  if (fd < 0) goto done;
+  failed = append_app(fd, t, host, data, n);
+  if (close(fd) || failed || chmod(image, 0755)) goto done;
+  error = "Cannot publish application (use a new output name on a hard-link capable filesystem)";
+  if (!link(image, output)) error = NULL;
+done:
+  if (image) unlink(image);
+  if (copy) unlink(copy);
+  free(image);
+  free(copy);
+  free(host);
+  free(data);
+  return error;
+}

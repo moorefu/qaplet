@@ -29,6 +29,7 @@ int qjb_index_directory(const qjb_index *, const char *);
  * last chunk, which remains in the buffer on success. No callback for empty
  * members. Nonzero callback aborts. All chunks are provisional until CRC
  * succeeds. NULL callback requires space for the whole member, as below. */
+uint32_t qjb_crc_update(uint32_t, const unsigned char *, size_t);
 typedef int (*qjb_chunk_fn)(void *, const unsigned char *, size_t);
 int qjb_index_stream(const qjb_index *, const qjb_member *, void *, size_t, qjb_chunk_fn, void *);
 

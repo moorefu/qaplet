@@ -227,7 +227,7 @@ int qjb_index_directory(const qjb_index *idx, const char *path) {
   return 0;
 }
 
-static uint32_t update_crc(uint32_t crc, const unsigned char *p, size_t n) {
+uint32_t qjb_crc_update(uint32_t crc, const unsigned char *p, size_t n) {
   /* ZIP CRC-32, reflected polynomial 0xedb88320. Each entry advances
    * its four-bit index by four reflected shifts. No runtime setup. */
   static const uint32_t step[16] = {
@@ -256,7 +256,7 @@ int qjb_index_stream(const qjb_index *idx, const qjb_member *m, void *buffer, si
     size_t n = m->length - pos;
     if (n > capacity) n = capacity;
     if (read_at(idx->fd, m->offset + pos, buffer, n)) goto fail;
-    crc = update_crc(crc, buffer, n);
+    crc = qjb_crc_update(crc, buffer, n);
     if (consume && consume(context, buffer, n)) goto fail;
     pos += n;
   }

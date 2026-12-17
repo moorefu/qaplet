@@ -3,6 +3,10 @@
 #include "qaplet.h"
 #ifdef QAPLET_PORTABLE
 #include "qjb_app.h"
+#ifdef QAPLET_BUILDER
+#include "qjb_build.h"
+#include "qjb_template.h"
+#endif
 #endif
 #include "version_generated.h"
 /* Product-private drive boundary; this is not an Embed SDK API. It uses run's
@@ -878,7 +882,32 @@ static int describe_package(int argc, char **argv) {
 }
 #endif
 
+#ifdef QAPLET_BUILDER
+static int build_application(int argc, char **argv) {
+  if (!install_interrupts()) { report_error("qaplet: interrupt setup failed\n"); return finish(1); }
+  if (argc != 5 || !*argv[2] || argv[2][0]=='-' || strcmp(argv[3], "-o") || !*argv[4])
+    return invalid_arguments();
+  const char *exe = GetProgramExecutableName();
+  char *path = exe ? realpath(exe, NULL) : NULL;
+  char *base = path ? strrchr(path, '/') : NULL;
+  char *host = NULL;
+  if (base) {
+    *base = 0;
+    if (asprintf(&host, "%s/app-host.com", path) < 0) host = NULL;
+  }
+  free(path);
+  const char *error = host ? qjb_compile(argv[2], argv[4], host, &app_template)
+                           : "Cannot locate application host";
+  free(host);
+  if (error) { report_error("qaplet: "); report_error(error); report_error("\n"); }
+  return finish(error ? 1 : 0);
+}
+#endif
+
 static int run_cli(int argc, char **argv, int embedded) {
+#ifdef QAPLET_BUILDER
+  if (!embedded && argc > 1 && !strcmp(argv[1], "compile")) return build_application(argc, argv);
+#endif
 #ifdef QAPLET_PORTABLE
   if (!embedded && argc > 1 && (!strcmp(argv[1], "inspect") || !strcmp(argv[1], "verify")))
     return describe_package(argc, argv);
@@ -920,6 +949,9 @@ static int run_cli(int argc, char **argv, int embedded) {
     const char *text="Usage: qaplet [--timeout-ms N] [--max-dispatches N] run [--compat=node] <file> [-- args...]\n"
           "       qaplet [--timeout-ms N] [--max-dispatches N] eval --source <text>\n"
 #ifdef QAPLET_PORTABLE
+#ifdef QAPLET_BUILDER
+          "       qaplet compile <file.qjb> -o <app.com>\n"
+#endif
           "       qaplet inspect <file.qjb> [--json]\n"
           "       qaplet verify <file.qjb> [--portable]\n"
           "       qaplet run <file.qjb> [-- args...]\n"
