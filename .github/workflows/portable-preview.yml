@@ -1,0 +1,151 @@
+name: Portable Preview Windows offline trial
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+env:
+  APP_SHA: '41e0c350e984da011d8efb05e4945398c50f55f369dbb0db2bafa6f022b009f9'
+  CLI_SHA: 'ede6cd5e25d3e515121b3b2062a95cd36679ec3e8fa004ddd30a3e28b5df41a6'
+  QJB_SHA: '9d4e346f2d29530016bb921aadb95ea6471a20fd0c540d836932a1e08ecc015b'
+
+jobs:
+  supply:
+    if: ${{ github.repository == 'moorefu/qaplet' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/r2-preview' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: ./.github/actions/ci-scope
+        id: plan
+        with:
+          report: out/preview/plan.json
+      - name: Require product scope
+        env:
+          PRODUCT: ${{ steps.plan.outputs.m0 }}
+        run: test "$PRODUCT" = true
+      - name: Acquire the pinned toolchain
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/preview/acquisition.json
+      - name: Build and check the selected bytes on Ubuntu
+        run: |
+          set -eu
+          make quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/preview/inputs
+          python scripts/ape_helpers.py fetch --report out/preview/inputs/ape-helpers.json
+          python scripts/npm_inputs.py fetch --cache .cache/npm-m3-02 --report out/preview/npm.json
+          python scripts/qjb_preview.py build -o out/portable
+          mkdir out/example
+          cp examples/commander-transform.mjs out/example/
+          python scripts/qjb.py pack out/example --entry commander-transform.mjs --npm commander --npm-cache .cache/npm-m3-02 -o out/portable/commander.qjb
+          python scripts/qjb_preview.py compile out/portable/commander.qjb --host out/portable/app-host.com -o out/portable/my-app.com
+          python scripts/qjb.py verify --embedded out/portable/my-app.com --portable
+          cd out/portable
+          printf '%s  %s\n' "$APP_SHA" my-app.com "$CLI_SHA" qaplet.com "$QJB_SHA" commander.qjb | sha256sum -c -
+      - uses: actions/upload-artifact@v7
+        with:
+          name: preview-${{ github.sha }}
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            out/portable/my-app.com
+            out/portable/qaplet.com
+            out/portable/commander.qjb
+
+  offline:
+    needs: supply
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: preview-${{ github.sha }}
+          path: supply
+      - name: Run renamed applications with outbound network blocked
+        shell: pwsh
+        env:
+          TRIAL_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TRIAL_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
+              throw 'Use only an ephemeral GitHub Windows runner.'
+          }
+          $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
+          if ($profiles.Count -ne 3 -or @($profiles | Where-Object Enabled -ne True).Count) {
+              throw 'Active firewall required'
+          }
+          $remote = @('0.0.0.0-126.255.255.255', '128.0.0.0-255.255.255.255', '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
+          function Confirm-Bytes($file, $expected) {
+              $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+              if ($actual -ne $expected) { throw "$file differs from candidate ($actual)" }
+              Write-Host "$actual $file"
+          }
+          function Invoke-Example($arguments, $exitCode, $stdout, $diagnostic) {
+              $info = [Diagnostics.ProcessStartInfo]::new($image)
+              $info.WorkingDirectory = $work
+              $info.UseShellExecute = $false
+              $info.RedirectStandardOutput = $info.RedirectStandardError = $info.RedirectStandardInput = $true
+              $info.Environment.Clear()
+              $info.Environment['SystemRoot'] = $env:SystemRoot
+              foreach ($key in 'TEMP','TMP','HOME') { $info.Environment[$key] = $work }
+              $info.Environment['PATH'] = ''
+              foreach ($item in $arguments) { $info.ArgumentList.Add($item) }
+              $child = [Diagnostics.Process]::Start($info)
+              try {
+                  $child.StandardInput.Close()
+                  $out = $child.StandardOutput.ReadToEndAsync()
+                  $err = $child.StandardError.ReadToEndAsync()
+                  if (!$child.WaitForExit(15000)) { $child.Kill($true); throw 'Timed out' }
+                  Write-Host "exit=$($child.ExitCode) $($out.Result)$($err.Result)"
+                  if ($child.ExitCode -ne $exitCode -or $out.Result -cne $stdout -or $err.Result -cnotmatch $diagnostic) {
+                      throw 'Commander result mismatch'
+                  }
+              } finally { $child.Dispose() }
+          }
+          Write-Host "Windows $([Environment]::OSVersion.Version) page=$([Environment]::SystemPageSize)"
+          foreach ($app in 'my-app.com','qaplet.com') {
+              $root = Join-Path $env:RUNNER_TEMP ("Offline trial " + [guid]::NewGuid())
+              $work = (New-Item -ItemType Directory -Path "$root/Work Area" -Force).FullName
+              $bin = (New-Item -ItemType Directory -Path "$root/Delivery Folder").FullName
+              $image = Join-Path $bin 'renamed app.com'
+              Copy-Item -LiteralPath "supply/$app" -Destination $image
+              $prefix = @()
+              $digest = $env:APP_SHA
+              if ($app -eq 'qaplet.com') {
+                  $digest = $env:CLI_SHA
+                  $package = Join-Path $bin 'app bundle.qjb'
+                  Copy-Item -LiteralPath 'supply/commander.qjb' -Destination $package
+                  Confirm-Bytes $package $env:QJB_SHA
+                  $prefix = @('run',$package,'--')
+              }
+              Confirm-Bytes $image $digest
+              $name = 'Qaplet-' + [guid]::NewGuid()
+              $null = New-NetFirewallRule -Name $name -DisplayName $name -Program $image -Profile Any -Enabled True `
+                  -Direction Outbound -Action Block -RemoteAddress $remote
+              try {
+                  $rule = Get-NetFirewallRule -PolicyStore ActiveStore -Name $name
+                  $filter = $rule | Get-NetFirewallApplicationFilter
+                  $addresses = @(($rule | Get-NetFirewallAddressFilter).RemoteAddress)
+                  Write-Host "Outbound block $($filter.Program) $addresses"
+                  if ($rule.Direction -ne 'Outbound' -or $rule.Enabled -ne 'True' -or $rule.Action -ne 'Block' -or
+                      $rule.Profile -ne 'Any' -or $filter.Program -ne $image -or (Compare-Object $remote $addresses)) {
+                      throw 'Effective firewall rule differs'
+                  }
+                  [IO.File]::WriteAllText("$work/my input.txt", "Hello Qaplet!`n")
+                  Invoke-Example ($prefix + @('-s','my input.txt','-o','upper case.txt')) 0 "converted`n" '^$'
+                  if ([IO.File]::ReadAllText("$work/upper case.txt") -cne "HELLO QAPLET!`n") { throw 'Output mismatch' }
+                  Invoke-Example ($prefix + '--version') 0 "1.0.0`n" '^$'
+                  Invoke-Example $prefix 1 '' 'required option'
+                  Invoke-Example ($prefix + @('-s','absent','-o','dest')) 2 '' 'ENOENT'
+                  if (Test-Path "$work/dest") { throw 'Unexpected output' }
+                  Confirm-Bytes $image $digest
+                  if ($prefix.Count) { Confirm-Bytes $package $env:QJB_SHA }
+              } finally { Remove-NetFirewallRule -Name $name }
+          }
