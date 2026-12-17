@@ -119,15 +119,15 @@ python scripts/m3_ci.py groups --groups files --supply out/m3-ci/supply --commit
 
 - Fast 的独立 Ubuntu job 只构建当前 SDK 并运行相关 Runtime/ESM/Promise/生命周期与最小公开 C 合同，不构建历史 M0/四类 OS probes或执行 offline pair。Cross/Full portable producer 一次供应，同字节给选中真实 native；测试宿主不重编译。
 - Full offline pair/refusal/seal 位于独立 `offline-rebuild`，和 native consumer 并行，Core仍等待其原件。Fast/Targeted 新提交取消同范围旧运行；Full/RC/手工证据运行使用独立 run ID，不能自动取消。
-- foundation、workflow-tools、SCM、Job 仍共享作用域决策。M0 无路径过滤，调用同提交的 M3 可复用工作流，不再另起一次 M3 push。定向阶段仍复用整套现有供件，尚未实施 P1 公共 Producer 去重。
+- foundation、workflow-tools、SCM、Job 仍共享作用域决策。M0 无路径过滤，调用同提交的 M3 可复用工作流，不再另起一次 M3 push。Integration 仅构建一次 M3 供件，Qualification 保留独立 Portable Build。
 
 M0 保留 `build` 作为 always 最终检查。M3 的 `m3-gate` 与 build 从实际事件、检出提交和锁重新计算选择，核对输出并传递同一 plan_id。选中 Job 非成功、缺少所需供应 ID、Full 缺离线或 Core 等均不通过。page-gap 按真实缺口判定。用 `ci_tiers.py gate` 或 `m3-gate` 加 `--needs-json FILE --commit TESTED_SHA` 和相同事件参数离线复验。使用原检出和原事件，PR 传被测合并 SHA。复验只判给定数据，不认证来源。
 
-选中 M3 的 PR 的 `pr-replay` 使用只读 Actions 权限和 `ci_m3_replay.py`。只接受同仓库的 `refs/pull/N/merge`，核对受测 Git 对象的两个有序父提交、事件、PR head、run 和 attempt。分支路径仍要求 catalog 与受测提交完全一致。普通 PR 核对 6 件供应与输入及 5 对原生归档的 provider、摘要和长度，调用原 `evidence_m3_native.py` 逐项复验五原生和连续性。高风险 PR 的 functional 模式另需下列真实来宾。原 extended 回读仍要求两件扩展归档和双端各两项耐久。门禁同时核对计划和实际回读模式。缺原件、错父提交、过期、fork、错 attempt 或任一读回失败均阻断。手工 M3 仍欠 M0，手工完整资格和 RC 仍须独立回读。计划与 Job 成功不能代替原 ZIP、逐项严格回读或发行授权。
+普通 PR 在两端回读本机运行结果。完整资格 PR 的 `pr-replay` 使用只读 Actions 权限和 `ci_m3_replay.py`。只接受同仓库的 `refs/pull/N/merge`，核对受测 Git 对象的两个有序父提交、事件、PR head、run 和 attempt。分支路径仍要求 catalog 与受测提交完全一致。完整回读核对 6 件供应与输入及 5 对原生归档的 provider、摘要和长度，调用原 `evidence_m3_native.py` 逐项复验五原生和连续性。高风险 PR 的 functional 模式另需下列真实来宾。原 extended 回读仍要求两件扩展归档和双端各两项耐久。门禁同时核对计划和实际回读模式。缺原件、错父提交、过期、fork、错 attempt 或任一读回失败均阻断。手工 M3 仍欠 M0，手工完整资格和 RC 仍须独立回读。计划与 Job 成功不能代替原 ZIP、逐项严格回读或发行授权。
 
 若打开、重新打开或同步中的开放 PR 事件明确给出 `merge_commit_sha: null`，通过同仓只读 Git API 获取 `git/ref/pull/N/merge`，逐字保留事件及 ref 响应。在线和离线都要求 ref 名、仓库 URL、commit 类型、对象 URL 与受测 SHA 完全相符，并验证双亲。ref 已移动、响应缺失、事件缺字段或非空值冲突时均阻断。分支和标签不接受此补件。
 
-M3 普通 PR 回读使用 Ubuntu 24.04。扩展 PR 回读沿用 M0 页大小补测的 Ubuntu 22.04 与同一 QEMU 安装命令。两处都按 `guests/arm64.lock.json` 校验实际 QEMU 6.2.0，版本不同即阻断。SDK 和原生供件的构建镜像不变。
+原生矩阵的独立回读使用 Ubuntu 24.04。Full 的回读沿用 M0 页大小补测的 Ubuntu 22.04 与同一 QEMU 安装命令。两处都按 `guests/arm64.lock.json` 校验实际 QEMU 6.2.0，版本不同即阻断。SDK 和原生供件的构建镜像不变。
 
 定向差分结果同时留存该目标的 Node 可执行文件。严格回读归档含目标选择、各矩阵报告、读取器双流及阶段收据。预检错误保留异常类型、源位置和适用的 HTTP 状态，不记录下载凭据。两份 64 KiB 选择及逐项原件按路径、摘要、长度和报告 ID 复核。
 

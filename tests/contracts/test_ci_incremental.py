@@ -176,6 +176,7 @@ class Incremental(unittest.TestCase):
 
     def test_console_integration_and_shared_ownership_escalation(self):
         self.save("src/cli.c", "original")
+        self.save("tests/fixtures/node-stdio/windows-cli.mjs", "original")
         self.save("src/io.c", "original")
         self.save("scripts/sdk.py", "verify_sdk_identity()")
         self.base = self.commit()
@@ -192,11 +193,20 @@ class Incremental(unittest.TestCase):
         self.assertFalse(any(plan[key] for key in ("run_fast", "run_cross", "run_full", "run_cli")))
         self.assertEqual(plan["independent_replay"], "deferred")
         self.assertEqual(plan["qualification"], "deferred")
+        self.save("src/values.c", "mixed")
+        self.head = self.commit()
+        mixed = self.select()
+        self.assertEqual(set(mixed["m3_groups"].split(",")), {"engine", "sdk", "terminal", "process", "endurance"})
         self.save("scripts/sdk.py", "ignore_sdk_identity()")
         self.head = self.commit()
         self.assertTrue(self.select()["run_full"])
         self.save("scripts/sdk.py", "verify_sdk_identity()")
         self.save("src/io.c", "alter_shared_ownership();")
+        self.head = self.commit()
+        self.assertTrue(self.select()["run_full"])
+
+    def test_new_stdio_fixture_is_not_proven_by_the_existing_console_script(self):
+        self.save("tests/fixtures/node-stdio/unknown.mjs", "new fixture")
         self.head = self.commit()
         self.assertTrue(self.select()["run_full"])
 

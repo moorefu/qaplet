@@ -287,6 +287,11 @@ def classify(paths):
             groups.update(("process", "sdk", "endurance"))
             rank = 3
             reasons.append("shared native resource ownership")
+        elif path in ("src/cli.c", "tests/fixtures/node-stdio/windows-cli.mjs"):
+            scopes["m0"] = True
+            groups.update(("engine", "process", "terminal", "endurance"))
+            rank = max(rank, 2)
+            reasons.append("CLI console and child I/O")
         elif path in native_sources or (path.startswith("tests/native/") and (ROOT / path).is_file()):
             scopes["m0"] = True
             rank = max(rank, 2)
@@ -337,7 +342,7 @@ def plan(args, *, allow_replay=False):
 # One reviewed transition, not a standing exemption for future planner, gate or test edits.
 # Bind the sorted raw Git delta including modes, both object IDs and every path. The
 # planner's new ID uses its content with just this self-referential digest blanked.
-POLICY_DELTA = "418d02259482d1bc699a4dd153de1f21cd1dfc9ec6f9365fc77f44a2e8165489"
+POLICY_DELTA = "ae55e962570b13811e856b6a9f3fd43548fa0d1a78189d4b1117cb41c154e1ec"
 
 
 def policy_digest(changes):
@@ -380,14 +385,9 @@ def decision(args, event, commit, retained_base=None):
     # Rehearse a reviewed planner transition with the same real product lanes as a console PR.
     rehearsal = policy and "scripts/m3_ci.py" in paths
     policy = policy and not rehearsal
-    console = (
-        bool(sensitive) and not deleted and not imported and base != "0" * 40
-        and all(path.startswith("tests/fixtures/node-stdio/") for path in added)
-        and all(path == "src/cli.c" or re.fullmatch(r"tests/fixtures/node-stdio/[\w-]+\.mjs", path)
-                for path in sensitive))
-    if rehearsal or console:
+    if rehearsal:
         scopes = dict.fromkeys(scopes, False)
-        scopes.update(m0=True, workflow_tools=rehearsal, foundation=rehearsal)
+        scopes.update(m0=True, workflow_tools=True, foundation=True)
         risk, windows_only = 2, False
         groups = {"engine", "process", "terminal", "endurance"}
         risks = ["Console and child I/O: x64 integration with short lifecycle"]
