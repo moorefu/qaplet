@@ -113,7 +113,15 @@ cat upper.txt
   memset(payload, '?', sizeof(payload));
 ```
 
-在 Ubuntu x86-64 上另行安装指定的 [Cosmopolitan 5.1.0](https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip) 工具链，将 `TOOLCHAIN` 设为其根目录的绝对路径。在 `preview` 中把 SDK 解压到独立目录，避免覆盖 CLI。保留两份静态库，包括隐藏目录中的 `sdk/lib/.aarch64/libqaplet.a`。
+在 Ubuntu x86-64 上另行下载 [Cosmopolitan 5.1.0](https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip) 工具链。该版本曾有两份同名压缩包。请在下载目录核对[资产 880037446](toolchains/cosmocc.acquisition.json)。如果长度不符或 SHA-256 校验未显示 `OK`，请停止安装。
+
+```sh
+test "$(wc -c < cosmocc-5.1.0.zip)" = 443880999 &&
+  printf '%s  %s\n' 5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69 cosmocc-5.1.0.zip |
+  sha256sum --strict -c -
+```
+
+解压核验通过的工具链，将 `TOOLCHAIN` 设为其根目录的绝对路径。在 `preview` 中把 SDK 解压到独立目录，避免覆盖 CLI。保留两份静态库，包括隐藏目录中的 `sdk/lib/.aarch64/libqaplet.a`。
 
 ```sh
 unzip -q qaplet-sdk-0.1.0-alpha.1.zip -d embed

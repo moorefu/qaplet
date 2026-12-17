@@ -113,7 +113,15 @@ The [C host](examples/application-node.c) registers a host module, starts a Java
   memset(payload, '?', sizeof(payload));
 ```
 
-On Ubuntu x86-64, set `TOOLCHAIN` to the absolute path of the separately installed, pinned [Cosmopolitan 5.1.0](https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip) toolchain. From `preview`, extract the SDK into its own directory to avoid overwriting the CLI. Preserve both libraries, including `sdk/lib/.aarch64/libqaplet.a`.
+On Ubuntu x86-64, download [Cosmopolitan 5.1.0](https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip) separately. Two archives have shared this name. Before installing, check [asset 880037446](toolchains/cosmocc.acquisition.json) in the download directory. Stop unless the size matches and SHA-256 reports `OK`.
+
+```sh
+test "$(wc -c < cosmocc-5.1.0.zip)" = 443880999 &&
+  printf '%s  %s\n' 5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69 cosmocc-5.1.0.zip |
+  sha256sum --strict -c -
+```
+
+Extract the verified toolchain and set `TOOLCHAIN` to its absolute root path. From `preview`, extract the SDK into its own directory to avoid overwriting the CLI. Preserve both libraries, including `sdk/lib/.aarch64/libqaplet.a`.
 
 ```sh
 unzip -q qaplet-sdk-0.1.0-alpha.1.zip -d embed
