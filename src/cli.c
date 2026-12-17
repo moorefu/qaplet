@@ -929,6 +929,17 @@ int main(int argc, char **argv) {
     if(!inherited_stdio_valid)code=QAPLET_IO_ERROR;
     qaplet_m3_config node=QAPLET_M3_CONFIG_INIT;
     node.base=config;
+    /* The Windows console owns a joiner. Keep room for a pending stdin
+     * read, one console write, child wait and both child output readers.
+     * A paused readline stream may still own its read until native join. */
+    if(IsWindows())for(int stream=0;stream<3;++stream){
+      int64_t handle=GetStdHandle(-10-stream);
+      uint32_t mode;
+      if(GetFileType(handle)==2 && GetConsoleMode(handle,&mode)){
+        node.native.limits.helper_threads=6;
+        break;
+      }
+    }
     node.stdio[0]=node.stdio[1]=node.stdio[2]=QAPLET_NODE_STDIO_ATTACH;
     size_t count=0;qaplet_string *env=NULL;
     if(!code)code=node_environment(&env,&count);

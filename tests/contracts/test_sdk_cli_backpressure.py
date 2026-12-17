@@ -30,7 +30,8 @@ class WindowsCLIReportContract(unittest.TestCase):
             'relay-egress-ready-held-distinct', 'relay-egress-ready-held-aliased',
             'relay-egress-relay-released-after-cutoff', 'relay-egress-multichunk-deadline', 'relay-egress-writer-return-held',
         ]
-        diagnostics = ['node-null-stdin-diagnostic', *egress, 'node-implicit-drive']
+        diagnostics = ['node-null-stdin-write-only', 'node-null-stdin-readable', 'node-null-stdin-eof',
+                       *egress, 'node-implicit-drive']
         host = {'os': 'Windows', 'cpu': 'x86_64', 'execution_arch': 'x86_64', 'execution_mode': 'native',
                 'kernel': 'fixture', 'page_size': 4096}
         execute = sdk_cli.execute
@@ -40,12 +41,16 @@ class WindowsCLIReportContract(unittest.TestCase):
                                    for name in names)
 
         def record_process(args, report, directory, name, *argv, **options):
-            if name == 'node-null-stdin-diagnostic':
+            if name in diagnostics[:3]:
+                refused = name == 'node-null-stdin-write-only'
+                self.assertEqual(options['null_stdin'], 'wb' if refused else 'rb')
                 with patch.object(sdk_cli.subprocess, 'Popen') as popen, \
                         patch.object(sdk_cli.subprocess, 'CREATE_NO_WINDOW', 0x08000000, create=True):
-                    popen.return_value.returncode = 1
-                    popen.return_value.communicate.return_value = (b'', b'qaplet: code=6 UNSUPPORTED\n')
+                    popen.return_value.returncode = 1 if refused else 0
+                    stdout = b'windows-cli-pass\n' if name == 'node-null-stdin-eof' else b''
+                    popen.return_value.communicate.return_value = (stdout, b'qaplet: code=6 UNSUPPORTED\n' if refused else b'')
                     execute(args, report, directory, name, *argv, **options)
+                    self.assertEqual(popen.call_args.kwargs['stdin'].mode, options['null_stdin'])
                 return
             record(report, [name])
 
@@ -76,7 +81,7 @@ class WindowsCLIReportContract(unittest.TestCase):
                       '--supplied-host', str(package / 'qaplet-host.com'), '--expected-os', 'Windows']
             output_driver = SimpleNamespace(append_cases=record_output)
             conpty = ({'exit_code': 0, 'timed_out': False, 'error': None, 'cleanup': {}}, b'')
-            with patch.object(sdk_cli, 'os', SimpleNamespace(name='nt')), patch.object(sdk_cli, 'host_facts', return_value=host), \
+            with patch.object(sdk_cli, 'os', SimpleNamespace(name='nt', devnull=os.devnull)), patch.object(sdk_cli, 'host_facts', return_value=host), \
                     patch.object(sdk, 'check_package'), patch.object(sdk_cli, 'execute', side_effect=record_process), \
                     patch.object(m2_tty_terminal, 'conpty', return_value=conpty), \
                     patch.dict(sys.modules, {'m2_cli_output': output_driver}), \
@@ -95,9 +100,9 @@ class WindowsCLIReportContract(unittest.TestCase):
                         self.assertEqual(report['scope'], scope)
                         self.assertEqual([row['case_id'] for row in report['cases']], ['qaplet-cli.' + name for name in cases])
                         if options:
-                            refusal = report['cases'][0]
-                            self.assertEqual(refusal['status'], 'pass')
-                            self.assertIsNone(refusal['native_cleanup_complete'])
+                            for case in report['cases'][:3]:
+                                self.assertEqual(case['status'], 'pass')
+                                self.assertIsNone(case['native_cleanup_complete'])
                             self.assertEqual(status, bool(failure))
                             self.assertEqual(report['status'], 'fail' if failure else 'pass')
 

@@ -949,7 +949,7 @@ qaplet_code qaplet_stdio_attach(qaplet_runtime *r,uint32_t stream,qaplet_io_endp
     if(r->snapshot.lifecycle!=QAPLET_OPEN || r->loop_closed){if(IsWindows())handle_closed_locked(r,&handle);else fd_closed_locked(r,&fd);code=QAPLET_BAD_STATE;}
     else{
       value.attached=1;uint64_t generation=e->generation+1;
-      *e=(io_endpoint){.generation=generation,.active=1,.writing=stream!=0,.fd=fd,.handle=handle,.write_chunk=quota,.referenced=1,.standard=stream+1,.regular=value.kind==QAPLET_STDIO_FILE || sync_pipe,.sync_pipe=sync_pipe,.standard_info=value};
+      *e=(io_endpoint){.generation=generation,.active=1,.writing=stream!=0,.fd=fd,.handle=handle,.write_chunk=quota,.referenced=1,.standard=stream+1,.regular=value.kind==QAPLET_STDIO_FILE || (IsWindows() && value.kind==QAPLET_STDIO_OTHER) || sync_pipe,.sync_pipe=sync_pipe,.standard_info=value};
       *out=(qaplet_io_endpoint){sizeof(*out),QAPLET_ABI_VERSION,r->runtime_id,index,generation};
       ++p->snapshot.endpoints;peak(p->snapshot.endpoints,&r->io_endpoints_peak);++r->reactor_registrations;peak(r->reactor_registrations,&r->reactor_registrations_peak);
     }

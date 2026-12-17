@@ -258,7 +258,8 @@ RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "te
 RECIPE += ("scripts/sdk_node_readable.py", "scripts/node_readable_acceptance.py")
 RECIPE += ("tests/fixtures/node-oracle/fs-stream-promise-hooks-suite.json",
            "tests/fixtures/node-oracle/fs-stream-promise-hooks.cjs")
-RECIPE += ("scripts/sdk_node_stdio.py", "scripts/node_oracle.py", "tests/fixtures/node-oracle/stdio-suite.json",
+RECIPE += ("scripts/sdk_node_stdio.py", "scripts/m3_tty_console_bridge.py", "scripts/node_clack_console.py",
+           "scripts/node_oracle.py", "tests/fixtures/node-oracle/stdio-suite.json",
            "tests/fixtures/node-oracle/stdio-redirected.mjs", "tests/fixtures/node-oracle/stdio-tail.cjs",
            "tests/fixtures/node-oracle/stdio-broken.cjs", "tests/fixtures/node-oracle/stdio-input.mjs")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-stdio").rglob("*")) if path.is_file())
@@ -1585,6 +1586,13 @@ def consume(args, report, directory):
                        "timed_out": executed["timed_out"], "elapsed_seconds": elapsed},
             "commands": [executed], "artifact": identity(cli_path), "sdk_sha256": producer["sdk"]["sha256"],
             "timeout_seconds": args.timeout, "reason": "Actual CLI process uses supplied public SDK, raw OS exit and raw UTF-8 logs"})
+    if os.name == "nt":
+        from sdk_node_stdio import windows_cli_streams
+        fixture = host_path.parent / "sdk/node-stdio/windows-cli.mjs"
+        report["windows_cli_streams"] = list(windows_cli_streams(directory, cli_path, fixture))
+        failed = [case["case_id"] for case in report["windows_cli_streams"] if case["status"] != "pass"]
+        if failed:
+            raise BuildError("Windows CLI stream regression: " + ", ".join(failed))
     example_cases(args, report, directory, example_path, args.artifact.parent.resolve() / "sdk/modules", loader)
     sdk_m2_example.run_cases(args, report, directory, m2_example_path, loader, M2_RUNTIME_METADATA, M2_EXAMPLE_CASES)
     report["artifacts"][3]["sha256_after"] = sha256(m2_example_path)

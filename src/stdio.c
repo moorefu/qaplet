@@ -14,6 +14,8 @@
 #include "libc/nt/ipc.h"
 #include "libc/nt/runtime.h"
 #include "libc/nt/nt/file.h"
+#include "libc/nt/ntdll.h"
+#include "libc/nt/enum/fsinformationclass.h"
 #include "libc/nt/struct/fileaccessinformation.h"
 #include "libc/nt/struct/filemodeinformation.h"
 extern uint32_t GetFileType(int64_t);
@@ -30,7 +32,7 @@ void qaplet_stdio_classify(uint32_t stream,qaplet_stdio_info *info,int *fd,int64
     if(!type){info->error_domain=QAPLET_ERROR_DOMAIN_WIN32;info->error=GetLastError();return;}
     if(type==2 && GetConsoleMode(*handle,&mode)){info->kind=QAPLET_STDIO_CONSOLE;return;}
     info->kind=type==1 ? QAPLET_STDIO_FILE : type==3 ? QAPLET_STDIO_PIPE : QAPLET_STDIO_OTHER;
-    if(type!=1 && type!=3)return;
+    if(type!=1 && type!=3 && !(type==2 && stream==0))return;
     struct NtIoStatusBlock status={0};struct NtFileAccessInformation access={0};
     int32_t code=NtQueryInformationFile(*handle,&status,&access,sizeof(access),kNtFileAccessInformation);
     if(code<0){info->error_domain=QAPLET_ERROR_DOMAIN_WIN32;info->error=RtlNtStatusToDosError(code);return;}
@@ -39,7 +41,15 @@ void qaplet_stdio_classify(uint32_t stream,qaplet_stdio_info *info,int *fd,int64
     code=NtQueryInformationFile(*handle,&status,&file_mode,sizeof(file_mode),kNtFileModeInformation);
     if(code<0){info->error_domain=QAPLET_ERROR_DOMAIN_WIN32;info->error=RtlNtStatusToDosError(code);return;}
     int synchronous=(file_mode.Mode&0x30)!=0;
-    if(type==1)info->supported=synchronous;
+    if(type==2){
+      /* A non-console character input can be an arbitrary device. Require
+       * readable synchronous NUL on this handle, without consuming a byte. */
+      if(!synchronous)return;
+      struct {uint32_t device_type,characteristics;} device={0};
+      code=NtQueryVolumeInformationFile(*handle,&status,&device,sizeof(device),kNtFileFsDeviceInformation);
+      info->supported=code==0 && (uintptr_t)status.Information==sizeof(device) &&
+                      device.device_type==0x15u; /* FILE_DEVICE_NULL */
+    }else if(type==1)info->supported=synchronous;
     else if(!synchronous || cli){
       /* Only overlapped byte pipes use the completion backend. A write must
        * also have a known quota so one pending IRP never hides a partial chunk. */
