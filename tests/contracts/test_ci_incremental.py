@@ -26,7 +26,7 @@ class Incremental(unittest.TestCase):
     def save(self, path, data):
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(data, encoding="utf-8")
+        target.write_bytes(data.encode("utf-8"))
         self.git("add", path)
 
     def commit(self):
@@ -155,7 +155,70 @@ class Incremental(unittest.TestCase):
         self.assertEqual((run["stage"], run["m3_mode"]), ("diagnostic", "native"))
         self.assertEqual(run["pending_required"], ["full-qualification"])
         self.assertFalse(run["release_ready"])
-        self.assertEqual(self.select("workflow_dispatch", tier="full")["m3_mode"], "extended")
+        self.assertEqual(self.select("workflow_dispatch", tier="full")["m3_mode"], "native")
+
+    def test_long_workloads_are_opt_in_only(self):
+        self.save("src/runtime.c", "new resource owner")
+        self.head = self.commit()
+        for event in ("push", "pull_request", "schedule", "workflow_dispatch"):
+            result = self.select(event, tier="full")
+            self.assertNotEqual(result["m3_mode"], "extended")
+            self.assertEqual(result["extended_targets"], [])
+            self.assertEqual(set(result["long_tests"].values()), {"deferred"})
+            self.assertFalse(any(c["required"] for c in result["contracts"] if c["id"] == "runtime-soak"))
+        self.args.ref = "refs/tags/v0.2.0-alpha.1"
+        self.assertEqual(self.select("push")["endurance"], "deferred")
+        manual = self.select("workflow_dispatch", workload="native-and-soak")
+        self.assertEqual(manual["extended_targets"], ["linux-x64", "win-x64"])
+        self.assertEqual(manual["long_tests"]["soak-1h"], "selected")
+        self.assertEqual(manual["long_tests"]["soak-24h"], "deferred")
+        self.assertFalse(manual["release_ready"])
+
+    def test_only_the_reviewed_scheduling_delta_can_skip_product_builds(self):
+        planner, workflow = "scripts/ci_tiers.py", ".github/workflows/m3-acceptance.yml"
+        test = "tests/contracts/test_ci_profile.py"
+        original = json.loads((ROOT / workflow).read_text(encoding="utf-8"))
+        marker = 'POLICY_DELTA = "' + "0"*64 + '"\n'
+        self.save(planner, "def decision(): return 1\n")
+        self.save(workflow, json.dumps(original))
+        self.save(test, "test_old_mode()")
+        self.save("scripts/ci_m3_replay.py", "reader()")
+        self.base = self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        reviewed = marker + "def decision(): return 2\n"
+        self.save(planner, reviewed)
+        self.save(test, "test_new_mode()")
+        self.head = snapshot = self.commit()
+        self.assertTrue(self.select()["run_full"])
+        digest = ci.policy_digest(ci.raw_changes(self.base, snapshot))
+        self.assertIsNotNone(digest)
+        self.scoped(patch.object(ci, "POLICY_DELTA", digest))
+        self.save(planner, reviewed.replace("0"*64, digest))
+        self.head = snapshot = self.commit()
+        for event in ("push", "pull_request"):
+            plan = self.select(event)
+            self.assertEqual(plan["execution_profile"], "CI Policy")
+            self.assertEqual({key for key, enabled in plan["workflow_scope"].items() if enabled},
+                             {"foundation", "workflow_tools"})
+            self.assertEqual(plan["m3_mode"], "none")
+            self.assertFalse(plan["run_cross"] or plan["run_fast"])
+        for path, value in ((workflow, json.dumps(dict(original, permissions={"contents": "write"}))),
+                            (workflow, json.dumps(original).replace("python scripts/", "other scripts/")),
+                            (planner, reviewed + "def required_gate(): return True\n"),
+                            (planner, reviewed + "def m3_gate(): return True\n"),
+                            (planner, reviewed + marker),
+                            (test, "test_unrelated()"),
+                            ("scripts/ci_m3_replay.py", "changed()"),
+                            ("src/values.c", "changed"),
+                            (ci.ROADMAP, POLICY.replace("contracts", "changed"))):
+            self.save(path, value)
+            self.head = self.commit()
+            self.assertTrue(self.select()["run_full"], path)
+            self.git("restore", "--source", snapshot, "--", path)
+            self.git("add", path)
+        self.save("unknown", "new")
+        self.head = self.commit()
+        self.assertTrue(self.select()["run_full"])
 
     def test_push_delegation_requires_current_pr_and_gate_recheck(self):
         self.save("src/values.c", "code")

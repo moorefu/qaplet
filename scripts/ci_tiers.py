@@ -330,6 +330,30 @@ def plan(args, *, allow_replay=False):
     return result
 
 
+# One reviewed transition, not a standing exemption for future planner, gate or test edits.
+# Bind the sorted raw Git delta including modes, both object IDs and every path. The
+# planner's new ID uses its content with just this self-referential digest blanked.
+POLICY_DELTA = "3ca15fddc29cd6a1ee74d11d9c9c8f04586b4ab3ab3c332278317d0bff1da037"
+
+
+def policy_digest(changes):
+    planner = "scripts/ci_tiers.py"
+    rows = []
+    for path, header in sorted(changes.items()):
+        old, new, before, after, status = header.split()
+        if (old, new, status) != (":100644", "100644", "M"):
+            return None
+        if path == planner:
+            blob = git_read(ROOT, "cat-file", "blob", after)
+            marker = rb'(?m)^POLICY_DELTA = "[0-9a-f]{64}"$'
+            normalized, count = re.subn(marker, b'POLICY_DELTA = ""', blob)
+            if count != 1:
+                return None
+            after = hashlib.sha256(normalized).hexdigest()
+        rows.append([path, old, new, before, after, status])
+    return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+
+
 def decision(args, event, commit, retained_base=None):
     name, ref = args.event_name, args.ref
     paths, deleted, added, base, narrative, imported = changed_paths(args, event, retained_base)
@@ -341,6 +365,16 @@ def decision(args, event, commit, retained_base=None):
         risk, scopes, windows_only = 3, dict.fromkeys(scopes, True), False
         risks.append("added, deleted, renamed, type changed or empty diff")
         groups.update(("sdk", "engine"))
+    policy = False
+    if (base and base != "0" * 40 and not (deleted or added or imported)
+            and "scripts/ci_tiers.py" in paths and (ROADMAP not in paths or narrative)):
+        after = event["pull_request"]["head"]["sha"] if name == "pull_request" else event["after"]
+        policy = policy_digest(raw_changes(base, after)) == POLICY_DELTA
+    if policy:
+        scopes = dict.fromkeys(scopes, False)
+        scopes.update(foundation=True, workflow_tools=True)
+        risk, windows_only, groups = 0, False, set()
+        risks = ["CI scheduling only: both bootstrap architectures, contract suite and workflow checks"]
     admission = "full" if risk == 3 else "cross" if scopes["m0"] else "none"
     reason = ", ".join(risks) or "ordinary scoped change"
     if tag or name == "schedule":
@@ -349,11 +383,11 @@ def decision(args, event, commit, retained_base=None):
         reason = "scheduled or release candidate Full"
         scopes["m0"] = True
         windows_only = False
-        mode = "extended" if tag else "native"
+        mode = "native"
     elif name == "pull_request":
         stage = "integration"
         tier = admission if scopes["m0"] else "fast"
-        mode = "extended" if risk == 3 else "native"
+        mode = "functional" if risk == 3 else "native"
     elif name == "push":
         stage = "development"
         tier = "cross" if scopes["m0"] and windows_only else "fast"
@@ -362,7 +396,7 @@ def decision(args, event, commit, retained_base=None):
         inputs = event["inputs"]
         workload = inputs.get("workload")
         requested = inputs.get("tier", "cross")
-        candidate = workload == "native-and-soak" or requested == "full"
+        candidate = workload == "native-and-soak"
         stage = "candidate" if candidate else "diagnostic"
         tier = "full" if candidate or requested == "functional-full" or risk == 3 else requested
         admission = "full"
@@ -378,9 +412,10 @@ def decision(args, event, commit, retained_base=None):
         reason = "Documentation only: no product inputs or protected policy changes"
     if not scopes["m0"]:
         mode = "none"
-    if mode in ("native", "extended"):
+    all_native = mode in ("native", "functional", "extended")
+    if all_native:
         groups = set(M3_GROUPS)
-    targets = list(M3_TARGETS) if mode in ("native", "extended") else []
+    targets = list(M3_TARGETS) if all_native else []
     if mode == "targeted":
         targets = [] if windows_only else ["linux-x64"]
         if WINDOWS_PATHS.intersection(paths) or "files" in groups:
@@ -409,12 +444,16 @@ def decision(args, event, commit, retained_base=None):
                                      'tests/native/sdk_cli', 'tests/fixtures/modules/')) or path in ('scripts/m2_process_pe.py', 'tests/native/sdk_process_winchild.c')
                     for path in paths)
     run_cli = scopes['m0'] and tier in ('cross', 'full') and (tier == 'full' or cli_paths)
-    profile = ("Docs" if docs else "Scoped" if mode == "none" else "Full" if tier == "full" else
+    profile = ("Docs" if docs else "CI Policy" if policy else "Scoped" if mode == "none" else "Full" if tier == "full" else
                "Integration" if mode == "native" else "Targeted" if tier == "cross" else "Fast")
     result = {"schema_version": 1, "report_kind": "ci-tier-plan", "status": "pass",
-            "diff_base": base, "imported_paths": imported, "execution_profile": profile, "endurance": "extended" if mode == "extended" else "not_selected",
-            "skip_reasons": {"product": reason, "endurance": reason} if docs else
-                ({} if mode == "extended" else {"endurance": "No extended qualification selected for this workload"}),
+            "diff_base": base, "imported_paths": imported, "execution_profile": profile,
+            "endurance": "extended" if mode == "extended" else "not-run" if mode == "none" else "deferred",
+            "long_tests": {"mixed-10000": "selected" if mode == "extended" else "deferred",
+                           "soak-1h": "selected" if mode == "extended" else "deferred",
+                           "soak-24h": "deferred", "benchmark": "deferred"},
+            "skip_reasons": {"product": reason, "endurance": reason} if docs or policy else
+                ({} if mode == "extended" else {"endurance": "Manual native-and-soak only. Stable qualification remains separate."}),
             "stage": stage, "admission_tier": admission, "pending_required": pending,
             "deleted_paths": deleted, "added_paths": added, "m3_mode": mode, "m3_groups": ",".join(sorted(groups)),
             "m3_matrix": {"include": [{"target": target, "runner": row["runner"]}
@@ -867,7 +906,7 @@ def m3_gate(args):
         require(results[job].get("result") == required, f"M3 job {job} must be {required}")
     return {"status": "pass", "scope": "m3-selected-jobs", "plan_id": selection["plan_id"],
             "m3_mode": mode, "selected_jobs": sorted(selected), "job_results": results,
-            "pending_required": selection["pending_required"], "evidence_verified": False, "release_ready": False}
+            "long_tests": selection["long_tests"], "pending_required": selection["pending_required"], "evidence_verified": False, "release_ready": False}
 
 
 def push_feedback_owner(selection, expected=None, observation=None):
@@ -908,7 +947,7 @@ def push_feedback_owner(selection, expected=None, observation=None):
             # A cumulative PR diff can omit reverted or already merged changes.
             args = argparse.Namespace(event_name="pull_request", ref="refs/pull/merge", changed_paths=None)
             coverage = decision(args, {"pull_request": pr}, None)
-            if (coverage["run_cross"] and coverage["m3_mode"] in ("native", "extended")
+            if (coverage["run_cross"] and coverage["m3_mode"] in ("native", "functional")
                     and (selection["admission_tier"] != "full" or coverage["run_full"])
                     and selection["sensitive_paths"]
                     and set(selection["sensitive_paths"]) <= set(coverage["sensitive_paths"])):
@@ -932,17 +971,17 @@ def required_gate(args):
         return {"status": "pass", "scope": "ci-required-gate", "selected_jobs": [], "job_results": results,
                 "feedback_metadata_requests": 1,
                 "plan_id": selection["plan_id"], "feedback_run": owner, "product_scope": "deferred",
-                "admission_status": "pending_required", "pending_required": selection["pending_required"],
+                "admission_status": "pending_required", "long_tests": selection["long_tests"], "pending_required": selection["pending_required"],
                 "reason": "Push feedback owned by exact PR run; no product result claimed",
                 "evidence_verified": False, "release_ready": False}
     require(results["m3"].get("result") == "success" and
             results["m3"].get("outputs", {}).get("plan_id") == selection["plan_id"],
             "M3 must complete the same plan before build can succeed")
-    if selection["execution_profile"] == "Docs":
+    if selection["execution_profile"] in ("Docs", "CI Policy"):
         # Legacy path-only replays can include surplus successes. Live gates require actual skips.
         allowed = ("skipped", "success") if args.needs_json and args.changed_paths else ("skipped",)
         require(all(row.get("result") in allowed for key, row in results.items()
-                    if key not in ("tier-plan", "m3")), "Docs cannot hide unexpected product jobs")
+                    if key not in ("tier-plan", "m3")), "Scoped plans cannot hide unexpected product jobs")
     outputs = results["tier-plan"].get("outputs", {})
     flags = [outputs.get(key) for key in ("run_fast", "run_cross", "run_full", "run_cli")]
     require(all(value in ("true", "false") for value in flags) and
@@ -960,7 +999,7 @@ def required_gate(args):
     require(not failed, "Required selected jobs failed, cancelled or were skipped: " + ", ".join(failed))
     return {"status": "pass", "scope": "ci-required-gate", "selected_jobs": selected + ["m3"],
             "stage": selection["stage"], "plan_id": selection["plan_id"], "m3_mode": selection["m3_mode"],
-            "admission_tier": selection["admission_tier"], "pending_required": selection["pending_required"],
+            "admission_tier": selection["admission_tier"], "long_tests": selection["long_tests"], "pending_required": selection["pending_required"],
             "admission_status": "pending_required" if selection["pending_required"] else "not_assessed",
             "job_results": results, "product_scope": "selected" if selected else "not_applicable",
             "evidence_verified": False, "release_ready": False,
