@@ -29,9 +29,34 @@ printf 'Hello Qaplet!\n' > input.txt
 
 成功时打印 `converted`，输出文件内容为 `HELLO QAPLET!`。缺少必填参数退出 1，输入文件不存在退出 2。WSL 可能将 MZ 文件交给 Windows，此时用 `bash ./my-app.com` 或 `bash ./qaplet.com` 加上相同参数。Linux 使用 Shell 启动 APE，可在私有可写的临时目录落地加载器缓存。未承诺原生 execve 或无辅助文件。
 
-开发入口只接受至多 16 MiB 的上述 ASCII STORE 子集和 `.mjs`、`.cjs` 入口。启动时分块校验全包，保留只读索引及逐成员摘要，加载时按需读取并复核。每次调用仅挂载一份包。模块经原有 Node 兼容解析器加载，包外缺失依赖不从宿主补齐。ESM 身份分别为 `qjb://0000000000000001/app/…` 和 `qaplet://app/…`。支持以模块方式加载 JSON。普通 `node:fs` 文件名仍访问宿主。当前不支持用它读取挂载 URL，保留 URL 字符串拒绝落到宿主路径。应用不受沙箱隔离。
+开发入口只接受至多 16 MiB 的上述 ASCII STORE 子集和 `.mjs`、`.cjs` 入口。启动时分块校验全包，保留只读索引及逐成员摘要，加载时按需读取并复核。每次调用仅挂载一份包。模块经原有 Node 兼容解析器加载，包外缺失依赖不从宿主补齐。ESM 身份分别为 `qjb://0000000000000001/app/…` 和 `qaplet://app/…`。支持以模块方式加载 JSON。普通 `node:fs` 文件名仍访问宿主。已发布的 Alpha.1 不支持挂载 URL 读取。Alpha.2 开发版的只读子集见下文。应用不受沙箱隔离。
 
 文件模式已知差异 P2 见 [缓存重载样例](../../tests/fixtures/portable-preview/metadata.cjs)。使用 `qaplet.com run --compat=node tests/fixtures/portable-preview/metadata.cjs` 和 Node 24.21.0 分别运行。删除 `require.cache` 后，含默认导出的 ESM 在 Qaplet 中复用包装对象，Node 重建包装对象。两者默认导出对象身份不变，模块只求值一次。
+
+## Alpha.2 开发版
+
+从已构建的宿主生成应用可在 Windows x64、Debian x64 和 Ubuntu x64 上使用相同的 Python 命令。仅从源码构建宿主仍需要锁定的 Ubuntu 工具链。使用当前开发脚本，勿混用旧发行脚本。以下操作使用开发版 CLI。查看与校验针对可运行的外部包子集，不执行应用。校验同时检查可移植限制，未签名。查看内嵌包和更细的拒绝分类仍用 Python。
+
+```sh
+./qaplet.com inspect commander.qjb --json
+./qaplet.com verify commander.qjb
+python3 scripts/qjb.py pack examples/install-bootstrap -o install.qjb
+./qaplet.com run install.qjb -- demo-one
+python3 scripts/qjb_preview.py compile install.qjb --host app-host.com -o install.com
+./install.com demo-two
+```
+
+在私有、可写、无并发修改的工作目录中运行示例。安装应用递归复制包内 `assets/` 至全新的单层目录名。仅接受字母或数字开头、最长 63 字符的 ASCII 名称，后续还允许点、短横线及下划线，拒绝设备名及尾点。目标已存在即退出 1。参数数量错误退出 2。中途写入失败会尝试清理本次创建的目录，不保证崩溃原子性。仅用于可信内容，不解压不可信外部压缩包，不运行安装脚本。
+
+```js
+import { readFile, readdir } from 'node:fs/promises';
+import { URL } from 'node:url';
+const assets = new URL('./assets/', import.meta.url);
+console.log(await readdir(assets));
+console.log(await readFile(new URL('welcome.txt', assets), 'utf8'));
+```
+
+使用模块相对 URL 或其规范 href，保留大小写及百分号编码。普通字符串相对路径仍指向宿主工作目录。包内支持 `readFile`、`stat`、`lstat`、单层 `readdir`（包括 Dirent）的同步、回调与 Promise 形式，另有 `existsSync`。目录由文件前缀推导，时间等宿主元数据无实际含义。异步读取在运行时线程排队，仍受整文件、目录和内存限额约束。包内写操作拒绝，未提供包内文件描述符、流或递归 readdir。应用读写宿主的能力保持不变。
 
 ## 单文件中的 QJB
 
