@@ -825,6 +825,20 @@ def efficiency(args):
         "network_requests": 0, "p50_seconds": None, "p95_seconds": None}
 
 
+def actions_metadata(repository, endpoint, timeout=30):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        raise ValueError("Actual Actions repository required")
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "qaplet-ci-efficiency"}
+    if os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+    request = urllib.request.Request("https://api.github.com/repos/" + repository + "/actions/" + endpoint, headers=headers)
+    with urllib.request.build_opener(NoReferenceRedirect()).open(request, timeout=timeout) as response:
+        data = response.read(4 * 1024 * 1024 + 1)
+    if len(data) > 4 * 1024 * 1024:
+        raise ValueError("Efficiency metadata exceeds bounded response")
+    return data
+
+
 def efficiency_actions(args):
     """Bounded, read-only current-run metadata; tokens never leave api.github.com."""
     run_id = os.environ.get("GITHUB_RUN_ID", "")
@@ -832,15 +846,8 @@ def efficiency_actions(args):
     if not run_id.isdigit() or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
         raise ValueError("Actual Actions run/repository environment required")
     args.output_dir.mkdir(parents=True, exist_ok=False)
-    headers = {"Accept": "application/vnd.github+json", "User-Agent": "qaplet-ci-efficiency"}
-    if os.environ.get("GITHUB_TOKEN"):
-        headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
     for name, suffix in (("run", ""), ("jobs", "/jobs?per_page=100")):
-        request = urllib.request.Request("https://api.github.com/repos/" + repository + "/actions/runs/" + run_id + suffix, headers=headers)
-        with urllib.request.build_opener(NoReferenceRedirect()).open(request, timeout=30) as response:
-            data = response.read(4 * 1024 * 1024 + 1)
-        if len(data) > 4 * 1024 * 1024:
-            raise ValueError("Efficiency metadata exceeds bounded response")
+        data = actions_metadata(repository, "runs/" + run_id + suffix)
         (args.output_dir / (name + ".json")).write_bytes(data)
     args.input_response, args.jobs_response = args.output_dir / "run.json", [args.output_dir / "jobs.json"]
     if read_json(args.jobs_response[0]).get("total_count", 0) > 100:
