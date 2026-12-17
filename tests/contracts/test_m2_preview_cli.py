@@ -453,7 +453,10 @@ class PreviewCLI(unittest.TestCase):
             raw = json.dumps(dict(supply, **changes)).encode()
             Path(args.preview_supply_report).write_bytes(raw)
             args.preview_supply_sha256 = digest(raw)["sha256"]
+            # A previous selected_catalog run may have materialized the current
+            # checkout's CLI_CASES. Derive the full catalog from the R1 tree.
             with (patch.object(sdk, "ROOT", checkout), patch.object(release_version, "ROOT", checkout),
+                  patch.object(sdk, "CLI_CASES", sdk.producer_cli_cases()),
                   patch.object(capabilities, "generate", check_headers)):
                 return matrix.preview_contract(args, producer, build, self.root, {})
 
