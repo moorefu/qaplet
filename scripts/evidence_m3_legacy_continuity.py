@@ -9,7 +9,7 @@ import re
 from core_gate import Evidence, interval, normalized, require, same, unique
 from m2_native_matrix import validate_cycle, validate_examples
 from m3_ci import (CYCLE_ARTIFACT, CYCLE_BUILD, CYCLE_TARGETS, CYCLE_TIMEOUT, PRODUCER,
-                   read_cycle_original, verify_cycle_console, verify_cycle_samples, verify_cycle_supply)
+                   DARWIN_CYCLE_TARGETS, read_cycle_original, verify_cycle_console, verify_cycle_supply)
 from m3_native_matrix import CI_SUPPLY, TARGETS, validate_loader
 import sdk
 import sdk_legacy
@@ -115,27 +115,32 @@ def raw_command(evidence, command, directory, leaf):
     return streams
 
 
-def verify_darwin_host(evidence, lane, incoming, prefix, directory, target):
-    if not target.startswith("darwin-"):
-        require(lane["commands"] == [], "Unexpected host probe for non-Darwin native lane")
-        return []
+def verify_darwin_probes(evidence, host, commands, prefix, path, target):
     keys = ("sysctl.proc_translated", "hw.optional.arm64")
     expected = ({"exit_code": 0, "stdout": "0\n", "stderr": ""},
                 {"exit_code": 0, "stdout": "1\n", "stderr": ""}) if target == "darwin-arm64" else (
         {"exit_code": 1, "stdout": "", "stderr": f"sysctl: unknown oid '{keys[0]}'\n"},
         {"exit_code": 1, "stdout": "", "stderr": f"sysctl: unknown oid '{keys[1]}'\n"},
     )
-    require(lane["host"]["translation"] == dict(zip(keys, expected)), "Darwin native architecture observations differ")
-    raw = normalized(incoming["evidence_directory"])
+    require(host["translation"] == dict(zip(keys, expected)), "Darwin native architecture observations differ")
+    require(len(commands) == 2, "Missing Darwin native host probe")
+    for key, outcome, command in zip(keys, expected, commands):
+        require(command["argv"] == ["/usr/sbin/sysctl", "-n", key] and command["cwd"] == prefix
+                and command["timed_out"] is False and type(command["exit_code"]) is int
+                and command["exit_code"] == outcome["exit_code"], "Darwin native host probe differs")
+        require(raw_command(evidence, command, path, key) == [outcome[name].encode() for name in ("stdout", "stderr")],
+                "Darwin native host probe output differs")
+
+
+def verify_darwin_host(evidence, lane, incoming, prefix, directory, target, *, raw=None):
+    if not target.startswith("darwin-"):
+        require(lane["commands"] == [], "Unexpected host probe for non-Darwin native lane")
+        return []
+    if raw is None:
+        raw = normalized(incoming["evidence_directory"])
     probes = incoming["commands"][:2]
     for commands, path in ((lane["commands"], directory), (probes, raw)):
-        require(len(commands) == 2, "Missing Darwin native host probe")
-        for key, outcome, command in zip(keys, expected, commands):
-            require(command["argv"] == ["/usr/sbin/sysctl", "-n", key] and command["cwd"] == prefix
-                    and command["timed_out"] is False and type(command["exit_code"]) is int
-                    and command["exit_code"] == outcome["exit_code"], "Darwin native host probe differs")
-            require(raw_command(evidence, command, path, key) == [outcome[name].encode() for name in ("stdout", "stderr")],
-                    "Darwin native host probe output differs")
+        verify_darwin_probes(evidence, lane["host"], commands, prefix, path, target)
     return probes
 
 
@@ -296,8 +301,8 @@ def verify_legacy(evidence, prefix, target, lane, handoff, producer):
             "public_examples": examples, "optional_unavailable": unavailable}
 
 
-def verify_c9_run(evidence, prefix, target, lane, handoff, producer, mode, count, invoked):
-    directory = f"{prefix}/{RESULTS}/m2-c9"
+def verify_c9_run(evidence, prefix, target, lane, handoff, producer, mode, count, invoked, product_checkout):
+    directory = f"{prefix}/{RESULTS}/{lane['scope']}"
     row = lane["cycles"][mode]
     ref = evidence.bound(f"{directory}/{mode}.json", row["result"])
     child = evidence.report(ref, "qaplet-m2-cycles", {"run"})
@@ -330,8 +335,9 @@ def verify_c9_run(evidence, prefix, target, lane, handoff, producer, mode, count
     expected = [*launch, executable, "--" + mode, str(count)]
     if mode == "mixed":
         expected += [executable, launch[0] if launch else "-", str(work / "input.bin")]
+    probes = verify_darwin_host(evidence, lane, child, prefix, directory, target, raw=normalized(str(raw)))
     require(case["status"] == "pass" and case["required"] is True and case["artifact"] == lane["artifact"]
-            and child["commands"] == [command] and command["exit_code"] == 0, "Historical C9 execution did not pass")
+            and child["commands"] == [*probes, command] and command["exit_code"] == 0, "Historical C9 execution did not pass")
     command_interval(child, command, command["timeout_seconds"])
     progress_ref = case["progress"]
     progress = read_cycle_original(evidence, progress_ref, work / "cycles-progress.ndjson")
@@ -344,13 +350,26 @@ def verify_c9_run(evidence, prefix, target, lane, handoff, producer, mode, count
         require(stdout == progress and not stderr, "Historical C9 stdout differs from authoritative progress")
         if mode == "mixed":
             require(evidence.read(str(work / "input.bin")) == b"I\0\xffN\n", "Historical C9 mixed input differs")
-    observations = validate_cycle(child, producer, evidence, mode, count)
+    observations = validate_cycle(child, producer, evidence, mode, count, product_checkout=product_checkout)
     require(observations == row["observations"] and type(observations["requested"]) is int
             and observations["requested"] == observations["completed"] == count
             and type(observations["fixture_protocol_version"]) is int and observations["fixture_protocol_version"] == 9
             and observations["native_cleanup_complete"] is True, "Historical C9 final observations contradict raw replay")
-    verify_cycle_samples(progress, mode, count, windows=windows)
     return {"status": "pass", "result": ref, "progress": progress_ref, "observations": observations}
+
+
+def cycle_scope(target, checkout):
+    if target in CYCLE_TARGETS:
+        return "m2-c9"
+    # The original C workflow never ran C9 on Darwin. Select the supplement
+    # from the authenticated product checkout, never from the submitted lanes.
+    if target in DARWIN_CYCLE_TARGETS:
+        from release_alpha import TARGET
+        from workflow_support import parse_evidence_json
+        matrix = parse_evidence_json((checkout / "compat/matrix.json").read_bytes())
+        if matrix["identity"]["version"] == TARGET:
+            return "m2-darwin-c9"
+    return None
 
 
 def verify_target(originals, prefix, target, provider, handoff):
@@ -368,8 +387,9 @@ def verify_target(originals, prefix, target, provider, handoff):
             and producer["sdk"]["sha256"] == handoff["sdk"], "Legacy Ubuntu producer differs from its provider lineage")
     report = {"status": "pass", "target": target, "producer": producer_ref, "lineage": legacy["lineage"],
               "legacy_sdk": {"lane": legacy_ref, **verify_legacy(evidence, prefix, target, legacy, handoff, producer)}}
-    if target in CYCLE_TARGETS:
-        c9_ref, lane = lane_at(evidence, prefix, target, "m2-c9", provider, handoff)
+    scope = cycle_scope(target, originals.product_checkout)
+    if scope:
+        c9_ref, lane = lane_at(evidence, prefix, target, scope, provider, handoff)
         require(lane["host"] == legacy["host"] and lane["ci"] == legacy["ci"], "Historical C9 runner differs from legacy SDK")
         require(set(lane["cycles"]) == {mode for mode, _ in MODES} and len(lane["invocations"]) == len(MODES),
                 "Complete historical C9 lifecycle and mixed originals required")
@@ -383,7 +403,7 @@ def verify_target(originals, prefix, target, provider, handoff):
             require(same(reference, identity_record), "Historical C9 lane supply differs: " + key)
         report["historical_c9"] = {"status": "pass", "lane": c9_ref, "fixture": fixture, "artifact": artifact,
                                    "cycles": {mode: verify_c9_run(evidence, prefix, target, lane, handoff, producer,
-                                                                  mode, count, invoked)
+                                                                  mode, count, invoked, originals.product_checkout)
                                               for (mode, count), invoked in zip(MODES, lane["invocations"])}}
     report["verified_raw_references"] = len(evidence.index)
     return report

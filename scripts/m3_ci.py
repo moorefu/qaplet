@@ -63,7 +63,6 @@ import m3_stream_budget_c
 import m3_stream_c
 import m3_util_console_c
 import m3_tty
-from m2_fixture_binding import verify_link_inputs
 from m2_native_matrix import validate_cycle
 from m3_native_matrix import (CURRENT_CI_SCOPE, Originals, TARGETS, catalog, current_ci_suites,
                              recorded_path, same_actual_leaf, verify_profile_probe, verify_signed_acquisition)
@@ -86,6 +85,7 @@ LOADER_MANIFEST = 'loaders/helpers.json'
 BOOTSTRAP = 'startup/build-info.json'
 LINEAGE = 'lineage.json'
 CYCLE_TARGETS = ('linux-x64', 'linux-arm64', 'win-x64')
+DARWIN_CYCLE_TARGETS = ('darwin-x64', 'darwin-arm64')
 CYCLE_BUILD = 'm2-cycles/build.json'
 CYCLE_ARTIFACT = 'm2-cycles/artifacts/qaplet-m2-cycles.com'
 CYCLE_TIMEOUT = 300
@@ -270,7 +270,8 @@ def verify_cycle_supply(supply, lineage, evidence, *, product_checkout=ROOT, ori
 
     external = PurePosixPath(fixture['external_directory'])
     expected = {row['file']: row for row in producer['sdk']['components']}
-    expected['sdk/cycles.c'] = identity(product_checkout / 'tests/native/sdk_m2_cycles.c')
+    from sdk_m2_cycles import cycle_sources, verify_cycle_sources
+    expected.update(cycle_sources(product_checkout))
     retained = set()
     for row in fixture['compiler_inputs']:
         name = PurePosixPath(row['original']['path']).relative_to(external).as_posix()
@@ -279,20 +280,7 @@ def verify_cycle_supply(supply, lineage, evidence, *, product_checkout=ROOT, ori
         evidence.read(row['retained'])
         retained.add(name)
     require(retained == set(expected), 'C9 retained compiler inputs must include the complete SDK and both CPU archives')
-    compiler = str(PurePosixPath(fixture['native_toolchain']['tree']) / 'bin/cosmocc')
-    calls = [row for row in fixture['commands'] if row['argv'][0] == compiler]
-    require(len(calls) == 2 and all(row['exit_code'] == 0 and row['timed_out'] is False for row in calls),
-            'Historical C9 source compile/link commands are incomplete')
-    compile_call, link = calls
-    sdk_root = external / 'sdk'
-    work = PurePosixPath(compile_call['cwd'])
-    obj = str(work / 'cycles.o')
-    require(compile_call['argv'] == [compiler, '-Os', '-D_GNU_SOURCE', '-I' + str(sdk_root / 'include'),
-            '-I' + str(sdk_root), '-ffile-prefix-map=' + str(external) + '=external', '-c', str(sdk_root / 'cycles.c'),
-            '-o', obj], 'Historical C9 compiler argv differs from the fixed fixture inputs')
-    require(link['cwd'] == str(work) and link['argv'][-1] == packing['repacked_output']['path'] ==
-            str(work / 'qaplet-m2-cycles.com'), 'Historical C9 link output differs from the audited repack destination')
-    verify_link_inputs(link['argv'], compiler, [obj], str(sdk_root / 'lib/libqaplet.a'), ())
+    verify_cycle_sources(fixture, product_checkout)
     return producer_id, producer, fixture_id, artifact_id
 
 
@@ -303,7 +291,8 @@ def read_cycle_original(evidence, reference, path):
     return evidence.read(reference)
 
 
-def verify_cycle_console(child, recorded, raw, work, launch, progress, evidence, *, supervisor_prefix=None):
+def verify_cycle_console(child, recorded, raw, work, launch, progress, evidence, *,
+                         supervisor_prefix=None, timeout=CYCLE_TIMEOUT):
     argv_file, native_file = work / 'console-argv.json', work / 'console-command.json'
     native_stdout, native_stderr = work / 'conpty.stdout.log', work / 'conpty.stderr.log'
     stdout, stderr = raw / 'console-supervisor.stdout.log', raw / 'console-supervisor.stderr.log'
@@ -312,10 +301,10 @@ def verify_cycle_console(child, recorded, raw, work, launch, progress, evidence,
         supervisor_prefix = [sys.executable, str(ROOT / 'scripts/sdk_m2_cycles.py')]
     supervisor = [*supervisor_prefix, 'console-child',
                   '--argv-file', str(argv_file), '--work', str(work), '--native-report', str(native_file),
-                  '--timeout', str(CYCLE_TIMEOUT)]
+                  '--timeout', str(timeout)]
     require(recorded['argv'] == supervisor and recorded['cwd'] == str(work) and
             recorded['stdout_log'] == str(stdout) and recorded['stderr_log'] == str(stderr) and
-            recorded['timeout_seconds'] == CYCLE_TIMEOUT + 15,
+            type(recorded['timeout_seconds']) is int and recorded['timeout_seconds'] == timeout + 15,
             'C9 Windows supervisor command or raw paths differ')
     paths = (argv_file, native_file, input_file, stdout, stderr, native_stdout, native_stderr)
     originals = child['console_originals']
@@ -326,7 +315,7 @@ def verify_cycle_console(child, recorded, raw, work, launch, progress, evidence,
     native = json.loads(data[native_file])
     require(native == child['native_command'] and native['argv'] == launch and native['cwd'] == str(work) and
             native['stdout_log'] == str(native_stdout) and native['stderr_log'] == str(native_stderr) and
-            native['timeout_seconds'] == CYCLE_TIMEOUT and
+            type(native['timeout_seconds']) is int and native['timeout_seconds'] == timeout and
             native['api'] == 'CreatePseudoConsole + CreateProcessW + ResizePseudoConsole (private fixture, no shell)' and
             native['resize_order_fixture'] is False and native['actions'] == [],
             'C9 Windows native ConPTY command differs from the original route')
@@ -346,68 +335,6 @@ def verify_cycle_console(child, recorded, raw, work, launch, progress, evidence,
     title = rb'\x1b\]0;' + re.escape(launch[0].encode('utf-8')) + rb'(?:\x07|\x1b\\)'
     require(re.fullmatch(csi + title + csi + rb'\x1b\[\?25h', data[native_stdout]) is not None,
             'C9 Windows ConPTY stdout does not contain the selected APE terminal framing')
-
-
-def verify_windows_cycle_observer(samples, mode):
-    ready, baseline, *progress, final = samples
-    require([ready['type'], baseline['type'], final['type']] == ['ready', 'os-baseline', 'final'] and
-            all(row['type'] == 'progress' for row in progress), 'C9 Windows post-warmup OS baseline missing')
-    ids = ('process_id', 'owner_thread_id')
-    resources = ('os_handles_before', 'os_threads_before')
-    zeros = ('baseline_keepalive_tokens', 'quiescent_helpers', 'quiescent_workers', 'quiescent_keepalive_tokens')
-    for sample in samples:
-        require(all(type(sample[key]) is int and sample[key] > 0 and sample[key] == ready[key] for key in ids) and
-                type(sample['fixture_protocol_version']) is int and sample['fixture_protocol_version'] == 9 and
-                sample['observer_identity_verified'] is True and type(sample['observer_resolutions']) is int and
-                sample['observer_resolutions'] == 1 and sample['os_resource_source'] == 'GetProcessHandleCount+Toolhelp32Threads' and
-                all(type(sample[key]) is int and sample[key] == 0 for key in zeros),
-                'C9 Windows native observer identity or token/worker/helper cleanup differs')
-    require(all(type(ready[key]) is int and ready[key] > 0 for key in resources) and
-            all(type(sample[key]) is int and sample[key] > 0 and sample[key] == baseline[key]
-                for sample in (baseline, *progress, final) for key in resources) and
-            all(final['os_initial_' + key] == ready['os_' + key + '_before'] and
-                type(final['os_' + key + '_after']) is int and
-                0 < final['os_' + key + '_after'] <= baseline['os_' + key + '_before'] for key in ('handles', 'threads')) and
-            all(sample['warmup_instances'] == 3 for sample in (baseline, *progress, final)),
-            'C9 Windows initial/frozen OS handle or thread observations differ')
-    for sample in (*progress, final):
-        completed = sample['completed']
-        instances = sample['runtime_instances']
-        require(type(completed) is int and type(instances) is int and instances == completed and
-                sample['native_cleanup_complete'] is True and type(sample['baseline_checks']) is int and
-                sample['baseline_checks'] >= completed,
-                'C9 Windows physical Runtime or baseline barriers incomplete')
-        if mode == 'mixed':
-            resources = ('work', 'events', 'timer', 'stdio', 'tty', 'child_reaped', 'child_eof', 'producer_joined')
-            require(all(type(sample[key]) is int and sample[key] == completed for key in resources),
-                    'C9 Windows mixed physical resource barriers incomplete')
-            # The fixture selects normal, cancelled, and error outcomes by i % 3.
-            outcomes = tuple(sample[key] for key in ('normal', 'cancelled', 'errors'))
-            expected = ((completed + 2) // 3, (completed + 1) // 3, completed // 3)
-            require(all(type(value) is int for value in outcomes) and outcomes == expected,
-                    'C9 Windows mixed outcome counts differ from the fixture sequence')
-
-
-def verify_cycle_samples(progress, mode, count, *, windows):
-    # Lifecycle and mixed emit after teardown every 100 cycles and at completion,
-    # with additional time-based samples possible between those milestones.
-    missing_milestones = set(range(100, count + 1, 100)) | {count}
-    samples = [json.loads(line) for line in progress.splitlines()]
-    for sample in samples:
-        if sample['type'] != 'progress':
-            continue
-        completed = sample.get('completed')
-        version = sample.get('fixture_protocol_version')
-        counters = (sample.get(key) for key in ('created', 'runtime_instances', 'closed', 'quiescent', 'destroyed'))
-        failed = sample.get('failed')
-        require(type(version) is int and version == 9 and type(completed) is int and 0 < completed <= count and
-                all(type(value) is int and value == completed for value in counters) and
-                sample.get('native_cleanup_complete') is True and type(failed) is int and failed == 0,
-                'C9 progress cleanup protocol, barriers or failure count differ')
-        missing_milestones.discard(completed)
-    require(not missing_milestones, f'C9 progress milestones missing: {sorted(missing_milestones)}')
-    if windows:
-        verify_windows_cycle_observer(samples, mode)
 
 
 def run_legacy_cycles(args, report, output, supply, lineage, loader):
@@ -457,8 +384,13 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
                 launch = [*loader, artifact['path'], '--' + mode, str(count)]
                 if mode == 'mixed':
                     launch += [artifact['path'], loader[0] if loader else '-', str(work / 'input.bin')]
+                probes = []
+                if system == 'Darwin':
+                    from evidence_m3_legacy_continuity import verify_darwin_host
+                    probes = verify_darwin_host(evidence, report, child, str(ROOT), str(output),
+                                                args.target, raw=str(raw))
                 require(case['status'] == 'pass' and case['required'] is True and case['artifact'] == artifact and
-                        child['commands'] == [recorded] and type(recorded['exit_code']) is int and
+                        child['commands'] == [*probes, recorded] and type(recorded['exit_code']) is int and
                         recorded['exit_code'] == 0 and recorded['timed_out'] is False,
                         'C9 child command differs from its own successful execution')
                 progress = read_cycle_original(evidence, case['progress'], work / 'cycles-progress.ndjson')
@@ -476,7 +408,6 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
                 require(type(protocol) is int and protocol == 9, 'C9 native evidence requires fixture protocol 9')
                 require(observed['requested'] == count,
                         'C9 actual native command or requested count differs')
-                verify_cycle_samples(progress, mode, count, windows=system == 'Windows')
                 child_start, child_end = interval(child)
                 command_start, command_end = interval(recorded)
                 require(child_start <= command_start <= command_end <= child_end,
@@ -505,6 +436,8 @@ def run(args, *, group=None):
             if error:
                 report.update(status='not_run', reason=error)
                 return 1
+        require(args.lane != 'm2-darwin-c9' or args.target in DARWIN_CYCLE_TARGETS,
+                'Supplemental C9 requires native Darwin x64 or ARM64')
         require(args.lane != 'm2-c9' or args.target in CYCLE_TARGETS,
                 'Historical C9 CI runs on native Linux x64, Linux ARM64 and Windows x64')
         supply, lineage, loader = native_supply(args, report, output)
@@ -524,7 +457,7 @@ def run(args, *, group=None):
                                if args.lane == m3_process_diagnostics.SCOPE else {})
                 NATIVE_PUBLIC_CASES[args.lane].run(output, supply, loader, report, lineage, originals, **case_inputs)
             return int(report['status'] != 'pass')
-        if args.lane == 'm2-c9':
+        if args.lane in ('m2-c9', 'm2-darwin-c9'):
             run_legacy_cycles(args, report, output, supply, lineage, loader)
             return 0
         if args.lane in ('commander', 'clack'):
@@ -895,7 +828,7 @@ def main():
         operation.add_argument('--npm-receipt', type=Path)
     runner.add_argument('--lane', required=True,
                         choices=('startup', 'legacy', 'oracle', 'commander', 'clack', 'lifecycle', 'mixed', 'full-mixed', 'soak',
-                                 'm2-c9', m3_signals_cli.SCOPE, m3_numeric_nan_profile.SCOPE, m3_typed_capabilities.SCOPE,
+                                 'm2-c9', 'm2-darwin-c9', m3_signals_cli.SCOPE, m3_numeric_nan_profile.SCOPE, m3_typed_capabilities.SCOPE,
                                  *NATIVE_PUBLIC_CASES))
     groups.add_argument('--groups', required=True, action='extend', type=m3_groups.parse_groups,
                         help='Comma-separated feedback groups: ' + ', '.join(m3_groups.LANES))

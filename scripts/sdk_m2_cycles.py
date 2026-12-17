@@ -16,6 +16,53 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 
+def cycle_sources(checkout):
+    from build_ape import identity
+
+    source = checkout / 'tests/native/sdk_m2_cycles.c'
+    result = {'sdk/cycles.c': identity(source)}
+    if b'#include "sdk_node_endurance.c"' in source.read_bytes():
+        result['sdk/sdk_node_endurance.c'] = identity(checkout / 'tests/native/sdk_node_endurance.c')
+    return result
+
+
+def verify_cycle_sources(fixture, checkout):
+    from core_gate import require, same
+    from pathlib import PurePosixPath
+
+    root = PurePosixPath(fixture['external_directory'])
+    require(root.is_absolute() and '..' not in root.parts, 'Invalid external cycle directory')
+    expected = {str(root / path): record for path, record in cycle_sources(checkout).items()}
+    for row in fixture['compiler_inputs']:
+        path = row['original']['path']
+        if PurePosixPath(path).name in ('cycles.c', 'sdk_node_endurance.c'):
+            require(path in expected and same(row['original'], row['retained']) and
+                    same(row['retained'], expected.pop(path)), 'Unexpected cycle source identity or directory')
+    require(not expected, 'Missing actual cycle compiler input')
+    from m2_fixture_binding import verify_link_inputs
+
+    external = root
+    packing, = fixture['packing']
+    require(same(packing['repacked_output'], fixture['artifacts'][0]), 'Cycle repacked output differs')
+    compiler = str(PurePosixPath(fixture['native_toolchain']['tree']) / 'bin/cosmocc')
+    calls = [row for row in fixture['commands'] if row['argv'][0] == compiler]
+    require(len(calls) == 2 and all(type(row['exit_code']) is int and row['exit_code'] == 0 and row['timed_out'] is False for row in calls),
+            'Historical C9 source compile/link commands are incomplete')
+    compile_call, link = calls
+    sdk_root = external / 'sdk'
+    work = PurePosixPath(compile_call['cwd'])
+    require(work.is_absolute() and '..' not in work.parts and compile_call['cwd'] == str(work),
+            'Invalid cycle compilation directory')
+    obj = str(work / 'cycles.o')
+    require(compile_call['argv'] == [compiler, '-Os', '-D_GNU_SOURCE', '-I' + str(sdk_root / 'include'),
+            '-I' + str(sdk_root), '-ffile-prefix-map=' + str(external) + '=external', '-c', str(sdk_root / 'cycles.c'),
+            '-o', obj], 'Historical C9 compiler argv differs from the fixed fixture inputs')
+    require(link['cwd'] == str(work) and link['argv'][-1] == packing['repacked_output']['path'] ==
+            str(work / 'qaplet-m2-cycles.com'), 'Historical C9 link output differs from the audited repack destination')
+    verify_link_inputs(link['argv'], compiler, [obj], str(sdk_root / 'lib/libqaplet.a'), ())
+    return compile_call, link
+
+
 def inspect(stdout, stderr, exit_code, mode, requested):
     if exit_code != 0 or stderr:
         raise ValueError("Cycle process did not finish successfully")
@@ -67,6 +114,15 @@ def inspect(stdout, stderr, exit_code, mode, requested):
     return final
 
 
+def prepare_cycle_artifact(path, system):
+    # The macOS arm64 loader checks execute permission even when invoked
+    # explicitly. GitHub artifact download does not preserve that bit.
+    if system == "Darwin" and not os.access(path, os.X_OK):
+        path.chmod(path.stat().st_mode | 0o100)
+        if not os.access(path, os.X_OK):
+            raise ValueError("The supplied Darwin C9 APE is not executable")
+
+
 def build(args, report, directory):
     import ape_helpers
     import sdk
@@ -92,6 +148,7 @@ def build(args, report, directory):
         archive.extractall(external)
     sdk.check_package(producer, external, check_archive=False)
     shutil.copyfile(ROOT / "tests/native/sdk_m2_cycles.c", external / "sdk/cycles.c")
+    shutil.copyfile(ROOT / "tests/native/sdk_node_endurance.c", external / "sdk/sdk_node_endurance.c")
     retained = directory / "compiler-inputs"
     retained.mkdir()
     inputs = []
@@ -196,6 +253,7 @@ def main():
                           producer_report=identity(args.producer), fixture_producer=identity(args.fixture_producer))
             measured_host(args, report, directory)
             loader = select_loader(args, report)
+            prepare_cycle_artifact(artifact, report["host"]["os"])
             work = directory / args.mode
             work.mkdir()
             file = work / "input.bin"
@@ -224,9 +282,11 @@ def main():
                 stdout = Path(executed["stdout_log"]).read_bytes()
                 stderr = Path(executed["stderr_log"]).read_bytes()
             progress = work / "cycles-progress.ndjson"
-            final = inspect(progress.read_bytes(), stderr, executed["exit_code"], args.mode, args.requested)
             if executed["timed_out"]:
                 raise BuildError("Outer timeout is incomplete")
+            if executed["exit_code"] != 0 and not progress.is_file():
+                raise BuildError(f"Cycle process exited {executed['exit_code']} before recording progress. See {executed['stderr_log']}")
+            final = inspect(progress.read_bytes(), stderr, executed["exit_code"], args.mode, args.requested)
             report["cases"].append({"case_id": "m2-" + args.mode, "status": "pass", "required": True,
                                     "observations": final, "command": executed, "artifact": identity(artifact),
                                     "progress": identity(progress),

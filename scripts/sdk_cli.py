@@ -54,6 +54,48 @@ def compile_consumers(args, report, directory, tree, helpers, sdk, work, output)
     link_portable(args,report,directory,tree,helpers,'qaplet-cli-relay-retirement',[observed/'cli.o',relay/'fixture.o',sdk/'lib/libqaplet.a'],relay/'qaplet-cli-relay-retirement.com',relay,env,libraries=(*('-Wl,--wrap='+s for s in symbols),'-lm','-lpthread'))
     publish_ape(relay,output,'qaplet-cli-relay-retirement',helpers,ape_helpers.source_cache(args.helper_source_cache.resolve(),consumption_purpose('build',args.controlled_probe)))
     report['artifacts'].append(audit(args,report,directory,tree,'qaplet-cli-relay-retirement',output))
+    posix = work / "posix-relay"
+    (posix / "tmp").mkdir(parents=True)
+    name = "qaplet-cli-posix-relay"
+    source = ROOT / "tests/native/cli_posix_relay.c"
+    env = dict(env, TMPDIR=str(posix / "tmp"), BUILDLOG=str(output / (name + ".build-commands.log")))
+    symbols = ("pthread_create", "pthread_tryjoin_np", "qaplet_destroy")
+    report["controlled_posix_relay"] = dict(fixture=identity(source), cli=identity(ROOT / "src/cli.c"),
+                                             wrapped_symbols=list(symbols), observations=[])
+    run(report, directory, name + "-compile", [tree / "bin/cosmocc", "-Os", "-I" + str(sdk / "include"),
+        "-c", source, "-o", posix / "gate.o"], args.compile_timeout, posix, env)
+    link_portable(args, report, directory, tree, helpers, name,
+                  [observed / "cli.o", posix / "gate.o", sdk / "lib/libqaplet.a"], posix / (name + ".com"),
+                  posix, env, libraries=(*("-Wl,--wrap=" + s for s in symbols), "-lm", "-lpthread"))
+    publish_ape(posix, output, name, helpers, ape_helpers.source_cache(args.helper_source_cache.resolve(),
+                consumption_purpose("build", args.controlled_probe)))
+    report["artifacts"].append(audit(args, report, directory, tree, name, output))
+
+
+def check_posix_relay(report, directory, loader, fixture, entry):
+    import time
+
+    gate = report["controlled_posix_relay"]
+    gate["artifact"] = identity(fixture)
+    for mode in ("release", "hold"):
+        start = time.monotonic()
+        record, out, err = run(report, directory, "posix-relay-" + mode, [*loader, fixture, "run", entry],
+                               12, environment=dict(os.environ, QAPLET_TEST_RELAY=mode), expected=1)
+        elapsed = time.monotonic() - start
+        lines = err.splitlines()
+        busy = lines.count("busy")
+        gate["observations"].append(dict(mode=mode, command=record, elapsed_seconds=elapsed, busy=busy))
+        if mode == "release":
+            passed = elapsed < 2 and lines == ["busy"] * busy + ["joined", "destroy", "qaplet: UNSETTLED_ENTRY"]
+        else:
+            # One final nonblocking check in finish() after the shared budget expires.
+            # Allow process overhead, but reject a second full cleanup budget.
+            passed = 4.9 <= elapsed < 8 and busy >= 3 and lines == ["busy"] * (busy - 1) + [
+                "qaplet: UNSETTLED_ENTRY", "qaplet: native cleanup incomplete code=4", "busy",
+                "qaplet: native cleanup incomplete (interrupt relay retained)"]
+        if out or not 1 <= busy <= 20 or not passed or identity(fixture) != gate["artifact"]:
+            raise BuildError("Controlled POSIX relay retirement differs: " + mode)
+    gate["status"] = "pass"
 
 
 def digest(data):
@@ -79,7 +121,7 @@ def dual_channel_source(childargs, controlled_read=False):
 
 
 def execute(args, report, directory, name, argv, code, expected, stderr=b"", data=b"", pipes=False, error_contains=False,
-            output_fault=None, null_stdin=False):
+            output_fault=None, null_stdin=False, drive_entry=False):
     work=directory/name;work.mkdir()
     if not null_stdin:(work/"stdin.bin").write_bytes(data)
     started=now(); timed_out=False; flags=[]; threads=[]; failure=None
@@ -142,10 +184,24 @@ def execute(args, report, directory, name, argv, code, expected, stderr=b"", dat
         if null_stdin:native["stdin"]="Windows NUL"
     else:
         with (work/"stdin.bin").open("rb") as fi,(work/"stdout.log").open("wb") as fo,(work/"stderr.log").open("wb") as fe:
-            p=subprocess.Popen(list(map(str,argv)),cwd=work,stdin=fi,stdout=fo,stderr=fe,start_new_session=os.name!="nt")
+            environment = None
+            if drive_entry:
+                # Exercise the drive elision even when the hosted checkout is on D:.
+                if len(work.drive) != 2 or work.drive[1] != ":":
+                    raise BuildError("Windows CLI drive regression needs a local drive")
+                environment = dict(os.environ, COSMOSDRIVE=work.drive)
+                entry = work / "entry.mjs"
+                entry.write_bytes(b"import process from 'node:process'; import {fileURLToPath} from 'node:url';\n"
+                                  b"process.stdout.write([process.cwd(),process.argv[1],fileURLToPath(import.meta.url),"
+                                  b"process.execPath].join('\\n'));\n")
+                expected = "\n".join(map(str, (work, entry, entry, argv[0]))).encode()
+            p=subprocess.Popen(list(map(str,argv)),cwd=work,stdin=fi,stdout=fo,stderr=fe,
+                               start_new_session=os.name!="nt",env=environment)
             try:p.wait(timeout=args.timeout)
             except subprocess.TimeoutExpired:timed_out=True;p.kill();p.wait()
         stdout=(work/"stdout.log").read_bytes();errors=(work/"stderr.log").read_bytes();native={"route":"actual synchronous regular files"}
+    if drive_entry:
+        native.update(COSMOSDRIVE=work.drive, entry=identity(entry))
     (work/"stdout.log").write_bytes(stdout);(work/"stderr.log").write_bytes(errors)
     command={"argv":list(map(str,argv)),"cwd":str(work),"started_at":started,"finished_at":now(),"exit_code":p.returncode,
         "timed_out":timed_out,"timeout_seconds":args.timeout,"stdout_log":str(work/"stdout.log"),"stderr_log":str(work/"stderr.log")}
@@ -239,6 +295,9 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
         from m2_cli_relay import append_cases as relay_cases
         help_bytes=next(stdout.encode() for name,_,_,stdout,_ in sdk.CLI_CASES if name=='help')
         relay_cases(args,report,directory,artifacts/'qaplet-cli-relay-retirement.com',help_bytes)
+    elif report["scope"] == "cli-consume":
+        check_posix_relay(report, directory, loader, artifacts / "qaplet-cli-posix-relay.com",
+                          modules / "cli-unsettled.mjs")
     record_supplied_cli(report, cli)
 
 
@@ -257,6 +316,8 @@ def run_m3_windows_diagnostics(args, report, directory, artifacts, cli, modules)
             b"qaplet: code=6 UNSUPPORTED\n", pipes=True, null_stdin=True)
     help_bytes = next(stdout.encode() for name, _, _, stdout, _ in sdk.CLI_CASES if name == "help")
     append_egress_cases(args, report, directory, relay, help_bytes)
+    execute(args, report, directory, "node-implicit-drive",
+            [cli, "run", "--compat=node", "entry.mjs"], 0, b"", drive_entry=True)
     if before != [identity(path) for path in (cli, relay)]:
         raise BuildError("Supplied CLI/relay fixture bytes changed")
     record_supplied_cli(report, cli)
@@ -300,7 +361,7 @@ def main():
         cli, modules = supplied / "qaplet.com", supplied / "sdk/modules"
         if args.m3_windows_diagnostics:
             run_m3_windows_diagnostics(args, report, directory, artifacts, cli, modules)
-            reason = "Actual supplied Windows CLI Node stdin refusal and controlled relay egress"
+            reason = "Actual supplied Windows CLI Node stdin refusal, controlled relay egress and default drive paths"
         else:
             run_supplied(args, report, directory, artifacts, loader, cli, modules)
             reason = "Actual supplied CLI and public SDK contrast; signal/cleanup-budget specialty deferred to ticket 22"

@@ -50,8 +50,10 @@ EXPECTED = {
 
 
 def build(args, report, directory):
-    if report["host"]["os"] != "Linux" or platform.freedesktop_os_release().get("ID") != "ubuntu":
+    release = platform.freedesktop_os_release() if report["host"]["os"] == "Linux" else {}
+    if release.get("ID") != "ubuntu":
         raise BuildError("Artifacts are built on Ubuntu only", "blocked")
+    report["host"]["distribution"] = {key: release.get(key) for key in ("ID", "VERSION_ID", "PRETTY_NAME")}
     original = verify_inputs(args, report, directory, source=False)
     tree = native_toolchain(args, report, directory, original)
     helpers = prepare_portable_helpers(args, report, directory, tree)

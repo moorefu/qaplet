@@ -25,6 +25,7 @@ int qaplet_utf8_valid(const char *,size_t);
 #include <sys/stat.h>
 #include "libc/dce.h"
 #include "pipe_write.h"
+#include "node_native_path.h"
 #include "libc/nt/console.h"
 #include "libc/nt/events.h"
 #include "libc/nt/dll.h"
@@ -101,15 +102,12 @@ static qaplet_code node_environment(qaplet_string **output,size_t *count){
   if(code){free(env);return code;}*output=env;*count=pairs;return QAPLET_OK;
 }
 static char *node_launch_path(const char *native){
-  size_t n=strlen(native);if(n>32768)return NULL;
-  int drive=IsWindows() && n>=3 && native[0]=='/' && native[2]=='/';
-  char *path=malloc(n+1);if(!path)return NULL;memcpy(path,native,n+1);
-  if(drive){path[0]=native[1];path[1]=':';}
-  if(IsWindows())for(char *p=path;*p;++p)if(*p=='/')*p='\\';return path;
+  size_t size=node_display_size(native);if(size-1>32768)return NULL;
+  char *path=malloc(size);if(path)node_display_copy(path,native);return path;
 }
 static char *node_entry_path(const char *input,qaplet_code *code){
   char *native=realpath(input,NULL),*path=NULL;int error=errno;
-  if(native){if(strlen(native)>32768)*code=QAPLET_RESOURCE_LIMIT;else{path=node_launch_path(native);if(!path)*code=QAPLET_MEMORY_LIMIT;}free(native);return path;}
+  if(native){if(node_display_size(native)-1>32768)*code=QAPLET_RESOURCE_LIMIT;else{path=node_launch_path(native);if(!path)*code=QAPLET_MEMORY_LIMIT;}free(native);return path;}
   if(error==ENOMEM){*code=QAPLET_MEMORY_LIMIT;return NULL;}
 #ifdef __x86_64__
   if(IsWindows()&&error==ENOLINK){
@@ -117,7 +115,7 @@ static char *node_entry_path(const char *input,qaplet_code *code){
      * launcher spelling; the Runtime performs actual target canonicalization
      * under its native storage/handle quotas. This bootstrap creates no handle. */
     size_t length=strlen(input);
-    if(length>32768){*code=QAPLET_RESOURCE_LIMIT;return NULL;}
+    if(node_display_size(input)-1>32768){*code=QAPLET_RESOURCE_LIMIT;return NULL;}
     if(!qaplet_utf8_valid(input,length)){*code=QAPLET_INVALID_UTF8;return NULL;}
     char *display=node_launch_path(input);if(!display){*code=QAPLET_MEMORY_LIMIT;return NULL;}
     intptr_t module=GetModuleHandleW(u"kernel32.dll");
@@ -201,9 +199,9 @@ static int clock_ns(uint64_t *value){
   *value=(uint64_t)now.tv_sec*1000000000+now.tv_nsec;return 1;
 }
 static uint64_t begin_native_wait(void){uint64_t now=0;if(!clock_ns(&now))cleanup_clock_failed=1;return now;}
-static void end_native_wait(uint64_t before){
+static void end_native_wait(uint64_t before,uint64_t observed){
   uint64_t now;
-  if(!clock_ns(&now) || now<before){cleanup_clock_failed=1;cleanup_remaining_ns=0;return;}
+  if(!clock_ns(&now) || now<observed){cleanup_clock_failed=1;cleanup_remaining_ns=0;return;}
   uint64_t used=now-before;cleanup_remaining_ns=used>=cleanup_remaining_ns ? 0 : cleanup_remaining_ns-used;
 }
 static uint64_t remaining_ms(void){return cleanup_clock_failed ? 0 : cleanup_remaining_ns/1000000;}
@@ -361,7 +359,10 @@ static int retire_relay(void){
   struct timespec deadline={deadline_ns/1000000000,deadline_ns%1000000000};
   pthread_mutex_lock(&relay_mutex);
   int error=0,joined=0;
+  uint64_t retry_ns=1000000,observed=before;
   for(;;){
+    struct timespec until=deadline;
+    int retry=0;
     if(relay_done){
       if(IsWindows()){
         /* The function's notification precedes pthread/TLS retirement. Wait
@@ -370,6 +371,7 @@ static int retire_relay(void){
         uint64_t current=0;
         if(!native)break;
         if(!clock_ns(&current) || current<before){cleanup_clock_failed=1;break;}
+        observed=current;
         uint32_t timeout=current<deadline_ns ? (deadline_ns-current)/1000000 : 0;
         pthread_mutex_unlock(&relay_mutex);
         uint32_t waited=WaitForSingleObject(native,timeout);
@@ -377,15 +379,25 @@ static int retire_relay(void){
         pthread_mutex_lock(&relay_mutex);joined=!error;break;
       }
       error=pthread_tryjoin_np(relay_thread,NULL);if(!error){joined=1;break;}if(error!=EBUSY)break;
+      /* The relay has sent its last notification, but pthread/TLS teardown
+       * can still be running. Recheck only after EBUSY, backing off within
+       * the original cleanup deadline. Only a real join releases ownership. */
+      uint64_t now;
+      if(!clock_ns(&now) || now<observed){cleanup_clock_failed=1;break;}
+      observed=now;
+      if(now>=deadline_ns)break;
+      if(retry_ns<deadline_ns-now){
+        uint64_t next=now+retry_ns;
+        until=(struct timespec){next/1000000000,next%1000000000};
+        retry_ns*=2;retry=1;
+      }
     }
-    /* A done notification precedes actual pthread/TLS retirement. Never hide
-     * an unbounded join behind it. A rare EBUSY waits the remaining deadline
-     * without polling, then rechecks physical retirement once. */
     if(!cleanup_remaining_ns)break;
-    error=pthread_cond_timedwait(&relay_condition,&relay_mutex,&deadline);
+    error=pthread_cond_timedwait(&relay_condition,&relay_mutex,&until);
+    if(error==ETIMEDOUT && retry)continue;
     if(error){if(error==ETIMEDOUT && relay_done)joined=!pthread_tryjoin_np(relay_thread,NULL);break;}
   }
-  pthread_mutex_unlock(&relay_mutex);end_native_wait(before);
+  pthread_mutex_unlock(&relay_mutex);end_native_wait(before,observed);
   if(joined){
     relay_started=0;__atomic_store_n(&relay_runtime,NULL,__ATOMIC_SEQ_CST);
   }
@@ -440,7 +452,7 @@ static uint32_t output_wait(int64_t event,uint64_t egress_deadline){
 }
 static uint32_t output_cleanup_wait(int64_t event){
   uint64_t before=begin_native_wait();uint32_t result=WaitForSingleObject(event,(uint32_t)remaining_ms());
-  end_native_wait(before);return result;
+  end_native_wait(before,before);return result;
 }
 static void retain_output(host_output_record *owned,int unresolved_io){
   owned->unresolved_io=unresolved_io;
@@ -989,7 +1001,7 @@ int main(int argc, char **argv) {
   stop_relay();
   if (runtime) {
     cleanup=qaplet_close(runtime,NULL);
-    if (!cleanup){uint64_t before=begin_native_wait();cleanup=qaplet_quiesce(runtime,remaining_ms(),&drive,NULL);end_native_wait(before);}
+    if (!cleanup){uint64_t before=begin_native_wait();cleanup=qaplet_quiesce(runtime,remaining_ms(),&drive,NULL);end_native_wait(before,before);}
     if (!cleanup && drive.reason!=QAPLET_DRIVE_QUIESCENT) cleanup=QAPLET_BUSY;
     restoration=restore_stdio(runtime,&host,!cleanup);
     if(!retire_relay() && !cleanup)cleanup=QAPLET_BUSY;

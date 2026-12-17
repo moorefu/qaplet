@@ -3,10 +3,10 @@
 | 文档属性 | 内容 |
 | --- | --- |
 | 文档路径 | `docs/plans/qaplet-release-roadmap.md` |
-| 文档版本 | v1.3（S1 托管验收，2026-12-16） |
-| CI 进度 | [P0 实测](../reviews/qaplet-ci-p0-hosted.md)已完成开发、普通集成与高风险 Full。S2 可按依赖并行推进。保护配置仍待确认，未合入或授权发布。 |
+| 文档版本 | v1.4（Runtime Preview 增量验收，2026-12-16） |
+| CI 进度 | [P0 实测](../reviews/qaplet-ci-p0-hosted.md)完成，C 与 P0 已通过 #12 合入 main。保护配置待确认，未授权公开发布。 |
 | 编制日期 | 2026-12-15 |
-| 评估基线 | 2026-12-15，M3 已合入 main。M3.1/B 与 M3.2/C 已验收，本地固定 C，已授权 P0 远端验证，合入待批准。 |
+| 评估基线 | 2026-12-16，Runtime Preview 从 main 的 `001d2a39aa6d96687b1011d151b2bef1cd3e794d` 冻结，独立于 S2。 |
 | 适用范围 | Qaplet M3 后续实施、v0.1.0 至 v1.0.0 发行规划 |
 | 上位文档 | [Qaplet v1.5 总体实施计划](qaplet-v1-implementation-plan-v1.5.md) |
 | 配套文档 | [联合实施提示词](qaplet-ci-and-release-pstack-agent-prompt.md)、[CI 执行分级 v2](qaplet-ci-execution-profile-v2.md)、[v1.5 执行优化](qaplet-v1.5-execution-optimization.md)、[npm 兼容路线](qaplet-npm-compatibility-roadmap.md) |
@@ -151,7 +151,7 @@ S0 对主仓 `.cache/downloads/m31-5.1.0/asset-880037446.zip` 重算长度与摘
 #### 集成与回退
 
 - 本地 S0 文档在 `codex/ci-s0`（`C:/Users/moorefu/.codex/worktrees/ci-s0/qaplet`）。独立改造候选 `codex/ci-p0` 与定向分支 `codex/ci-routing`、`codex/ci-groups` 均从上述 `b4a4f44e` 起步。分别固定审查 head，保留原有 B/C、失败与授权记录。
-- 先独立审查 C 晋级差异，再按 [CI P0 验收清单](qaplet-ci-execution-profile-v2.md#14-必需验收清单)验证改造候选。后续已授权 P0 专用新分支、锁定原件专用数据分支、验证草稿 PR 与必要的 Actions，合入和发布仍待批准。执行前重核目标引用、真实差异、保护规则和各自所需门禁，按准确 head 验收。若基线漂移，重新判定受影响范围。S0 没有新 CI 样本或提速结论。
+- C 和 P0 已依次完成独立审查与[托管验证](../reviews/qaplet-ci-p0-hosted.md)。新候选仍须核对引用、实际差异、保护规则与适用门禁，按准确 head 和测试合并提交验收。基线漂移时重新判定影响。
 - CI 回退使用改造前 `b4a4f44e` 的工作流和对应脚本，保留 C。引擎回退使用完整 B，双依赖回退使用完整 A。按[回滚合同](../reviews/qaplet-m32-full-validation.md#严格判定与回滚)核验对应锁、原件、配方并重建，禁止混用引擎对象、字节码或 SDK。
 
 ### 2.3 当前真实能力与缺口
@@ -223,7 +223,7 @@ npm 依赖由用户或构建侧准备；不要求目标宿主存在 Node/npm 运
 | `v0.1.0-alpha.1`（基线 C） | 依赖已晋级。完成 R1-03 必要补验和 R1-04 的发行合同、安全审查及声明平台实测 | 首个公开开发者预览候选，待批准 |
 | `v0.1.0` | 解决 0.1 已声明合同的阻断问题，完成本系列发布判定 | 根据实际反馈及验收决定；不以日期或标签强行晋级 |
 
-[能力矩阵](../../compat/matrix.json)中当前 Runtime 版本为 `0.1.0`。R1-04 须用同一版本事实源生成或校验 CLI、能力矩阵、SDK/制品 manifest、SBOM 和发行说明，核对 `0.1.0-alpha.1` 的实际输出。禁止只改 Git tag 或手工改生成头文件。已公开制品不可覆盖，修复使用新版本号。
+[能力矩阵](../../compat/matrix.json)在 C 基线的 Runtime 版本为 `0.1.0`，本发行分支冻结为 `0.1.0-alpha.1`。R1-04 须用同一版本事实源生成或校验 CLI、能力矩阵、SDK/制品 manifest、SBOM 和发行说明，核对 `0.1.0-alpha.1` 的实际输出。禁止只改 Git tag 或手工改生成头文件。已公开制品不可覆盖，修复使用新版本号。
 
 ### 4.3 建议发行物
 
@@ -246,8 +246,8 @@ C 的 CLI 为 5,977,791 字节，本地 SDK ZIP 样本为 31,993,317 字节。Al
 | --- | --- | ---: |
 | R1-01 | **已完成**（U04）。[B 验收](../reviews/qaplet-m31-full-validation.md)覆盖重发包、候选授权、Console 判定和平台矩阵 | 0 |
 | R1-02 | **已完成**（U08）。[C 验收](../reviews/qaplet-m32-full-validation.md)和[独立审查](../reviews/qaplet-m32-independent-review.md)覆盖引擎移植、行为、安全及平台回归 | 0 |
-| R1-03 | 待办。Q 线核对 M2 的原件、补验范围和独立结案，先处理影响公开能力的缺口 | 20–50 |
-| R1-04 | 待办。Q 线冻结版本、CLI、SDK、示例、安装验证、文档、校验、许可、SBOM、来源及可靠留存，提交预览判定 | 15–30 |
+| R1-03 | **补验中**。[原件回读](../reviews/runtime-preview-m2.md)区分 SDK4、C 与实际预览供件。当前声明及适用实测仍阻断，历史补签和联合结案的批准范围见下文 | 20–50 |
+| R1-04 | **执行中**。[预览范围](../../.scratch/qaplet-runtime-preview/spec.md)已冻结版本、CLI、SDK 与示例。[发行材料](../releases/v0.1.0-alpha.1/RELEASE-NOTES.md)尚待完整许可、当前供件的功能与跨平台验收、下载回滚和留存核验及独立审查，未授予预览资格 | 15–30 |
 | **合计** | R1-04 计入 M8，基准 57.5 人时 | **35–80** |
 
 #### R1-03 须补齐的 M2 验收
@@ -264,6 +264,10 @@ C 的 CLI 为 5,977,791 字节，本地 SDK ZIP 样本为 31,993,317 字节。Al
 R1-03 按[父规格](../../.scratch/qaplet-m2/spec.md)逐项映射 53 项决策、110 条故事、28 组验收和 M0/M1 回归。先核对同一可接受身份的源码、配方、SDK/APE/Loader、provider 原 ZIP、包外 C、命令、日志、计数与清理，缺失或不相容时补验。#27 另测坏摘要、混源、矛盾、缺件与中断拒绝，按[两轴审查](../agents/review.md)独立结案。不能用通过总数或后续长测替代。
 
 涉及声明功能、安全或资源生命周期的必需失败阻断预览。与预览无关的历史欠项仅在列明影响、限制、责任和补验节点且获维护者明确批准后才可延期，届时仍须保留 M2 未完成状态。
+
+**2026-12-16 维护者裁定**。Q 线仅将 #24–26 历史 SDK4 正式补签和 #27 全量历史联合结案延至 v0.1.0 稳定版前。M2 保持未结案，Alpha 不宣称历史认证。Q 线须按上表逐项关闭，未关闭不得晋级稳定版。
+
+Alpha 仍按当前供件核对五原生、ARM64 64 KiB 来宾、1,000/100 短循环、信号与终端、取消与清理、真实 CLI 和包外 SDK、适用安全及耐久、发行材料与独立审查。相关失败、缺件或无法明确归类的缺口均阻断。PR #13 首次计划选中 Full 与 M3 extended，Linux 和 Windows 的万轮混合及 1h Soak 按该合同完成。C 的历史成绩、M2 与 M3 的不同夹具均各自保留。24h 为 M8 和 v1.0 正式资格要求，不自动加入 Alpha。
 
 #### R1-04 与正式发布的边界
 
@@ -666,7 +670,7 @@ approval: pending
 
 ### 12.3 CI 和证据复用
 
-当前沿用[现行 CI](../development/ci.md)。[CI 执行分级 v2](qaplet-ci-execution-profile-v2.md) 中 L0–L5 是拟议的反馈与准入分层，P0 和 P1 需另行验证。
+沿用[现行 CI](../development/ci.md)。[CI 执行分级 v2](qaplet-ci-execution-profile-v2.md) 的 P0 已合入，P1-2 的增量回读与独立 Quality Lab 须另行验收。
 
 1. Local/Fast 验证开发中的受影响功能和公共 SDK/CLI 接缝，使用已核验的热缓存，不在构建时联网修复输入。
 2. Targeted Cross 优先否定实际平台风险（Windows I/O、Darwin Loader/TTY、ARM64 页大小等）。共享 native/ABI/输入变更按既有风险规则提高门禁。
@@ -716,7 +720,7 @@ approval: pending
 
 - [x] R1-01 / U04 已验收，B 原件和 Console 诊断按原结论保留。
 - [x] R1-02 / U08 已验收，C 已在本地晋级，远端集成见 [S0](#s0)。
-- [x] CI P0 的路由、定向执行、门禁正负例与实测已完成。C 和 P0 的远端合入仍待独立批准。
+- [x] CI P0 的路由、定向执行、门禁正负例与实测已完成。C 和 P0 已通过 #12 合入。
 - [ ] P0 后由 Q 线推进 R1-03、R1-04、M8 持续质量和实测支持的 CI P1。预览判定及发行批准分开。
 - [ ] 同期由 N 线推进 M4 Transport/DNS/TCP 和 TLS 后端评估，P 线推进 M5 Provider/Resolver 与最小 QJB 闭环。
 - [ ] 先取得 Commander QJB→独立 APE 的真实闭环，再完成 M5/M6 声明范围；网络开发线同步推进，M7 以实际资源索引和映射接缝为前置。

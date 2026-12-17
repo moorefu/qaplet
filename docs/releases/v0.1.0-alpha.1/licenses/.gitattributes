@@ -1,0 +1,2 @@
+# Keep upstream text byte-for-byte, including original spacing and line endings.
+*.txt -text whitespace=cr-at-eol

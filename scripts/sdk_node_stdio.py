@@ -22,7 +22,7 @@ FAULT_NAME = NAME + '-held'
 PROBE_NAME = 'qaplet-node-cli-stdio-probe'
 MARKER = b'QAPLET-STDIO-BUDGET\n'
 PROBE_SYMBOLS = ('write', 'WriteFile', 'ReadFile', 'CancelSynchronousIo', 'qaplet_close', 'qaplet_quiesce', 'qaplet_destroy')
-CLI_SOURCE_FILES = ('src/cli.c', 'src/pipe_write.h', 'src/version_generated.h')
+CLI_SOURCE_FILES = ('src/cli.c', 'src/pipe_write.h', 'src/node_native_path.h', 'src/version_generated.h')
 
 
 def bind_cli_sources(directory, recipe):

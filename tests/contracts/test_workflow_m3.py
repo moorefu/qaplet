@@ -314,7 +314,7 @@ class M3WorkflowContract(unittest.TestCase):
         producer = {'sdk': {}, 'sdk_recipe': {}}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            loader = root / 'ape.elf'
+            loader = root / 'ape-x86_64.elf'
             artifact = root / 'cycles.com'
             for path in (loader, artifact):
                 path.write_bytes(b'contract fixture')
@@ -323,9 +323,19 @@ class M3WorkflowContract(unittest.TestCase):
             producer_id = {'path': '/producer/sdk/build.json'}
             fixture = root / 'fixture.json'
             source = m3_ci.identity(ROOT / 'tests/native/sdk_m2_cycles.c')
+            observer = m3_ci.identity(ROOT / 'tests/native/sdk_node_endurance.c')
             m3_ci.write_json(fixture, dict(producer, status='pass', report_kind='qaplet-m2-cycles', scope='build',
-                artifacts=[dict(artifact_id, audit={'status': 'pass'})], packing=[],
-                compiler_inputs=[{'original': dict(source, path='/external/sdk/cycles.c'), 'retained': source}]))
+                artifacts=[dict(artifact_id, audit={'status': 'pass'})],
+                external_directory='/external', native_toolchain={"tree": "/toolchain"},
+                packing=[{"repacked_output": dict(artifact_id, path="/build/qaplet-m2-cycles.com"), "original_packer_output": artifact_id}],
+                commands=[dict(cwd="/build", exit_code=0, timed_out=False, argv=[
+                    "/toolchain/bin/cosmocc", "-Os", "-D_GNU_SOURCE", "-I/external/sdk/include", "-I/external/sdk",
+                    "-ffile-prefix-map=/external=external", "-c", "/external/sdk/cycles.c", "-o", "/build/cycles.o"]),
+                    dict(cwd="/build", exit_code=0, timed_out=False, argv=[
+                        "/toolchain/bin/cosmocc", "-Os", "-Wl,-z,max-page-size=65536", "-Wl,-Map=%.map",
+                        "/build/cycles.o", "/external/sdk/lib/libqaplet.a", "-lm", "-lpthread", "-o", "/build/qaplet-m2-cycles.com"])],
+                compiler_inputs=[{'original': dict(source, path='/external/sdk/cycles.c'), 'retained': source},
+                                 {'original': dict(observer, path='/external/sdk/sdk_node_endurance.c'), 'retained': observer}]))
             fixture_id = m3_ci.identity(fixture)
             linux = ((None, None), ('created', 99), ('runtime_instances', 99), ('closed', 99),
                      ('quiescent', 99), ('destroyed', 99), ('completed', 99),
@@ -366,6 +376,7 @@ class M3WorkflowContract(unittest.TestCase):
                         launch = [*native_loader, str(artifact), '--' + mode, str(count)]
                         if mode == 'mixed':
                             launch += [str(artifact), str(loader) if native_loader else '-', str(work / 'input.bin')]
+                            (work / 'input.bin').write_bytes(b'I\0\xffN\n')
                         console = system == 'Windows' and mode == 'mixed'
                         label = 'console-supervisor' if console else mode
                         stdout, stderr = (raw / (label + suffix + '.log') for suffix in ('.stdout', '.stderr'))
@@ -438,7 +449,6 @@ class M3WorkflowContract(unittest.TestCase):
                             native_stdout.write_bytes(framing)
                             native_stderr.write_bytes(b'failed' if field == 'native_stderr' else b'')
                             input_file = work / 'input.bin'
-                            input_file.write_bytes(b'I\0\xffN\n')
                             native = dict(command, argv=list(launch), stdout_log=str(native_stdout), stderr_log=str(native_stderr),
                                           actions=[], resize_order_fixture=False, error=None,
                                           api='CreatePseudoConsole + CreateProcessW + ResizePseudoConsole (private fixture, no shell)',
@@ -467,6 +477,33 @@ class M3WorkflowContract(unittest.TestCase):
                                 native_stdout.write_bytes(value.encode())
                             elif field == 'console_path':
                                 child['console_originals'].pop(native_stdout.name)
+                            if field is None:
+                                # Exercise the standalone reader without the outer M3 command checks.
+                                evidence = m3_ci.Evidence({}, root)
+                                for missing in (native_stdout, stdout, argv_file):
+                                    refs = dict(child['console_originals'])
+                                    del refs[missing.name]
+                                    with self.subTest(missing=missing.name), self.assertRaises(ValueError):
+                                        m3_ci.validate_cycle(dict(child, console_originals=refs),
+                                                             producer, evidence, mode, count)
+                                # Standalone consumers may select a smaller timeout. Hosted M3 still pins 300.
+                                short = dict(native, timeout_seconds=240)
+                                m3_ci.write_json(native_file, short)
+                                refs = {**child['console_originals'], native_file.name: m3_ci.identity(native_file)}
+                                recorded = dict(command, argv=[*command['argv'][:-1], '240'], timeout_seconds=255)
+                                standalone = dict(child, commands=[recorded], cases=[dict(case, command=recorded)],
+                                                  native_command=short, console_originals=refs)
+                                m3_ci.validate_cycle(standalone, producer, evidence, mode, count)
+                                with self.assertRaises(ValueError):
+                                    m3_ci.verify_cycle_console(standalone, recorded, raw, work, launch, data, evidence)
+                                recorded['timeout_seconds'] = 315
+                                with self.assertRaises(ValueError):
+                                    m3_ci.validate_cycle(standalone, producer, evidence, mode, count)
+                                m3_ci.write_json(native_file, native)
+                                altered = dict(child['native_command'], argv=['other.com'])
+                                with self.assertRaises(ValueError):
+                                    m3_ci.validate_cycle(dict(child, native_command=altered),
+                                                         producer, evidence, mode, count)
                         m3_ci.write_json(Path(argv[argv.index('--report') + 1]), child)
                         return 0
 
@@ -683,6 +720,8 @@ class M3WorkflowContract(unittest.TestCase):
         retained = replay['steps'][-1]['with']['path'].splitlines()
         self.assertIn('out/m3-replay/replay/*.json', retained)
         self.assertIn('out/m3-replay/reader.*.log', retained)
+        self.assertIn('out/m3-replay/*.json', retained)
+        self.assertIn('out/m3-replay/pull-request-previous-merge.commit', retained)
         self.assertEqual(reader['env']['PLAN_ID'], '${{ needs.m3-plan.outputs.plan_id }}')
         supply = " && ".join(f"needs.supply.outputs.{key} != ''"
                              for key in ('artifact-id', 'sdk-artifact-id', 'c-artifact-id'))
@@ -840,7 +879,7 @@ class M3WorkflowContract(unittest.TestCase):
             if name == 'native':
                 self.assertCountEqual(lanes, [*m3_ci.NATIVE_PUBLIC_CASES, 'startup', 'legacy', 'lifecycle', 'mixed',
                                               'oracle', 'numeric-nan-profile', 'commander', 'clack', 'signals-cli',
-                                              'm2-c9', 'typed-capabilities'])
+                                              'm2-c9', 'm2-darwin-c9', 'typed-capabilities'])
                 control, diagnostic = other
                 self.assertEqual(control['run'],
                                  'python -B -m unittest discover -s tests/contracts -p test_node_oracle.py -k darwin_process_group')

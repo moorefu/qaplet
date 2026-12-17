@@ -30,7 +30,7 @@ class WindowsCLIReportContract(unittest.TestCase):
             'relay-egress-ready-held-distinct', 'relay-egress-ready-held-aliased',
             'relay-egress-relay-released-after-cutoff', 'relay-egress-multichunk-deadline', 'relay-egress-writer-return-held',
         ]
-        diagnostics = ['node-null-stdin-diagnostic', *egress]
+        diagnostics = ['node-null-stdin-diagnostic', *egress, 'node-implicit-drive']
         host = {'os': 'Windows', 'cpu': 'x86_64', 'execution_arch': 'x86_64', 'execution_mode': 'native',
                 'kernel': 'fixture', 'page_size': 4096}
         execute = sdk_cli.execute
@@ -85,7 +85,8 @@ class WindowsCLIReportContract(unittest.TestCase):
                 for scope, options, cases, failure in (
                         ('run', [], legacy, None),
                         ('m3-windows-diagnostics', ['run', '--m3-windows-diagnostics'], diagnostics, None),
-                        ('m3-windows-diagnostics', ['run', '--m3-windows-diagnostics'], diagnostics, egress[0])):
+                        ('m3-windows-diagnostics', ['run', '--m3-windows-diagnostics'], diagnostics, egress[0]),
+                        ('m3-windows-diagnostics', ['run', '--m3-windows-diagnostics'], diagnostics, 'node-implicit-drive')):
                     with self.subTest(scope=scope, failure=failure):
                         output = root / (failure or scope) / 'run.json'
                         with patch.object(sys, 'argv', ['sdk_cli.py', *options, *inputs, '--report', str(output)]):

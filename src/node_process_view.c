@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #define _COSMO_SOURCE 1
 #include "node_process.h"
+#include "node_native_path.h"
 #include "node_resources.h"
 #include <errno.h>
 #include <ctype.h>
@@ -220,13 +221,10 @@ void qaplet_node_process_view_dispose(qaplet_runtime *r){
 static int drive_letter(unsigned char c){return (c>='A' && c<='Z') || (c>='a' && c<='z');}
 static unsigned char drive_upper(unsigned char c){return c>='a' && c<='z' ? c-'a'+'A' : c;}
 qaplet_code qaplet_node_process_display_path(qaplet_runtime *r,const char *text,char **out){
-  size_t n=strlen(text);int drive=IsWindows() && n>=2 && text[0]=='/' && drive_letter((unsigned char)text[1]) && (!text[2] || text[2]=='/');
-  size_t size=n+1+(drive && n==2 ? 1 : 0);
+  size_t size=node_display_size(text);
   if(size-1>r->node.limits.path_bytes || !room(r,size))return QAPLET_RESOURCE_LIMIT;
   char *copy=qaplet_native_alloc(r,size);if(!copy)return QAPLET_MEMORY_LIMIT;
-  if(drive){copy[0]=drive_upper((unsigned char)text[1]);copy[1]=':';if(n==2){copy[2]='\\';copy[3]=0;}else memcpy(copy+2,text+2,n-1);}
-  else memcpy(copy,text,n+1);
-  if(IsWindows())for(char *p=copy;*p;++p)if(*p=='/')*p='\\';
+  node_display_copy(copy,text);
   *out=copy;return QAPLET_OK;
 }
 static int drive_index(const char *path){return drive_letter((unsigned char)path[0]) && path[1]==':' ? drive_upper((unsigned char)path[0])-'A' : -1;}
