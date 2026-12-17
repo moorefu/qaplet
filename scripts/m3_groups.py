@@ -77,6 +77,16 @@ def check_observations(target, inventory, selected, row, report):
         raise ValueError(row.get('oracle_error') or f'Missing targeted Oracle observations for {missing[0]}')
 
 
+def check_console(records):
+    cases = records['cases']
+    expected = {prefix + mode for prefix in ('windows-console-', 'windows-cli-')
+                for mode in ('control', 'log', 'wait', 'menu', 'destroy')}
+    expected.update('qaplet-cli.node-null-stdin-' + mode for mode in ('write-only', 'readable', 'eof'))
+    if (len(cases) != len(expected) or {row['case_id'] for row in cases} != expected
+            or any(row['status'] != 'pass' or row['required'] is not True for row in cases)):
+        raise ValueError('Missing, duplicate or failing Windows console CLI observation')
+
+
 def record_lane(args, group, result, summary):
     path = args.output / 'lane.json'
     lane = read_json(path)
@@ -93,6 +103,8 @@ def record_lane(args, group, result, summary):
         result.update(status='not_run' if lane['status'] == 'not_run' else 'fail',
                       reason=lane.get('reason', f'Lane status {lane["status"]}, exit {result["exit_code"]}'))
         return
+    if args.target == 'win-x64' and args.lane == 'stdio-c':
+        check_console(lane['console_cli'])
     for key in ('source', 'recipe', 'sdk', 'lineage'):
         if not lane[key] or summary.setdefault(key, lane[key]) != lane[key]:
             raise ValueError(f'Inconsistent lane {key}')
@@ -144,7 +156,9 @@ def run(args, run_lane):
         group: 'pass' if all(lanes[f'{group}/{lane}']['status'] == 'pass' for lane in LANES[group]) else 'fail'
         for group in args.groups
     }
-    passed = bool(lanes) and all(row['status'] == 'pass' for row in lanes.values())
+    passed = (bool(lanes) and not summary['missing_lanes'] and not summary['failed_lanes']
+              and all(row['status'] == 'pass' and row['receipt'] == identity(output / name / 'lane.json')
+                      for name, row in lanes.items()))
     summary.update(status='pass' if passed else 'fail', finished_at=now())
     save()
     print(f'{args.target}: targeted feedback: {summary["status"]} ({path})')

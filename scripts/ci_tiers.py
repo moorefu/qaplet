@@ -117,6 +117,10 @@ def event_inputs(args, payload):
     elif not args.changed_paths and args.event_name == "push":
         if not args.ref.startswith("refs/tags/") or "before" in payload or "after" in payload:
             event.update({key: revision(payload.get(key)) for key in ("before", "after")})
+    if args.event_name == "pull_request":
+        labels = payload.get("pull_request", {}).get("labels", [])
+        if any(label["name"].lower() == "ci:full-replay" for label in labels):
+            event.setdefault("pull_request", {})["labels"] = [{"name": "ci:full-replay"}]
     return event
 
 
@@ -333,7 +337,7 @@ def plan(args, *, allow_replay=False):
 # One reviewed transition, not a standing exemption for future planner, gate or test edits.
 # Bind the sorted raw Git delta including modes, both object IDs and every path. The
 # planner's new ID uses its content with just this self-referential digest blanked.
-POLICY_DELTA = "3ca15fddc29cd6a1ee74d11d9c9c8f04586b4ab3ab3c332278317d0bff1da037"
+POLICY_DELTA = "0b5b75d54e1be9393d06dad084a236ebeb9bd100e67e6493be9a433ad70841bf"
 
 
 def policy_digest(changes):
@@ -354,11 +358,54 @@ def policy_digest(changes):
     return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
 
 
+# Ordinary console work can include the SDK consumer and attachment routine.
+# Compare both Git blobs. Path-only plans cannot downgrade shared I/O or SDK changes.
+def console_delta(paths, base, after):
+    surface = {"src/cli.c", "src/stdio.c", "src/io.c", "scripts/sdk.py", "scripts/sdk_cli.py",
+               "scripts/sdk_node_stdio.py", "docs/development/sdk.md", "tests/contracts/test_sdk_cli_backpressure.py"}
+    if not paths or not all(path in surface or re.fullmatch(r"tests/fixtures/node-stdio/[\w-]+\.mjs", path)
+                            for path in paths):
+        return False
+    for path in ("src/io.c", "scripts/sdk.py"):
+        if path not in paths:
+            continue
+        if not base or not after:
+            return False
+        old, new = (git_read(ROOT, "show", rev + ":" + path) for rev in (base, after))
+        if path == "src/io.c":
+            # Limit this exception to standard handle classification, never join, close or ownership.
+            rule = rb"\.regular=value\.kind==QAPLET_STDIO_FILE (?:\|\| \(IsWindows\(\) && value\.kind==QAPLET_STDIO_[A-Z]+\) )?\|\| sync_pipe,"
+            if re.subn(rule, b".regular=,", old) != re.subn(rule, b".regular=,", new) or not re.search(rule, old):
+                return False
+        else:
+            # Only additions to the stdio fixture list and changes inside consume().
+            def producer(blob):
+                start = blob.index(b'\nRECIPE += ("scripts/sdk_node_stdio.py"')
+                end = blob.index(b'\nRECIPE +=', start + 1)
+                import ast
+                fixtures = ast.literal_eval(blob[start + len(b'\nRECIPE += '):end].decode())
+                if not isinstance(fixtures, tuple) or not all(isinstance(x, str) for x in fixtures):
+                    raise ValueError("Not a literal recipe")
+                before = blob.index(b'\ndef consume(args, report, directory):', end)
+                resume = blob.index(b'\ndef ', before + 1)
+                return (blob[:start], blob[end:before], blob[resume:]), fixtures
+            try:
+                left, previous = producer(old)
+                right, current = producer(new)
+            except (ValueError, SyntaxError):
+                return False
+            if left != right or not set(previous) <= set(current):
+                return False
+    return True
+
+
 def decision(args, event, commit, retained_base=None):
     name, ref = args.event_name, args.ref
     paths, deleted, added, base, narrative, imported = changed_paths(args, event, retained_base)
     sensitive = [path for path in paths if not documentation(path) and not (narrative and path == ROADMAP)]
     risk, scopes, risks, windows_only, groups = classify(sensitive)
+    replay = name == "pull_request" and any(label["name"].lower() == "ci:full-replay"
+                                            for label in event.get("pull_request", {}).get("labels", []))
     manual = name == "workflow_dispatch"
     tag = name == "push" and ref.startswith("refs/tags/")
     if base == "0" * 40 or deleted or set(added).intersection(sensitive) or (not paths and name in ("push", "pull_request") and not tag):
@@ -370,11 +417,28 @@ def decision(args, event, commit, retained_base=None):
             and "scripts/ci_tiers.py" in paths and (ROADMAP not in paths or narrative)):
         after = event["pull_request"]["head"]["sha"] if name == "pull_request" else event["after"]
         policy = policy_digest(raw_changes(base, after)) == POLICY_DELTA
+    after = event.get("pull_request", {}).get("head", {}).get("sha") or event.get("after")
+    # Rehearse a reviewed planner transition with the same real product lanes as a console PR.
+    rehearsal = policy and "scripts/m3_ci.py" in paths
+    policy = policy and not rehearsal
+    console = (not deleted and not imported and base != "0" * 40
+               and all(path.startswith("tests/fixtures/node-stdio/") for path in added)
+               and console_delta(sensitive, base, after))
+    if rehearsal or console:
+        scopes = dict.fromkeys(scopes, False)
+        scopes.update(m0=True, workflow_tools=rehearsal, foundation=rehearsal)
+        risk, windows_only = 2, False
+        groups = {"engine", "process", "terminal", "endurance"}
+        risks = ["Console and child I/O: x64 integration with short lifecycle"]
     if policy:
         scopes = dict.fromkeys(scopes, False)
         scopes.update(foundation=True, workflow_tools=True)
         risk, windows_only, groups = 0, False, set()
         risks = ["CI scheduling only: both bootstrap architectures, contract suite and workflow checks"]
+    if replay:
+        scopes["m0"] = True
+        risk, windows_only, policy = 3, False, False
+        risks.append("explicit full PR replay")
     admission = "full" if risk == 3 else "cross" if scopes["m0"] else "none"
     reason = ", ".join(risks) or "ordinary scoped change"
     if tag or name == "schedule":
@@ -387,11 +451,19 @@ def decision(args, event, commit, retained_base=None):
     elif name == "pull_request":
         stage = "integration"
         tier = admission if scopes["m0"] else "fast"
-        mode = "functional" if risk == 3 else "native"
+        if scopes["m0"] and risk < 3 and not any("darwin" in path.lower() or "arm64" in path.lower()
+                                                  for path in sensitive):
+            tier = admission = "integration"
+            mode = "targeted"
+            groups.add("engine")
+            if "terminal" in groups:
+                groups.add("process")
+        else:
+            mode = "functional" if risk == 3 else "native"
     elif name == "push":
         stage = "development"
-        tier = "cross" if scopes["m0"] and windows_only else "fast"
-        mode = "targeted"
+        tier = "fast"
+        mode = "none"  # Push runs Fast only. The PR owns the supplied M3 matrix.
     elif manual:
         inputs = event["inputs"]
         workload = inputs.get("workload")
@@ -407,7 +479,7 @@ def decision(args, event, commit, retained_base=None):
         windows_only = False
     else:
         raise ValueError("Unsupported CI event: " + name)
-    docs = bool(base != "0" * 40 and paths and not sensitive and not deleted and (name == "pull_request" or name == "push" and not tag))
+    docs = bool(not replay and base != "0" * 40 and paths and not sensitive and not deleted and (name == "pull_request" or name == "push" and not tag))
     if docs:
         reason = "Documentation only: no product inputs or protected policy changes"
     if not scopes["m0"]:
@@ -416,7 +488,9 @@ def decision(args, event, commit, retained_base=None):
     if all_native:
         groups = set(M3_GROUPS)
     targets = list(M3_TARGETS) if all_native else []
-    if mode == "targeted":
+    if tier == "integration":
+        targets = ["linux-x64", "win-x64"]
+    elif mode == "targeted":
         targets = [] if windows_only else ["linux-x64"]
         if WINDOWS_PATHS.intersection(paths) or "files" in groups:
             targets.append("win-x64")
@@ -432,7 +506,7 @@ def decision(args, event, commit, retained_base=None):
     default = event.get("repository", {}).get("default_branch")
     trusted = name in ("push", "schedule", "workflow_dispatch") and bool(default) and ref == "refs/heads/" + default
     contracts = [{"id": "linux-engine", "state": "implemented", "stage": "M0-A", "required": scopes["m0"]},
-                 {"id": "native-startup-io", "state": "implemented", "stage": "M0-B", "required": scopes["m0"] and tier != "fast"},
+                 {"id": "native-startup-io", "state": "implemented", "stage": "M0-B", "required": scopes["m0"] and tier in ("cross", "full")},
                  {"id": "arm64-page-gaps-deep-abi", "state": "implemented", "stage": "M0-B/C", "required": scopes["m0"] and tier == "full"},
                  {"id": "offline-rebuild-refusals", "state": "implemented", "stage": "M0", "required": scopes["m0"] and tier == "full"},
                  {"id": "node-compatibility", "state": "implemented", "stage": "M3", "required": mode != "none"},
@@ -444,16 +518,26 @@ def decision(args, event, commit, retained_base=None):
                                      'tests/native/sdk_cli', 'tests/fixtures/modules/')) or path in ('scripts/m2_process_pe.py', 'tests/native/sdk_process_winchild.c')
                     for path in paths)
     run_cli = scopes['m0'] and tier in ('cross', 'full') and (tier == 'full' or cli_paths)
-    profile = ("Docs" if docs else "CI Policy" if policy else "Scoped" if mode == "none" else "Full" if tier == "full" else
+    if tier == "integration":
+        matrix = []  # No second M0 producer or duplicate SDK startup matrix.
+    profile = ("Docs" if docs else "CI Policy" if policy else "Scoped" if not scopes["m0"] else
+               "Integration" if tier == "integration" else "Full" if tier == "full" else
                "Integration" if mode == "native" else "Targeted" if tier == "cross" else "Fast")
     result = {"schema_version": 1, "report_kind": "ci-tier-plan", "status": "pass",
             "diff_base": base, "imported_paths": imported, "execution_profile": profile,
+            "validation_level": ("Release" if tag or mode == "extended" else "Qualification" if all_native
+                                 else "Integration" if tier == "integration" else "Development"),
+            "qualification": "selected" if all_native else "deferred",
+            "independent_replay": "selected" if replay else "deferred",
             "endurance": "extended" if mode == "extended" else "not-run" if mode == "none" else "deferred",
             "long_tests": {"mixed-10000": "selected" if mode == "extended" else "deferred",
                            "soak-1h": "selected" if mode == "extended" else "deferred",
                            "soak-24h": "deferred", "benchmark": "deferred"},
             "skip_reasons": {"product": reason, "endurance": reason} if docs or policy else
-                ({} if mode == "extended" else {"endurance": "Manual native-and-soak only. Stable qualification remains separate."}),
+                ({"qualification": "Integration consumes the M3 supply on two x64 hosts. Full and replay deferred.",
+                  "endurance": "Short samples only."} if tier == "integration" else
+                 {"m3": "Push runs Fast only. Use PR integration for native M3."} if stage == "development" else
+                 {} if mode == "extended" else {"endurance": "Manual native-and-soak only. Stable qualification remains separate."}),
             "stage": stage, "admission_tier": admission, "pending_required": pending,
             "deleted_paths": deleted, "added_paths": added, "m3_mode": mode, "m3_groups": ",".join(sorted(groups)),
             "m3_matrix": {"include": [{"target": target, "runner": row["runner"]}
@@ -642,8 +726,7 @@ def check_m2_probe_transport(workflow):
 
 def check_tier_transport(workflow):
     triggers = workflow.get("on", {})
-    require(set(triggers) == {"push", "pull_request", "schedule", "workflow_dispatch"}, "Tier triggers must include push, PR, daily and manual replay")
-    require(triggers["schedule"] == [{"cron": "17 3 * * *"}], "Full must run daily")
+    require(set(triggers) == {"push", "pull_request", "workflow_dispatch"}, "Use manual Full outside PRs and RC tags")
     require(triggers["push"] == {"branches": ["**"], "tags": ["v*rc*", "v*RC*"]}, "Fast every push and Full RC tags must remain scheduled")
     require(triggers["workflow_dispatch"]["inputs"]["tier"] == {
         "description": "Replay a tier on this exact ref", "type": "choice", "required": True,
@@ -890,7 +973,7 @@ def m3_gate(args):
         selected.update(("supply", "oracle-inputs", "targeted" if mode == "targeted" else "native"))
         if mode == "extended":
             selected.add("extended-endurance")
-        if selection["stage"] == "integration":
+        if selection["independent_replay"] == "selected":
             selected.add("pr-replay")
             replay = results["pr-replay"].get("outputs", {})
             require(replay.get("plan_id") == selection["plan_id"] and replay.get("mode") == mode,
@@ -914,7 +997,7 @@ def push_feedback_owner(selection, expected=None, observation=None):
     default = selection["event_inputs"].get("repository", {}).get("default_branch")
     sha, ref = selection["commit"], selection["ref"]
     if not (selection["event"] == "push" and selection["stage"] == "development"
-            and selection["m3_mode"] == "targeted" and not selection["deleted_paths"] and default and ref.startswith("refs/heads/")
+            and selection["run_fast"] and not selection["deleted_paths"] and default and ref.startswith("refs/heads/")
             and ref != "refs/heads/" + default and sha and sha == selection["event_inputs"].get("after")
             and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "push"
             and os.environ.get("GITHUB_SHA") == sha and os.environ.get("GITHUB_REF") == ref):
@@ -947,7 +1030,7 @@ def push_feedback_owner(selection, expected=None, observation=None):
             # A cumulative PR diff can omit reverted or already merged changes.
             args = argparse.Namespace(event_name="pull_request", ref="refs/pull/merge", changed_paths=None)
             coverage = decision(args, {"pull_request": pr}, None)
-            if (coverage["run_cross"] and coverage["m3_mode"] in ("native", "functional")
+            if ((coverage["run_cross"] and coverage["m3_mode"] in ("native", "functional") or coverage["tier"] == "integration")
                     and (selection["admission_tier"] != "full" or coverage["run_full"])
                     and selection["sensitive_paths"]
                     and set(selection["sensitive_paths"]) <= set(coverage["sensitive_paths"])):
@@ -977,6 +1060,10 @@ def required_gate(args):
     require(results["m3"].get("result") == "success" and
             results["m3"].get("outputs", {}).get("plan_id") == selection["plan_id"],
             "M3 must complete the same plan before build can succeed")
+    if selection["tier"] == "integration":
+        require(selection["m3_mode"] == "targeted" and all(
+            row.get("result") == "skipped" for key, row in results.items() if key not in ("tier-plan", "m3")),
+            "Integration requires only the shared M3 supply and its selected consumers")
     if selection["execution_profile"] in ("Docs", "CI Policy"):
         # Legacy path-only replays can include surplus successes. Live gates require actual skips.
         allowed = ("skipped", "success") if args.needs_json and args.changed_paths else ("skipped",)
@@ -998,12 +1085,14 @@ def required_gate(args):
     failed = [name for name in selected if results[name].get("result") != "success"]
     require(not failed, "Required selected jobs failed, cancelled or were skipped: " + ", ".join(failed))
     return {"status": "pass", "scope": "ci-required-gate", "selected_jobs": selected + ["m3"],
+            "qualification": selection["qualification"], "validation_level": selection["validation_level"],
             "stage": selection["stage"], "plan_id": selection["plan_id"], "m3_mode": selection["m3_mode"],
             "admission_tier": selection["admission_tier"], "long_tests": selection["long_tests"], "pending_required": selection["pending_required"],
-            "admission_status": "pending_required" if selection["pending_required"] else "not_assessed",
-            "job_results": results, "product_scope": "selected" if selected else "not_applicable",
+            "admission_status": "integration_passed" if selection["tier"] == "integration" else
+                                "pending_required" if selection["pending_required"] else "not_assessed",
+            "job_results": results, "product_scope": "selected" if selected or selection["tier"] == "integration" else "not_applicable",
             "evidence_verified": False, "release_ready": False,
-            "reason": "Selected job results succeeded; product evidence remains in original reports" if selected else
+            "reason": "Selected jobs succeeded. Product evidence remains in original reports" if selected or selection["tier"] == "integration" else
                       "Scope only: no product execution selected or claimed"}
 
 

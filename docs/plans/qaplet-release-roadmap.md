@@ -1,5 +1,7 @@
 # Qaplet 产品发行路线图与分阶段交付计划
 
+> 第二轮执行分级见 [CI V2 §7](qaplet-ci-execution-profile-v2.md)。普通 PR 的 Integration 可用于合入。完整资格缺项在开发和 Alpha/Beta 期间记为 deferred。未覆盖的系统或架构不得据此宣称已通过发行验证。
+
 > 2026-12-17 快速迭代期按 [CI V2](qaplet-ci-execution-profile-v2.md) 执行。开发、Alpha 与 Beta 的 Full 为功能回归。保留适用平台、资源边界、短周期生命周期、错误处理、安全和分发验收。长测及完整基准独立手动执行，未执行逐项记为 deferred 或 not-run。预览不据此取得正式资格。RC 与稳定版的完整验收要求、历史失败和补验承诺不变。
 
 | 文档属性 | 内容 |

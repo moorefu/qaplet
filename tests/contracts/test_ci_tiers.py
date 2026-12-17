@@ -394,7 +394,7 @@ class CITiersContract(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("trusted", result["reason"].lower())
 
-    def test_engine_push_is_fast_and_integration_pull_request_is_cross(self):
+    def test_engine_push_is_fast_and_integration_pull_request_is_targeted(self):
         with tempfile.TemporaryDirectory(prefix="qaplet-tiers-") as temp:
             work = Path(temp)
             event = work / "event.json"
@@ -412,8 +412,9 @@ class CITiersContract(unittest.TestCase):
             self.assertEqual(pushed["tier"], "fast")
             self.assertFalse(pushed["run_cross"])
             elevated = plan("pull_request")
-            self.assertEqual(elevated["tier"], "cross")
+            self.assertEqual(elevated["tier"], "integration")
             self.assertFalse(elevated["run_full"])
-            self.assertTrue(elevated["run_cross"])
+            self.assertFalse(elevated["run_cross"])
+            self.assertEqual(elevated["m3_mode"], "targeted")
             self.assertFalse(elevated["write_cache"])
             self.assertEqual(elevated["sensitive_paths"], ["src/values.c"])

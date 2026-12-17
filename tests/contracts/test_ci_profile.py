@@ -41,14 +41,20 @@ class Profile(unittest.TestCase):
             with self.subTest(path=path):
                 value = self.select(path)
                 self.assertTrue(groups <= set(value["m3_groups"].split(",")))
-                self.assertEqual([row["target"] for row in value["m3_matrix"]["include"]], targets)
+                self.assertTrue(value["run_fast"])
+                self.assertEqual(value["m3_matrix"]["include"], [])
                 self.assertEqual(value["extended_targets"], [])
                 self.assertEqual(value["pending_required"], ["integration"])
                 self.assertEqual(value["planned_groups"], ["network", "packaging", "large-assets"])
                 self.assertEqual(value["execution_status"], "not_run")
                 integration = self.select(path, "pull_request")
-                self.assertEqual((integration["tier"], integration["m3_mode"]), ("cross", "native"))
-                self.assertEqual(len(integration["m3_matrix"]["include"]), 5)
+                self.assertEqual((integration["tier"], integration["m3_mode"]), ("integration", "targeted"))
+                actual = [row["target"] for row in integration["m3_matrix"]["include"]]
+                self.assertEqual(actual, ["linux-x64", "win-x64"])
+                self.assertTrue(set(targets) <= set(actual))
+                self.assertTrue(groups <= set(integration["m3_groups"].split(",")))
+                self.assertEqual(integration["qualification"], "deferred")
+                self.assertFalse(integration["run_cross"] or integration["run_fast"])
         for name in ("push", "pull_request"):
             for path in ("README.md", "docs/guides/intro.md", ".scratch/demo/README.md"):
                 docs = self.select(path, name)
@@ -58,7 +64,7 @@ class Profile(unittest.TestCase):
                                            encoding="utf-8")
         self.args.event_name = "push"
         mixed = ci_tiers.plan(self.args)
-        self.assertEqual([row["target"] for row in mixed["m3_matrix"]["include"]], ["linux-x64", "win-x64"])
+        self.assertTrue(mixed["run_fast"] and not mixed["m3_matrix"]["include"])
 
     def test_development_cannot_grant_qualification(self):
         for path in (".scratch/qaplet-m2/issues/27-strict-m2-evidence-gate.md", ".scratch/demo/issues/01-demo.md",
@@ -69,7 +75,7 @@ class Profile(unittest.TestCase):
                      ".github/workflows/m0.yml", None):
             with self.subTest(path=path):
                 feedback = self.select(path, ref="refs/heads/codex/m3.1-cosmocc-5.1.0")
-                self.assertEqual(feedback["m3_mode"], "targeted")
+                self.assertEqual(feedback["m3_mode"], "none")
                 self.assertEqual(feedback["pending_required"], ["full-qualification"])
                 self.assertFalse(feedback["run_full"])
                 self.assertFalse(feedback["release_ready"])
@@ -186,7 +192,7 @@ class Profile(unittest.TestCase):
         jobs = {"m3-plan": {"result": "success", "outputs": outputs}}
         selected = {"none": [], "native": ["native"], "functional": ["native"], "targeted": ["targeted"],
                     "extended": ["native", "extended-endurance"]}[selection["m3_mode"]]
-        if selection["stage"] == "integration" and selection["m3_mode"] != "none":
+        if selection["independent_replay"] == "selected":
             selected.append("pr-replay")
         for name in ("supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"):
             run = name in selected or bool(selected) and name in ("supply", "oracle-inputs")
@@ -203,8 +209,8 @@ class Profile(unittest.TestCase):
     def test_gate_requires_exact_jobs_artifacts_and_plan(self):
         for name, path, mode, inputs in (
                 ("push", "README.md", "none", {}),
-                ("push", "src/node_files_windows.inc", "targeted", {}),
-                ("pull_request", "src/node_stream.js", "native", {}),
+                ("push", "src/node_files_windows.inc", "none", {}),
+                ("pull_request", "src/node_stream.js", "targeted", {}),
                 ("pull_request", "include/qaplet.h", "functional", {}),
                 ("workflow_dispatch", None, "native", {"workload": "native"}),
                 ("workflow_dispatch", None, "targeted", {"tier": "fast"}),
@@ -242,15 +248,23 @@ class Profile(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.gate(jobs)
 
+    def replay_plan(self, path):
+        self.select(path, "pull_request")
+        self.args.event_json.write_text(json.dumps({"pull_request": {"labels": [{"name": "ci:full-replay"}]}}))
+        plan = ci_tiers.plan(self.args)
+        self.assertTrue(plan["run_full"])
+        self.assertEqual(plan["independent_replay"], "selected")
+        return plan
+
     def test_build_rejects_successful_but_inconsistent_workflow(self):
-        for path, wrong_mode in (("src/modules.c", "extended"), ("include/qaplet.h", "native")):
-            jobs = self.jobs(self.select(path, "pull_request"))
+        for path, wrong_mode in (("src/runtime.c", "extended"), ("include/qaplet.h", "native")):
+            jobs = self.jobs(self.replay_plan(path))
             for mode in (None, wrong_mode):
                 jobs["pr-replay"]["outputs"]["mode"] = mode
                 with self.assertRaisesRegex(ValueError, "strict PR replay"):
                     self.gate(jobs)
         self.args.commit = "a" * 40
-        value = self.select("include/qaplet.h", "pull_request")
+        value = self.replay_plan("include/qaplet.h")
         jobs = self.jobs(value)
         self.assertEqual(self.gate(jobs)["plan_id"], value["plan_id"])
         jobs["pr-replay"]["outputs"]["plan_id"] = "forged"

@@ -174,6 +174,43 @@ class Incremental(unittest.TestCase):
         self.assertEqual(manual["long_tests"]["soak-24h"], "deferred")
         self.assertFalse(manual["release_ready"])
 
+    def test_console_integration_and_shared_ownership_escalation(self):
+        # PR #19. Same nine paths and kinds of edits, in an isolated Git repository.
+        files = ["docs/development/sdk.md", "src/cli.c", "src/stdio.c", "scripts/sdk_node_stdio.py",
+                 "scripts/sdk_cli.py", "tests/contracts/test_sdk_cli_backpressure.py"]
+        fixture = "tests/fixtures/node-stdio/windows-cli.mjs"
+        regular = ".regular=value.kind==QAPLET_STDIO_FILE || sync_pipe,"
+        sdk = ('# producer\nRECIPE += ("scripts/sdk_node_stdio.py",)\nRECIPE += ()\n'
+               'def consume(args, report, directory):\n    pass\ndef main(): pass\n')
+        self.save("src/io.c", regular)
+        self.save("scripts/sdk.py", sdk)
+        for path in files:
+            self.save(path, "before")
+        self.base = self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        for path in files + [fixture]:
+            self.save(path, "after")
+        self.save("src/io.c", regular.replace("sync_pipe", "(IsWindows() && value.kind==QAPLET_STDIO_OTHER) || sync_pipe"))
+        revised = sdk.replace('",)', '", "scripts/node_clack_console.py")').replace('    pass', '    inspect_cli()')
+        self.save("scripts/sdk.py", revised)
+        self.head = self.commit()
+        push = self.select("push")
+        self.assertTrue(push["run_fast"] and push["m3_mode"] == "none")
+        plan = self.select()
+        self.assertEqual(plan["tier"], "integration")
+        self.assertEqual(plan["m3_groups"], "endurance,engine,process,terminal")
+        self.assertEqual([r["target"] for r in plan["m3_matrix"]["include"]], ["linux-x64", "win-x64"])
+        self.assertFalse(any(plan[key] for key in ("run_fast", "run_cross", "run_full", "run_cli")))
+        self.assertEqual(plan["independent_replay"], "deferred")
+        self.assertEqual(plan["qualification"], "deferred")
+        self.save("scripts/sdk.py", revised.replace("producer", "other"))
+        self.head = self.commit()
+        self.assertTrue(self.select()["run_full"])
+        self.save("scripts/sdk.py", revised)
+        self.save("src/io.c", "alter_shared_ownership();")
+        self.head = self.commit()
+        self.assertTrue(self.select()["run_full"])
+
     def test_only_the_reviewed_scheduling_delta_can_skip_product_builds(self):
         planner, workflow = "scripts/ci_tiers.py", ".github/workflows/m3-acceptance.yml"
         test = "tests/contracts/test_ci_profile.py"

@@ -4,7 +4,7 @@
 
 > 2026-12-17 快速迭代决策优先于下文旧调度要求，适用于开发、main、Nightly、Alpha 与 Beta，至 RC 或新决策为止。Full 只执行功能回归。长期资源验证、万轮混合、1h/24h Soak、Extended Endurance 与完整 Benchmark 均须独立手动选择，不在 CI 或本地自动补跑。未执行记为 deferred 或 not-run，已有失败保留。RC 与稳定版仍需另行完成全部适用资格。
 >
-> 墙钟预算为 Docs 2 分钟、普通 Push 5 分钟、一般功能 PR 15 分钟、核心 PR 30 分钟、Alpha 验收 45 分钟。记录实际耗时，超预算不裁剪测试。
+> 第二轮轻量化以第 7 节为准，覆盖旧的 L1–L5 默认调度。Development 的 Push 目标 3–5 分钟，Integration 的普通 PR 目标 10–15 分钟，Docs 目标 2 分钟。时间是观测目标，超时不签发成功。Qualification 为完整功能资格，Release 另含正式发行与长期稳定性资格。
 
 - 2026-12-16 [S0 基线](qaplet-release-roadmap.md#s0)保持 C。[CI01–CI04 托管验收](../reviews/qaplet-ci-p0-hosted.md)已完成，C 与 P0 经 #12 合入 main。保护配置未确认，P1 另行验收。当前入口见[现行 CI](../development/ci.md)。
 - 适用仓库为 <https://github.com/moorefu/qaplet>。#12 合入后的 main 基线为 `001d2a39`。受验 C 为 `4ec3f1e3`，本地 `f49e1778` 晋级 C，`b4a4f44e` 仅追加 `AGENTS.md`。
@@ -244,15 +244,15 @@ Intel macOS 样本包含 Legacy 9.9 分钟、Oracle 15.6 分钟、独立 CJS roo
 
 | 事件 | 默认执行 | 额外要求 |
 |---|---|---|
-| 普通开发分支 push | L1，必要 L2 | 不自动万轮/一小时；明确未完成的准入计划 |
+| 开发分支及 main push | Development | 只做 Linux Fast 或精确范围检查，PR 可接管同头反馈 |
 | 文档/无关改动 | 适用轻量检查 | required check 必须有明确不适用收据 |
-| PR / 合入候选 | L3 或按风险执行 Full 功能回归 | 高风险要求五原生、实际 64 KiB、短循环、错误路径与适用完整功能证据 |
-| 日常定时 | 固定 main/已批准集成 ref 的完整基础回归 | 不自动执行长测，复用须核对身份及变更影响 |
+| 普通 PR | Integration | 一份 M3 供件，Linux x64 和 Windows x64，按影响选择功能和短循环 |
+| 提升级别或手动 Full | Qualification | 高风险及手动完整功能验证保留五原生、64 KiB 和离线合同 |
 | 显式 candidate qualification | L4 | 精确提交、锁、范围、批准身份，执行完整适用合同 |
 | RC/tag/Release | L5 或该版本明确的发行门禁 | 固定发布组合，签发独立发布结论 |
 | 单一失败诊断 | L1/L2 定向或同 Run failed jobs rerun | 不覆盖原失败，不误称全量通过 |
 
-每日 `03:17 UTC` 和 RC tag 保留 M0 Full 与 M3 五原生。RC 缺少另行手动取得的适用长测原件时不得晋级。
+暂停每日自动 Full。RC tag 保留 M0 Full 与 M3 五原生。RC 缺少另行手动取得的适用长测原件时不得晋级。
 
 移除 `codex/m3.1-cosmocc-5.1.0` 的普通 push 无条件 `extended-endurance` 触发，应有明确 replacement（手工 qualification/发布候选/既定耐久计划）。检查 workflow_dispatch 在默认分支可用的条件、分支准确授权、固定候选摘要和 `GITHUB_REF`/`GITHUB_EVENT_NAME` 核对。不能通过伪造授权、伪装事件或改成 pinned 使候选通过。
 
