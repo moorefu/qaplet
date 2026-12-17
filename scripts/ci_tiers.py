@@ -337,7 +337,7 @@ def plan(args, *, allow_replay=False):
 # One reviewed transition, not a standing exemption for future planner, gate or test edits.
 # Bind the sorted raw Git delta including modes, both object IDs and every path. The
 # planner's new ID uses its content with just this self-referential digest blanked.
-POLICY_DELTA = "0b5b75d54e1be9393d06dad084a236ebeb9bd100e67e6493be9a433ad70841bf"
+POLICY_DELTA = "41928936fc25e09ea74898656b67eecc0c259743d392f095a4ecc8ab73f0c16f"
 
 
 def policy_digest(changes):

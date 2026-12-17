@@ -250,7 +250,7 @@ class Profile(unittest.TestCase):
 
     def replay_plan(self, path):
         self.select(path, "pull_request")
-        self.args.event_json.write_text(json.dumps({"pull_request": {"labels": [{"name": "ci:full-replay"}]}}))
+        self.args.event_json.write_text(json.dumps({"pull_request": {"labels": [{"name": "ci:full-replay"}]}}), encoding="utf-8")
         plan = ci_tiers.plan(self.args)
         self.assertTrue(plan["run_full"])
         self.assertEqual(plan["independent_replay"], "selected")
