@@ -197,9 +197,12 @@ class RuntimeVersionContract(unittest.TestCase):
         from unittest.mock import patch
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             from release_version import check_documents
-        # Matrix from the immutable v0.1.0-alpha.1 release, independent of its SBOM.
+        if __package__:
+            from .runtime_preview_fixture import MATRIX_SHA256
+        else:
+            from runtime_preview_fixture import MATRIX_SHA256
         facts = dict(version=ALPHA, sdk_abi=1, cli_version_contract=f"qaplet {ALPHA} (Embed SDK ABI 1)\n",
-                     matrix_sha256="5bb058d1af8fb98486888d7837697f8334b914d6f67f28264179b2a158ffef87")
+                     matrix_sha256=MATRIX_SHA256)
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             release = ROOT / "docs/releases" / ("v" + ALPHA)

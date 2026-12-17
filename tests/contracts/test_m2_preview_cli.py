@@ -410,6 +410,17 @@ class PreviewCLI(unittest.TestCase):
     def test_preview_joins_pinned_supply_build_and_physical_files(self):
         from types import SimpleNamespace
 
+        from functools import partial
+        import capabilities
+        import release_version
+        if __package__:
+            from .runtime_preview_fixture import MATRIX_SHA256, runtime_preview_tree
+        else:
+            from runtime_preview_fixture import MATRIX_SHA256, runtime_preview_tree
+        checkout = self.root / "runtime-preview"
+        runtime_preview_tree(checkout)
+        check_headers = partial(capabilities.generate, root=checkout)
+
         # Synthetic identities exercise the real receipt readers without claiming a native run.
         locked = InputLock()
         sdk_zip = self.root / "qaplet-sdk.zip"
@@ -429,7 +440,7 @@ class PreviewCLI(unittest.TestCase):
         supply = dict(scope="alpha-sdk-supply", source_commit=COMMIT, status="pass", supply_status="pass",
                       version="0.1.0-alpha.1", target_version="0.1.0-alpha.1", sdk_abi=1,
                       cli_version_contract=PREVIEW.decode(), input_lock=locked.identity(), producer_ci=None,
-                      matrix_sha256=digest((ROOT / "compat/matrix.json").read_bytes())["sha256"],
+                      matrix_sha256=MATRIX_SHA256,
                       preview_ready=False, release_ready=False, signed_attestation=False,
                       producer_depfiles="unproven", libc_source=locked.component("cosmocc")["libc_source"]["status"],
                       required_helper_inputs={"basis": "locked-recipe-depfiles"}, recipe_sha256="12" * 32,
@@ -442,7 +453,9 @@ class PreviewCLI(unittest.TestCase):
             raw = json.dumps(dict(supply, **changes)).encode()
             Path(args.preview_supply_report).write_bytes(raw)
             args.preview_supply_sha256 = digest(raw)["sha256"]
-            return matrix.preview_contract(args, producer, build, self.root, {})
+            with (patch.object(sdk, "ROOT", checkout), patch.object(release_version, "ROOT", checkout),
+                  patch.object(capabilities, "generate", check_headers)):
+                return matrix.preview_contract(args, producer, build, self.root, {})
 
         self.assertEqual(verify(), PREVIEW)
         for field, value in (("source_commit", "cd" * 20), ("sdk_abi", True), ("sdk_abi", 2),

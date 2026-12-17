@@ -16,4 +16,5 @@ class QjbDiscovery(unittest.TestCase):
         suite = unittest.TestLoader().discover(str(HERE), pattern=contract.pattern)
         ids = list(case_ids(suite))
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(contract.required - set(ids), set())
+        missing = contract.required - set(ids)
+        self.assertFalse(missing, "Missing required QJB tests: " + ", ".join(sorted(missing)))
