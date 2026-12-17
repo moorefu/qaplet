@@ -21,7 +21,8 @@
           "options": [
             "fast",
             "cross",
-            "full"
+            "full",
+            "functional-full"
           ]
         }
       }
@@ -41,6 +42,7 @@
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 5,
       "outputs": {
+        "feedback_run": "${{ steps.plan.outputs.feedback_run }}",
         "plan_id": "${{ steps.plan.outputs.plan_id }}",
         "tier": "${{ steps.plan.outputs.tier }}",
         "run_cross": "${{ steps.plan.outputs.run_cross }}",
@@ -70,6 +72,8 @@
           "id": "plan",
           "name": "Select shared tier and report capability states",
           "env": {
+            "CI_VALIDATE_DOCS": "true",
+            "GITHUB_TOKEN": "${{ github.token }}",
             "CI_EVENT_NAME": "${{ github.event_name }}",
             "CI_REF": "${{ github.ref }}"
           },
@@ -253,7 +257,7 @@
         }
       ],
       "needs": "tier-plan",
-      "if": "${{ needs.tier-plan.outputs.run_cross == 'true' }}",
+      "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}",
       "concurrency": {
         "group": "m0-build-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
         "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
@@ -438,7 +442,7 @@
           }
         }
       ],
-      "if": "${{ needs.tier-plan.outputs.run_cross == 'true' }}",
+      "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}",
       "concurrency": {
         "group": "m0-native-startup-${{ matrix.runner }}-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
         "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
@@ -885,7 +889,7 @@
     "fast": {
       "name": "Fast / Linux x64 runtime",
       "needs": "tier-plan",
-      "if": "${{ needs.tier-plan.outputs.run_fast == 'true' }}",
+      "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_fast == 'true' }}",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 10,
       "steps": [
@@ -1056,6 +1060,8 @@
       }
     },
     "m3": {
+      "needs": "tier-plan",
+      "if": "${{ !needs.tier-plan.outputs.feedback_run }}",
       "uses": "./.github/workflows/m3-acceptance.yml"
     },
     "build": {
@@ -1095,6 +1101,7 @@
         {
           "name": "Propagate every selected product result",
           "env": {
+            "GITHUB_TOKEN": "${{ github.token }}",
             "CI_JOB_RESULTS": "${{ toJSON(needs) }}"
           },
           "run": "python scripts/ci_tiers.py gate --report out/required-gate/result.json"

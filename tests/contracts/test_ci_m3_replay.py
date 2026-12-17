@@ -222,9 +222,10 @@ class M3PullReplay(unittest.TestCase):
                 report[scope] = dict(PRODUCT, provider=selection, status="pass", evidence_verified=True,
                                      execution_mode="emulated-system", native_arm64_slot=False,
                                      lanes={name: dict(self.guests[name]) for name in names})
-        if self.mode == "native":
+        if self.mode in ("native", "functional"):
             self.assertNotIn("--local-full-manifest", options)
-            self.assertNotIn("--actual-64k-manifest", options)
+            if self.mode == "native":
+                self.assertNotIn("--actual-64k-manifest", options)
             output.mkdir()
             self.mutate(report)
             write_json(output / "native-evidence.json", report)
@@ -287,6 +288,21 @@ class M3PullReplay(unittest.TestCase):
         self.invoke(1, "catalog", "missing-archive")
         self.assertIn("failure", read_json(self.output / "receipt.json"))
         self.assertEqual(self.child.call_count, 2)
+
+    def test_functional_pr_requires_guests_but_no_long_workloads(self):
+        self.mode = "functional"
+        self.rows = self.rows[:16]
+        self.invoke(0, "verdict")
+        self.assertCountEqual(self.downloads, range(1, 17))
+        self.assertFalse((self.output / "extended.json").exists())
+        self.assertFalse((self.output / "local-full.json").exists())
+        self.mutate = lambda report: report.pop("actual_64k_public")
+        self.pages.clear()
+        self.invoke(1, "verdict", "incomplete-guest")
+        self.mutate = lambda report: None
+        self.pages.clear()
+        self.guest_inputs = []
+        self.invoke(1, "actual-64k", "missing-guest")
 
     def test_native_success_without_supplements_does_not_grant_full_pr_admission(self):
         self.guest_inputs = []

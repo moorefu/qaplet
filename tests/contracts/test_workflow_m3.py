@@ -674,24 +674,23 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertCountEqual(jobs['m3-gate']['needs'], required)
         self.assertEqual(jobs['m3-gate']['if'], '${{ always() }}')
         self.assertEqual(jobs['m3-gate']['outputs'], {'plan_id': '${{ steps.gate.outputs.plan_id }}'})
-        targeted, native, extended = (f"needs.m3-plan.outputs.m3_mode == '{mode}'"
-                                      for mode in ('targeted', 'native', 'extended'))
+        targeted, native, functional, extended = (f"needs.m3-plan.outputs.m3_mode == '{mode}'"
+                                      for mode in ('targeted', 'native', 'functional', 'extended'))
         for name in ('supply', 'oracle-inputs'):
             self.assertEqual(jobs[name]['needs'], 'm3-plan')
-            self.assertEqual(jobs[name]['if'], '${{ ' + f'{targeted} || {native} || {extended}' + ' }}')
+            self.assertEqual(jobs[name]['if'], '${{ ' + f'{targeted} || {native} || {functional} || {extended}' + ' }}')
         self.assertCountEqual(jobs['native']['needs'], dependencies)
         self.assertCountEqual(jobs['targeted']['needs'], dependencies)
         self.assertCountEqual(jobs['extended-endurance']['needs'], ['m3-plan', 'supply'])
         replay = jobs['pr-replay']
         self.assertEqual(replay['if'], "${{ always() && !cancelled() && github.event_name == 'pull_request' && "
                          "needs.m3-plan.result == 'success' && needs.native.result == 'success' && "
-                         f"(({native} && needs.extended-endurance.result == 'skipped') || "
-                         f"({extended} && needs.extended-endurance.result == 'success'))" + " }}")
+                         f"({native} || {functional}) && needs.extended-endurance.result == 'skipped'" + " }}")
         self.assertCountEqual(replay['needs'], ['m3-plan', 'native', 'extended-endurance'])
         # Use the proven M0 image and package source for locked full-system QEMU.
         gaps = json.loads((ROOT / '.github/workflows/m0.yml').read_bytes())['jobs']['arm64-page-gaps']
         self.assertEqual(gaps['runs-on'], 'ubuntu-22.04')
-        self.assertEqual(replay['runs-on'], '${{ ' + extended + " && 'ubuntu-22.04' || 'ubuntu-24.04' }}")
+        self.assertEqual(replay['runs-on'], '${{ ' + functional + " && 'ubuntu-22.04' || 'ubuntu-24.04' }}")
 
         def qemu_install(job):
             commands = [step['run'] for step in job['steps'] if 'install qemu-system-arm' in step.get('run', '')]
@@ -710,11 +709,11 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertTrue(any('arm64_guest.py prepare' in step.get('run', '') for step in replay['steps']))
         self.assertNotIn('if', reader)
         self.assertEqual(reader['shell'], 'bash')
-        self.assertTrue(all(step.get('if') == '${{ ' + extended + ' }}' for step in replay['steps'][3:-2]))
+        self.assertTrue(all(step.get('if') == '${{ ' + functional + ' }}' for step in replay['steps'][3:-2]))
         self.assertEqual(reader['env']['M3_MODE'], '${{ needs.m3-plan.outputs.m3_mode }}')
         self.assertEqual(reader['run'].splitlines(), [
             "args=(--mode \"$M3_MODE\")",
-            "if [[ \"$M3_MODE\" == extended ]]; then args+=(--run-actual-64k); fi",
+            "if [[ \"$M3_MODE\" == functional ]]; then args+=(--run-actual-64k); fi",
             "python scripts/ci_m3_replay.py --output-dir out/m3-replay \"${args[@]}\"",
             "printf 'plan_id=%s\\nmode=%s\\n' \"$PLAN_ID\" \"$M3_MODE\" >> \"$GITHUB_OUTPUT\""])
         retained = replay['steps'][-1]['with']['path'].splitlines()
@@ -728,8 +727,10 @@ class M3WorkflowContract(unittest.TestCase):
         inputs = " && ".join(f"needs.oracle-inputs.outputs.{key} != ''"
                              for key in ('artifact-id', 'npm-artifact-id', 'typescript-artifact-id'))
         planned = "${{ always() && !cancelled() && needs.m3-plan.result == 'success' && "
-        self.assertEqual(jobs['native']['if'], planned + f'({native} || {extended}) && {supply}' + ' }}')
-        self.assertEqual(jobs['extended-endurance']['if'], planned + f'{extended} && {supply}' + ' }}')
+        self.assertEqual(jobs['native']['if'], planned + f'({native} || {functional} || {extended}) && {supply}' + ' }}')
+        self.assertEqual(jobs['extended-endurance']['if'], planned +
+                         "github.event_name == 'workflow_dispatch' && github.event.inputs.workload == 'native-and-soak' && " +
+                         f'{extended} && {supply}' + ' }}')
         self.assertEqual(jobs['targeted']['if'], '${{ ' + f"{targeted} && needs.m3-plan.outputs.m3_groups != '' "
                          f"&& {supply} && {inputs}" + ' }}')
         for name, job in jobs.items():

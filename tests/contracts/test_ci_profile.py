@@ -75,8 +75,10 @@ class Profile(unittest.TestCase):
                 self.assertFalse(feedback["release_ready"])
                 admission = self.select(path, "pull_request")
                 self.assertTrue(admission["run_full"])
-                self.assertEqual(admission["m3_mode"], "extended")
-                self.assertEqual(admission["extended_targets"], ["linux-x64", "win-x64"])
+                self.assertEqual(admission["m3_mode"], "functional")
+                self.assertEqual(admission["extended_targets"], [])
+                self.assertEqual(admission["endurance"], "deferred")
+                self.assertIn("full-qualification", admission["pending_required"])
 
     def test_real_diff_keeps_both_sides_of_rename_and_blocks_missing_base(self):
         directory = self.args.event_json.parent
@@ -182,7 +184,7 @@ class Profile(unittest.TestCase):
     def jobs(self, selection):
         outputs = {key: ci_tiers.output_value(selection[key]) for key in ci_tiers.M3_OUTPUTS}
         jobs = {"m3-plan": {"result": "success", "outputs": outputs}}
-        selected = {"none": [], "native": ["native"], "targeted": ["targeted"],
+        selected = {"none": [], "native": ["native"], "functional": ["native"], "targeted": ["targeted"],
                     "extended": ["native", "extended-endurance"]}[selection["m3_mode"]]
         if selection["stage"] == "integration" and selection["m3_mode"] != "none":
             selected.append("pr-replay")
@@ -203,12 +205,13 @@ class Profile(unittest.TestCase):
                 ("push", "README.md", "none", {}),
                 ("push", "src/node_files_windows.inc", "targeted", {}),
                 ("pull_request", "src/node_stream.js", "native", {}),
-                ("pull_request", "include/qaplet.h", "extended", {}),
+                ("pull_request", "include/qaplet.h", "functional", {}),
                 ("workflow_dispatch", None, "native", {"workload": "native"}),
                 ("workflow_dispatch", None, "targeted", {"tier": "fast"}),
                 ("workflow_dispatch", None, "extended", {"workload": "native-and-soak"}),
-                ("workflow_dispatch", None, "extended", {"tier": "full"}),
-                ("push", None, "extended", {})):
+                ("workflow_dispatch", None, "native", {"tier": "full"}),
+                ("schedule", None, "native", {}),
+                ("push", None, "native", {})):
             ref = "refs/tags/v1.0-rc1" if name == "push" and not path else "refs/heads/topic"
             selection = self.select(path, name, ref, **inputs)
             self.assertEqual(selection["m3_mode"], mode)

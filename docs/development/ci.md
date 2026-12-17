@@ -84,15 +84,15 @@ CLI 相关 Cross 和所有 Full 设置 run_cli：Ubuntu portable producer 执行
 选择层级，并输出可重放的 JSON 与 GitHub outputs；计划中的 `status=pass` 只表示选择有效，
 `execution_status=not_run` 和 `evidence_verified=false` 不表示执行通过。
 
-[Profile V2](../plans/qaplet-ci-execution-profile-v2.md) 已在验证分支和草稿 PR [实跑](../reviews/qaplet-ci-p0-hosted.md)，未合入默认分支。执行边界如下。
+[Profile V2](../plans/qaplet-ci-execution-profile-v2.md) 已在验证分支和草稿 PR [实跑](../reviews/qaplet-ci-p0-hosted.md)，P0 经 #12 合入。执行边界如下。
 
 | 入口 | 本次执行 | 仍需证明 |
 | --- | --- | --- |
-| 普通 push | 纯说明（README、INDEX、GLOSSARY、AGENTS）只留作用域收据；产品默认 Fast + 定向 M3，Windows 专属改动选择 Windows Cross；Path/FS 补 Windows | `admission_tier` 和 `pending_required` 分别记录准入层级和欠项，反馈成功不能晋级 |
-| PR | 普通产品 Cross + M3 五原生（含每端 1000 生命周期、100 混合）。高风险 Full + 双端扩展 + 同次原件严格回读 | 只判本次执行，不签发历史认证 |
+| 普通 push | 普通说明执行离线文档检查并保留作用域收据；产品默认 Fast + 定向 M3，Windows 专属改动选择 Windows Cross；Path/FS 补 Windows | `admission_tier` 和 `pending_required` 分别记录准入层级和欠项，反馈成功不能晋级 |
+| PR | 普通产品 Cross + M3 五原生（含每端 1000 生命周期、100 混合）。高风险 Full 功能回归 + 实际 64 KiB + 同次原件严格回读 | 只判本次执行，不签发历史认证 |
 | 每日 03:17 UTC | M0 Full + M3 五原生 | 非扩展资格 |
 | M0 手工 fast / cross | 诊断，不能降低已知风险或签发 Full | 缺少真实差异时仍欠完整资格 |
-| M0 手工 full / RC tag | Full + M3 五原生、Linux/Windows x64 各 10000 mixed + 一小时 Soak | 固定提交、独立严格回读；发行另判，不能替代 M8 24 小时 |
+| M0 手工 full 或 functional-full / RC tag | Full + M3 五原生，长期资格另行手动验证 | 固定提交、独立严格回读；发行另判，不能替代 M8 24 小时 |
 | M3 单独手工 native / native-and-soak | 仅 M3 原生 / 加双端扩展，保留原有手工入口 | 不能单独替代 M0 或授予资格 |
 
 以实际 push before/after 和 PR merge-base 取差异，禁用 rename 合并以保留旧路径。新增非说明文件、删除、类型变化、空差异、未知路径、公共 ABI、共享资源、配方与评估器要求 Full 准入。缺失提交拒绝计划。新分支用实际树。轻量名单还包括 docs/guides 和 docs/notes 下的 Markdown 以及 .scratch 下各任务的 README 与 map。问题票据可能定义验收合同，按未知风险保守处理。构建输入、合同与发布政策须单独核对。M4–M7 仍为 planned，新增实现时同时登记路径、能力组、真实执行与失败用例。
@@ -113,7 +113,7 @@ python scripts/m3_ci.py groups --groups files --supply out/m3-ci/supply --commit
 
 M0 保留 `build` 作为 always 最终检查。M3 的 `m3-gate` 与 build 从实际事件、检出提交和锁重新计算选择，核对输出并传递同一 plan_id。选中 Job 非成功、缺少所需供应 ID、Full 缺离线或 Core 等均不通过。page-gap 按真实缺口判定。用 `ci_tiers.py gate` 或 `m3-gate` 加 `--needs-json FILE --commit TESTED_SHA` 和相同事件参数离线复验。使用原检出和原事件，PR 传被测合并 SHA。复验只判给定数据，不认证来源。
 
-选中 M3 的 PR 的 `pr-replay` 使用只读 Actions 权限和 `ci_m3_replay.py`。只接受同仓库的 `refs/pull/N/merge`，核对受测 Git 对象的两个有序父提交、事件、PR head、run 和 attempt。分支路径仍要求 catalog 与受测提交完全一致。普通 PR 核对 6 件供应与输入及 5 对原生归档的 provider、摘要和长度，调用原 `evidence_m3_native.py` 逐项复验五原生和连续性。高风险 PR 另需 2 件扩展归档和双端各两项耐久，以及下列真实来宾。门禁同时核对计划和实际回读模式。缺原件、错父提交、过期、fork、错 attempt 或任一读回失败均阻断。手工 M3 仍欠 M0，手工完整资格和 RC 仍须独立回读。计划与 Job 成功不能代替原 ZIP、逐项严格回读或发行授权。
+选中 M3 的 PR 的 `pr-replay` 使用只读 Actions 权限和 `ci_m3_replay.py`。只接受同仓库的 `refs/pull/N/merge`，核对受测 Git 对象的两个有序父提交、事件、PR head、run 和 attempt。分支路径仍要求 catalog 与受测提交完全一致。普通 PR 核对 6 件供应与输入及 5 对原生归档的 provider、摘要和长度，调用原 `evidence_m3_native.py` 逐项复验五原生和连续性。高风险 PR 的 functional 模式另需下列真实来宾。原 extended 回读仍要求两件扩展归档和双端各两项耐久。门禁同时核对计划和实际回读模式。缺原件、错父提交、过期、fork、错 attempt 或任一读回失败均阻断。手工 M3 仍欠 M0，手工完整资格和 RC 仍须独立回读。计划与 Job 成功不能代替原 ZIP、逐项严格回读或发行授权。
 
 若打开、重新打开或同步中的开放 PR 事件明确给出 `merge_commit_sha: null`，通过同仓只读 Git API 获取 `git/ref/pull/N/merge`，逐字保留事件及 ref 响应。在线和离线都要求 ref 名、仓库 URL、commit 类型、对象 URL 与受测 SHA 完全相符，并验证双亲。ref 已移动、响应缺失、事件缺字段或非空值冲突时均阻断。分支和标签不接受此补件。
 
@@ -125,7 +125,7 @@ M3 普通 PR 回读使用 Ubuntu 24.04。扩展 PR 回读沿用 M0 页大小补�
 
 高风险 PR 使用现有 QEMU、`guests/ci-inputs.json` 和补充数据提交 `d656f4423fc8db0e676cbac9d3a95d7a84b1860b`。后者只含 20 件 ARM64 观察器与库的锁定输入，复用基础提交的 libc 和更新索引。两个现行 [Python](../../guests/arm64-m3-python.lock.json) 与 [Oracle](../../guests/arm64-m3-oracle-libraries.lock.json) 锁保持不变。原脚本作为来源核对，不在宿主执行。新选择在 `guest-support` 下按原摘要物化，`guest-bindings.json` 记录与只读原件的对应。全部来宾及严格回读在同一 Ubuntu 文件系统执行。
 
-`ci_m3_replay.py --output-dir out/m3-replay --run-actual-64k` 验证同次供件，在同提交 LF 快照中调用 `m3_ci_guest.py`。九条轨迹包括单进程生命周期、混合、公开合同、checkpoint、mixed-c、TTY、两侧应用和签名 Node。公开轨迹在公开合同与差分中复用同一原件。两份来宾清单、双端耐久、五原生与原有 M0 Full 全部适用。未选择、缺件、读回矛盾、错误身份或报告 ID 冲突均不能通过。M0 的实际 64 KiB 结果不能代替这四组 M3 补充。手工回放入口和原件格式见[证据合同](evidence.md)。
+`ci_m3_replay.py --mode functional --output-dir out/m3-replay --run-actual-64k` 验证同次供件，在同提交 LF 快照中调用 `m3_ci_guest.py`。九条轨迹包括单进程生命周期、混合、公开合同、checkpoint、mixed-c、TTY、两侧应用和签名 Node。公开轨迹在公开合同与差分中复用同一原件。两份来宾清单、五原生与原有 M0 Full 全部适用。未选择、缺件、读回矛盾、错误身份或报告 ID 冲突均不能通过。M0 的实际 64 KiB 结果不能代替这四组 M3 补充。手工回放入口和原件格式见[证据合同](evidence.md)。
 
 恢复输入缓存之后仍无条件执行原件 SHA/长度、源码、完整 toolchain tree 与 helper 验证。
 cache key 绑定统一锁原始字节，不使用宽松 restore prefix；只有可信默认分支的 push、schedule、

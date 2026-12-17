@@ -1,5 +1,7 @@
 # Qaplet 产品发行路线图与分阶段交付计划
 
+> 2026-12-17 快速迭代期按 [CI V2](qaplet-ci-execution-profile-v2.md) 执行。开发、Alpha 与 Beta 的 Full 为功能回归。保留适用平台、资源边界、短周期生命周期、错误处理、安全和分发验收。长测及完整基准独立手动执行，未执行逐项记为 deferred 或 not-run。预览不据此取得正式资格。RC 与稳定版的完整验收要求、历史失败和补验承诺不变。
+
 | 文档属性 | 内容 |
 | --- | --- |
 | 文档路径 | `docs/plans/qaplet-release-roadmap.md` |
