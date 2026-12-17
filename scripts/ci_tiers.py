@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import sys
+from typing import NamedTuple
 
 from arm64_guest import SDK_64K_RUN_TIMEOUT
 from workflow_support import git_read, identity, now, read_json, write_json
@@ -26,6 +27,135 @@ NATIVE = [
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
+
+
+class HostContract(NamedTuple):
+    milestone: str
+    pattern: str
+    dependencies: frozenset
+    required: frozenset
+
+
+FAST_CONTRACTS = {
+    "qjb-store": HostContract("M5", "test_qjb*.py", frozenset({"modules", "files", "applications"}), frozenset({
+        "test_qjb.QjbContract.test_cli_pack_inspect_verify",
+        "test_qjb.QjbContract.test_locked_package_closure",
+        "test_qjb.QjbContract.test_locked_directory_matches_prepared_tree",
+        "test_qjb.QjbContract.test_locked_directory_cache_alias_and_combined_limits",
+        "test_qjb.QjbContract.test_locked_directory_rejects_overlap_shadowing_and_combined_budget",
+        "test_qjb.QjbContract.test_portable_preflight_is_opt_in_and_checks_integrity_first",
+        "test_qjb.QjbContract.test_portable_preflight_reports_declared_requirements",
+        "test_qjb.QjbContract.test_locked_package_cleanup_before_publish",
+        "test_qjb.QjbContract.test_locked_package_bad_metadata",
+        "test_qjb.QjbContract.test_locked_package_refusals_preserve_output",
+        "test_qjb.QjbContract.test_deterministic_cjs_and_nested_package",
+        "test_qjb.QjbContract.test_output_directory_identities",
+        "test_qjb.QjbContract.test_scan_directory_budget_is_independent_of_member_count",
+        "test_qjb.QjbContract.test_total_includes_only_stored_manifest_bytes",
+        "test_qjb.QjbContract.test_entry_never_accepts_archive_prefix",
+        "test_qjb.QjbContract.test_sigterm_cleans_up_before_publication",
+        "test_qjb.QjbContract.test_reject_bad_file_both_cli_modes",
+        "test_qjb.QjbContract.test_manifest_input_and_fail_closed",
+        "test_qjb.QjbContract.test_bounded_reads_and_no_extraction",
+        "test_qjb.QjbContract.test_limits_and_failure_atomicity",
+        "test_qjb.QjbContract.test_ambiguous_assets_root_and_reserved_metadata",
+        "test_qjb.QjbContract.test_unicode_entry_on_ascii_console",
+        "test_qjb.QjbContract.test_source_modified_between_passes",
+        "test_qjb.QjbContract.test_source_links_rejected",
+        "test_qjb.QjbRejection.test_end_and_headers",
+        "test_qjb.QjbRejection.test_unsafe_names_and_collisions",
+        "test_qjb.QjbRejection.test_aggregate_and_individual_limits_before_payload_reads",
+        "test_qjb.QjbRejection.test_matching_but_incorrect_crc",
+        "test_qjb.QjbRejection.test_invalid_build_info_with_updated_index",
+        "test_qjb.QjbRejection.test_valid_crc_does_not_replace_sha256",
+        "test_qjb.QjbRejection.test_invalid_manifest_with_consistent_index_and_crc",
+        "test_qjb_index.QjbIndex.test_real_offsets_and_bytes",
+        "test_qjb_index.QjbIndex.test_crc_on_requested_bytes_only",
+        "test_qjb_index.QjbIndex.test_store_limits_are_independent_of_physical_allocation",
+        "test_qjb_index.QjbIndex.test_frame_disagreements",
+        "test_qjb_index.QjbIndex.test_unsafe_or_ambiguous_names",
+        "test_qjb_mount.QjbMount.test_scoped_read_and_denials",
+        "test_qjb_mount.QjbMount.test_bounded_range_and_whole_member_crc",
+        "test_qjb_mount.QjbMount.test_range_at_store_member_limit",
+        "test_qjb_embed.QjbEmbed.test_store_preserves_slices_and_resources",
+        "test_qjb_embed.QjbEmbed.test_input_aliases_and_occupied_resource",
+        "test_qjb_embed.QjbEmbed.test_reject_input_changed_after_verify",
+        "test_qjb_embed.QjbEmbed.test_reject_damaged_host_resource",
+        "test_qjb_embed.QjbEmbed.test_input_close_failure_preserves_old_output",
+        "test_qjb_embed.QjbEmbed.test_probe_retains_each_invocation_across_recheck",
+        "test_qjb_embed.QjbEmbed.test_distinct_valid_cwd_decoys",
+        "test_qjb_embed.QjbEmbed.test_corrupt_only_named_resource_with_identical_earlier_member",
+        "test_qjb_embed.QjbEmbed.test_bad_inputs_and_failed_publication_preserve_old_output",
+        "test_qjb_offsets.QjbOffsets.test_inspect_embedded_without_external_package",
+        "test_qjb_offsets.QjbOffsets.test_embedded_checks_both_layers_before_output",
+        "test_qjb_offsets.QjbOffsets.test_physical_windows_and_local_extra",
+        "test_qjb_offsets.QjbOffsets.test_member_reread_detects_late_difference",
+        "test_qjb_offsets.QjbOffsets.test_reject_invalid_or_different_package",
+        "test_qjb_offsets.QjbOffsets.test_reject_overlapping_host_members",
+        "test_qjb_offsets.QjbOffsets.test_reject_outer_resource_and_header_mismatch",
+        "test_qjb_offsets.QjbOffsets.test_reject_non_file_and_invalid_slices",
+        "test_qjb_sha256.QjbDigest.test_lock_and_isolated_snapshot",
+        "test_qjb_sha256.QjbDigest.test_reject_shadow_and_false_results",
+        "test_qjb_sha256.QjbDigest.test_vector_coverage",
+        "test_qjb_sha256.QjbDigest.test_retained_captures",
+        "test_qjb_sha256.QjbDigest.test_late_changes_fail_the_combined_result",
+        "test_qjb_native.NativeEvidence.test_missing_source_is_not_a_rejected_package",
+        "test_qjb_native.NativeEvidence.test_retained_matrix_and_raw_bytes",
+        "test_qjb_native.NativeEvidence.test_final_store_check_uses_retained_files",
+    })),
+}
+
+
+def case_ids(suite):
+    import unittest
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from case_ids(test)
+        else:
+            yield test.id()
+
+
+def required_suite(loader, tests, pattern, *, module=None):
+    """unittest load_tests hook for the selected modules in Ubuntu make check."""
+    import platform
+    import unittest
+
+    if sys.platform != "linux" or platform.freedesktop_os_release().get("ID") != "ubuntu":
+        return tests
+
+    # Bind the required IDs to this actual discovery. Keep unittest -k usable
+    # for focused developer diagnostics, which never grant qualification.
+    ids = list(case_ids(tests))
+    require(len(ids) == len(set(ids)), "Duplicate case in " + str(module))
+    if module and not loader.testNamePatterns:
+        mandatory = {name for contract in FAST_CONTRACTS.values() for name in contract.required
+                     if name.partition(".")[0] == module}
+        missing = mandatory - set(ids)
+        require(not missing, "Required cases missing: " + ", ".join(sorted(missing)))
+
+    class CheckedModule(unittest.TestSuite):
+        def run(self, result, debug=False):
+            # Forward the result, including class and module fixture state, to
+            # the existing runner. A skipped setUpClass has no case result.
+            remaining = set(ids)
+
+            class Successes:
+                def __getattr__(self, name):
+                    return getattr(result, name)
+
+                def __setattr__(self, name, value):
+                    setattr(result, name, value)
+
+                def addSuccess(self, test):
+                    remaining.discard(test.id())
+                    result.addSuccess(test)
+
+            super().run(Successes(), debug)
+            if remaining and result.wasSuccessful() and not debug:
+                raise ValueError("Required host cases did not pass: " + ", ".join(sorted(remaining)))
+            return result
+
+    return CheckedModule(tests)
 
 
 def native_targets(path):

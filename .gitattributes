@@ -32,3 +32,6 @@ third_party/node-url/AUDITED-NOTICES.txt -text
 third_party/node-path/LICENSE -text
 third_party/cjs-module-lexer/lexer.js -text
 third_party/cjs-module-lexer/LICENSE -text
+# Retain original bytes, including upstream whitespace.
+third_party/mbedtls/* -text !eol whitespace=-blank-at-eol,-blank-at-eof
+third_party/mbedtls/source.lock.json text eol=lf

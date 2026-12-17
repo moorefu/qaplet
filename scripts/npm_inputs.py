@@ -160,6 +160,7 @@ def selected_in_range(version, declared):
 def verify_package(name, package, cache, limits):
     metadata_raw = original(cache / package["registry"]["file"], limits["metadata_bytes"])
     metadata = parse_json(metadata_raw)
+    require(isinstance(metadata, dict), "invalid_json", "Expected registry metadata object: " + name)
     raw = original(cache / package["archive"]["file"], limits["archive_bytes"])
     archive = package["archive"]
     require(len(raw) == archive["size_bytes"] and digest(raw) == archive["sha256"],

@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 /* Locked Cosmopolitan dispatch ABIs. Numeric Linux and Darwin flags
  * keep kernel semantics; the Windows dispatch still owns its fd table. */
@@ -723,6 +724,12 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     if(JS_IsException(units)||JS_ToUint32(c,&count,units)){JS_FreeValue(c,units);return JS_EXCEPTION;}JS_FreeValue(c,units);
     if(count>r->node.limits.path_bytes)return qaplet_node_limit_error(c);
     size_t bytes;const char *text=JS_ToCStringLen(c,&bytes,argv[1]);if(!text)return JS_EXCEPTION;
+    /* A mount URL string must never turn into a relative host filename.
+     * This preview exposes package reads through the module store only. */
+    if(r->module_provider && (!strncasecmp(text,"qjb:",4) || !strncasecmp(text,"qaplet://",9))){
+      JS_FreeCString(c,text);
+      return os_error(c,EROFS,"open",argv[1],FILE_ERROR_ADAPTER);
+    }
     int valid=qaplet_utf8_valid(text,bytes)&&!memchr(text,0,bytes);JS_FreeCString(c,text);
     if(bytes>r->node.limits.path_bytes)return qaplet_node_limit_error(c);
     return valid?JS_UNDEFINED:bad(c,"ERR_INVALID_ARG_VALUE",0);

@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from input_lock import InputLock
 
-SCRIPT = ROOT / "scripts/release_checksums.py"
+if __package__:
+    from .runtime_preview_fixture import MATRIX_SHA256, runtime_preview_tree
+else:
+    from runtime_preview_fixture import MATRIX_SHA256, runtime_preview_tree
+
 COMMIT = "ab" * 20
 NAMES = ("qaplet.com", "qaplet-sdk.zip", "ape-aarch64.elf")
 
@@ -22,6 +27,16 @@ def sha(raw):
 
 
 class ReleaseChecksums(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        checkout = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(checkout.cleanup)
+        root = Path(checkout.name)
+        shutil.copytree(ROOT / "scripts", root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        (root / "tests/fixtures/node-exceptions").mkdir(parents=True)
+        runtime_preview_tree(root)
+        cls.script = root / "scripts/release_checksums.py"
+
     def setUp(self):
         (ROOT / "out").mkdir(exist_ok=True)
         temporary = tempfile.TemporaryDirectory(dir=ROOT / "out")
@@ -33,7 +48,7 @@ class ReleaseChecksums(unittest.TestCase):
                            version="0.1.0-alpha.1", target_version="0.1.0-alpha.1", sdk_abi=1,
                            cli_version_contract="qaplet 0.1.0-alpha.1 (Embed SDK ABI 1)\n",
                            input_lock=InputLock().identity(), producer_ci=None,
-                           matrix_sha256=sha((ROOT / "compat/matrix.json").read_bytes()),
+                           matrix_sha256=MATRIX_SHA256,
                            preview_ready=False, release_ready=False, signed_attestation=False,
                            producer_depfiles="unproven", libc_source="unproven",
                            required_helper_inputs={"basis": "locked-recipe-depfiles"},
@@ -55,7 +70,7 @@ class ReleaseChecksums(unittest.TestCase):
         return sha(raw)
 
     def invoke(self, *options, files=NAMES, pin=None, source=COMMIT, check=False, code=0):
-        args = [sys.executable, "-B", str(SCRIPT), *options, "--supply-report", self.report.name,
+        args = [sys.executable, "-B", str(self.script), *options, "--supply-report", self.report.name,
                 "--supply-sha256", pin or self.pin, "--source-commit", source, *files]
         if check:
             args.extend(["--check", self.sums.name])

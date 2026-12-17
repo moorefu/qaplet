@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-The next preview target is `v0.2.0-alpha.1`. The goal is to package the Commander file converter and its dependencies as a standalone executable. Compatibility checks and fixes for the `v0.1.0` stable release continue in parallel. See the [release roadmap](docs/plans/qaplet-release-roadmap.md).
+The `v0.2.0-alpha.1` [Portable Application Preview candidate](docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md) adds offline QJB packing, inspection, verification and execution, plus a standalone APE built from the same Commander application. Embed SDK ABI 1 remains unchanged. Work on `v0.1.0` stable continues separately. See the [release roadmap](docs/plans/qaplet-release-roadmap.md).
 
 ## [v0.1.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.1.0-alpha.1) · Runtime Preview · 2026-12-17
 

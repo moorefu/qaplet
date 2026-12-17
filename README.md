@@ -2,6 +2,12 @@
 
 English · [简体中文](README.zh-CN.md)
 
+## Portable Application Preview · v0.2.0-alpha.1 candidate
+
+The [offline build and deployment guide](docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md) walks through packaging a directory with Commander 15.0.0 and producing one application for Windows x64 and Linux x64. In the candidate kit run `./my-app.com -s input.txt -o upper.txt` or `./qaplet.com run commander.qjb -- -s input.txt -o upper.txt`. On Linux use Bash, executable permissions and active IPv4 loopback. The candidate is pending release. The following downloads and feature limits apply to the earlier Runtime Preview.
+
+## Published Runtime Preview
+
 Qaplet runs JavaScript files from the command line and embeds JavaScript in C applications. It combines Bellard QuickJS and Cosmopolitan Libc in a portable runtime. Try the bundled Commander file converter or the Clack setup wizard without installing Node.js or npm.
 
 **[v0.1.0-alpha.1 · Runtime Preview](https://github.com/moorefu/qaplet/releases/tag/v0.1.0-alpha.1)** · Published December 17, 2026 · Pre-release

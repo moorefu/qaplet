@@ -35,20 +35,21 @@ static qaplet_node_os_error source_error_snapshot(void) {
 #endif
   return error;
 }
-int qaplet_node_source_open(const char *path,qaplet_node_os_error *error) {
+static int qaplet_node_source_open(const char *path,qaplet_node_os_error *error) {
   source_error_reset();
   int fd=open(path,O_RDONLY|O_CLOEXEC|O_NONBLOCK);
   *error=fd<0 ? source_error_snapshot() : (qaplet_node_os_error){0};
   return fd;
 }
-qaplet_source_error qaplet_source_stat(int fd,struct stat *status) {
+static qaplet_source_error qaplet_source_stat(int fd,struct stat *status,int package) {
   source_error_reset();
   if(fstat(fd,status))return (qaplet_source_error){"fstat",source_error_snapshot()};
+  if(package && !S_ISREG(status->st_mode))return (qaplet_source_error){"read",{EISDIR,0}};
   if(!S_ISREG(status->st_mode) || status->st_size<0)
     return (qaplet_source_error){"read",{S_ISDIR(status->st_mode) ? EISDIR : EIO,0}};
   return (qaplet_source_error){0};
 }
-qaplet_source_error qaplet_source_read(qaplet_runtime *r,int fd,char *source,size_t length) {
+static qaplet_source_error qaplet_source_read(qaplet_runtime *r,int fd,char *source,size_t length) {
   source_error_reset();
   FILE *file=fdopen(fd,"rb");
   if(!file) {
@@ -75,6 +76,48 @@ qaplet_source_error qaplet_source_read(qaplet_runtime *r,int fd,char *source,siz
   source[length]=0;
   return error;
 }
+void qaplet_module_discard(qaplet_runtime *r,qaplet_module_input input) {
+  if(input.fd>=0)qaplet_source_close(r,input.fd,NULL);
+}
+
+static qaplet_code open_input(int package,qaplet_runtime *r,const char *path,qaplet_module_input *input,
+                               qaplet_source_error *error) {
+  *input=(qaplet_module_input){.fd=-1};
+  *error=(qaplet_source_error){0};
+  struct stat st;
+  if(r->module_provider) {
+    if(qaplet_module_stat(r,path,&st))*error=(qaplet_source_error){"open",{ENOENT,0}};
+    else if(!S_ISREG(st.st_mode))*error=(qaplet_source_error){"read",{EISDIR,0}};
+  } else {
+    qaplet_code code=qaplet_source_reserve(r);
+    if(code)return code;
+    qaplet_node_os_error cause;
+    input->fd=qaplet_node_source_open(path,&cause);
+    qaplet_source_open_complete(r,input->fd>=0);
+    if(input->fd<0)*error=(qaplet_source_error){"open",cause};
+    else *error=qaplet_source_stat(input->fd,&st,package);
+  }
+  if(error->operation) {
+    qaplet_module_discard(r,*input);
+    input->fd=-1;
+  } else input->length=st.st_size;
+  return QAPLET_OK;
+}
+
+qaplet_code qaplet_module_open(qaplet_runtime *r,const char *path,qaplet_module_input *input,
+                               qaplet_source_error *error) {
+  return open_input(0,r,path,input,error);
+}
+
+qaplet_source_error qaplet_module_read(qaplet_runtime *r,const char *path,qaplet_module_input input,char *source) {
+  const qaplet_module_provider *p=r->module_provider;
+  if(!p)return qaplet_source_read(r,input.fd,source,input.length);
+  int error=p->read(p->data,path,source,input.length);
+  if(error)return (qaplet_source_error){"read",{error,0}};
+  source[input.length]=0;
+  return (qaplet_source_error){0};
+}
+
 JSValue qaplet_node_module_os_error(qaplet_runtime *r,const char *path,const char *syscall,qaplet_node_os_error error) {
   const char *name;int number,normalized=error.error;
   /* Node 24.21.0 deps/uv/src/win/error.c. Source operations capture the
@@ -142,6 +185,8 @@ static JSValue call_url_service(qaplet_runtime *r,JSValue input,JSValue base,qap
   for(unsigned i=0;i<3;++i)JS_FreeValue(c,args[i]);JS_RunGC(r->engine);return result;
 }
 JSValue qaplet_node_module_url(qaplet_runtime *r,const char *input,const char *base,qaplet_module_url_mode mode) {
+  const qaplet_module_provider *p=r->module_provider;
+  if(p)return p->url(p->data,r->context,input,base,mode);
   /* Retire the private URL parser's engine scratch around this closed
    * service; fixed jobs and package snapshots remain roots. */
   JS_RunGC(r->engine);
@@ -282,6 +327,16 @@ qaplet_code qaplet_node_realpath(qaplet_runtime *r,const char *path,char **out,i
   *out=NULL;*os_error=0;
   if(!qaplet_utf8_valid(path,strlen(path))){reject(r,QAPLET_INVALID_UTF8,"ERR_INVALID_ARG_VALUE",1);return QAPLET_INVALID_UTF8;}
   if(strlen(path)>r->node.limits.path_bytes){reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return QAPLET_RESOURCE_LIMIT;}
+  if(r->module_provider) {
+    struct stat st;
+    if(qaplet_module_stat(r,path,&st)){*os_error=ENOENT;return QAPLET_OK;}
+    size_t size=strlen(path)+1;
+    if(!room(r,size))return QAPLET_RESOURCE_LIMIT;
+    *out=qaplet_native_alloc(r,size);
+    if(!*out){JS_ThrowOutOfMemory(r->context);return QAPLET_MEMORY_LIMIT;}
+    memcpy(*out,path,size);
+    return QAPLET_OK;
+  }
   /* The locked libc builds paths internally up to PATH_MAX and only allocates
    * its result for a NULL output. Own that buffer explicitly: an OS ENOMEM is
    * then an ordinary filesystem failure, never proof of allocator rejection. */
@@ -444,38 +499,33 @@ static qaplet_package_snapshot *package_read(qaplet_runtime *r,const char *path)
      base>r->node_resource_limits.package_metadata_bytes-r->node_package_bytes || !room(r,base)) {
     reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
   }
-  qaplet_code admission=qaplet_source_reserve(r);
+  qaplet_module_input input;
+  qaplet_source_error failure;
+  qaplet_code admission=open_input(1,r,path,&input,&failure);
   if(admission){reject(r,admission,admission==QAPLET_RESOURCE_LIMIT?"ERR_QAPLET_LIMIT":NULL,0);return NULL;}
-  qaplet_node_os_error open_error;int fd=qaplet_node_source_open(path,&open_error),error=open_error.error,present=fd>=0;
-  struct stat st;size_t length=0;
-  qaplet_source_open_complete(r,fd>=0);
-  if(fd>=0)source_error_reset();
-  if(fd<0){}
-  else if(fstat(fd,&st)){open_error=source_error_snapshot();error=open_error.error;qaplet_source_close(r,fd,NULL);fd=-1;}
-  else if(!S_ISREG(st.st_mode)){error=EISDIR;qaplet_source_close(r,fd,NULL);fd=-1;present=0;}
-  else if(st.st_size<0 || (uint64_t)st.st_size>r->node_resource_limits.package_json_bytes ||
-          (uint64_t)st.st_size>SIZE_MAX-base-1) {
-    qaplet_source_close(r,fd,NULL);reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
-  } else length=(size_t)st.st_size;
+  qaplet_node_os_error open_error=failure.cause;
+  int error=open_error.error,present=!failure.operation;
+  if(input.length>r->node_resource_limits.package_json_bytes || input.length>SIZE_MAX-base-1) {
+    qaplet_module_discard(r,input);reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
+  }
+  size_t length=input.length;
   if(error && error!=ENOENT && error!=ENOTDIR && error!=EISDIR) {
     qaplet_record_node_file_error(r,error,open_error.windows_error,0);
     reject(r,QAPLET_MODULE_LOAD,"ERR_INVALID_PACKAGE_CONFIG",0);return NULL;
   }
-  if(!present)length=0;
   size_t bytes=base+(present ? length+1 : 0);
   if(bytes>r->node_resource_limits.package_metadata_bytes-r->node_package_bytes || !room(r,bytes)) {
-    if(fd>=0)qaplet_source_close(r,fd,NULL);reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
+    qaplet_module_discard(r,input);reject(r,QAPLET_RESOURCE_LIMIT,"ERR_QAPLET_LIMIT",0);return NULL;
   }
   qaplet_package_snapshot *p=qaplet_native_alloc(r,bytes);
-  if(!p){if(fd>=0)qaplet_source_close(r,fd,NULL);reject(r,QAPLET_MEMORY_LIMIT,NULL,0);return NULL;}
+  if(!p){qaplet_module_discard(r,input);reject(r,QAPLET_MEMORY_LIMIT,NULL,0);return NULL;}
   p->storage_size=bytes;p->path=(char *)(p+1);memcpy((char *)p->path,path,key_size);
   p->format=QAPLET_NODE_DETECT;p->present=present;p->source_length=length;
   if(present) {
     p->source=p->path+key_size;
-    FILE *file=fdopen(fd,"rb");size_t actual=0;int extra=0,bad=0;
-    if(file){actual=fread((char *)p->source,1,length,file);extra=fgetc(file);bad=ferror(file);bad=qaplet_source_close(r,fd,file) || bad;}
-    else qaplet_source_close(r,fd,NULL);
-    if(!file || actual!=length || extra!=EOF || bad){qaplet_native_free(r,p,bytes);reject(r,QAPLET_MODULE_LOAD,"EIO",0);return NULL;}
+    if(qaplet_module_read(r,path,input,(char *)p->source).operation){
+      qaplet_native_free(r,p,bytes);reject(r,QAPLET_MODULE_LOAD,"EIO",0);return NULL;
+    }
     /* Node removes exactly one initial UTF-8 BOM from package JSON.
      * Retain the original length/storage for both raw-byte quotas. */
     size_t offset=length>=3 && !memcmp(p->source,"\xef\xbb\xbf",3) ? 3 : 0;

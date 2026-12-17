@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #define _COSMO_SOURCE 1
 #include "qaplet.h"
+#ifdef QAPLET_PORTABLE
+#include "qjb_app.h"
+#endif
 #include "version_generated.h"
 /* Product-private drive boundary; this is not an Embed SDK API. It uses run's
  * automatic liveness rules and returns before the first independent delivery
@@ -847,7 +850,7 @@ static qaplet_code output_result(const qaplet_result *result) {
 }
 static void report_error(const char *message) {write_output(2,message,strlen(message));}
 
-int main(int argc, char **argv) {
+static int run_cli(int argc, char **argv, int embedded) {
   /* Static supply is usable without a Runtime or an inherited stdin route. */
   if(argc>1 && !strcmp(argv[1],"capabilities")){
     if(!install_interrupts()){report_error("qaplet: interrupt setup failed\n");return finish(1);}
@@ -916,6 +919,19 @@ int main(int argc, char **argv) {
     if (argc-position!=3 || strcmp(argv[position],"eval") || strcmp(argv[position+1],"--source")) return invalid_arguments();
     input=argv[position+2];
   }
+#ifdef QAPLET_PORTABLE
+  qjb_app *app=NULL;
+  if(is_run && strlen(input)>=4 && !strcmp(input+strlen(input)-4,".qjb")){
+    const char *reason;
+    qaplet_code status=qjb_app_open(input,embedded,&app,&reason);
+    if(status){
+      char text[160];snprintf(text,sizeof(text),"qaplet: code=%u %s\n",(unsigned)status,reason);
+      report_error(text);free(arguments);return finish(1);
+    }
+    node_mode=1;
+    __atomic_store_n(&node_interrupts,1,__ATOMIC_SEQ_CST);
+  }
+#endif
   qaplet_runtime *runtime = NULL;
   qaplet_progress progress = QAPLET_PROGRESS_INIT;
   qaplet_result result = QAPLET_RESULT_INIT;
@@ -947,12 +963,13 @@ int main(int argc, char **argv) {
     const char *image=GetProgramExecutableName();char *native_image=image ? realpath(image,NULL) : NULL;int image_error=errno;
     char *executable=native_image ? node_launch_path(native_image) : NULL,*entry=NULL;
     qaplet_code path_code=QAPLET_OK;
-    if(!code){if(!executable)path_code=image_error==ENOMEM?QAPLET_MEMORY_LIMIT:QAPLET_MODULE_RESOLVE;else entry=node_entry_path(input,&path_code);code=path_code;}
+    if(!code){if(!executable)path_code=image_error==ENOMEM?QAPLET_MEMORY_LIMIT:QAPLET_MODULE_RESOLVE;else entry=node_entry_path(embedded?image:input,&path_code);code=path_code;}
     char *raw_arguments=NULL;qaplet_string *application=NULL;
     if(path_code && !*message)strcpy(message,code==QAPLET_MEMORY_LIMIT?"MEMORY_LIMIT (Node path preparation)":"Node path preparation failed");
     if(!code && config.argc>254)code=QAPLET_RESOURCE_LIMIT;
     if(!code){application=calloc(config.argc+2,sizeof(*application));if(!application)code=QAPLET_MEMORY_LIMIT;}
-    if(!code){application[0]=(qaplet_string){executable,strlen(executable)};application[1]=(qaplet_string){entry,strlen(entry)};code=node_application_arguments(argc,argv,position+3,application+2,&raw_arguments);}
+    if(!code){application[0]=(qaplet_string){executable,strlen(executable)};application[1]=(qaplet_string){entry,strlen(entry)};code=embedded ? node_application_arguments(argc-3,argv+3,1,application+2,&raw_arguments)
+                    : node_application_arguments(argc,argv,position+3,application+2,&raw_arguments);}
     if(!code){node.base.argv=application;node.base.argc=config.argc+2;node.host_executable=node.launcher=(qaplet_string){executable,strlen(executable)};}
     unsigned leased_stdio=0;
     if(!code)code=prepare_node_stdio(&host,&leased_stdio);
@@ -972,6 +989,9 @@ int main(int argc, char **argv) {
     if(__atomic_load_n(&interrupted,__ATOMIC_SEQ_CST)){qaplet_request_stop(runtime,NULL);code=QAPLET_EXECUTION_STOPPED;strcpy(message,"EXECUTION_STOPPED");}
   }
   if(!code && !node_mode)code=connect_stdio(runtime,&host,&diagnostic);
+#ifdef QAPLET_PORTABLE
+  if(!code && app)input=qjb_app_bind(app,runtime);
+#endif
   if (!code) code=is_run ? qaplet_run_entry(runtime,input,strlen(input),&progress,&diagnostic) :
                           qaplet_eval(runtime,input,strlen(input),&progress,&diagnostic);
   int unsettled=0;int32_t application_exit_code=0;int application_finished=0;
@@ -1019,6 +1039,9 @@ int main(int argc, char **argv) {
     if(cleanup_clock_failed && !cleanup)cleanup=QAPLET_CONTROL_FAILURE;
     if (!cleanup) cleanup=qaplet_destroy(runtime,NULL);
   }else restoration=restore_stdio(NULL,&host,1);
+#ifdef QAPLET_PORTABLE
+  if(!cleanup)qjb_app_close(app);
+#endif
   /* SDK byte writes have retired before the Host's final result/diagnostics
    * use these same routes. Blocking flags and complete terminal modes have
    * been restored; a large eval result must not silently truncate on EAGAIN. */
@@ -1037,4 +1060,21 @@ int main(int argc, char **argv) {
   }
   if(__atomic_load_n(&interrupt_error,__ATOMIC_SEQ_CST)){report_error("qaplet: interrupt control failure; native storage retained until process exit\n");failed=1;}
   return finish(failed || cleanup || restoration || (unsettled && !node_mode) ? 1 : application_exit_code);
+}
+
+
+int main(int argc, char **argv) {
+#ifdef QAPLET_PORTABLE_APP
+#ifndef QAPLET_PORTABLE
+#error Application host requires QAPLET_PORTABLE
+#endif
+  /* Private application host. No user argument can select another entry,
+   * CLI verb or runtime option. The M3 launch contract allows 254 args. */
+  if(argc<1 || argc>255)return invalid_arguments();
+  char *args[259]={argv[0],"run","/zip/qaplet/app.qjb","--"};
+  for(int i=1;i<argc;++i)args[3+i]=argv[i];
+  return run_cli(argc+3,args,1);
+#else
+  return run_cli(argc,argv,0);
+#endif
 }

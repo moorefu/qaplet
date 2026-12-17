@@ -3,6 +3,7 @@
 #define QAPLET_NODE_MODULE_STORE_H
 #include "runtime_internal.h"
 #include <stdio.h>
+#include <string.h>
 #include <sys/stat.h>
 /* Reserve Node source/canonicalization capacity without counting an OS handle.
  * A successful reservation must be completed exactly once after OS open.
@@ -13,13 +14,13 @@ void qaplet_source_open_complete(qaplet_runtime *,int opened);
 int qaplet_source_close(qaplet_runtime *,int,FILE *);
 typedef struct {int error;uint32_t windows_error;} qaplet_node_os_error;
 typedef struct { const char *operation; qaplet_node_os_error cause; } qaplet_source_error;
-/* Capture a failed source open before handle accounting or further I/O. */
-int qaplet_node_source_open(const char *,qaplet_node_os_error *);
+/* A source owns an fd only on the host. Immutable providers use the same
+ * path for open and read, with no native handle or filesystem fallback. */
+typedef struct { int fd; uint64_t length; } qaplet_module_input;
+qaplet_code qaplet_module_open(qaplet_runtime *,const char *,qaplet_module_input *,qaplet_source_error *);
+void qaplet_module_discard(qaplet_runtime *,qaplet_module_input);
+qaplet_source_error qaplet_module_read(qaplet_runtime *,const char *,qaplet_module_input,char *);
 JSValue qaplet_node_module_os_error(qaplet_runtime *,const char *,const char *,qaplet_node_os_error);
-/* A null operation means success. Stat leaves the fd with its caller. Read
- * consumes it exactly once and writes a terminator on a complete read. */
-qaplet_source_error qaplet_source_stat(int,struct stat *);
-qaplet_source_error qaplet_source_read(qaplet_runtime *,int,char *,size_t);
 typedef enum { QAPLET_NODE_CJS, QAPLET_NODE_ESM, QAPLET_NODE_DETECT, QAPLET_NODE_CJS_MAIN_ESM } qaplet_node_format;
 typedef enum { QAPLET_NODE_IMPORT, QAPLET_NODE_REQUIRE, QAPLET_NODE_MAIN, QAPLET_NODE_SCAN_REQUIRE } qaplet_node_request;
 /* Immutable accepted/absent configuration snapshots outlive CJS entries;
@@ -61,6 +62,26 @@ typedef enum {
   /* Annotate the path quota error for a proven oversized literal component. */
   QAPLET_URL_PATH_LIMIT
 } qaplet_module_url_mode;
+/* Bound once by the CLI before entry, borrowed until Runtime destruction.
+ * Paths are canonical /app/... names, never host filesystem paths. */
+typedef struct qaplet_module_provider {
+  const void *data;
+  const char *scheme;
+  int (*stat_path)(const void *,const char *,struct stat *);
+  int (*read)(const void *,const char *,char *,size_t);
+  JSValue (*url)(const void *,JSContext *,const char *,const char *,qaplet_module_url_mode);
+} qaplet_module_provider;
+static inline int qaplet_module_stat(qaplet_runtime *r,const char *path,struct stat *st) {
+  const qaplet_module_provider *p=r->module_provider;
+  return p?p->stat_path(p->data,path,st):stat(path,st);
+}
+static inline const char *qaplet_module_scheme(qaplet_runtime *r) {
+  return r->module_provider?r->module_provider->scheme:"file:";
+}
+static inline int qaplet_module_is_url(qaplet_runtime *r,const char *name) {
+  const char *scheme=qaplet_module_scheme(r);
+  return !strncmp(name,scheme,strlen(scheme));
+}
 JSValue qaplet_node_module_url(qaplet_runtime *,const char *,const char *,qaplet_module_url_mode);
 char *qaplet_node_create_require_base(qaplet_runtime *,JSValueConst,JSValue *);
 int qaplet_node_url_can_parse(qaplet_runtime *,const char *);

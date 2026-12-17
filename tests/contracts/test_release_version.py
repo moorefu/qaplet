@@ -13,6 +13,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 ALPHA = "0.1.0-alpha.1"
+PORTABLE = "0.2.0-alpha.1"
 
 
 def copy_scripts(root):
@@ -118,7 +119,7 @@ class RuntimeVersionContract(unittest.TestCase):
         matrix = (supplied / "sdk/compat/matrix.json").read_bytes()
         original = json.loads(matrix)["identity"]["version"]
         self.assertEqual(manifest["version"], original)
-        self.assertIn(original, ("0.1.0", ALPHA))
+        self.assertIn(original, ("0.1.0", ALPHA, PORTABLE))
         selected = self.check(ROOT)
         if original == selected["version"]:
             check_package(producer, supplied)
@@ -158,7 +159,9 @@ class RuntimeVersionContract(unittest.TestCase):
                                  "SDK version input differs from the producer snapshot: compat/matrix.json")
 
             mismatch = "SDK version input differs from the build recipe: "
-            other = ALPHA if original == "0.1.0" else "0.1.0"
+            other = selected["version"]
+            if original == other:
+                other = ALPHA if original == "0.1.0" else "0.1.0"
             changed = rewrite_manifest(producer, copy, "version", other)
             if original == selected["version"]:
                 rejected(changed, "SDK package has an unsupported SDK version")
@@ -184,7 +187,24 @@ class RuntimeVersionContract(unittest.TestCase):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             from release_version import check_documents, check_source
             facts = check_source()
-        self.assertEqual(facts["version"], ALPHA)
+        self.assertEqual(facts["version"], PORTABLE)
+        notes = (ROOT / "docs/releases" / ("v" + PORTABLE) / "RELEASE-NOTES.md").read_text(encoding="utf-8")
+        self.assertTrue(notes.startswith(f"# Qaplet v{PORTABLE} · Portable Application Preview\n"))
+        self.assertIn(f"`{facts['cli_version_contract'].rstrip()}`", notes)
+        # Do not relabel the Runtime Preview SBOM as a Portable Application kit.
+        with self.assertRaisesRegex(ValueError, "SBOM version"):
+            check_documents(ROOT / "docs/releases" / ("v" + ALPHA), facts)
+
+    def test_frozen_runtime_preview_documents(self):
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from release_version import check_documents
+        if __package__:
+            from .runtime_preview_fixture import MATRIX_SHA256
+        else:
+            from runtime_preview_fixture import MATRIX_SHA256
+        facts = dict(version=ALPHA, sdk_abi=1, cli_version_contract=f"qaplet {ALPHA} (Embed SDK ABI 1)\n",
+                     matrix_sha256=MATRIX_SHA256)
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             release = ROOT / "docs/releases" / ("v" + ALPHA)
