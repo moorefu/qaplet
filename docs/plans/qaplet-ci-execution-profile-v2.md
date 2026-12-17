@@ -305,9 +305,11 @@ P0 可以独立交付；不以 P1 的 producer 合并或复杂证据复用作为
 | Docs | 真实差异仅含普通文档。保留 scope、tier-plan、M3 gate、build 和效率记录。在 tier-plan 离线校验链接、锚点、格式、版本、摘要和命令示例，上传 docs.json。示例仅做静态核对，未运行产品 |
 | Fast / Targeted | 普通分支反馈和适用平台定向。仅在已找到同仓、同工作流、同分支和同头、指向默认分支且包含全部相关差异的 PR 运行时，Push 才把重复产品反馈交给该运行。build 再核对该运行与跳过状态，资格仍待验 |
 | Integration | PR 测试合并提交独立选择，M3 严格回读。Push 头的成绩不转签给 PR |
-| CI Policy | Git 证明仅改调度、对应测试和说明才执行双架构 Foundation、全套合同和 workflow-tools。权限、构建配方、产品、未知或混合改动不得使用此范围 |
-| Full | 日常 schedule、标签、手选 `full` 或 `functional-full` 做完整基础回归及 M3 native。高风险 PR 的 functional 模式还要求同次 16 件原件、五原生、四组实际 64 KiB 回读，保留 1,000 生命周期与 100 混合。full-qualification 单独待验 |
+| CI Policy | 仅对本次审查固定的调度、对应测试和说明差异执行双架构 Foundation、全套合同和 workflow-tools。权限、构建配方、产品、未知或混合改动不得使用此范围 |
+| Full | 日常 schedule、匹配的 RC 标签、手选 `full` 或 `functional-full` 做完整基础回归及 M3 native。高风险 PR 的 functional 模式还要求同次 16 件原件、五原生、四组实际 64 KiB 回读，保留 1,000 生命周期与 100 混合。full-qualification 单独待验 |
 | Endurance | 仅手动 M3 `native-and-soak` 选择 Linux 和 Windows extended。保留同次运行、尝试和原件约束。历史 extended 回读不变 |
+
+本次调度迁移锁定 `POLICY_DELTA`，由已审查起点和终点的 Git 原始差异计算，逐项绑定路径、模式、状态及前后对象。为避免自引用，仅将新 Planner 的该摘要行规范化后再取 SHA-256。审查包必须核对完整差异和锁值。任何额外改动均回到常规风险分类。该锁不授权下一次更新。
 
 新分支取完整历史中与默认分支的唯一 merge-base。已有分支同步默认分支时，仅排除普通文件路径、模式、状态、前后 Git 对象完全相同的上游增改，保留 imported_paths。双语预览说明随中文 README 落地启用，之前仍检查文档结构和链接。查重复算累计 PR 的敏感路径及产品范围，另存 feedback.json。缺少基线、未知输入、删除、重命名和模式变化保守处理。SDK、许可证、发行材料、机器合同及路线图的 M2 验收和 §11–12 变更保留完整准入。默认分支、手工、定时、标签和 PR 不委托。查不到对应 PR 时照常反馈，已启动的作业不取消。先 Push 后开 PR 可能仍有两次供件，需据实记录。效率观察保留每次两次元数据请求，普通产品分支查重另用一次，命中再复核一次，Docs 不查重。统计 Runner 时间按非跳过作业的实际区间求和，与账单分钟分开。
 

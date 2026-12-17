@@ -26,7 +26,7 @@ class Incremental(unittest.TestCase):
     def save(self, path, data):
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(data, encoding="utf-8")
+        target.write_bytes(data.encode("utf-8"))
         self.git("add", path)
 
     def commit(self):
@@ -174,16 +174,27 @@ class Incremental(unittest.TestCase):
         self.assertEqual(manual["long_tests"]["soak-24h"], "deferred")
         self.assertFalse(manual["release_ready"])
 
-    def test_policy_requires_real_git_and_unchanged_product_and_workflow_recipes(self):
+    def test_only_the_reviewed_scheduling_delta_can_skip_product_builds(self):
         planner, workflow = "scripts/ci_tiers.py", ".github/workflows/m3-acceptance.yml"
+        test = "tests/contracts/test_ci_profile.py"
         original = json.loads((ROOT / workflow).read_text(encoding="utf-8"))
+        marker = 'POLICY_DELTA = "' + "0"*64 + '"\n'
         self.save(planner, "def decision(): return 1\n")
         self.save(workflow, json.dumps(original))
+        self.save(test, "test_old_mode()")
         self.save("scripts/ci_m3_replay.py", "reader()")
         self.base = self.commit()
         self.git("update-ref", "refs/remotes/origin/main", self.base)
-        self.save(planner, "def decision(): return 2\n")
-        self.head = self.commit()
+        reviewed = marker + "def decision(): return 2\n"
+        self.save(planner, reviewed)
+        self.save(test, "test_new_mode()")
+        self.head = snapshot = self.commit()
+        self.assertTrue(self.select()["run_full"])
+        digest = ci.policy_digest(ci.raw_changes(self.base, snapshot))
+        self.assertIsNotNone(digest)
+        self.scoped(patch.object(ci, "POLICY_DELTA", digest))
+        self.save(planner, reviewed.replace("0"*64, digest))
+        self.head = snapshot = self.commit()
         for event in ("push", "pull_request"):
             plan = self.select(event)
             self.assertEqual(plan["execution_profile"], "CI Policy")
@@ -193,16 +204,18 @@ class Incremental(unittest.TestCase):
             self.assertFalse(plan["run_cross"] or plan["run_fast"])
         for path, value in ((workflow, json.dumps(dict(original, permissions={"contents": "write"}))),
                             (workflow, json.dumps(original).replace("python scripts/", "other scripts/")),
-                            (planner, "def classify(): return 0\n"),
+                            (planner, reviewed + "def required_gate(): return True\n"),
+                            (planner, reviewed + "def m3_gate(): return True\n"),
+                            (planner, reviewed + marker),
+                            (test, "test_unrelated()"),
                             ("scripts/ci_m3_replay.py", "changed()"),
                             ("src/values.c", "changed"),
                             (ci.ROADMAP, POLICY.replace("contracts", "changed"))):
             self.save(path, value)
             self.head = self.commit()
             self.assertTrue(self.select()["run_full"], path)
-            self.git("restore", "--source", self.base, "--", path)
+            self.git("restore", "--source", snapshot, "--", path)
             self.git("add", path)
-            self.save(planner, "def decision(): return 2\n")
         self.save("unknown", "new")
         self.head = self.commit()
         self.assertTrue(self.select()["run_full"])

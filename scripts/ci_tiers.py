@@ -330,56 +330,28 @@ def plan(args, *, allow_replay=False):
     return result
 
 
-def policy_only(base, after, paths):
-    """Bound scheduling edits to the planner and M3 selectors, never a path-only exemption."""
-    import ast
+# One reviewed transition, not a standing exemption for future planner, gate or test edits.
+# Bind the sorted raw Git delta including modes, both object IDs and every path. The
+# planner's new ID uses its content with just this self-referential digest blanked.
+POLICY_DELTA = "3ca15fddc29cd6a1ee74d11d9c9c8f04586b4ab3ab3c332278317d0bff1da037"
 
-    planner, reader = "scripts/ci_tiers.py", "scripts/ci_m3_replay.py"
-    workflow = ".github/workflows/m3-acceptance.yml"
-    allowed = {planner, reader, workflow, ROADMAP, "docs/development/ci.md", "docs/plans/qaplet-ci-execution-profile-v2.md",
-               "tests/contracts/test_ci_profile.py", "tests/contracts/test_ci_incremental.py",
-               "tests/contracts/test_ci_m3_replay.py", "tests/contracts/test_workflow_m3.py"}
-    if planner not in paths or not allowed.issuperset(paths):
-        return False
 
-    def source(rev, path):
-        return git_read(ROOT, "show", rev + ":" + path).decode()
-
-    def outside_policy(rev):
-        tree = ast.parse(source(rev, planner))
-        editable = {"decision", "policy_only", "push_feedback_owner", "required_gate", "m3_gate"}
-        tree.body = [node for node in tree.body if not (isinstance(node, ast.FunctionDef) and node.name in editable)]
-        return ast.dump(tree)
-
-    def outside_selectors(rev):
-        value = json.loads(source(rev, workflow))
-        jobs = value["jobs"]
-        for name in ("supply", "oracle-inputs", "native", "extended-endurance", "pr-replay"):
-            del jobs[name]["if"]
-        replay = jobs["pr-replay"]
-        replay["runs-on"] = replay["runs-on"].replace("== 'functional'", "== 'extended'")
-        for step in replay["steps"][3:-2]:
-            step["if"] = step["if"].replace("== 'functional'", "== 'extended'")
-        command = replay["steps"][-2]
-        command["run"] = command["run"].replace('$M3_MODE" == functional ]]', '$M3_MODE" == extended ]]')
-        return value
-
-    try:
-        if outside_policy(base) != outside_policy(after):
-            return False
-        if workflow in paths and outside_selectors(base) != outside_selectors(after):
-            return False
-        if reader in paths:
-            # Only split guest selection from extended verdicts. No reader contract edits.
-            original = source(base, reader)
-            split = original.replace('require(mode == "extended" or not', 'require(mode in ("functional", "extended") or not')
-            split = split.replace('choices=("native", "extended")', 'choices=("native", "functional", "extended")')
-            call = "        check_extended_verdict(report, context, runs)\n"
-            if source(after, reader) != split.replace(call, call + '    if mode in ("functional", "extended"):\n'):
-                return False
-        return True
-    except (ValueError, KeyError, IndexError, TypeError, AttributeError, SyntaxError):
-        return False
+def policy_digest(changes):
+    planner = "scripts/ci_tiers.py"
+    rows = []
+    for path, header in sorted(changes.items()):
+        old, new, before, after, status = header.split()
+        if (old, new, status) != (":100644", "100644", "M"):
+            return None
+        if path == planner:
+            blob = git_read(ROOT, "cat-file", "blob", after)
+            marker = rb'(?m)^POLICY_DELTA = "[0-9a-f]{64}"$'
+            normalized, count = re.subn(marker, b'POLICY_DELTA = ""', blob)
+            if count != 1:
+                return None
+            after = hashlib.sha256(normalized).hexdigest()
+        rows.append([path, old, new, before, after, status])
+    return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
 
 
 def decision(args, event, commit, retained_base=None):
@@ -393,9 +365,11 @@ def decision(args, event, commit, retained_base=None):
         risk, scopes, windows_only = 3, dict.fromkeys(scopes, True), False
         risks.append("added, deleted, renamed, type changed or empty diff")
         groups.update(("sdk", "engine"))
-    policy = bool(base and base != "0" * 40 and not (deleted or added or imported) and
-                  (ROADMAP not in paths or narrative) and
-                  policy_only(base, event["pull_request"]["head"]["sha"] if name == "pull_request" else event["after"], paths))
+    policy = False
+    if (base and base != "0" * 40 and not (deleted or added or imported)
+            and "scripts/ci_tiers.py" in paths and (ROADMAP not in paths or narrative)):
+        after = event["pull_request"]["head"]["sha"] if name == "pull_request" else event["after"]
+        policy = policy_digest(raw_changes(base, after)) == POLICY_DELTA
     if policy:
         scopes = dict.fromkeys(scopes, False)
         scopes.update(foundation=True, workflow_tools=True)
@@ -438,9 +412,10 @@ def decision(args, event, commit, retained_base=None):
         reason = "Documentation only: no product inputs or protected policy changes"
     if not scopes["m0"]:
         mode = "none"
-    if mode in ("native", "functional", "extended"):
+    all_native = mode in ("native", "functional", "extended")
+    if all_native:
         groups = set(M3_GROUPS)
-    targets = list(M3_TARGETS) if mode in ("native", "functional", "extended") else []
+    targets = list(M3_TARGETS) if all_native else []
     if mode == "targeted":
         targets = [] if windows_only else ["linux-x64"]
         if WINDOWS_PATHS.intersection(paths) or "files" in groups:
