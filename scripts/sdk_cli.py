@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Supplied CLI subprocess contracts and outside-source public SDK contrast."""
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -175,13 +176,14 @@ def execute(args, report, directory, name, argv, code, expected, stderr=b"", dat
         native={"before_flags":flags,"restored_flags":restored,"full_flags_restored":flags==restored,
                 "producer_and_readers_joined":all(not t.is_alive() for t in threads),"read_chunk_bytes":4096}
     elif pipes:
-        p=subprocess.Popen(list(map(str,argv)),cwd=work,stdin=subprocess.DEVNULL if null_stdin else subprocess.PIPE,
-                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-                           creationflags=subprocess.CREATE_NO_WINDOW if null_stdin else 0)
+        with (open(os.devnull, null_stdin) if null_stdin else nullcontext(subprocess.PIPE)) as source:
+            p=subprocess.Popen(list(map(str,argv)),cwd=work,stdin=source,
+                               stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                               creationflags=subprocess.CREATE_NO_WINDOW if null_stdin else 0)
         try:stdout,errors=p.communicate(None if null_stdin else data,timeout=args.timeout)
         except subprocess.TimeoutExpired:timed_out=True;p.kill();stdout,errors=p.communicate()
         native={"route":"actual synchronous anonymous Windows pipes; SDK attachment remains unsupported"}
-        if null_stdin:native["stdin"]="Windows NUL"
+        if null_stdin:native.update(stdin="Windows NUL", access=null_stdin)
     else:
         with (work/"stdin.bin").open("rb") as fi,(work/"stdout.log").open("wb") as fo,(work/"stderr.log").open("wb") as fe:
             environment = None
@@ -301,6 +303,17 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
     record_supplied_cli(report, cli)
 
 
+def check_windows_null_stdin(args, report, directory, cli, modules):
+    discovery = [cli, "run", "--compat=node", modules / "node-builtin-discovery.mjs"]
+    execute(args, report, directory, "node-null-stdin-write-only", discovery,
+            1, b"", b"qaplet: code=6 UNSUPPORTED\n", pipes=True, null_stdin="wb")
+    execute(args, report, directory, "node-null-stdin-readable", discovery,
+            0, b"", pipes=True, null_stdin="rb")
+    execute(args, report, directory, "node-null-stdin-eof",
+            [cli, "run", "--compat=node", modules.parent / "node-stdio/windows-cli.mjs", "--", "eof"],
+            0, b"windows-cli-pass\n", pipes=True, null_stdin="rb")
+
+
 def run_m3_windows_diagnostics(args, report, directory, artifacts, cli, modules):
     import sdk
     from m2_cli_relay import append_egress_cases
@@ -311,9 +324,7 @@ def run_m3_windows_diagnostics(args, report, directory, artifacts, cli, modules)
     before = [identity(path) for path in (cli, relay)]
     if before[1] not in report["artifacts"]:
         raise BuildError("Audited Ubuntu CLI relay fixture required")
-    execute(args, report, directory, "node-null-stdin-diagnostic",
-            [cli, "run", "--compat=node", modules / "node-builtin-discovery.mjs"], 1, b"",
-            b"qaplet: code=6 UNSUPPORTED\n", pipes=True, null_stdin=True)
+    check_windows_null_stdin(args, report, directory, cli, modules)
     help_bytes = next(stdout.encode() for name, _, _, stdout, _ in sdk.CLI_CASES if name == "help")
     append_egress_cases(args, report, directory, relay, help_bytes)
     execute(args, report, directory, "node-implicit-drive",
@@ -361,7 +372,7 @@ def main():
         cli, modules = supplied / "qaplet.com", supplied / "sdk/modules"
         if args.m3_windows_diagnostics:
             run_m3_windows_diagnostics(args, report, directory, artifacts, cli, modules)
-            reason = "Actual supplied Windows CLI Node stdin refusal, controlled relay egress and default drive paths"
+            reason = "Actual supplied Windows CLI Node NUL access and EOF, controlled relay egress and default drive paths"
         else:
             run_supplied(args, report, directory, artifacts, loader, cli, modules)
             reason = "Actual supplied CLI and public SDK contrast; signal/cleanup-budget specialty deferred to ticket 22"

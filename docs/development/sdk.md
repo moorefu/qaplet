@@ -750,7 +750,16 @@ write 缓存半 scalar。单 write 的原生 chunk/pump 可切断多字节 scala
 独立版本化 `qaplet_get_tty_write_status` 与 JS `nativeUtf16Units/partialScalar` 保存
 真实半 surrogate 副作用，前缀不能盲作重试 offset；旧 byte IO 结构/语义不变。
 
-首次 Console lease 按需启动一个实例 join 控制线程，占共享 helper4 中的一个、一个
+Windows Node CLI 在检测到标准流有 Console 时显式选用 6 个 helper 名额，供一个
+终端控制线程、一个待决 stdin、一次控制台写入、一个子进程等待和两路子进程输出读取
+并存。每个实际启动的 helper 仍按请求栈大小计量。并发超过预算仍可拒绝。SDK 默认
+保留 4 个名额，Host 的显式配置不变。暂停 readline 允许保留读取以便复用 stdin。
+
+Windows 的 stdin 若为可读、同步的 NUL 设备，则按 OTHER 走已有同步 EOF 读路径。
+标准流仍在创建时检查。设备类型、访问权限或同步性未确认时继续拒绝。该变更不扩展
+输出设备范围，忽略路由继续由 Host 显式选择。
+
+首次 Console lease 按需启动一个实例 join 控制线程，占共享 helper 预算中的一个、一个
 native handle 和独立计量的请求栈；存活到 Runtime close/quiesce。每个 Console IO
 另用一个 helper，input 另预留 cancel event。该线程只在真实 pthread_join 后发布
 可靠 wake，不恢复终端或进入 JS；owner 随后恢复整组。closed 的固定控制记录保持 ref

@@ -172,6 +172,75 @@ def run_cli_cleanup(directory, cli, fixture, loader, mode, application_exit, tim
             'native_trace': identity(trace_path) if trace_path.is_file() else None, 'native_observations': rows}
 
 
+def private_console_case(command):
+    """Run inside a new Console only. The parent never changes its own modes."""
+    from node_clack_console import WindowsTerminal
+
+    cwd = Path.cwd()
+    terminal = WindowsTerminal(command, cwd, False, dict(os.environ), False)
+    menu = command[-1] in ('menu', 'destroy')
+    sent = False
+    try:
+        deadline = time.monotonic() + 10
+        while terminal.child.poll() is None and time.monotonic() < deadline:
+            terminal.capture()
+            if menu and not sent and b'question>' in terminal.output:
+                terminal.send('1\r')
+                sent = True
+    finally:
+        cleanup = terminal.finish()
+    (cwd / 'screen.bin').write_bytes(terminal.output)
+    (cwd / 'console.json').write_text(json.dumps(cleanup), encoding='utf-8')
+    return int(terminal.child.returncode != 0 or sent != menu or b'windows-cli-pass' not in terminal.output
+               or cleanup['supervisor_killed'] or not cleanup['terminal_restored'] or not cleanup['borrower_usable'])
+
+
+def windows_cli_streams(directory, cli, fixture):
+    """Observe real child completion and terminal return on the supplied Windows CLI."""
+    import sys
+    from m2_tty_terminal import conpty
+    from m3_tty_console_bridge import MODE_LOG
+
+    command = [str(cli.resolve()), 'run', '--compat=node', str(fixture.resolve()), '--']
+    bridge = Path(__file__).with_name('m3_tty_console_bridge.py').resolve()
+    for mode in ('control', 'log', 'wait', 'menu', 'destroy'):
+        cwd = directory / ('windows-cli-' + mode)
+        cwd.mkdir()
+        keys = [b'1\r'] if mode in ('menu', 'destroy') else None
+        gate = ['--input-gate'] if keys else []
+        trace, output = conpty([sys.executable, str(bridge), *gate, *command, mode], cwd, 18, node_input=keys)
+        # ConPTY may splice its launcher title into the first output word.
+        # Strip only its exact OSC title and cursor visibility changes.
+        title = b'\x1b]0;' + sys.executable.encode('utf-8')
+        output = output.replace(title + b'\x07', b'').replace(title + b'\x1b\\', b'')
+        output = output.replace(b'\x1b[?25h', b'').replace(b'\x1b[?25l', b'')
+        state = json.loads((cwd / MODE_LOG).read_bytes())
+        before, _, after = state['before_raw_after']
+        passed = (trace['exit_code'] == state['exit_code'] == 0 and not trace['error']
+                  and not trace['timed_out'] and not state['timed_out'] and all(trace['cleanup'].values())
+                  and before == after and b'windows-cli-pass' in output and b'tty:borrower' in output)
+        yield {'case_id': 'windows-cli-' + mode, 'required': True, 'status': 'pass' if passed else 'fail',
+               'artifact': identity(cli), 'fixtures': [identity(fixture)], 'trace': trace, 'cwd': str(cwd)}
+
+        cwd = directory / ('windows-console-' + mode)
+        cwd.mkdir()
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = 0
+        run = subprocess.run([sys.executable, '-B', str(Path(__file__).resolve()), '--console', *command, mode],
+                             cwd=cwd, startupinfo=startup, creationflags=subprocess.CREATE_NEW_CONSOLE, timeout=20)
+        yield {'case_id': 'windows-console-' + mode, 'required': True,
+               'status': 'pass' if run.returncode == 0 else 'fail', 'artifact': identity(cli),
+               'fixtures': [identity(fixture)], 'cwd': str(cwd), 'trace': json.loads((cwd / 'console.json').read_bytes())}
+
+
+if __name__ == '__main__':
+    import sys
+    if os.name != 'nt' or sys.argv[1:2] != ['--console']:
+        raise SystemExit('Expected a private Windows Console')
+    raise SystemExit(private_console_case(sys.argv[2:]))
+
+
 def run_supplied(args, report, directory, output, loader, cli):
     binary = output / f'{NAME}.com'
     fixtures = [output / 'node-stdio' / name for name in ('ignore.mjs', 'attach.mjs', 'exit.mjs', 'input.mjs')]
