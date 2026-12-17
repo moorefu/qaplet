@@ -174,7 +174,10 @@ def _preview(root, name, prose, links, blocks):
     if re.search(r"\bABI (?!1\b)\d|0\.1\.0-alpha\.(?!1\b)\d", prose):
         raise ValueError("conflicting first preview version or ABI")
     for link in links:
-        if link.startswith(RELEASE) and link not in (TAG, DOWNLOAD + ARCHIVE, DOWNLOAD + "SHA256SUMS"):
+        if link.startswith(RELEASE) and link not in (TAG, DOWNLOAD + ARCHIVE, DOWNLOAD + "SHA256SUMS",
+                                                     RELEASE + "tag/v0.2.0-alpha.1",
+                                                     RELEASE + "download/v0.2.0-alpha.1/qaplet-0.2.0-alpha.1.zip",
+                                                     RELEASE + "download/v0.2.0-alpha.1/SHA256SUMS"):
             raise ValueError(f"unexpected preview URL {link!r}")
     if name not in READMES:
         _require(prose, "`v0.2.0-alpha.1`", "`v0.1.0`")

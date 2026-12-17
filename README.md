@@ -2,11 +2,15 @@
 
 English · [简体中文](README.zh-CN.md)
 
-## Portable Application Preview · v0.2.0-alpha.1 candidate
+## Portable Application Preview · [v0.2.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.1)
 
-The [offline build and deployment guide](docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md) walks through packaging a directory with Commander 15.0.0 and producing one application for Windows x64 and Linux x64. In the candidate kit run `./my-app.com -s input.txt -o upper.txt` or `./qaplet.com run commander.qjb -- -s input.txt -o upper.txt`. On Linux use Bash, executable permissions and active IPv4 loopback. The candidate is pending release. The following downloads and feature limits apply to the earlier Runtime Preview.
+[qaplet-0.2.0-alpha.1.zip](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.1/qaplet-0.2.0-alpha.1.zip) · [SHA256SUMS](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.1/SHA256SUMS) · [Build and deploy offline](docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md)
 
-## Published Runtime Preview
+Extract the kit and create `input.txt` in the extracted folder. Run `./my-app.com -s input.txt -o upper.txt` for the original Commander 15.0.0 example. It prints `converted` and writes uppercase text to `upper.txt`. Or run `./qaplet.com run commander.qjb -- -s input.txt -o upper.txt`.
+
+The same application runs offline on Windows x64 and Linux x64 without Node.js or npm. On Linux use Bash, run `chmod +x my-app.com qaplet.com` first and enable IPv4 loopback. Run trusted bundles only. The kit includes Python packaging tools for Ubuntu. For the static SDK use the earlier release below.
+
+## Earlier release · Runtime Preview and static SDK
 
 Qaplet runs JavaScript files from the command line and embeds JavaScript in C applications. It combines Bellard QuickJS and Cosmopolitan Libc in a portable runtime. Try the bundled Commander file converter or the Clack setup wizard without installing Node.js or npm.
 

@@ -2,11 +2,15 @@
 
 [English](README.md) · 简体中文
 
-## Portable Application Preview · v0.2.0-alpha.1 候选
+## Portable Application Preview · [v0.2.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.1)
 
-[离线构建和部署指南](docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md) 演示怎样把源码目录和 Commander 15.0.0 一起打包。Windows x64 与 Linux x64 共用同一份单文件应用。候选包中执行 `./my-app.com -s input.txt -o upper.txt`，或使用 `./qaplet.com run commander.qjb -- -s input.txt -o upper.txt`。Linux 需要 Bash、执行权限和本机 IPv4 回环。候选尚未发布，下方下载及能力限制仅适用于首发版本。
+[qaplet-0.2.0-alpha.1.zip](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.1/qaplet-0.2.0-alpha.1.zip) · [SHA256SUMS](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.1/SHA256SUMS) · [离线构建与部署](docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md)
 
-## 已发布的 Runtime Preview
+解压后，在含有 `input.txt` 的目录中运行 `./my-app.com -s input.txt -o upper.txt`。原版 Commander 15.0.0 示例会输出 `converted` 并将大写文本写入 `upper.txt`。也可执行 `./qaplet.com run commander.qjb -- -s input.txt -o upper.txt`。
+
+同一应用可在 Windows x64 和 Linux x64 离线运行，无需 Node.js 或 npm。Linux 使用 Bash，先运行 `chmod +x my-app.com qaplet.com` 并启用 IPv4 回环。只运行可信包。该预览提供 Ubuntu Python 打包工具，静态 SDK 见下方历史版本。
+
+## 历史版本 · Runtime Preview 与静态 SDK
 
 Qaplet 结合 Bellard QuickJS 和 Cosmopolitan Libc，既能从命令行运行 JavaScript 文件，也能把 JavaScript 嵌入 C 应用。发行包自带 Commander 文件转换器和 Clack 交互式配置向导，无需安装 Node.js 或 npm。
 

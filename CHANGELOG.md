@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-The `v0.2.0-alpha.1` [Portable Application Preview candidate](docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md) adds offline QJB packing, inspection, verification and execution, plus a standalone APE built from the same Commander application. Embed SDK ABI 1 remains unchanged. Work on `v0.1.0` stable continues separately. See the [release roadmap](docs/plans/qaplet-release-roadmap.md).
+The next target is `v0.2.0-alpha.2` Developer Experience Preview. Work on `v0.1.0` stable continues separately. See the [release roadmap](docs/plans/qaplet-release-roadmap.md).
+
+## [v0.2.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.1) · 2026-12-18
+
+- `v0.2.0-alpha.1` ships [Portable Application Preview](docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md) with offline packing, inspection and verification, external QJB execution and standalone APE generation. Windows and Linux x64 run the same Commander application. Embed SDK ABI 1 remains unchanged.
+- The Windows Node CLI accommodates pending console work during `execFile` ([#16](https://github.com/moorefu/qaplet/issues/16)). Readable synchronous NUL stdin supplies EOF. Write-only NUL stdin is rejected ([#17](https://github.com/moorefu/qaplet/issues/17)).
 
 ## [v0.1.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.1.0-alpha.1) · Runtime Preview · 2026-12-17
 

@@ -2,7 +2,9 @@
 
 ## Portable Application Preview 0.2.0-alpha.1
 
-| Surface | Candidate support |
+[Published kit](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.1) · SDK ABI 1. Alpha.2 work in progress does not change this support table.
+
+| Surface | Released support |
 | --- | --- |
 | External QJB and standalone APE | Commander 15.0.0 on Windows x64 and Linux x64 |
 | Offline producer | Ubuntu x64, Python tools and the matching prebuilt app host |
