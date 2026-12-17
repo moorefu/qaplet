@@ -68,6 +68,26 @@ class QjbEmbed(unittest.TestCase):
         qjb_embed.embed(self.base, self.package, self.output)
         self.assertEqual(self.output.read_bytes(), first)
 
+    def test_ascii_host_utf8_flag_survives_directory_rewrite(self):
+        with zipfile.ZipFile(self.base) as z:
+            header = z.infolist()[0].header_offset
+            directory = z.start_dir
+        data = bytearray(self.base.read_bytes())
+        struct.pack_into('<H', data, header + 6, 0x800)
+        struct.pack_into('<H', data, directory + 8, 0x800)
+        self.base.write_bytes(data)
+        qjb_embed.embed(self.base, self.package, self.output)
+        with zipfile.ZipFile(self.output) as z:
+            records = data[directory:-22]
+            self.assertEqual(self.output.read_bytes()[z.start_dir:z.start_dir + len(records)], records)
+        # Inconsistent originals must still fail before replacing the old output.
+        old = self.output.read_bytes()
+        struct.pack_into('<H', data, directory + 8, 0)
+        self.base.write_bytes(data)
+        with self.assertRaises(qjb.QjbError):
+            qjb_embed.embed(self.base, self.package, self.output)
+        self.assertEqual(self.output.read_bytes(), old)
+
     def test_input_aliases_and_occupied_resource(self):
         for path in (self.base, self.package):
             before = path.read_bytes()

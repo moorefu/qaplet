@@ -9,6 +9,7 @@ import zipfile
 
 from build_ape import headers
 import qjb
+from qjb_zip import CENTRAL, END
 
 RESOURCE = 'qaplet/app.qjb'
 
@@ -28,10 +29,31 @@ def _match(source, actual, size):
         size -= n
 
 
+def _restore_host_directory(host, temp, original, size):
+    # Newer zipfile writers clear the UTF-8 flag on ASCII names when
+    # reserializing the central directory. The original local records stay
+    # unchanged, so retain the matching original directory bytes as well.
+    from qjb_offsets import _host_directory
+
+    temp.flush()
+    start, count = _host_directory(temp, os.fstat(temp.fileno()).st_size)
+    length = size - END.size - original[0]
+    appended = CENTRAL.size + len(RESOURCE.encode('ascii'))
+    qjb.require(count == original[1] + 1 and
+                start + length + appended + END.size == os.fstat(temp.fileno()).st_size,
+                'FORMAT', 'unexpected appended directory layout')
+    host.seek(original[0])
+    temp.seek(start)
+    temp.write(qjb.read_exact(host, length))
+    temp.flush()
+
+
 def embed(ape, package, output):
     """Preserve both input files. Publish only after checking the staged image."""
     if platform.system() != 'Linux' or platform.freedesktop_os_release().get('ID') != 'ubuntu':
         raise RuntimeError('APE production requires Ubuntu')
+    from qjb_offsets import _host_directory, verify_embedded
+
     ape, package = Path(ape), Path(package)
     output = qjb.publication_target(output)
     before = _stamp(ape), _stamp(package)
@@ -45,11 +67,13 @@ def embed(ape, package, output):
         temp.flush()
         # Check the small host before injection. All LOADs must lie in the
         # prefix we compare byte-for-byte after rewriting the ZIP directory.
+        original = _host_directory(host, before[0][2])
         slices = headers(Path(temp.name), ())['slices']
         with zipfile.ZipFile(temp, 'r') as archive:
             qjb.require(archive.testzip() is None, 'INTEGRITY', 'damaged host ZIP')
             prefix = archive.start_dir
             names = archive.namelist()
+            qjb.require((prefix, len(names)) == original, 'FORMAT', 'unexpected original directory')
             qjb.require(not any(n.casefold().split('/')[0] == 'qaplet' for n in names),
                         'PATH', 'occupied qaplet resource namespace')
             qjb.require(all(seg['offset'] + seg['size_bytes'] <= prefix
@@ -64,6 +88,7 @@ def embed(ape, package, output):
             with archive.open(entry, 'w') as member:
                 shutil.copyfileobj(payload, member, qjb.CHUNK)
         check()
+        _restore_host_directory(host, temp, original, before[0][2])
         temp.seek(0)
         _match(host, temp, prefix)
         with zipfile.ZipFile(temp, 'r') as archive:
@@ -74,5 +99,6 @@ def embed(ape, package, output):
                         'INTEGRITY', 'invalid embedded QJB')
             with archive.open(info) as member:
                 _match(payload, member, info.file_size)
+        verify_embedded(Path(temp.name))
         qjb.require(before == (_stamp(ape), _stamp(package)), 'INTEGRITY', 'input changed')
         os.fchmod(temp.fileno(), 0o755)
