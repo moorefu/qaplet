@@ -82,6 +82,7 @@ def check_console(records):
     expected = {prefix + mode for prefix in ('windows-console-', 'windows-cli-')
                 for mode in ('control', 'log', 'wait', 'menu', 'destroy')}
     expected.update('qaplet-cli.node-null-stdin-' + mode for mode in ('write-only', 'readable', 'eof'))
+    expected.update(('qaplet-cli.process-read-backpressure', 'qaplet-cli.process-dual-channel'))
     if (len(cases) != len(expected) or {row['case_id'] for row in cases} != expected
             or any(row['status'] != 'pass' or row['required'] is not True for row in cases)):
         raise ValueError('Missing, duplicate or failing Windows console CLI observation')

@@ -3,11 +3,11 @@
 ## 快速迭代期的四级验证
 
 - Development 在普通 Push 和 main 合入后执行 Linux Fast，文档继续按 Docs 分流。精确同头且覆盖全部变更的 PR 可接管开发反馈。
-- Integration 由 Ubuntu 生产一次 M3 供件，Linux x64 和 Windows x64 复用。按实际影响选择既有组，engine 提供启动覆盖。涉及控制台时保留两种终端、NUL 正反例和短生命周期。每端核对源提交、输入锁、配方、SDK 和 CLI 摘要并回读实际 lane 结果。必需作业或原件缺失、失败、取消均阻断。统一 build 只确认本级准入，完整资格记为 deferred。
-- Qualification 为重大 ABI、工具链、公共资源所有权等变更保留完整矩阵与实际 64 KiB 检查。普通 PR 不准备 Guest。暂停每日自动 Full，手动选择 m0 的 full 可运行完整功能合同。需要严格独立 PR 回读时，由维护者在下一次 PR 触发前显式添加 `ci:full-replay` 标签。只加标签不会自动触发，也不能用旧事件的重跑改变原计划。该选择同时提升为完整功能矩阵。
+- Integration 由 Ubuntu 生产一次 M3 供件，Linux x64 和 Windows x64 复用。按实际影响选择既有组，engine 提供启动覆盖。涉及控制台时保留两种终端、NUL 正反例、子进程双通道、背压和短生命周期。每端核对源提交、输入锁、配方、SDK 和 CLI 摘要并回读实际 lane 结果。必需作业或原件缺失、失败、取消均阻断。统一 build 只确认本级准入，完整资格记为 deferred。
+- Qualification 为重大 ABI、工具链、公共资源所有权等变更保留完整矩阵与实际 64 KiB 检查。普通 PR 不准备 Guest。暂停每日自动 Full，手动选择 m0 的 full 可运行完整功能合同。高风险 Full 仍需既有回读作业执行四组 M3 Guest 补验。普通 PR 需要主动提升时，由维护者在下一次 PR 触发前显式添加 `ci:full-replay` 标签。只加标签不会自动触发，也不能用旧事件的重跑改变原计划。该选择同时提升为完整功能矩阵。
 - Release 仍须固定正式发行身份、适用完整资格及独立回读。Extended Endurance、万轮、Soak 和性能基准继续单独手动选择，不在本地自动补跑。
 
-本次策略过渡按完整 Git 差异摘要限定，使用与 #19 控制台变更相同的双端 Integration 分组，另执行基础和工作流检查。任何额外文件或内容修改均不继承此次调度。
+历史 #19 还修改了共享 I/O 与 SDK 评估器，按原始九文件差异仍需 Qualification。普通 CLI 与终端夹具改动可走 Integration。对照试验在已合入 #19 的同一产品源码上重新执行对应合同，无按提交号、分支名或 PR 号降级的规则。本次策略过渡按完整 Git 差异摘要限定，使用与 #19 控制台变更相同的双端 Integration 分组，另执行基础和工作流检查。任何额外文件或内容修改均不继承此次调度。
 
 [Actions 表达式的字符串比较忽略大小写](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions)。候选工作流另传固定的 `QAPLET_VALIDATION_REF`。共享入口用 runner 的 `GITHUB_REF` 和 `GITHUB_EVENT_NAME` 逐字核对，缺失或不符时拒绝候选构建和回读。离线构建的 sudo 同样保留这些字段。
 
@@ -97,9 +97,10 @@ CLI 相关 Cross 和所有 Full 设置 run_cli：Ubuntu portable producer 执行
 
 | 入口 | 本次执行 | 仍需证明 |
 | --- | --- | --- |
-| 普通 push | 普通说明执行离线文档检查并保留作用域收据；产品默认 Fast + 定向 M3，Windows 专属改动选择 Windows Cross；Path/FS 补 Windows | `admission_tier` 和 `pending_required` 分别记录准入层级和欠项，反馈成功不能晋级 |
-| PR | 普通产品 Cross + M3 五原生（含每端 1000 生命周期、100 混合）。高风险 Full 功能回归 + 实际 64 KiB + 同次原件严格回读 | 只判本次执行，不签发历史认证 |
-| 每日 03:17 UTC | M0 Full + M3 五原生 | 非扩展资格 |
+| 普通 push | 说明走 Docs，产品走 Fast，PR 可接管精确匹配的开发反馈 | 未执行 M3 记为未验证 |
+| 普通 PR | 一份 M3 供件，Linux x64 与 Windows x64 定向执行并回读 | 可用于 Integration，完整资格 deferred |
+| 高风险 PR | Full 功能回归与五原生，实际 64 KiB 和配套严格回读 | 不签发历史认证 |
+| 每日自动 Full | 暂停 | 保留手工选择 |
 | M0 手工 fast / cross | 诊断，不能降低已知风险或签发 Full | 缺少真实差异时仍欠完整资格 |
 | M0 手工 full 或 functional-full / RC tag | Full + M3 五原生，长期资格另行手动验证 | 固定提交、独立严格回读；发行另判，不能替代 M8 24 小时 |
 | M3 单独手工 native / native-and-soak | 仅 M3 原生 / 加双端扩展，保留原有手工入口 | 不能单独替代 M0 或授予资格 |

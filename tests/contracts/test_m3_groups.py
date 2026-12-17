@@ -55,6 +55,7 @@ class GroupContracts(unittest.TestCase):
         names = [prefix + mode for prefix in ('windows-console-', 'windows-cli-')
                  for mode in ('control', 'log', 'wait', 'menu', 'destroy')]
         names.extend('qaplet-cli.node-null-stdin-' + mode for mode in ('write-only', 'readable', 'eof'))
+        names.extend(['qaplet-cli.process-read-backpressure', 'qaplet-cli.process-dual-channel'])
         cases = [dict(case_id=name, status='pass', required=True) for name in names]
         m3_groups.check_console(dict(cases=cases))
         for bad in (cases[:-1], cases[:-1] + cases[:1], cases + cases[:1],

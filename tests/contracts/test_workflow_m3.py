@@ -688,7 +688,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertCountEqual(jobs['extended-endurance']['needs'], ['m3-plan', 'supply'])
         replay = jobs['pr-replay']
         self.assertEqual(replay['if'], "${{ always() && !cancelled() && github.event_name == 'pull_request' && "
-                         "contains(github.event.pull_request.labels.*.name, 'ci:full-replay') && "
+                         f"({functional} || contains(github.event.pull_request.labels.*.name, 'ci:full-replay')) && "
                          "needs.m3-plan.result == 'success' && needs.native.result == 'success' && "
                          f"({native} || {functional}) && needs.extended-endurance.result == 'skipped'" + " }}")
         self.assertCountEqual(replay['needs'], ['m3-plan', 'native', 'extended-endurance'])

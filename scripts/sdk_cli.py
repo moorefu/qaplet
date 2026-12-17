@@ -218,6 +218,16 @@ def execute(args, report, directory, name, argv, code, expected, stderr=b"", dat
         "scope":"Actual supplied public CLI, exact raw bytes/status; timeout never proves cleanup"})
 
 
+def check_child_channels(args, report, directory, loader, cli, host):
+    windows = os.name == "nt"
+    childargs=[str(host),"--m2-cli-emit"] if windows else [str(loader[0]),str(host),"--m2-cli-emit"]
+    emit=bytes(range(256))*512
+    for controlled_read in (False, True):
+        source=dual_channel_source(childargs,controlled_read)
+        execute(args,report,directory,"process-read-backpressure" if controlled_read else "process-dual-channel",[*loader,cli,"eval","--source",source],0,emit+b"ENTRY\n",emit)
+        if controlled_read:report['cases'][-1]['controlled_application_refusal']='Each read adapter refuses once before delegation; actual supplied child/streams and exact bytes remain required'
+
+
 def run_supplied(args, report, directory, artifacts, loader, cli, modules):
     import sdk
     host=artifacts/"qaplet-cli-host.com"; windows=os.name=="nt"
@@ -241,12 +251,7 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
     execute(args,report,directory,"large-result-restored",[*loader,cli,"eval","--source","'X'.repeat(200000)"],0,b"X"*200000+b"\n",pipes=True)
     for fault in ("broken","invalid"):
         execute(args,report,directory,"final-output-"+fault,[*loader,cli,"eval","--source","'saved中🙂'"],1,b"",b"qaplet: code=30 IO_ERROR",error_contains=True,output_fault=fault)
-    childargs=[str(host),"--m2-cli-emit"] if windows else [str(loader[0]),str(host),"--m2-cli-emit"]
-    emit=bytes(range(256))*512
-    for controlled_read in (False, True):
-        source=dual_channel_source(childargs,controlled_read)
-        execute(args,report,directory,"process-read-backpressure" if controlled_read else "process-dual-channel",[*loader,cli,"eval","--source",source],0,emit+b"ENTRY\n",emit)
-        if controlled_read:report['cases'][-1]['controlled_application_refusal']='Each read adapter refuses once before delegation; actual supplied child/streams and exact bytes remain required'
+    check_child_channels(args, report, directory, loader, cli, host)
     source="import('qaplet:process').then(({spawn})=>{try{spawn('qaplet-missing-explicit-path',{stdio:['ignore','ignore','ignore']})}catch(e){if(e.code===27&&e.errorDomain&&e.error)return 42;throw e}throw Error('missing refusal')})"
     execute(args,report,directory,"ordinary-process-error",[*loader,cli,"eval","--source",source],0,b"42\n")
     source="import('qaplet:timers').then(t=>{t.setImmediate(()=>{try{let a=[];for(;;)a.push(new Uint8Array(1048576))}catch(e){}});return 'ENTRY'})"

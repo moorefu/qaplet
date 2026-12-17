@@ -226,7 +226,7 @@ def node_groups(path):
     if path.startswith(("src/node_buffer", "src/node_stream", "src/node_child_process", "src/node_process")):
         return {"buffer-stream", "process", "terminal", "endurance"}
     if path.startswith(("src/node_readline", "src/cli_console")):
-        return {"terminal", "process", "buffer-stream", "applications"}
+        return {"terminal", "process", "buffer-stream", "applications", "endurance"}
     if path.startswith(("src/node_module", "src/node_package", "src/cjs", "tests/fixtures/modules/")):
         return {"modules", "files", "applications"}
     return set()
@@ -337,7 +337,7 @@ def plan(args, *, allow_replay=False):
 # One reviewed transition, not a standing exemption for future planner, gate or test edits.
 # Bind the sorted raw Git delta including modes, both object IDs and every path. The
 # planner's new ID uses its content with just this self-referential digest blanked.
-POLICY_DELTA = "41928936fc25e09ea74898656b67eecc0c259743d392f095a4ecc8ab73f0c16f"
+POLICY_DELTA = "6d259e198c702ba27379cc702d46a2a78452d08aab3705b9ac5dbe62c28b301f"
 
 
 def policy_digest(changes):
@@ -356,47 +356,6 @@ def policy_digest(changes):
             after = hashlib.sha256(normalized).hexdigest()
         rows.append([path, old, new, before, after, status])
     return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
-
-
-# Ordinary console work can include the SDK consumer and attachment routine.
-# Compare both Git blobs. Path-only plans cannot downgrade shared I/O or SDK changes.
-def console_delta(paths, base, after):
-    surface = {"src/cli.c", "src/stdio.c", "src/io.c", "scripts/sdk.py", "scripts/sdk_cli.py",
-               "scripts/sdk_node_stdio.py", "docs/development/sdk.md", "tests/contracts/test_sdk_cli_backpressure.py"}
-    if not paths or not all(path in surface or re.fullmatch(r"tests/fixtures/node-stdio/[\w-]+\.mjs", path)
-                            for path in paths):
-        return False
-    for path in ("src/io.c", "scripts/sdk.py"):
-        if path not in paths:
-            continue
-        if not base or not after:
-            return False
-        old, new = (git_read(ROOT, "show", rev + ":" + path) for rev in (base, after))
-        if path == "src/io.c":
-            # Limit this exception to standard handle classification, never join, close or ownership.
-            rule = rb"\.regular=value\.kind==QAPLET_STDIO_FILE (?:\|\| \(IsWindows\(\) && value\.kind==QAPLET_STDIO_[A-Z]+\) )?\|\| sync_pipe,"
-            if re.subn(rule, b".regular=,", old) != re.subn(rule, b".regular=,", new) or not re.search(rule, old):
-                return False
-        else:
-            # Only additions to the stdio fixture list and changes inside consume().
-            def producer(blob):
-                start = blob.index(b'\nRECIPE += ("scripts/sdk_node_stdio.py"')
-                end = blob.index(b'\nRECIPE +=', start + 1)
-                import ast
-                fixtures = ast.literal_eval(blob[start + len(b'\nRECIPE += '):end].decode())
-                if not isinstance(fixtures, tuple) or not all(isinstance(x, str) for x in fixtures):
-                    raise ValueError("Not a literal recipe")
-                before = blob.index(b'\ndef consume(args, report, directory):', end)
-                resume = blob.index(b'\ndef ', before + 1)
-                return (blob[:start], blob[end:before], blob[resume:]), fixtures
-            try:
-                left, previous = producer(old)
-                right, current = producer(new)
-            except (ValueError, SyntaxError):
-                return False
-            if left != right or not set(previous) <= set(current):
-                return False
-    return True
 
 
 def decision(args, event, commit, retained_base=None):
@@ -421,9 +380,11 @@ def decision(args, event, commit, retained_base=None):
     # Rehearse a reviewed planner transition with the same real product lanes as a console PR.
     rehearsal = policy and "scripts/m3_ci.py" in paths
     policy = policy and not rehearsal
-    console = (not deleted and not imported and base != "0" * 40
-               and all(path.startswith("tests/fixtures/node-stdio/") for path in added)
-               and console_delta(sensitive, base, after))
+    console = (
+        bool(sensitive) and not deleted and not imported and base != "0" * 40
+        and all(path.startswith("tests/fixtures/node-stdio/") for path in added)
+        and all(path == "src/cli.c" or re.fullmatch(r"tests/fixtures/node-stdio/[\w-]+\.mjs", path)
+                for path in sensitive))
     if rehearsal or console:
         scopes = dict.fromkeys(scopes, False)
         scopes.update(m0=True, workflow_tools=rehearsal, foundation=rehearsal)
@@ -457,7 +418,7 @@ def decision(args, event, commit, retained_base=None):
             mode = "targeted"
             groups.add("engine")
             if "terminal" in groups:
-                groups.add("process")
+                groups.update(("process", "endurance"))
         else:
             mode = "functional" if risk == 3 else "native"
     elif name == "push":
@@ -528,7 +489,7 @@ def decision(args, event, commit, retained_base=None):
             "validation_level": ("Release" if tag or mode == "extended" else "Qualification" if all_native
                                  else "Integration" if tier == "integration" else "Development"),
             "qualification": "selected" if all_native else "deferred",
-            "independent_replay": "selected" if replay else "deferred",
+            "independent_replay": "selected" if replay or stage == "integration" and mode == "functional" else "deferred",
             "endurance": "extended" if mode == "extended" else "not-run" if mode == "none" else "deferred",
             "long_tests": {"mixed-10000": "selected" if mode == "extended" else "deferred",
                            "soak-1h": "selected" if mode == "extended" else "deferred",

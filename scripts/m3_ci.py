@@ -424,7 +424,7 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
 
 def windows_console(args, output, supply, lineage, report):
     """Run the Windows CLI regressions on the same measured SDK as stdio-c."""
-    from sdk_cli import check_windows_null_stdin
+    from sdk_cli import check_windows_null_stdin, check_child_channels
     from sdk_node_stdio import windows_cli_streams
 
     report['status'] = 'fail'
@@ -432,7 +432,14 @@ def windows_console(args, output, supply, lineage, report):
     root = (supply / CLI).parent
     sdk = supplier(supply, args.commit)
     check_package(sdk, root)
-    check_windows_null_stdin(SimpleNamespace(timeout=30), records, output, supply / CLI, root / 'sdk/modules')
+    host = root / 'qaplet-host.com'
+    child, = [item for item in sdk['artifacts'] if item['name'] == 'qaplet-host']
+    require(child['audit']['status'] == 'pass', 'Missing audited child host')
+    require_identity(host, child)
+    options = SimpleNamespace(timeout=30)
+    check_child_channels(options, records, output, [], supply / CLI, host)
+    require_identity(host, child)
+    check_windows_null_stdin(options, records, output, supply / CLI, root / 'sdk/modules')
     records['cases'].extend(windows_cli_streams(output, supply / CLI, root / 'sdk/node-stdio/windows-cli.mjs'))
     require_identity(supply / CLI, lineage['primary_artifacts'][0])
     check_package(sdk, root, check_archive=False)
@@ -458,9 +465,10 @@ def run(args, *, group=None):
                 'Supplemental C9 requires native Darwin x64 or ARM64')
         require(args.lane != 'm2-c9' or args.target in CYCLE_TARGETS,
                 'Historical C9 CI runs on native Linux x64, Linux ARM64 and Windows x64')
-        if group is not None:
-            expected = {'linux-x64': 'ubuntu-24.04', 'win-x64': 'windows-2022'}
-            require(args.runner == expected[args.target], 'Wrong targeted runner for this platform')
+        if group is not None and report['ci'] is not None:
+            from ci_tiers import M3_TARGETS, NATIVE
+            require(args.runner == NATIVE[M3_TARGETS.index(args.target)]['runner'],
+                    'Wrong targeted runner for this platform')
         supply, lineage, loader = native_supply(args, report, output)
         oracle_public = {m3_signals_cli.SCOPE: m3_signals_cli, m3_numeric_nan_profile.SCOPE: m3_numeric_nan_profile,
                          m3_typed_capabilities.SCOPE: m3_typed_capabilities}

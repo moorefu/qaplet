@@ -33,7 +33,7 @@ class Profile(unittest.TestCase):
             ("src/node_path_prelude.js", {"files", "modules"}, ["linux-x64", "win-x64"]),
             ("src/node_files_windows.inc", {"files", "modules", "endurance"}, ["win-x64"]),
             ("src/node_stream.js", {"buffer-stream", "process"}, ["linux-x64"]),
-            ("src/node_readline.c", {"terminal", "applications"}, ["linux-x64"]),
+            ("src/node_readline.c", {"terminal", "applications", "endurance"}, ["linux-x64"]),
             ("src/node_package_resolver.c", {"modules", "files"}, ["linux-x64", "win-x64"]),
             ("src/modules.c", {"modules", "files", "applications", "sdk", "endurance"}, ["linux-x64", "win-x64"]),
             ("src/host_module.c", {"modules", "process"}, ["linux-x64", "win-x64"]),
@@ -82,6 +82,7 @@ class Profile(unittest.TestCase):
                 admission = self.select(path, "pull_request")
                 self.assertTrue(admission["run_full"])
                 self.assertEqual(admission["m3_mode"], "functional")
+                self.assertEqual(admission["independent_replay"], "selected")
                 self.assertEqual(admission["extended_targets"], [])
                 self.assertEqual(admission["endurance"], "deferred")
                 self.assertIn("full-qualification", admission["pending_required"])

@@ -1065,7 +1065,7 @@
         "native",
         "extended-endurance"
       ],
-      "if": "${{ always() && !cancelled() && github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full-replay') && needs.m3-plan.result == 'success' && needs.native.result == 'success' && (needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'functional') && needs.extended-endurance.result == 'skipped' }}",
+      "if": "${{ always() && !cancelled() && github.event_name == 'pull_request' && (needs.m3-plan.outputs.m3_mode == 'functional' || contains(github.event.pull_request.labels.*.name, 'ci:full-replay')) && needs.m3-plan.result == 'success' && needs.native.result == 'success' && (needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'functional') && needs.extended-endurance.result == 'skipped' }}",
       "runs-on": "${{ needs.m3-plan.outputs.m3_mode == 'functional' && 'ubuntu-22.04' || 'ubuntu-24.04' }}",
       "timeout-minutes": 170,
       "permissions": {
