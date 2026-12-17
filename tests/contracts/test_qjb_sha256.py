@@ -116,7 +116,7 @@ class QjbDigest(unittest.TestCase):
 
     def test_late_changes_fail_the_combined_result(self):
         from unittest.mock import patch
-        import dns_work_check as joint
+        import qjb_native as joint
         from workflow_support import identity
 
         with tempfile.TemporaryDirectory() as tmp:

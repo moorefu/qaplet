@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from ci_tiers import required_suite
 import crypto_sha256 as crypto
-import dns_work_check as joint
 import qjb_digest as digest
 import qjb_native as native
 from workflow_support import identity
@@ -96,8 +95,8 @@ class NativeEvidence(unittest.TestCase):
                       captures=digest.captures([control["command"], case["command"]]))
         report = dict(supplier={}, commands=[], captures=[], qjb_verify=result)
         with patch.object(native, "CASES", native.case_identity([case])), patch.object(digest, "recheck"):
-            with patch.object(joint, "recheck_supplier"):
-                joint.finalize(report, None, None, None, qjb=True)
+            with patch.object(native, "recheck_supplier"):
+                native.finalize(report, None, None, None, qjb=True)
             for path in (image, log, missing, package, self.root / "index.stderr.log",
                          source / "driver.c", source / "qjb_index.h", source / "crypto_sha256.c",
                          source / "third_party/mbedtls/sha256.c"):
@@ -118,8 +117,8 @@ class NativeEvidence(unittest.TestCase):
                         injected.append(action)
 
                     with self.subTest(path=path.name, action=action), patch.object(
-                            joint, "recheck_supplier", side_effect=change):
+                            native, "recheck_supplier", side_effect=change):
                         with self.assertRaises((ValueError, OSError)):
-                            joint.finalize(report, None, None, None, qjb=True)
+                            native.finalize(report, None, None, None, qjb=True)
                         self.assertEqual(injected, [action])
                     path.write_bytes(original)

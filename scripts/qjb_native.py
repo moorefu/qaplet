@@ -8,6 +8,28 @@ import crypto_sha256 as crypto
 import qjb_digest
 from workflow_support import identity
 
+
+def supplier(build, artifacts):
+    import local_check
+    producer = local_check.validate_supplier(build, artifacts, local_check.current_recipe())
+    if producer["sdk"]["recipe_id"] != producer["sdk_recipe"]["sha256"]:
+        raise ValueError("SDK recipe identity differs from the selected supply")
+    return producer
+
+
+def recheck_supplier(build, artifacts, producer, observed):
+    if supplier(build, artifacts) != producer or identity(build) != observed:
+        raise ValueError("Selected SDK producer or distribution changed during validation")
+
+
+def finalize(report, build, artifacts, producer, *, qjb):
+    recheck_supplier(build, artifacts, producer, report["supplier"])
+    qjb_digest.check_captures(report["commands"], report["captures"])
+    if qjb:
+        qjb_digest.recheck(report)
+        recheck(report["qjb_verify"])
+
+
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = ROOT / "tests/native/qjb_verify.c"
 UNITS = ("src/qjb_verify.c", "src/qjb_index.c")
