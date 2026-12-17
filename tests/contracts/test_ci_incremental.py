@@ -77,6 +77,34 @@ class Incremental(unittest.TestCase):
         self.git("update-ref", "-d", "refs/remotes/origin/main")
         self.assertEqual(self.select("push")["admission_tier"], "full")
 
+    def test_sync_excludes_only_identical_main_changes(self):
+        self.git("checkout", "-qb", "upstream", self.base)
+        self.save("scripts/ci_tiers.py", "new planner")
+        self.save("src/loop.c", "main change")
+        main = self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", main)
+        self.git("checkout", "-qb", "topic", self.head)
+        self.save("README.md", "verify approved asset")
+        self.commit()
+        self.git("merge", "--no-commit", "upstream")
+        before = self.head
+        self.head = self.commit()
+        self.select("push")
+        payload = json.loads(self.args.event_json.read_text(encoding="utf-8"))
+        payload.update(before=before)
+        self.args.event_json.write_text(json.dumps(payload), encoding="utf-8")
+        result = ci.plan(self.args)
+        self.assertEqual(result["changed_paths"], ["README.md"])
+        self.assertEqual(result["imported_paths"], ["scripts/ci_tiers.py", "src/loop.c"])
+        self.assertEqual(result["execution_profile"], "Docs")
+        self.save("src/loop.c", "different resolution")
+        self.git("commit", "--amend", "--no-edit", "-q")
+        payload.update(after=self.git("rev-parse", "HEAD"))
+        self.args.event_json.write_text(json.dumps(payload), encoding="utf-8")
+        self.assertEqual(ci.plan(self.args)["admission_tier"], "full")
+        self.args.ref = "refs/heads/main"
+        self.assertEqual(ci.plan(self.args)["imported_paths"], [])
+
     def test_mixed_policy_rename_delete_and_unknown(self):
         self.save("src/values.c", "code")
         self.head = self.commit()
@@ -132,6 +160,9 @@ class Incremental(unittest.TestCase):
             metadata.side_effect = None
             metadata.return_value = json.dumps({"workflow_runs": [run]})
             self.assertEqual(ci.push_feedback_owner(plan), "17")
+            # A policy reversion can leave the roadmap in the cumulative PR as prose only.
+            self.assertEqual(ci.push_feedback_owner(dict(plan, sensitive_paths=[ci.ROADMAP])), "")
+            self.assertEqual(ci.push_feedback_owner(dict(plan, admission_tier="full")), "")
             self.assertEqual(ci.push_feedback_owner(dict(plan, sensitive_paths=["src/other.c"])), "")
             self.assertEqual(ci.push_feedback_owner(dict(plan, event="pull_request")), "")
             self.assertEqual(ci.push_feedback_owner(dict(plan, ref="refs/heads/main")), "")

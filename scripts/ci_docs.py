@@ -209,7 +209,7 @@ def _preview(root, name, prose, links, blocks):
     _examples(root, blocks)
 
 
-def check(root: Path, paths: list[str]) -> dict:
+def check(root: Path, paths: list[str], *, preview=True) -> dict:
     """Validate changed Markdown only. Linked documents supply anchors, never a second lint scope."""
     if not isinstance(paths, list) or any(not isinstance(name, str) for name in paths):
         raise ValueError("expected a list of changed paths")
@@ -230,7 +230,8 @@ def check(root: Path, paths: list[str]) -> dict:
             links = list(_links(prose))
             for link in links:
                 _check_link(root, path, link, cache)
-            _preview(root, name, prose, links, blocks)
+            if preview:
+                _preview(root, name, prose, links, blocks)
             if name in READMES:
                 if readme_blocks is not None and blocks != readme_blocks:
                     raise ValueError("English and Chinese README examples differ")

@@ -144,7 +144,33 @@ def narrative_roadmap(base, after):
     return original is not None and original == policy(after)
 
 
+def raw_changes(base, after):
+    data = git_read(ROOT, "diff", "--no-renames", "--raw", "--no-abbrev", "-z", base, after, "--")
+    fields = data.decode().split("\0")[:-1]
+    return dict(zip(fields[1::2], fields[::2]))
+
+
+def imported_changes(before, after, ref, event):
+    """Exclude only exact main deltas brought into an existing topic by a two-parent sync."""
+    default = event.get("repository", {}).get("default_branch")
+    if not default or not ref.startswith("refs/heads/") or ref == "refs/heads/" + default:
+        return {}
+    try:
+        parents = git_read(ROOT, "rev-list", "--parents", "-n1", after).decode().split()[1:]
+        if len(parents) == 2:
+            topic, upstream = parents
+            git_read(ROOT, "merge-base", "--is-ancestor", before, topic)
+            git_read(ROOT, "merge-base", "--is-ancestor", upstream, "refs/remotes/origin/" + default)
+            fork = git_read(ROOT, "merge-base", "--all", before, upstream).decode().strip()
+            if re.fullmatch("[0-9a-f]{40}", fork):
+                return raw_changes(fork, upstream)
+    except ValueError:
+        pass
+    return {}
+
+
 def changed_paths(args, event, retained_base=None):
+    imported = []
     base = None
     narrative = False
     deleted = []
@@ -165,11 +191,16 @@ def changed_paths(args, event, retained_base=None):
             paths = git_read(ROOT, "ls-tree", "-r", "--name-only", "-z", after).decode().split("\0")
             added = [path for path in paths if path]
         else:
-            raw = git_read(ROOT, "diff", "--no-renames", "--raw", "-z", base, after, "--")
-            fields = raw.decode().split("\0")[:-1]
-            paths = fields[1::2]
-            for header, path in zip(fields[::2], paths):
+            changes = raw_changes(base, after)
+            upstream = {} if pull or event["before"] == "0" * 40 else imported_changes(base, after, args.ref, event)
+            paths = []
+            for path, header in changes.items():
                 old, new, _, _, status = header.split()
+                if (old in (":000000", ":100644") and new == "100644" and status in ("A", "M")
+                        and upstream.get(path) == header):
+                    imported.append(path)
+                    continue
+                paths.append(path)
                 if status == "A":
                     added.append(path)
                 if status not in ("A", "M") or new != "100644" or old not in (":000000", ":100644"):
@@ -181,7 +212,7 @@ def changed_paths(args, event, retained_base=None):
     require(isinstance(paths, list) and all(isinstance(path, str) for path in paths), "Changed paths must be a JSON string array")
     paths = sorted(set(path for path in paths if path))
     require(all(not path.startswith(("/", "\\")) and ".." not in path.replace("\\", "/").split("/") for path in paths), "Invalid changed path")
-    return paths, sorted(deleted), sorted(added), base, narrative
+    return paths, sorted(deleted), sorted(added), base, narrative, sorted(imported)
 
 
 def node_groups(path):
@@ -290,7 +321,17 @@ def plan(args, *, allow_replay=False):
         require(commit == source["commit"], "Retained plan commit mismatch")
     require(commit is None or isinstance(commit, str) and re.fullmatch("[0-9a-f]{40}", commit), "Invalid tested commit")
     event = event_inputs(args, source["event_inputs"] if retained else source)
-    paths, deleted, added, base, narrative = changed_paths(args, event, source.get("diff_base") if retained else None)
+    result = decision(args, event, commit, source.get("diff_base") if retained else None)
+    result["plan_id"] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+    if retained:
+        require(result["plan_id"] == source.get("plan_id"), "Recomputed plan_id differs from retained plan")
+    result["planned_at"] = now()
+    return result
+
+
+def decision(args, event, commit, retained_base=None):
+    name, ref = args.event_name, args.ref
+    paths, deleted, added, base, narrative, imported = changed_paths(args, event, retained_base)
     sensitive = [path for path in paths if not documentation(path) and not (narrative and path == ROADMAP)]
     risk, scopes, risks, windows_only, groups = classify(sensitive)
     manual = name == "workflow_dispatch"
@@ -370,7 +411,7 @@ def plan(args, *, allow_replay=False):
     profile = ("Docs" if docs else "Scoped" if mode == "none" else "Full" if tier == "full" else
                "Integration" if mode == "native" else "Targeted" if tier == "cross" else "Fast")
     result = {"schema_version": 1, "report_kind": "ci-tier-plan", "status": "pass",
-            "diff_base": base, "execution_profile": profile, "endurance": "extended" if mode == "extended" else "not_selected",
+            "diff_base": base, "imported_paths": imported, "execution_profile": profile, "endurance": "extended" if mode == "extended" else "not_selected",
             "skip_reasons": {"product": reason, "endurance": reason} if docs else
                 ({} if mode == "extended" else {"endurance": "No extended qualification selected for this workload"}),
             "stage": stage, "admission_tier": admission, "pending_required": pending,
@@ -389,10 +430,6 @@ def plan(args, *, allow_replay=False):
             "native_matrix": {"include": matrix}, "contracts": contracts,
             "release_ready": False, "execution_status": "not_run",
             "cache_key": "locked-inputs-v1-" + identity(ROOT / "toolchains/qaplet.lock.json")["sha256"]}
-    result["plan_id"] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
-    if retained:
-        require(result["plan_id"] == source.get("plan_id"), "Recomputed plan_id differs from retained plan")
-    result["planned_at"] = now()
     return result
 
 
@@ -832,7 +869,7 @@ def m3_gate(args):
             "pending_required": selection["pending_required"], "evidence_verified": False, "release_ready": False}
 
 
-def push_feedback_owner(selection, expected=None):
+def push_feedback_owner(selection, expected=None, observation=None):
     """A live same-repo PR may own feedback. Never use its result to grant admission."""
     default = selection["event_inputs"].get("repository", {}).get("default_branch")
     sha, ref = selection["commit"], selection["ref"]
@@ -845,6 +882,8 @@ def push_feedback_owner(selection, expected=None):
     from ci_evidence import actions_metadata
     try:
         repo = os.environ["GITHUB_REPOSITORY"]
+        if observation is not None:
+            observation["feedback_metadata_requests"] += 1
         if expected:
             require(re.fullmatch("[1-9][0-9]*", expected), "Invalid PR run")
             runs = [json.loads(actions_metadata(repo, "runs/" + expected, timeout=5))]
@@ -866,8 +905,12 @@ def push_feedback_owner(selection, expected=None):
                     and re.fullmatch("[0-9a-f]{40}", base["sha"])):
                 continue
             # A cumulative PR diff can omit reverted or already merged changes.
-            delta = git_read(ROOT, "diff", "--no-renames", "--name-only", "-z", base["sha"] + "..." + sha, "--")
-            if selection["sensitive_paths"] and set(selection["sensitive_paths"]) <= set(delta.decode().split("\0")):
+            args = argparse.Namespace(event_name="pull_request", ref="refs/pull/merge", changed_paths=None)
+            coverage = decision(args, {"pull_request": pr}, None)
+            if (coverage["run_cross"] and coverage["m3_mode"] in ("native", "extended")
+                    and (selection["admission_tier"] != "full" or coverage["run_full"])
+                    and selection["sensitive_paths"]
+                    and set(selection["sensitive_paths"]) <= set(coverage["sensitive_paths"])):
                 return str(run["id"])
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
         pass  # Missing or ambiguous ownership keeps normal feedback. Gate rechecks fail closed.
@@ -886,6 +929,7 @@ def required_gate(args):
                 all(row.get("result") == "skipped" for key, row in results.items() if key != "tier-plan"),
                 "Only verified redundant Push feedback may be deferred to PR")
         return {"status": "pass", "scope": "ci-required-gate", "selected_jobs": [], "job_results": results,
+                "feedback_metadata_requests": 1,
                 "plan_id": selection["plan_id"], "feedback_run": owner, "product_scope": "deferred",
                 "admission_status": "pending_required", "pending_required": selection["pending_required"],
                 "reason": "Push feedback owned by exact PR run; no product result claimed",
@@ -893,6 +937,9 @@ def required_gate(args):
     require(results["m3"].get("result") == "success" and
             results["m3"].get("outputs", {}).get("plan_id") == selection["plan_id"],
             "M3 must complete the same plan before build can succeed")
+    if selection["execution_profile"] == "Docs":
+        require(all(row.get("result") == "skipped" for key, row in results.items()
+                    if key not in ("tier-plan", "m3")), "Docs cannot hide unexpected product jobs")
     outputs = results["tier-plan"].get("outputs", {})
     flags = [outputs.get(key) for key in ("run_fast", "run_cross", "run_full", "run_cli")]
     require(all(value in ("true", "false") for value in flags) and
@@ -939,7 +986,13 @@ def main():
             result = plan(args, allow_replay=not args.github_output)
             if os.environ.get("CI_VALIDATE_DOCS") == "true" and result["execution_profile"] == "Docs":
                 from ci_docs import check
-                write_json(args.report.with_name("docs.json"), check(ROOT, result["changed_paths"]))
+                receipt = args.report.with_name("docs.json")
+                try:
+                    docs = check(ROOT, result["changed_paths"], preview=(ROOT / "README.zh-CN.md").is_file())
+                except (OSError, ValueError) as error:
+                    write_json(receipt, {"status": "fail", "plan_id": result["plan_id"], "reason": str(error)})
+                    raise
+                write_json(receipt, dict(docs, plan_id=result["plan_id"]))
         elif args.operation == "gate":
             result = required_gate(args)
         elif args.operation == "m3-gate":
@@ -961,11 +1014,11 @@ def main():
         if args.operation == "plan" and args.github_output:
             with args.github_output.open("a", encoding="utf-8") as output:
                 if os.environ.get("CI_VALIDATE_DOCS") == "true":
-                    owner = push_feedback_owner(result)
+                    feedback = {"plan_id": result["plan_id"], "feedback_metadata_requests": 0}
+                    owner = push_feedback_owner(result, observation=feedback)
+                    write_json(args.report.with_name("feedback.json"), dict(feedback, pr_run=owner or None))
                     if owner:
                         output.write("feedback_run=" + owner + "\n")
-                        write_json(args.report.with_name("feedback.json"),
-                                   {"pr_run": owner, "plan_id": result["plan_id"], "product_execution": "deferred"})
                         print("Push feedback deferred to PR run", owner, "(no admission claimed)")
                 for key in dict.fromkeys(TIER_OUTPUTS + M3_OUTPUTS):
                     output.write(key + "=" + output_value(result[key]) + "\n")

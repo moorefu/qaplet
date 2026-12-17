@@ -55,6 +55,13 @@ exit 1
             result = ci_docs.check(self.root, ["guide.md"])
         self.assertEqual((result["links"], result["code_blocks"]), (1, 2))
 
+    def test_legacy_readme_still_checks_local_links_before_bilingual_release(self):
+        self.write("README.md", "# Legacy\n")
+        ci_docs.check(self.root, ["README.md"], preview=False)
+        self.write("README.md", "# Legacy\n[missing](gone.md)\n")
+        with self.assertRaises(ValueError):
+            ci_docs.check(self.root, ["README.md"], preview=False)
+
     def test_bad_markdown(self):
         self.write("other.md", "```\n# Fake\n```\n")
         for text in ("", "no newline", "trailing \n", "```sh\n~~~\n", "~~~~\n~~~\n", "#Title\n",
