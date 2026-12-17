@@ -13,6 +13,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 ALPHA = "0.1.0-alpha.1"
+PORTABLE = "0.2.0-alpha.1"
 
 
 def copy_scripts(root):
@@ -118,7 +119,7 @@ class RuntimeVersionContract(unittest.TestCase):
         matrix = (supplied / "sdk/compat/matrix.json").read_bytes()
         original = json.loads(matrix)["identity"]["version"]
         self.assertEqual(manifest["version"], original)
-        self.assertIn(original, ("0.1.0", ALPHA))
+        self.assertIn(original, ("0.1.0", ALPHA, PORTABLE))
         selected = self.check(ROOT)
         if original == selected["version"]:
             check_package(producer, supplied)
@@ -184,7 +185,21 @@ class RuntimeVersionContract(unittest.TestCase):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             from release_version import check_documents, check_source
             facts = check_source()
-        self.assertEqual(facts["version"], ALPHA)
+        self.assertEqual(facts["version"], PORTABLE)
+        notes = (ROOT / "docs/releases" / ("v" + PORTABLE) / "RELEASE-NOTES.md").read_text(encoding="utf-8")
+        self.assertTrue(notes.startswith(f"# Qaplet v{PORTABLE} · Portable Application Preview\n"))
+        self.assertIn(f"`{facts['cli_version_contract'].rstrip()}`", notes)
+        # Do not relabel the Runtime Preview SBOM as a Portable Application kit.
+        with self.assertRaisesRegex(ValueError, "SBOM version"):
+            check_documents(ROOT / "docs/releases" / ("v" + ALPHA), facts)
+
+    def test_frozen_runtime_preview_documents(self):
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from release_version import check_documents
+        # Matrix from the immutable v0.1.0-alpha.1 release, independent of its SBOM.
+        facts = dict(version=ALPHA, sdk_abi=1, cli_version_contract=f"qaplet {ALPHA} (Embed SDK ABI 1)\n",
+                     matrix_sha256="5bb058d1af8fb98486888d7837697f8334b914d6f67f28264179b2a158ffef87")
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             release = ROOT / "docs/releases" / ("v" + ALPHA)

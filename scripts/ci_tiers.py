@@ -120,8 +120,6 @@ def required_suite(loader, tests, pattern, *, module=None):
     import platform
     import unittest
 
-    if getattr(loader, "qaplet_pending_cases", None) is not None:
-        loader.qaplet_pending_cases.difference_update(case_ids(tests))
     if sys.platform != "linux" or platform.freedesktop_os_release().get("ID") != "ubuntu":
         return tests
 
