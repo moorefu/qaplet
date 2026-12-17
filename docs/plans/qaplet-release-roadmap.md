@@ -3,18 +3,20 @@
 | 文档属性 | 内容 |
 | --- | --- |
 | 文档路径 | `docs/plans/qaplet-release-roadmap.md` |
-| 文档版本 | v1.4（Runtime Preview 增量验收，2026-12-16） |
-| CI 进度 | [P0 实测](../reviews/qaplet-ci-p0-hosted.md)完成，C 与 P0 已通过 #12 合入 main。保护配置待确认，未授权公开发布。 |
+| 文档版本 | v1.5（Runtime Preview 发布后更新，2026-12-17） |
+| CI 进度 | [P0 实测](../reviews/qaplet-ci-p0-hosted.md)完成，C 与 P0 已通过 #12 合入 main。 |
 | 编制日期 | 2026-12-15 |
-| 评估基线 | 2026-12-16，Runtime Preview 从 main 的 `001d2a39aa6d96687b1011d151b2bef1cd3e794d` 冻结，独立于 S2。 |
+| 发行基线 | [v0.1.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.1.0-alpha.1) · `f2b9896f3e3cde7f19ecba5392b320e6e784e74a` |
 | 适用范围 | Qaplet M3 后续实施、v0.1.0 至 v1.0.0 发行规划 |
 | 上位文档 | [Qaplet v1.5 总体实施计划](qaplet-v1-implementation-plan-v1.5.md) |
 | 配套文档 | [联合实施提示词](qaplet-ci-and-release-pstack-agent-prompt.md)、[CI 执行分级 v2](qaplet-ci-execution-profile-v2.md)、[v1.5 执行优化](qaplet-v1.5-execution-optimization.md)、[npm 兼容路线](qaplet-npm-compatibility-roadmap.md) |
-| 状态 | 发行规划。v0.1 预览尚未判定，`release_ready=false`。 |
+| 状态 | Runtime Preview 已发布，`preview_ready=true`，`release_ready=false`。下一预览目标为 `v0.2.0-alpha.1`。 |
 
 ## 0. 执行摘要
 
-M4–M8 以已验收的 C 为开发基线。S0 已核对[提交、锁和证据](#s0)。下一步先交付 CI P0，再并行推进首发准备、独立应用与网络。各版本按实际支持范围分别验收。
+2026 年 12 月 17 日发布了首个公开预览版 [v0.1.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.1.0-alpha.1)。用户可以运行文件脚本、试用 Commander 和 Clack，或通过 ABI 1 将 JavaScript 嵌入 C 应用。见[安装指南](../../README.zh-CN.md)和[更新日志](../../CHANGELOG.md)。
+
+**下一预览目标为 `v0.2.0-alpha.1`**。先把 Commander 及依赖打包为 QJB，再生成同一份可在 Linux 和 Windows 离线运行的独立 APE。同时推进 `v0.1.0` 稳定版收尾，完成 M2 历史验收、反馈修复和独立发布判定。两条线分别验收。
 
 本路线采用两套相互关联但不等价的编号：
 
@@ -23,24 +25,24 @@ M4–M8 以已验收的 C 为开发基线。S0 已核对[提交、锁和证据](
 
 核心决策建议如下：
 
-1. 优先完成 CI01–CI04，保持候选资格门禁。随后准备 Runtime Preview，首发不依赖 P1 全部完成。
+1. CI P0 和 Runtime Preview 已交付。后续 CI 优化按实测选择，稳定版继续执行适用门禁。
 2. M4 网络能力与 M5/M6 应用发行能力并行开发；优先将 QJB 和独立应用 APE 作为 v0.2.0 的产品价值兑现点。
 3. v0.3.0 在 v0.2 上增加已验网络子集，v0.4.0 增加大资源。M8 持续积累质量证据，最终收口 RC。
 4. 早期版本采用明确的预览发行合同；正式 v1.0.0 仍需 M9 发布判定及适用的 M8 门禁。不得用 Alpha、Beta 命名掩盖安全缺陷或替代必要验证。
 5. 继续采用现有 C/JavaScript + Bellard QuickJS + Cosmopolitan 架构。Rust、动态原生扩展、完整 Node 兼容、复杂 GUI 等不进入当前关键路径。
 
-| 产品版本 | 产品定位 | 对应工程范围 | 当前起算的基准累计窗口 |
+| 产品版本 | 产品定位 | 对应工程范围 | 状态或原计划累计窗口 |
 | --- | --- | --- | --- |
-| `v0.1.0-alpha.1` | Runtime Preview | C 上的 M3 能力、R1-03 必要补验和 R1-04 预览门禁 | 1–2 周 |
-| `v0.1.0` | Runtime Preview 的首个非预发布版本 | 0.1 系列已声明能力收口及反馈修复 | 按反馈和门禁决定；不另设强制等待期 |
-| `v0.2.0-alpha.1` | Portable Application Preview | 最小 M5/M6 闭环 | 2–3 周 |
+| `v0.1.0-alpha.1` | Runtime Preview | 文件 CLI、Embed SDK ABI 1、Commander 和 Clack | 2026-12-17 已发布 |
+| `v0.1.0` | 0.1 系列稳定版 | M2 历史验收、反馈修复与发布判定 | 并行收尾 |
+| `v0.2.0-alpha.1` | Portable Application Preview | Commander → QJB → 独立 APE | 下一预览目标 |
 | `v0.2.0` | Portable Application | M5/M6 已声明产品合同 | 3–5 周 |
 | `v0.3.0` | Connected Application | M4 已声明网络能力 + v0.2 能力 | 4–6 周 |
 | `v0.4.0` | Large Asset Application | M7 已声明大资源能力 | 5–7 周 |
 | `v1.0.0-rc.1` | Release Candidate | M8 完整适用门禁 | 5–8 周 |
 | `v1.0.0` | Portable Application Platform | M9 正式发布判定 | RC 审查及必要修复后 |
 
-扣除已完成的依赖晋级，到 M8 的产品及发行工作剩余 **690–1,260 等效工程人时，基准 975 人时**。CI 改造单列，详见 §9。上述日历窗口按 §10 的资源假设估算，未承诺发行日。
+§9 和 §10 保留首发前的预算和排期基准，已完成的 P0 和预览发行准备不再计入待办。后续版本尚未承诺发行日期。
 
 ---
 
@@ -175,9 +177,10 @@ S0 对主仓 `.cache/downloads/m31-5.1.0/asset-880037446.zip` 重算长度与摘
 flowchart TD
     A[已验 M3 / 基线 A] --> B[已验 Cosmopolitan 5.1.0 / 基线 B]
     B --> C[已验 QuickJS / 开发基线 C]
-    C --> CI[优先 CI P0]
-    CI --> Q[Q 线 首发准备、P1、持续质量]
-    Q --> R1[v0.1 Runtime Preview]
+    C --> CI[CI P0 已完成]
+    CI --> R1[v0.1.0-alpha.1 已发布]
+    R1 --> Q[Q 线 稳定版收尾、P1、持续质量]
+    Q --> S1[v0.1.0 稳定版]
     CI --> P5[M5 QJB / VFS]
     CI --> N4[M4 Network]
     P5 --> P6[M6 App Compiler]
@@ -207,48 +210,49 @@ flowchart TD
 
 不承诺：完整 Node.js API、任意 npm 包、网络产品 API、QJB、应用编译器、任意 native addon、网络 TLS、完整 pi-tui、浏览器 GUI、Windows 遗留版本。
 
-当前文件应用示例（具体选项以已交付 CLI 为准）：
+在已校验的发行目录中运行文件应用（Linux x86-64，先按[安装指南](../../README.zh-CN.md)设置执行权限）：
 
 ```sh
-qaplet.com run --compat=node app.mjs -- --help
+./ape-x86_64.elf ./qaplet.com run --compat=node app.mjs -- --help
 ```
 
 npm 依赖由用户或构建侧准备；不要求目标宿主存在 Node/npm 运行时，不提供自动在线安装依赖的隐式行为。
 
-### 4.2 先行发行的两种路径
+### 4.2 版本状态
 
-| 路径 | 条件 | 决策建议 |
+| 版本 | 范围 | 状态 |
 | --- | --- | --- |
-| M3 内部预览包（基线 A） | 保留已验收原始 A 输入、制品及测试身份；明确旧引擎尚缺后续修复 | 如确有马上试用的需求，可形成内部快照；不作为长期公开推荐版本，也不冒称正式发布 |
-| `v0.1.0-alpha.1`（基线 C） | 依赖已晋级。完成 R1-03 必要补验和 R1-04 的发行合同、安全审查及声明平台实测 | 首个公开开发者预览候选，待批准 |
+| M3 内部预览包（基线 A） | 保留已验收原始 A 输入、制品及测试身份；明确旧引擎尚缺后续修复 | 仅作历史基线 |
+| `v0.1.0-alpha.1`（基线 C） | R1-03 预览适用范围和 R1-04 预览发行 | 首个公开开发者预览版已发布 |
 | `v0.1.0` | 解决 0.1 已声明合同的阻断问题，完成本系列发布判定 | 根据实际反馈及验收决定；不以日期或标签强行晋级 |
 
-[能力矩阵](../../compat/matrix.json)在 C 基线的 Runtime 版本为 `0.1.0`，本发行分支冻结为 `0.1.0-alpha.1`。R1-04 须用同一版本事实源生成或校验 CLI、能力矩阵、SDK/制品 manifest、SBOM 和发行说明，核对 `0.1.0-alpha.1` 的实际输出。禁止只改 Git tag 或手工改生成头文件。已公开制品不可覆盖，修复使用新版本号。
+[发行版能力矩阵](../../compat/matrix.json)与 CLI 输出 `qaplet 0.1.0-alpha.1 (Embed SDK ABI 1)` 对应。后续版本继续从同一来源校验 CLI、SDK、制品清单、SBOM 和发行说明。已公开制品不可覆盖，修复使用新版本号。
 
-### 4.3 建议发行物
+### 4.3 已发布的发行物
 
-文件名可按仓库现有分发惯例调整，以下为建议合同：
+发布页提供 [qaplet-0.1.0-alpha.1.zip](https://github.com/moorefu/qaplet/releases/download/v0.1.0-alpha.1/qaplet-0.1.0-alpha.1.zip)（34,198,632 字节）和[外部校验文件](https://github.com/moorefu/qaplet/releases/download/v0.1.0-alpha.1/SHA256SUMS)。下列内容均在 ZIP 内。
 
 | 发行物 | 内容 |
 | --- | --- |
-| `qaplet.com` | 同一原始 Fat APE Runtime；可按平台重命名，原始身份不变 |
-| `qaplet-sdk-<version>.zip` | 公开头文件、双架构静态库、ABI/能力声明、类型及纯 C 示例 |
-| `qaplet-examples-<version>.zip` | 可独立复验的 Commander、Clack、Native Host 示例及固定输入说明 |
-| `README` / `CHANGELOG` / `RELEASE-NOTES` | 安装/运行方法、支持矩阵、已知差异、限制、升级与回滚 |
-| `SHA256SUMS`、SBOM、第三方许可、来源/验收索引 | 实际制品校验及可审计身份 |
-| 必需独立 Loader（若适用） | 如 Apple Silicon Loader；独立记录版本、摘要、安装/使用方式，不修改原始 APE 以伪造同字节证明 |
+| `qaplet.com` | 可移植 JavaScript 命令行运行时 |
+| `qaplet-sdk-0.1.0-alpha.1.zip` | 公开头文件、双架构静态库、类型及 C 宿主示例 |
+| `qaplet-examples-0.1.0-alpha.1.zip` | Commander、Clack 和所需依赖 |
+| `README.txt` / `CHANGELOG.md` / `RELEASE-NOTES.md` | 安装/运行方法、支持矩阵、已知差异、限制、升级与回滚 |
+| `SHA256SUMS`、`SBOM.json`、第三方许可、`SOURCES.json` | 实际制品校验及可审计身份 |
+| `ape-x86_64.elf`、`ape-aarch64.elf` | Linux 加载器。包内无 macOS 加载器 |
 
-C 的 CLI 为 5,977,791 字节，本地 SDK ZIP 样本为 31,993,317 字节。Alpha 以最终发行供件实测为准。
+安装验证覆盖 Windows x64 和 WSL2 下的 Ubuntu x86-64，均已核对包内 43 项校验、版本、能力矩阵和 Commander 转换结果。
 
-### 4.4 v0.1 发行前任务
+<a id="44-v01-发行前任务"></a>
 
-| 工作包 | 状态与责任 | 剩余等效工程人时 |
+### 4.4 v0.1 预览交付与稳定版收尾
+
+| 工作包 | 状态与责任 | 原估算（等效工程人时） |
 | --- | --- | ---: |
 | R1-01 | **已完成**（U04）。[B 验收](../reviews/qaplet-m31-full-validation.md)覆盖重发包、候选授权、Console 判定和平台矩阵 | 0 |
 | R1-02 | **已完成**（U08）。[C 验收](../reviews/qaplet-m32-full-validation.md)和[独立审查](../reviews/qaplet-m32-independent-review.md)覆盖引擎移植、行为、安全及平台回归 | 0 |
-| R1-03 | **补验中**。[原件回读](../reviews/runtime-preview-m2.md)区分 SDK4、C 与实际预览供件。当前声明及适用实测仍阻断，历史补签和联合结案的批准范围见下文 | 20–50 |
-| R1-04 | **执行中**。[预览范围](../../.scratch/qaplet-runtime-preview/spec.md)已冻结版本、CLI、SDK 与示例。[发行材料](../releases/v0.1.0-alpha.1/RELEASE-NOTES.md)尚待完整许可、当前供件的功能与跨平台验收、下载回滚和留存核验及独立审查，未授予预览资格 | 15–30 |
-| **合计** | R1-04 计入 M8，基准 57.5 人时 | **35–80** |
+| R1-03 | **稳定版收尾中**。预览版仅覆盖当次声明范围。[原件回读](../reviews/runtime-preview-m2.md)区分 SDK4、C 与预览供件。#24–26 历史补签和 #27 联合结案仍是稳定版前置条件 | 20–50 |
+| R1-04 | **预览版已发布**。[实际发行包](https://github.com/moorefu/qaplet/releases/tag/v0.1.0-alpha.1)包含数学许可声明、校验清单、示例及回滚说明 | 15–30 |
 
 #### R1-03 须补齐的 M2 验收
 
@@ -271,11 +275,11 @@ Alpha 仍按当前供件核对五原生、ARM64 64 KiB 来宾、1,000/100 短循
 
 #### R1-04 与正式发布的边界
 
-R1-04 须让用户用发行包实际运行文件 JS、Commander/Clack 和包外 C 示例，并能按摘要复验安装与回滚。Q 线为预览保存可恢复的输入和制品，独立审查后由维护者判定预览与公开发布。06 原 ZIP 长期不可变远程镜像仍缺，R8-05 继续负责输入与制品归档、恢复验证和来源证明。本地副本不足以满足该门禁。锁中 libc 源码映射仍为 `unproven`，`signed_attestation=false`。M8 真实 24 小时长测和 M9 正式判定仍待完成。
+R1-04 的预览版已交付。工具链原 ZIP 的 长期不可变远程镜像仍缺，R8-05 继续负责输入与制品归档、恢复验证和来源证明。本地副本不足以满足该门禁。锁中 libc 源码映射仍为 `unproven`，`signed_attestation=false`。M8 真实 24 小时长测和 M9 正式判定仍待完成。
 
 ### 4.5 预览版最低准入合同
 
-建议先冻结一份轻量的版本范围记录，作为现有严格证据机制的输入，而不是创建平行治理框架。
+每个预览版按冻结的版本范围和实际发行包核验下列条件。
 
 - B/C 真实产品输入已按升级合同完成必要验证；C 组版本、锁、源码、组件、构建及制品身份固定。
 - 公开声明的 OS/CPU 及功能均有实际正负测试和同字节证据。依据 §2.2 核对五原生及实际 ARM64 64 KiB 的身份，发行供件变化时刷新受影响合同。未验证的平台不得宣传为支持。
@@ -286,7 +290,7 @@ R1-04 须让用户用发行包实际运行文件 JS、Commander/Clack 和包外 
 
 `preview_ready` 是建议的判定维度，不要求新增同名代码字段。可由现有 evaluator、报告或版本记录表达；它与正式 `release_ready` 分开。M8 的 24h soak、正式镜像、全部发布 profile 等未完成时应继续保持真实的正式发布状态。
 
-按 §10 预留 1–2 周准备 Alpha 候选。若出现依赖、安全、ABI 或 runner 阻塞，则推迟或按批准后的范围重新评估。公开发行须单独批准。
+后续预览仍按实际供件单独判定，公开发行须另行批准。
 
 ## 5. v0.2.0 — Portable Application
 
@@ -491,6 +495,8 @@ M9 是独立发布决定，不是自动随 M8 状态变化：
 
 ## 9. 工作量基准与剩余工程量
 
+以下为首发前估算，保留原分摊口径。R1-04 的预览交付已经完成，R1-03 仍需完成稳定版验收。表中合计不代表发布后的剩余人时。
+
 ### 9.1 估算口径
 
 本文使用“等效工程人时”比较工作域的规模，包括设计、产品实现、适配、测试、审查和相关工程支持，不等同实际 AI Agent 执行时长、自然时长、模型使用量或人员工资。仓库没有足够完整的活跃工时统计，不能从提交数、票据数、文件字节数推导准确生产率。
@@ -532,17 +538,17 @@ v1.5 原计划 M0–M3 共 590–1,170 人时，M4–M8 共 680–1,370 人时�
 
 ### 10.1 P0 后的三条开发线
 
-先在 C 上按[联合实施提示词](qaplet-ci-and-release-pstack-agent-prompt.md)完成 CI01–CI04 的独立验收。P1 依据测量逐项选择，产品开发无需等待其全部完成。
+CI01–CI04 已完成独立验收。P1 依据测量逐项选择，产品开发无需等待其全部完成。
 
 | 开发线 | 工作重点 | 前置与交接 |
 | --- | --- | --- |
-| Q 质量与集成 | CI05–CI07、R1-03/R1-04、M8 持续质量与最终 RC | 保留首次失败和各自原件，按固定候选验收。首发优先处理影响声明的缺口 |
+| Q 质量与集成 | R1-03 稳定版验收、CI05–CI07、M8 持续质量与最终 RC | 复核历史欠项和用户反馈，按各自版本验收 |
 | P 独立应用 | M5 QJB/Provider/Resolver → M6 App Compiler | 先打通 Commander → QJB → 独立 APE，M7 集成依赖稳定资源索引与读取接口 |
 | N 网络 | M4 Transport、DNS、TCP、TLS、HTTP、Fetch、SSE、WebSocket | 与 P 并行，复用 M2/M3，TLS 后端单独评估和准入 |
 
 如果有效开发线只有两条，质量工作作为各功能线的持续责任，并为集成阶段预留明确时间。不得为了增加并发同时修改相同核心模块而引入重复的资源治理、模块解析或证据机制。共享 ABI、VFS、资源预算/生命周期与能力事实源的变更由统一集成负责人协调；不以共享文件名称虚构所有任务的串行依赖。
 
-### 10.2 基准排期（示意）
+### 10.2 基准排期（首发前估算）
 
 `W1` 从实际启动 CI P0 计算。下表假设首周内 P0 取得必要验收，同周余下时间可启动 Q/P/N 三线。若审批、runner 或真实测试延后，相关窗口顺延。W 表示日历周，不能把多条线的有效推进日直接相加。
 
@@ -562,7 +568,7 @@ v1.5 原计划 M0–M3 共 590–1,170 人时，M4–M8 共 680–1,370 人时�
 
 | 版本交付 | 基准累计窗口 | 主要关键路径 |
 | --- | --- | --- |
-| v0.1.0-alpha.1 | 1–2 周 | P0 → R1-03 必要补验、R1-04 供件和预览判定 |
+| v0.1.0-alpha.1 | 2026-12-17 已发布 | P0 → R1-03 必要补验、R1-04 供件和预览判定 |
 | v0.2.0-alpha.1 | 2–3 周 | 最小 QJB → Commander 独立 APE |
 | v0.2.0 | 3–5 周 | M5/M6 完整声明合同 |
 | v0.3.0 | 4–6 周 | 网络 Transport/TLS/HTTP + 累积发行能力 |
@@ -721,7 +727,8 @@ approval: pending
 - [x] R1-01 / U04 已验收，B 原件和 Console 诊断按原结论保留。
 - [x] R1-02 / U08 已验收，C 已在本地晋级，远端集成见 [S0](#s0)。
 - [x] CI P0 的路由、定向执行、门禁正负例与实测已完成。C 和 P0 已通过 #12 合入。
-- [ ] P0 后由 Q 线推进 R1-03、R1-04、M8 持续质量和实测支持的 CI P1。预览判定及发行批准分开。
+- [x] 发布 `v0.1.0-alpha.1` Runtime Preview。
+- [ ] Q 线推进 `v0.1.0` 稳定版的 R1-03 历史补验和反馈修复，同时推进 M8 持续质量和实测支持的 CI P1。
 - [ ] 同期由 N 线推进 M4 Transport/DNS/TCP 和 TLS 后端评估，P 线推进 M5 Provider/Resolver 与最小 QJB 闭环。
 - [ ] 先取得 Commander QJB→独立 APE 的真实闭环，再完成 M5/M6 声明范围；网络开发线同步推进，M7 以实际资源索引和映射接缝为前置。
 - [ ] 每个版本发布后整理可复现用户反馈，更新风险、真实工作量和下一版范围，优先复用已有测试夹具而不是增加重复验证体系。
@@ -743,8 +750,8 @@ approval: pending
 
 Qaplet 接下来的优先目标应是：
 
-- **先完成 CI P0，再准备 Runtime Preview**。在 C 上处理 R1-03 和 R1-04，形成可独立审查的 `v0.1.0-alpha.1`。
-- **再兑现独立应用的差异化价值**：完成最小 QJB/APE 闭环，形成 `v0.2.0-alpha.1` 和 v0.2，取得无需目标端 Node/npm 的真实应用交付。
+- **下一预览版 `v0.2.0-alpha.1`** 优先验证 Commander 从 QJB 到独立 APE 的离线交付，目标端无需另装 Node、npm 或 Qaplet。
+- **并行收尾 `v0.1.0` 稳定版**，完成 M2 #24–27、反馈修复和单独的稳定版发布判定。
 - **网络与应用发行并行推进**：v0.3 提供经安全验证的网络通信和相应应用交付。
 - **补齐大资源与正式质量**：v0.4 扩展大资源场景，M8 完成实际发布证据，M9 进行 v1.0 独立判定。
 

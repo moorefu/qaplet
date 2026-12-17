@@ -1,10 +1,15 @@
 # Qaplet 文档入口
 
+## 使用 Qaplet
+
+- [v0.1.0-alpha.1 Runtime Preview](https://github.com/moorefu/qaplet/releases/tag/v0.1.0-alpha.1) 已于 2026 年 12 月 17 日发布。[中文指南](../README.zh-CN.md)和[英文指南](../README.md)提供下载、校验、安装、CLI 和 C 嵌入示例。
+- [能力矩阵](../compat/matrix.json)列出 Node 模式的可用模块、部分支持的操作和已知差异。用 `capabilities --json` 查看本机版本。[更新日志](../CHANGELOG.md)按版本记录变化。
+
 ## 当前路线
 
-- [S0 基线与集成记录](plans/qaplet-release-roadmap.md#s0) 区分远端 main 的 A、远端开发分支受验 C 和本地晋级。M4–M8 从 C 开发，晋级尚未合入 main。
+- 下一预览目标为 `v0.2.0-alpha.1`，先将 Commander 及依赖打包成独立可执行文件。同步完成 `v0.1.0` 稳定版的兼容性验证和反馈修复。
 - [CI 执行分级 v2](plans/qaplet-ci-execution-profile-v2.md) 的 [P0 托管结果](reviews/qaplet-ci-p0-hosted.md)和[本地实测、历史失败](reviews/qaplet-ci-execution-profile-v2-validation.md)分别记录开发、集成和完整候选。入口见 [CI 与证据工具](development/ci.md)。
-- [发行路线图](plans/qaplet-release-roadmap.md) 列出 v0.1–v1.0 的范围、验收与剩余估算。[联合实施提示词](plans/qaplet-ci-and-release-pstack-agent-prompt.md) 说明 P0 后如何并行推进 P1、首发准备、M5/M6、M4 和 M8 持续质量。
+- [发行路线图](plans/qaplet-release-roadmap.md)列出已发布版本、后续范围和验收条件。[S0 基线与集成记录](plans/qaplet-release-roadmap.md#s0)保留早期基线，C 与 P0 已合入 main。[联合实施提示词](plans/qaplet-ci-and-release-pstack-agent-prompt.md)记录原分工。
 - [M3.1 / M3.2 依赖升级](plans/qaplet-m3-dependency-upgrade-plan.md) 的 [B 验收](reviews/qaplet-m31-full-validation.md) 和 [C 验收](reviews/qaplet-m32-full-validation.md) 已完成。C 使用 Cosmopolitan 5.1.0 重发资产 `880037446` 和 QuickJS `1cbb32a0`，Embed SDK ABI 1。
 - [QuickJS 上游与 15 项补丁核对](reviews/qaplet-quickjs-upgrade-1cbb32a0.md) 保留静态调查、最终移植和行为验证。以下 M0–M3 分票进度按各自记录日期阅读。
 

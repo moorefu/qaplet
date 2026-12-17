@@ -1,10 +1,14 @@
 # Changelog
 
-## 0.1.0-alpha.1 · Runtime Preview candidate
+## Unreleased
 
-- Run JavaScript files with the portable Qaplet CLI and inspect the available Node-compatible subset with `capabilities --json`.
-- Embed Qaplet through SDK ABI 1. The C example now initializes every byte of the progress extension.
-- Try Commander file conversion and the interactive Clack wizard with locked, bundled npm packages.
-- The runtime, SDK manifest and generated headers use the version from the capability matrix.
+The next preview target is `v0.2.0-alpha.1`. The goal is to package the Commander file converter and its dependencies as a standalone executable. Compatibility checks and fixes for the `v0.1.0` stable release continue in parallel. See the [release roadmap](docs/plans/qaplet-release-roadmap.md).
 
-See `RELEASE-NOTES.md` in the distribution or `docs/releases/v0.1.0-alpha.1/RELEASE-NOTES.md` in the source tree for installation, limitations and rollback. This candidate has not been published.
+## [v0.1.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.1.0-alpha.1) · Runtime Preview · 2026-12-17
+
+- Run JavaScript files with the portable CLI. Use `run --compat=node` for the [Node.js subset](compat/matrix.json) and `capabilities --json` to inspect the installed runtime.
+- Convert a file with Commander or create a configuration with Clack. Both examples include their dependencies.
+- Embed JavaScript in C with Embed SDK ABI 1, public headers, static libraries for x86-64 and ARM64, and sample hosts.
+- The [release ZIP](https://github.com/moorefu/qaplet/releases/download/v0.1.0-alpha.1/qaplet-0.1.0-alpha.1.zip) includes the CLI, two Linux loaders, SDK and example archives, integrity checks, licenses and a software bill of materials.
+
+This first public preview runs trusted code with host access. Networking, native Node add-ons and standalone application packaging are outside its scope. See the [English](README.md) or [Chinese](README.zh-CN.md) guide for verification, installation and rollback.
