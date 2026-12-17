@@ -5,6 +5,7 @@
 #include "node_module_store.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <strings.h>
 #include <unistd.h>
@@ -192,4 +193,45 @@ fail:
 const char *qjb_app_bind(qjb_app *app, qaplet_runtime *runtime) {
   runtime->module_provider = &app->provider;
   return app->entry;
+}
+
+/* Descriptions consume the same verified index as run. Check metadata bytes
+ * again before inserting the canonical JSON objects into machine output. */
+int qjb_app_describe(const qjb_app *app, int inspect, int json, qjb_print emit) {
+  const qjb_index *index = app->mount.index;
+  size_t count = qjb_index_count(index);
+  char line[QJB_MAX_PATH + 128];
+  if (!inspect) {
+    snprintf(line, sizeof(line), "verified '%s' (%zu members, unsigned); static checks only, application not executed\n",
+             app->entry + 1, count);
+    return emit(line);
+  }
+  if (json) {
+    static const char *const keys[] = {"{\"manifest\":", ",\"buildInfo\":", ",\"resources\":"};
+    for (size_t i = 0; i < 3; ++i) {
+      const qjb_member *member = qjb_index_at(index, i);
+      char *data = malloc((size_t)member->length + 1);
+      if (!data) return -1;
+      data[member->length] = 0;
+      int failed = qjb_index_read(index, member, data, member->length) ||
+                   !qjb_digest_matches(&app->digests[i], data, member->length) ||
+                   emit(keys[i]) || emit(data);
+      free(data);
+      if (failed) return -1;
+    }
+    if (emit(",\"integrity\":\"verified\",\"signature\":\"unsigned\",\"members\":[")) return -1;
+  } else {
+    snprintf(line, sizeof(line), "entry '%s' (verified, unsigned)\n", app->entry + 1);
+    if (emit(line)) return -1;
+  }
+  for (size_t i = 0; i < count; ++i) {
+    const qjb_member *m = qjb_index_at(index, i);
+    /* INDEX validation excludes quotes, backslashes and non-printable bytes. */
+    int n = json ? snprintf(line, sizeof(line),
+                            "%s{\"path\":\"%s\",\"size\":%u,\"dataOffset\":%u,\"crc32\":%u}",
+                            i ? "," : "", m->name, m->length, m->offset, m->crc)
+                 : snprintf(line, sizeof(line), "%9u bytes at %9u  '%s'\n", m->length, m->offset, m->name);
+    if (n < 0 || (size_t)n >= sizeof(line) || emit(line)) return -1;
+  }
+  return json ? emit("]}\n") : 0;
 }

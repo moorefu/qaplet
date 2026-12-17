@@ -3,6 +3,7 @@
 from pathlib import Path
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -85,9 +86,18 @@ def exercise(build, cwd, standalone):
         return
     cli = command[:-3]
     package = cwd / "example.qjb"
+    result = subprocess.run([*cli, "inspect", package.name, "--json"], cwd=cwd, env=env,
+                            timeout=15, capture_output=True, stdin=subprocess.DEVNULL, check=True)
+    if result.stderr or json.loads(result.stdout) != qjb.verify(package):
+        raise RuntimeError("Native inspect differs from Python")
+    check(cli + ["verify", package.name, "--portable"], cwd, env, 0,
+          b"verified 'app/commander-transform.mjs' (16 members, unsigned); static checks only, application not executed\n")
+    check(cli + ["verify", package.name, "--json"], cwd, env, 2, error=b"INVALID_ARGUMENT")
     content = bytearray(package.read_bytes())
     content[content.index(b"Convert a UTF-8")] ^= 1
     package.write_bytes(content)
+    for verb in ("verify", "inspect"):
+        check(cli + [verb, package.name], cwd, env, 1, error=b"ERR_QJB_INTEGRITY")
     check(command + ["--version"], cwd, env, 1, error=b"Invalid or unsupported QJB")
     source = cwd / "source"
     source.mkdir()
