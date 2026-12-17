@@ -93,6 +93,8 @@ def exercise(build, cwd, standalone):
     check(cli + ["verify", package.name, "--portable"], cwd, env, 0,
           b"verified 'app/commander-transform.mjs' (16 members, unsigned); static checks only, application not executed\n")
     check(cli + ["verify", package.name, "--json"], cwd, env, 2, error=b"INVALID_ARGUMENT")
+    for verb, option in (("inspect", "--json"), ("verify", "--portable")):
+        check(cli + [verb, option], cwd, env, 2, error=b"INVALID_ARGUMENT")
     content = bytearray(package.read_bytes())
     content[content.index(b"Convert a UTF-8")] ^= 1
     package.write_bytes(content)

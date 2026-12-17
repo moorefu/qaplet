@@ -858,7 +858,7 @@ static int print_package(const char *text) {
 static int describe_package(int argc, char **argv) {
   int inspect = !strcmp(argv[1], "inspect");
   if (!install_interrupts()) { report_error("qaplet: interrupt setup failed\n"); return finish(1); }
-  if ((argc != 3 && argc != 4) || !*argv[2] ||
+  if ((argc != 3 && argc != 4) || !*argv[2] || argv[2][0] == '-' ||
       (argc == 4 && strcmp(argv[3], inspect ? "--json" : "--portable"))) return invalid_arguments();
   qjb_app *app;
   const char *reason;
