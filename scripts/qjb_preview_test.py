@@ -54,6 +54,32 @@ def exercise(build, cwd, standalone):
     check(command + ["-s", "absent.txt", "-o", "dest"], cwd, env, 2, error=b"ENOENT")
     if (cwd / "dest").exists() or hashlib.sha256(image.read_bytes()).hexdigest() != digest:
         raise RuntimeError("unexpected output or modified APE")
+    # Keep source assets out of the consumer cwd. The same URL operations must
+    # work with both the external mount and the embedded application.
+    with tempfile.TemporaryDirectory() as source:
+        root = Path(source)
+        shutil.copyfile(Path(__file__).resolve().parents[1] / "tests/fixtures/qjb-resources/main.mjs",
+                        root / "main.mjs")
+        assets = root / "assets"
+        (assets / "nested").mkdir(parents=True)
+        (assets / "nested/a.txt").write_bytes(b"alpha")
+        (assets / "nested/b.txt").write_bytes(b"beta")
+        (assets / "hello world.txt").write_bytes(b"Hello {{name}}!\n")
+        (assets / "payload.bin").write_bytes(bytes([0, 255, 128, 65]))
+        package = cwd / "resources.qjb"
+        qjb.pack(root, package)
+        if standalone:
+            import qjb_preview
+            qjb_preview.compile_app(build / "app-host.com", package, cwd / "resources.com")
+            package.unlink()
+    args = list(command if standalone else command[:-3])
+    if standalone:
+        args[-1] = "./resources.com" if not win else str(cwd / "resources.com")
+    else:
+        args.extend(["run", "resources.qjb", "--"])
+    check(args, cwd, env, 0, b"QJB resources OK\n")
+    if (cwd / "result.txt").read_bytes() != b"Hello Qaplet!\n":
+        raise RuntimeError("Resource template output differs")
     if standalone:
         check(command, cwd, dict(env, COSMOPOLITAN_INIT_ZIPOS="elsewhere"), 1, error=b"ZipOS")
         return
