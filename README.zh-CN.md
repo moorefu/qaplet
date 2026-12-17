@@ -2,6 +2,12 @@
 
 [English](README.md) · 简体中文
 
+## Portable Application Preview · v0.2.0-alpha.1 候选
+
+[离线构建和部署指南](docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md) 演示怎样把源码目录和 Commander 15.0.0 一起打包。Windows x64 与 Linux x64 共用同一份单文件应用。候选包中执行 `./my-app.com -s input.txt -o upper.txt`，或使用 `./qaplet.com run commander.qjb -- -s input.txt -o upper.txt`。Linux 需要 Bash、执行权限和本机 IPv4 回环。候选尚未发布，下方下载及能力限制仅适用于首发版本。
+
+## 已发布的 Runtime Preview
+
 Qaplet 结合 Bellard QuickJS 和 Cosmopolitan Libc，既能从命令行运行 JavaScript 文件，也能把 JavaScript 嵌入 C 应用。发行包自带 Commander 文件转换器和 Clack 交互式配置向导，无需安装 Node.js 或 npm。
 
 **[v0.1.0-alpha.1 · Runtime Preview](https://github.com/moorefu/qaplet/releases/tag/v0.1.0-alpha.1)** · 2026 年 12 月 17 日已发布 · 预览版

@@ -1,5 +1,17 @@
 # Capability source
 
+## Portable Application Preview 0.2.0-alpha.1
+
+| Surface | Candidate support |
+| --- | --- |
+| External QJB and standalone APE | Commander 15.0.0 on Windows x64 and Linux x64 |
+| Offline producer | Ubuntu x64, Python tools and the matching prebuilt app host |
+| Package | ASCII STORE, up to 16 MiB, .mjs or .cjs entry, verified content, unsigned |
+| Module inputs | Read-only ESM, CJS and JSON subset. Host files remain explicit. |
+| Deferred | General resource VFS, standalone Clack, Windows Legacy and P2 wrapper identity |
+
+The [preview guide](../docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md) lists operating requirements. The Node API inventory below remains the compatibility source for existing APIs. CLI packaging commands do not register new JS exports.
+
 `matrix.json` is the capability source. `matrix.schema.json` describes its closed
 shape; `python3 scripts/capabilities.py --check` also checks semantic identities,
 the fixed Oracle/engine locks, case sources, provider/export declarations and

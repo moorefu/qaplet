@@ -1,0 +1,8 @@
+# Third-party notices for Qaplet v0.2.0-alpha.1
+
+The Qaplet runtime, Python tools and example are covered by the accompanying MIT LICENSE. Keep this file and the complete licenses directory with redistributed copies, including derived applications. Preserve the original notices inside the supplied archives. The source and hash inventories are in SOURCES.json and SBOM.json.
+
+- QuickJS, including dtoa, regular expression and Unicode code, is supplied under the terms in QuickJS.txt and QuickJS-headers.txt. See cjs-module-lexer.txt, Acorn.txt, Node-path.txt and Node.txt for the CJS lexer and adapted path routines. Node-URL.txt includes the original whatwg-url, tr46, punycode and Unicode data terms.
+- Cosmopolitan 5.1.0 supplies linked code and the x86-64 loader. The AArch64 loader comes from the locked helper sources. Keep Cosmopolitan-notices.txt, APE-helpers.txt, APE-headers.txt, Apache-2.0.txt, HACL.txt, zlib-LICENSE.txt, LICENSE.chromium.txt, LICENSE.freebsd.txt, Sun-math-reference.txt, atan2-Sun-FreeBSD.txt, qsort-BSD3.txt and demangle-BSD2.txt. MATH-NOTICES.txt supplements these with FreeBSD and musl notices. The official precompiled libraries and x86-64 loader have no signed upstream source-to-binary attestation.
+- The SHA-256 adapter uses the Cosmopolitan copy of Mbed TLS. See MbedTLS-LICENSE, MbedTLS-README.cosmo, MbedTLS-notice.c and MbedTLS-zeroize.c for Apache 2.0 and ISC terms and attribution. No TLS protocol support is claimed.
+- Commander 15.0.0 is supplied unmodified in the offline input archive and included in the QJB and standalone example. See npm/commander-15.0.0.txt for its MIT terms. It has no runtime package dependencies.
