@@ -64,12 +64,16 @@ typedef enum {
 } qaplet_module_url_mode;
 /* Bound once by the CLI before entry, borrowed until Runtime destruction.
  * Paths are canonical /app/... names, never host filesystem paths. */
+enum { QAPLET_RESOURCE_PATH_CAPACITY = 514 };
+typedef int (*qaplet_resource_visitor)(void *,const char *,size_t,int);
 typedef struct qaplet_module_provider {
   const void *data;
   const char *scheme;
   int (*stat_path)(const void *,const char *,struct stat *);
   int (*read)(const void *,const char *,char *,size_t);
   JSValue (*url)(const void *,JSContext *,const char *,const char *,qaplet_module_url_mode);
+  int (*resource_stat)(const void *,const char *,size_t,char *,struct stat *);
+  int (*resource_each)(const void *,const char *,qaplet_resource_visitor,void *);
 } qaplet_module_provider;
 static inline int qaplet_module_stat(qaplet_runtime *r,const char *path,struct stat *st) {
   const qaplet_module_provider *p=r->module_provider;

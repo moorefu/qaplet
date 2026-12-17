@@ -9,7 +9,8 @@
     STAT=16, LSTAT=17,
     MKDIR=18, RENAME=19, UNLINK=20, ACCESS=21, EXISTS=22, READDIR=23,
     MKDIR_RECURSIVE=24, RM=25, REALPATH=26, METADATA_ASYNC=27,
-    STREAM_READ=28, STREAM_WRITE=29, STREAM_CLOSE=30;
+    STREAM_READ=28, STREAM_WRITE=29, STREAM_CLOSE=30,
+    IS_RESOURCE=31, RESOURCE_READ=32, RESOURCE_LIST=33, RESOURCE_STAT=34, RESOURCE_EXISTS=35;
   const {apply,construct}=Reflect;
   const {getPrototypeOf:getProto,getOwnPropertyDescriptor:desc,defineProperty:define,setPrototypeOf}=Object;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
@@ -66,6 +67,7 @@
     if(v===null||typeof v!=='object')type();
     let href,protocol,hostname,pathname;
     try{href=apply(uh,v,[]);protocol=apply(up,v,[]);hostname=apply(un,v,[]);pathname=apply(uPath,v,[]);}catch(e){type();}
+    if(isResource(href))return href;
     return apply(fileURLToPath,undefined,[{__proto__:null,href,protocol,hostname,pathname}]);
   }
   function validated(v){const p=filepath(v);native(VALIDATE_PATH,p);return p;}
@@ -589,6 +591,16 @@
   WriteStream.prototype.constructor=WriteStream;
   function createReadStream(p,o){return new ReadStream(p,o);}
   function createWriteStream(p,o){return new WriteStream(p,o);}
+  function isResource(p){
+    return typeof p==='string' && (p[0]==='q'||p[0]==='Q') && native(IS_RESOURCE,p);
+  }
+  function resourceData(p){
+    return apply(from,Buffer,[new U8(native(RESOURCE_READ,p))]);
+  }
+  function resourceFlag(p,flag){
+    native(VALIDATE_FLAGS,flag);
+    if(flag!=='r'&&flag!==0)native(VALIDATE_PATH,p);
+  }
   function prepareWhole(p,data,o,operation,defaultFlag,acceptFD){
     const reading=operation===WHOLE_READ;
     o=options(o,{__proto__:null,encoding:reading?null:'utf8',flag:defaultFlag,mode:438});
@@ -608,6 +620,13 @@
     const length=reading?0:size(data);
     if(length>maximum)limit();
     if(acceptFD&&fileDescriptor(p))return {operation,p:fd(p),data,length,codec,signal};
+    if(reading){
+      p=filepath(p);
+      if(isResource(p)){
+        resourceFlag(p,o.flag??defaultFlag);
+        return {__proto__:null,operation,p,codec,signal};
+      }
+    }
     const loc=location(validated(p));
     const flag=o.flag??defaultFlag;
     native(VALIDATE_FLAGS,flag);
@@ -652,6 +671,15 @@
         if(settled){remove();return;}
         if(signal.aborted){onAbort();return;}
       }
+      if(operation===WHOLE_READ && typeof p==='string' && isResource(p)){
+        nextTick(()=>{
+          if(settled)return;
+          let value;
+          try{value=resourceData(p);}catch(error){deliver(error);return;}
+          deliver(null,value);
+        });
+        return;
+      }
       id=native(operation,p,[path,allocateResult],flags,mode,data,length,deliver);
     }catch(error){complete(error,undefined,true);retire?.();}
   }
@@ -680,6 +708,14 @@
     if(o.buffer!==undefined)type('ERR_QAPLET_UNSUPPORTED');
     const fast=o.encoding==='utf8'||o.encoding==='utf-8';
     const borrowed=fileDescriptor(p);let flag;
+    if(!borrowed){
+      p=filepath(p);
+      if(isResource(p)){
+        resourceFlag(p,o.flag??'r');
+        const value=resourceData(p);
+        return o.encoding?apply(stringify,value,[o.encoding]):value;
+      }
+    }
     if(fast){if(!borrowed)p=validated(p);flag=o.flag;native(VALIDATE_FLAGS,flag===undefined?'r':flag);}
     const n=borrowed?(fast?p:fd(p)):openSync(p,fast?flag:o.flag);
     try{let total=0;const parts=[];let hint=native(REMAINING,n,fast);if(hint>maximum)limit();for(;;){const chunk=apply(alloc,Buffer,[hint||min(block,maximum-total||1)]);hint=0;const got=readSync(n,chunk,0,size(chunk),null);if(!got)break;if(got>maximum-total)limit();total+=got;parts[parts.length]=got===size(chunk)?chunk:apply(subarray,chunk,[0,got]);}
@@ -723,8 +759,13 @@
       value() { return (apply(getDirentMode, direntMode, [this]) & 0o170000) === kind; } });
   }
   function statPath(operation, p, o) {
-    p = validated(p);
+    p = filepath(p);
     if (o.bigint === true) type('ERR_QAPLET_UNSUPPORTED');
+    if (isResource(p)) {
+      const fields=native(RESOURCE_STAT,p,o.throwIfNoEntry === false);
+      return fields === undefined ? undefined : statsFromFields(fields);
+    }
+    native(VALIDATE_PATH,p);
     const loc = location(p);
     const fields = native(operation, loc[1], loc[windows ? 1 : 0], o.throwIfNoEntry !== false);
     if (fields !== undefined) return statsFromFields(fields);
@@ -733,7 +774,18 @@
   function lstatSync(p, options = { __proto__: null }) { return statPath(LSTAT, p, options); }
   function queueMetadata(operation, p, dest, mode, complete, work) {
     try {
-      p = validated(p);
+      p = filepath(p);
+      if ((operation === STAT || operation === LSTAT || operation === READDIR) && isResource(p)) {
+        if (operation === READDIR && (mode & 2)) type('ERR_QAPLET_UNSUPPORTED');
+        nextTick(()=>{
+          let result;
+          try { result=native(operation === READDIR ? RESOURCE_LIST : RESOURCE_STAT,p); }
+          catch (error) { complete(error); return; }
+          complete(null,result);
+        });
+        return p;
+      }
+      native(VALIDATE_PATH,p);
       const source = operation === REALPATH ? [p, apply(resolve, undefined, [p])] : location(p);
       const target = operation === RENAME ? location(validated(dest)) : [];
       const display = windows ? 1 : 0;
@@ -883,7 +935,11 @@
     queueMetadata(ACCESS, p, undefined, count(m ?? 0, 7), error => callback(error));
   }
   function existsSync(p) {
-    try { p = validated(p); }
+    try {
+      p = filepath(p);
+      if (isResource(p)) return native(RESOURCE_EXISTS,p);
+      native(VALIDATE_PATH,p);
+    }
     catch (error) {
       if (error.code === 'ERR_INVALID_ARG_TYPE' || error.code === 'ERR_INVALID_ARG_VALUE' ||
           error.code === 'ERR_INVALID_URL_SCHEME' || error.code === 'ERR_INVALID_FILE_URL_PATH' ||
@@ -914,7 +970,12 @@
   }
   function readdirSync(p, o) {
     const [types, enc, flags] = readDirectoryOptions(o);
-    p = validated(p);
+    p = filepath(p);
+    if (isResource(p)) {
+      if (flags & 2) type('ERR_QAPLET_UNSUPPORTED');
+      return decodeDirectory(native(RESOURCE_LIST,p),types,enc,p);
+    }
+    native(VALIDATE_PATH,p);
     const loc = location(p);
     return decodeDirectory(native(READDIR, loc[1], loc[windows ? 1 : 0], flags), types, enc, p);
   }

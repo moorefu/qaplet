@@ -28,7 +28,8 @@ enum file_operation {FILE_OPEN=0,FILE_READ=1,FILE_WRITE=2,FILE_CLOSE=3,
   FILE_WHOLE_READ=13,FILE_WHOLE_WRITE=14,FILE_CANCEL=15,
   FILE_STAT=16,FILE_LSTAT=17,FILE_MKDIR=18,FILE_RENAME=19,FILE_UNLINK=20,FILE_ACCESS=21,FILE_EXISTS=22,
   FILE_READDIR=23,FILE_MKDIR_RECURSIVE=24,FILE_RM=25,FILE_REALPATH=26,FILE_METADATA_ASYNC=27,
-  FILE_STREAM_READ=28,FILE_STREAM_WRITE=29,FILE_STREAM_CLOSE=30};
+  FILE_STREAM_READ=28,FILE_STREAM_WRITE=29,FILE_STREAM_CLOSE=30,
+  FILE_IS_RESOURCE=31,FILE_RESOURCE_READ=32,FILE_RESOURCE_LIST=33,FILE_RESOURCE_STAT=34,FILE_RESOURCE_EXISTS=35};
 typedef struct {
   uint32_t windows_error;
   int32_t ntstatus;
@@ -692,9 +693,99 @@ invalid:
   JS_FreeValue(c,backing);
   return JS_EXCEPTION;
 }
+/* Package reads keep the mount borrowed on the runtime thread. No native
+ * handle, background request or mutable view of the archive escapes. */
+typedef struct {
+  qaplet_runtime *runtime;
+  JSValue array;
+  uint32_t count;
+  uint64_t bytes;
+} resource_listing;
+
+static int resource_child(void *opaque, const char *name, size_t length, int directory) {
+  resource_listing *list = opaque;
+  qaplet_runtime *r = list->runtime;
+  JSContext *c = r->context;
+  if (list->count >= r->node_resource_limits.directory_items ||
+      length > r->node_resource_limits.directory_name_bytes - list->bytes)
+    return EFBIG;
+  JSValue entry = JS_NewArray(c);
+  if (JS_IsException(entry)) return -1;
+  JSValue bytes = JS_NewArrayBufferCopy(c, (const uint8_t *)name, length);
+  if (JS_IsException(bytes) ||
+      JS_DefinePropertyValueUint32(c, entry, 0, bytes, JS_PROP_C_W_E) < 0 ||
+      JS_DefinePropertyValueUint32(c, entry, 1, JS_NewUint32(c, directory ? S_IFDIR : S_IFREG), JS_PROP_C_W_E) < 0 ||
+      JS_DefinePropertyValueUint32(c, entry, 2, JS_UNDEFINED, JS_PROP_C_W_E) < 0) {
+    JS_FreeValue(c, entry);
+    return -1;
+  }
+  if (JS_DefinePropertyValueUint32(c, list->array, list->count, entry, JS_PROP_C_W_E) < 0)
+    return -1;
+  ++list->count;
+  list->bytes += length;
+  return 0;
+}
+
+static int mount_url(const char *s) {
+  return !strncasecmp(s, "qjb:", 4) || !strncasecmp(s, "qaplet:", 7);
+}
+
+static JSValue resource_operation(qaplet_runtime *r, JSValueConst url, int op, int optional) {
+  JSContext *c = r->context;
+  const qaplet_module_provider *p = r->module_provider;
+  if (!p) return JS_FALSE;
+  if (!active(r)) return JS_EXCEPTION;
+  size_t n;
+  const char *s = JS_ToCStringLen(c, &n, url);
+  if (!s) return JS_EXCEPTION;
+  if (op == FILE_IS_RESOURCE) {
+    int yes = mount_url(s);
+    JS_FreeCString(c, s);
+    return JS_NewBool(c, yes);
+  }
+  if (n > r->node.limits.path_bytes) {
+    JS_FreeCString(c, s);
+    return qaplet_node_limit_error(c);
+  }
+  char path[QAPLET_RESOURCE_PATH_CAPACITY];
+  struct stat st;
+  int error = memchr(s, 0, n) || !qaplet_utf8_valid(s, n) ? EINVAL :
+              p->resource_stat(p->data, s, n, path, &st);
+  JS_FreeCString(c, s);
+  if (op == FILE_RESOURCE_EXISTS) return JS_NewBool(c, !error);
+  if (op == FILE_RESOURCE_STAT && optional && error == ENOENT) return JS_UNDEFINED;
+  const char *call = op == FILE_RESOURCE_LIST ? "scandir" : op == FILE_RESOURCE_STAT ? "stat" : "open";
+  if (error) return os_error(c, error, call, url, FILE_ERROR_ADAPTER);
+  if (op == FILE_RESOURCE_STAT) return file_stat_fields(c, &st);
+  if (op == FILE_RESOURCE_LIST) {
+    if (!S_ISDIR(st.st_mode)) return os_error(c, ENOTDIR, call, url, FILE_ERROR_ADAPTER);
+    resource_listing list = {.runtime = r, .array = JS_NewArray(c)};
+    if (JS_IsException(list.array)) return JS_EXCEPTION;
+    error = p->resource_each(p->data, path, resource_child, &list);
+    if (!error) return list.array;
+    JS_FreeValue(c, list.array);
+    if (error < 0) return JS_EXCEPTION;
+    if (error == EFBIG) return qaplet_node_limit_error(c);
+    return os_error(c, error, call, url, FILE_ERROR_ADAPTER);
+  }
+  if (S_ISDIR(st.st_mode)) return os_error(c, EISDIR, "read", url, FILE_ERROR_ADAPTER);
+  size_t length = st.st_size;
+  if (length > r->node_resource_limits.whole_file_bytes ||
+      length > r->node_resource_limits.buffer_bytes) return qaplet_node_limit_error(c);
+  uint8_t *bytes = js_malloc(c, length ? length : 1);
+  if (!bytes) return JS_EXCEPTION;
+  error = p->read(p->data, path, (char *)bytes, length);
+  JSValue result = error ? os_error(c, error, "read", url, FILE_ERROR_ADAPTER)
+                         : JS_NewArrayBufferCopy(c, bytes, length);
+  js_free(c, bytes);
+  return result;
+}
+
 static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);node_files *s=r->node_files_state;int32_t op;
   if(JS_ToInt32(c,&op,argv[0]))return JS_EXCEPTION;
+  if(op>=FILE_IS_RESOURCE && op<=FILE_RESOURCE_EXISTS)
+    return resource_operation(r,argv[1],op,argc>2 && JS_ToBool(c,argv[2]));
   if(op==FILE_STAT || op==FILE_LSTAT)return file_stat(c,r,op,argv[1],argv[2],argv[3]);
   if(op>=FILE_MKDIR && op<=FILE_EXISTS)return file_mutation(c,r,op,argv);
   if(op==FILE_READDIR){uint32_t flags;if(JS_ToUint32(c,&flags,argv[3]))return JS_EXCEPTION;return file_readdir(c,r,argv[1],argv[2],flags);}
@@ -724,9 +815,8 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     if(JS_IsException(units)||JS_ToUint32(c,&count,units)){JS_FreeValue(c,units);return JS_EXCEPTION;}JS_FreeValue(c,units);
     if(count>r->node.limits.path_bytes)return qaplet_node_limit_error(c);
     size_t bytes;const char *text=JS_ToCStringLen(c,&bytes,argv[1]);if(!text)return JS_EXCEPTION;
-    /* A mount URL string must never turn into a relative host filename.
-     * This preview exposes package reads through the module store only. */
-    if(r->module_provider && (!strncasecmp(text,"qjb:",4) || !strncasecmp(text,"qaplet://",9))){
+    /* All unhandled operations on mounted URLs stay read-only. */
+    if(r->module_provider && mount_url(text)){
       JS_FreeCString(c,text);
       return os_error(c,EROFS,"open",argv[1],FILE_ERROR_ADAPTER);
     }

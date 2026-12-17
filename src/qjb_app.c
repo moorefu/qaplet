@@ -45,6 +45,49 @@ static int member_read(const void *data, const char *path, char *out, size_t siz
   return qjb_digest_matches(&app->digests[slot], out, size) ? 0 : EIO;
 }
 
+_Static_assert(QAPLET_RESOURCE_PATH_CAPACITY >= QJB_MAX_PATH + 2, "resource path capacity");
+/* Only canonical URLs issued by this mount can address resources. A trailing
+ * slash is meaningful for a directory, but never turns a file into one. */
+static int resource_stat(const void *data, const char *url, size_t length,
+                         char *path, struct stat *status) {
+  const qjb_app *app = data;
+  int trailing = length && url[length-1] == '/';
+  size_t n = length - trailing;
+  qjb_info info;
+  int error = qjb_mount_stat(&app->mount, url, n, &info);
+  if (error) return error;
+  if (trailing && !info.directory) return ENOTDIR;
+  path[0] = '/';
+  error = qjb_mount_path(&app->mount, url, n, path + 1);
+  if (error) return error;
+  *status = (struct stat){.st_mode = info.directory ? S_IFDIR | 0555 : S_IFREG | 0444,
+                          .st_size = info.length, .st_nlink = 1};
+  return 0;
+}
+
+/* The index is sorted by raw name. All descendants of a particular directory
+ * share one contiguous prefix, even when punctuation precedes the slash. */
+static int resource_each(const void *data, const char *path,
+                         qaplet_resource_visitor visit, void *opaque) {
+  const qjb_app *app = data;
+  const qjb_index *index = app->mount.index;
+  size_t n = strlen(++path);
+  const char *previous = NULL;
+  size_t last = 0;
+  for (size_t i = 0; i < qjb_index_count(index); ++i) {
+    const char *name = qjb_index_at(index, i)->name;
+    if (strncmp(path, name, n) || name[n] != '/') continue;
+    const char *child = name + n + 1;
+    size_t length = strcspn(child, "/");
+    if (previous && last == length && !memcmp(child, previous, length)) continue;
+    int error = visit(opaque, child, length, child[length] == '/');
+    if (error) return error;
+    previous = child;
+    last = length;
+  }
+  return 0;
+}
+
 static JSValue module_url(const void *data, JSContext *c, const char *input,
                           const char *base, qaplet_module_url_mode mode) {
   const qjb_app *app = data;
@@ -135,7 +178,7 @@ qaplet_code qjb_app_open(const char *path, int embedded, qjb_app **out, const ch
   }
   if (embedded) strcpy(app->mount.prefix, "qaplet://");
   app->provider = (qaplet_module_provider){
-    app, embedded ? "qaplet:" : "qjb:", member_stat, member_read, module_url
+    app, embedded ? "qaplet:" : "qjb:", member_stat, member_read, module_url, resource_stat, resource_each
   };
   app->entry[0] = '/';
   strcpy(app->entry + 1, entry->name);
