@@ -123,7 +123,7 @@ class EfficiencyContract(unittest.TestCase):
         self.assertEqual(len(self.plan(["src/process.c"])["native_matrix"]["include"]), 5)
 
     def test_targeted_sdk_matrix_keeps_missing_target_blocked_and_full_cannot_narrow(self):
-        selected = self.plan(["tests/native/sdk_process_winchild.c"], "workflow_dispatch", inputs={"tier": "cross"})
+        selected = self.plan(["src/node_files_windows.inc"], "workflow_dispatch", inputs={"tier": "cross"})
         selected["native_matrix"]["include"] = [r for r in selected["native_matrix"]["include"] if r["os"] == "Windows"]
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
@@ -170,9 +170,11 @@ class EfficiencyContract(unittest.TestCase):
                 self.assertTrue(self.plan([path], 'workflow_dispatch', inputs={'tier': 'cross'})['run_cli'])
         self.assertFalse(self.plan(['docs/INDEX.md'])['run_cli'])
         self.assertTrue(self.plan(['docs/INDEX.md'], 'schedule')['run_cli'])
-        selected = self.plan(['tests/fixtures/modules/cli-terminal.mjs'], 'pull_request')
-        self.assertIn('applications', selected['m3_groups'])
-        self.assertEqual(selected['m3_mode'], 'targeted')
+        for path in ('tests/fixtures/modules/cli-terminal.mjs', 'tests/native/sdk_cli_relay_retirement.c'):
+            selected = self.plan([path], 'pull_request')
+            self.assertTrue(selected['run_cli'] and selected['run_full'])
+            self.assertEqual(selected['m3_mode'], 'functional')
+            self.assertEqual(selected['independent_replay'], 'selected')
 
 
 class RequiredGateContract(unittest.TestCase):

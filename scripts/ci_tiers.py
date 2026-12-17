@@ -266,8 +266,14 @@ def classify(paths):
             scopes["svc_job"] = True
         elif path in (".github/workflows/foundation.yml", "tests/contracts/test_foundation.py"):
             scopes["foundation"] = True
-        elif affected and (ROOT / path).is_file() and (path.startswith("tests/fixtures/modules/") or
-                                                     path.endswith((".js", ".inc", ".c", ".h"))):
+        elif path.startswith(("tests/native/", "tests/fixtures/modules/")):
+            # Individual native probes and module cases can require the full CLI consumer.
+            # A targeted group with a similar name does not prove fixture execution.
+            scopes["m0"] = True
+            rank = 3
+            groups.update(("process", "sdk", "modules", "applications"))
+            reasons.append("native or SDK fixture requires its original consumer")
+        elif affected and (ROOT / path).is_file() and path.endswith((".js", ".inc", ".c", ".h")):
             scopes["m0"] = True
             groups.update(affected)
             rank = max(rank, 2 if path in WINDOWS_PATHS else 1)
@@ -292,14 +298,14 @@ def classify(paths):
             groups.update(("engine", "process", "terminal", "endurance"))
             rank = max(rank, 2)
             reasons.append("CLI console and child I/O")
-        elif path in native_sources or (path.startswith("tests/native/") and (ROOT / path).is_file()):
+        elif path in native_sources:
             scopes["m0"] = True
             rank = max(rank, 2)
             reasons.append("native OS behavior")
             groups.update(("process", "sdk", "endurance"))
             if path in ("src/modules.c", "src/host_module.c"):
                 groups.update(("modules", "files", "applications"))
-        elif path.startswith(("examples/", "tests/fixtures/modules/")):
+        elif path.startswith("examples/"):
             scopes["m0"] = True
             groups.update(("modules", "applications"))
             rank = max(rank, 1)
@@ -342,7 +348,7 @@ def plan(args, *, allow_replay=False):
 # One reviewed transition, not a standing exemption for future planner, gate or test edits.
 # Bind the sorted raw Git delta including modes, both object IDs and every path. The
 # planner's new ID uses its content with just this self-referential digest blanked.
-POLICY_DELTA = "ae55e962570b13811e856b6a9f3fd43548fa0d1a78189d4b1117cb41c154e1ec"
+POLICY_DELTA = "72b1d6d64f592ad0be201ab1477c3860f9f739f5fe4187e82767dec68161ad4c"
 
 
 def policy_digest(changes):
@@ -381,7 +387,6 @@ def decision(args, event, commit, retained_base=None):
             and "scripts/ci_tiers.py" in paths and (ROADMAP not in paths or narrative)):
         after = event["pull_request"]["head"]["sha"] if name == "pull_request" else event["after"]
         policy = policy_digest(raw_changes(base, after)) == POLICY_DELTA
-    after = event.get("pull_request", {}).get("head", {}).get("sha") or event.get("after")
     # Rehearse a reviewed planner transition with the same real product lanes as a console PR.
     rehearsal = policy and "scripts/m3_ci.py" in paths
     policy = policy and not rehearsal
