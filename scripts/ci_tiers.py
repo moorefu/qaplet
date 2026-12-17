@@ -79,13 +79,18 @@ TIER_OUTPUTS = ("tier", "run_fast", "run_cross", "run_full", "run_cli", "write_c
                 "native_matrix", "cache_key", "workflow_scope", "plan_id")
 WINDOWS_PATHS = {"tests/native/sdk_process_winchild.c", "scripts/m2_process_pe.py",
                  "src/node_files_windows.inc", "src/node_file_remove_windows.inc"}
-DOCUMENTATION = {"README.md", "docs/INDEX.md", "GLOSSARY.md", "AGENTS.md"}
+DOCUMENTATION = {"README.md", "CHANGELOG.md", "docs/INDEX.md", "GLOSSARY.md", "AGENTS.md"}
+ROADMAP = "docs/plans/qaplet-release-roadmap.md"
 
 
 def documentation(path):
+    if re.search(r"(?:^|/)(?:licen[cs]e|copying|notice|third.party|sbom|security|contract|manifest|release-notes)(?:[./_-]|$)",
+                 path, re.I):
+        return False
     return (path in DOCUMENTATION or
+            re.fullmatch(r"README\.[a-z]{2}(?:-[A-Za-z0-9]{2,8})*\.md", path) is not None or
             re.fullmatch(r"\.scratch/[^/]+/(?:README|map)\.md", path) is not None or
-            path.startswith(("docs/guides/", "docs/notes/")) and path.endswith(".md"))
+            path.startswith(("docs/guides/", "docs/notes/", "docs/tutorials/", "docs/adr/")) and path.endswith(".md"))
 
 
 def event_inputs(args, payload):
@@ -103,7 +108,7 @@ def event_inputs(args, payload):
         inputs = payload.get("inputs", {})
         require(isinstance(inputs, dict), "Invalid workflow inputs")
         require(inputs.get("workload") in (None, "native", "native-and-soak"), "Unknown M3 workload")
-        require(inputs.get("tier", "cross") in ("fast", "cross", "full"), "Manual tier must be fast, cross or full")
+        require(inputs.get("tier", "cross") in ("fast", "cross", "full", "functional-full"), "Unknown manual tier")
         event["inputs"] = {key: inputs[key] for key in ("tier", "workload") if inputs.get(key) is not None}
     elif not args.changed_paths and args.event_name == "pull_request":
         event["pull_request"] = {side: {"sha": revision(payload["pull_request"][side]["sha"])}
@@ -114,7 +119,34 @@ def event_inputs(args, payload):
     return event
 
 
-def changed_paths(args, event):
+def branch_base(event, ref, after):
+    default = event.get("repository", {}).get("default_branch")
+    if default and ref.startswith("refs/heads/") and ref != "refs/heads/" + default:
+        try:
+            base = git_read(ROOT, "merge-base", "--all", "refs/remotes/origin/" + default, after).decode().strip()
+            if re.fullmatch("[0-9a-f]{40}", base):
+                return base
+        except ValueError:
+            pass
+    return "0" * 40  # No unique fork point. Retain the conservative whole-tree selection.
+
+
+def narrative_roadmap(base, after):
+    # Release identity, manifest example and qualification policy are protected together.
+    def policy(revision):
+        text = git_read(ROOT, "show", revision + ":" + ROADMAP).decode()
+        start, end = "\n## 11. ", "\n## 13. "
+        m2, preview = "\n#### R1-03 ", "\n#### R1-04 "
+        if all(text.count(mark) == 1 for mark in (m2, preview, start, end)) and (
+                text.index(m2) < text.index(preview) < text.index(start) < text.index(end)):
+            return text[text.index(m2):text.index(preview)], text[text.index(start):text.index(end)]
+    original = policy(base)
+    return original is not None and original == policy(after)
+
+
+def changed_paths(args, event, retained_base=None):
+    base = None
+    narrative = False
     deleted = []
     added = []
     if args.changed_paths:
@@ -126,21 +158,30 @@ def changed_paths(args, event):
         else:
             before, after = event["before"], event["after"]
         if not pull and before == "0" * 40:
+            before = retained_base or branch_base(event, args.ref, after)
+            require(re.fullmatch("[0-9a-f]{40}", before), "Invalid replay base")
+        base = git_read(ROOT, "merge-base", before, after).decode().strip() if pull else before
+        if base == "0" * 40:
             paths = git_read(ROOT, "ls-tree", "-r", "--name-only", "-z", after).decode().split("\0")
             added = [path for path in paths if path]
         else:
-            revisions = [before + "..." + after] if pull else [before, after]
-            raw = git_read(ROOT, "diff", "--no-renames", "--name-status", "-z", *revisions, "--")
+            raw = git_read(ROOT, "diff", "--no-renames", "--raw", "-z", base, after, "--")
             fields = raw.decode().split("\0")[:-1]
             paths = fields[1::2]
-            added = [path for status, path in zip(fields[::2], paths) if status == "A"]
-            deleted = [path for status, path in zip(fields[::2], paths) if status not in ("A", "M")]
+            for header, path in zip(fields[::2], paths):
+                old, new, _, _, status = header.split()
+                if status == "A":
+                    added.append(path)
+                if status not in ("A", "M") or new != "100644" or old not in (":000000", ":100644"):
+                    deleted.append(path)  # Includes type and executable-mode changes.
+                elif path == ROADMAP and status == "M":
+                    narrative = narrative_roadmap(base, after)
     else:
         paths = []
     require(isinstance(paths, list) and all(isinstance(path, str) for path in paths), "Changed paths must be a JSON string array")
     paths = sorted(set(path for path in paths if path))
     require(all(not path.startswith(("/", "\\")) and ".." not in path.replace("\\", "/").split("/") for path in paths), "Invalid changed path")
-    return paths, sorted(deleted), sorted(added)
+    return paths, sorted(deleted), sorted(added), base, narrative
 
 
 def node_groups(path):
@@ -249,12 +290,12 @@ def plan(args, *, allow_replay=False):
         require(commit == source["commit"], "Retained plan commit mismatch")
     require(commit is None or isinstance(commit, str) and re.fullmatch("[0-9a-f]{40}", commit), "Invalid tested commit")
     event = event_inputs(args, source["event_inputs"] if retained else source)
-    paths, deleted, added = changed_paths(args, event)
-    sensitive = [path for path in paths if not documentation(path)]
-    risk, scopes, risks, windows_only, groups = classify(paths)
+    paths, deleted, added, base, narrative = changed_paths(args, event, source.get("diff_base") if retained else None)
+    sensitive = [path for path in paths if not documentation(path) and not (narrative and path == ROADMAP)]
+    risk, scopes, risks, windows_only, groups = classify(sensitive)
     manual = name == "workflow_dispatch"
     tag = name == "push" and ref.startswith("refs/tags/")
-    if deleted or set(added).intersection(sensitive) or (not paths and name in ("push", "pull_request") and not tag):
+    if base == "0" * 40 or deleted or set(added).intersection(sensitive) or (not paths and name in ("push", "pull_request") and not tag):
         risk, scopes, windows_only = 3, dict.fromkeys(scopes, True), False
         risks.append("added, deleted, renamed, type changed or empty diff")
         groups.update(("sdk", "engine"))
@@ -281,7 +322,7 @@ def plan(args, *, allow_replay=False):
         requested = inputs.get("tier", "cross")
         candidate = workload == "native-and-soak" or requested == "full"
         stage = "candidate" if candidate else "diagnostic"
-        tier = "full" if candidate or risk == 3 else requested
+        tier = "full" if candidate or requested == "functional-full" or risk == 3 else requested
         admission = "full"
         mode = "extended" if candidate else "targeted" if requested == "fast" else "native"
         reason = "explicit qualification" if candidate else "diagnostic only; no proven admission diff"
@@ -290,6 +331,9 @@ def plan(args, *, allow_replay=False):
         windows_only = False
     else:
         raise ValueError("Unsupported CI event: " + name)
+    docs = bool(base != "0" * 40 and paths and not sensitive and not deleted and (name == "pull_request" or name == "push" and not tag))
+    if docs:
+        reason = "Documentation only: no product inputs or protected policy changes"
     if not scopes["m0"]:
         mode = "none"
     if mode in ("native", "extended"):
@@ -323,7 +367,12 @@ def plan(args, *, allow_replay=False):
                                      'tests/native/sdk_cli', 'tests/fixtures/modules/')) or path in ('scripts/m2_process_pe.py', 'tests/native/sdk_process_winchild.c')
                     for path in paths)
     run_cli = scopes['m0'] and tier in ('cross', 'full') and (tier == 'full' or cli_paths)
+    profile = ("Docs" if docs else "Scoped" if mode == "none" else "Full" if tier == "full" else
+               "Integration" if mode == "native" else "Targeted" if tier == "cross" else "Fast")
     result = {"schema_version": 1, "report_kind": "ci-tier-plan", "status": "pass",
+            "diff_base": base, "execution_profile": profile, "endurance": "extended" if mode == "extended" else "not_selected",
+            "skip_reasons": {"product": reason, "endurance": reason} if docs else
+                ({} if mode == "extended" else {"endurance": "No extended qualification selected for this workload"}),
             "stage": stage, "admission_tier": admission, "pending_required": pending,
             "deleted_paths": deleted, "added_paths": added, "m3_mode": mode, "m3_groups": ",".join(sorted(groups)),
             "m3_matrix": {"include": [{"target": target, "runner": row["runner"]}
@@ -521,12 +570,13 @@ def check_tier_transport(workflow):
     require(triggers["push"] == {"branches": ["**"], "tags": ["v*rc*", "v*RC*"]}, "Fast every push and Full RC tags must remain scheduled")
     require(triggers["workflow_dispatch"]["inputs"]["tier"] == {
         "description": "Replay a tier on this exact ref", "type": "choice", "required": True,
-        "default": "cross", "options": ["fast", "cross", "full"]}, "Manual replay must select an explicit tier")
+        "default": "cross", "options": ["fast", "cross", "full", "functional-full"]}, "Manual replay must select an explicit tier")
     jobs = workflow["jobs"]
     required = {"tier-plan", "fast", "build", "portable-build", "offline-rebuild", "native-startup", "page-plan", "arm64-page-gaps", "startup-matrix", "full-core"}
     require(required <= jobs.keys(), "Missing required tier job")
-    require(jobs.get("m3") == {"uses": "./.github/workflows/m3-acceptance.yml"},
-            "Every M0 run must include the independent M3 selection and gate")
+    require(jobs.get("m3") == {"uses": "./.github/workflows/m3-acceptance.yml", "needs": "tier-plan",
+                               "if": "${{ !needs.tier-plan.outputs.feedback_run }}"},
+            "Only redundant Push feedback may defer M3 to the matching PR")
     gate = jobs["build"]
     require(gate.get("if") == "${{ always() }}" and gate.get("runs-on") == "ubuntu-24.04" and
             set(gate.get("needs", [])) == (required - {"build"}) | {"m3"} and "name" not in gate and
@@ -534,11 +584,11 @@ def check_tier_transport(workflow):
                 for step in gate["steps"]) and
             [step.get("run") for step in gate["steps"] if "run" in step] ==
             ["python scripts/ci_tiers.py gate --report out/required-gate/result.json"] and
-            [step.get("env") for step in gate["steps"] if "run" in step] == [{"CI_JOB_RESULTS": "${{ toJSON(needs) }}"}] and
+            [step.get("env") for step in gate["steps"] if "run" in step] == [{"CI_JOB_RESULTS": "${{ toJSON(needs) }}", "GITHUB_TOKEN": "${{ github.token }}"}] and
             all("if" not in step for step in gate["steps"] if "run" in step),
             "Existing build required check must always propagate every selected product failure on Ubuntu")
-    require(jobs["portable-build"].get("needs") == "tier-plan" and jobs["portable-build"].get("if") == "${{ needs.tier-plan.outputs.run_cross == 'true' }}", "Only Cross/Full require the complete portable supplier")
-    require(jobs["fast"].get("if") == "${{ needs.tier-plan.outputs.run_fast == 'true' }}" and
+    require(jobs["portable-build"].get("needs") == "tier-plan" and jobs["portable-build"].get("if") == "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}", "Only Cross/Full require the complete portable supplier")
+    require(jobs["fast"].get("if") == "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_fast == 'true' }}" and
             jobs["fast"].get("needs") == "tier-plan" and jobs["fast"].get("runs-on") == "ubuntu-24.04", "Fast requires its real Ubuntu product job")
     fast_runs = [step["run"] for step in jobs["fast"]["steps"] if "run" in step]
     reuse_condition = "${{ steps.reuse.outputs.reused != 'true' }}"
@@ -558,7 +608,7 @@ def check_tier_transport(workflow):
                 step["with"].get("include-hidden-files") is True and step.get("if") == "${{ always() }}"
                 for step in jobs["fast"]["steps"]), "Fast must retain original supplier SDK/report/logs, including ARM archive, without build objects")
     selected = {
-        "native-startup": "${{ needs.tier-plan.outputs.run_cross == 'true' }}",
+        "native-startup": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}",
         "page-plan": "${{ always() && needs.tier-plan.outputs.run_full == 'true' && needs.portable-build.result == 'success' }}",
         "arm64-page-gaps": "${{ always() && needs.tier-plan.outputs.run_full == 'true' && needs.portable-build.result == 'success' && needs.page-plan.outputs.needs_guest == 'true' }}",
         "startup-matrix": "${{ always() && needs.tier-plan.outputs.run_cross == 'true' && needs.portable-build.result == 'success' }}",
@@ -571,7 +621,10 @@ def check_tier_transport(workflow):
     calls = [step for step in planning["steps"] if "run" in step]
     require(len(calls) == 1 and calls[0].get("id") == "plan" and calls[0]["run"] ==
         'python scripts/ci_tiers.py plan --event-name "$CI_EVENT_NAME" --event-json "$GITHUB_EVENT_PATH" --ref "$CI_REF" --github-output "$GITHUB_OUTPUT" --report out/tier/plan.json', "Workflow must call the shared tier planner")
-    require("if" not in calls[0], "The required tier planner cannot be skipped")
+    require("if" not in calls[0] and calls[0].get("env", {}).get("CI_VALIDATE_DOCS") == "true",
+            "The required tier planner and documentation check cannot be skipped")
+    require(planning["outputs"].get("feedback_run") == "${{ steps.plan.outputs.feedback_run }}" and
+            calls[0]["env"].get("GITHUB_TOKEN") == "${{ github.token }}", "Missing Push feedback ownership")
     for key in TIER_OUTPUTS:
         require(planning.get("outputs", {}).get(key) == "${{ steps.plan.outputs." + key + " }}", "Required shared planner output missing: " + key)
     cache_paths = ".cache/downloads/cosmocc.zip\n.cache/quickjs\n.cache/toolchains/cosmocc\n.cache/sources/ape-loader\n.cache/tools/zig/0.15.2"
@@ -779,12 +832,64 @@ def m3_gate(args):
             "pending_required": selection["pending_required"], "evidence_verified": False, "release_ready": False}
 
 
+def push_feedback_owner(selection, expected=None):
+    """A live same-repo PR may own feedback. Never use its result to grant admission."""
+    default = selection["event_inputs"].get("repository", {}).get("default_branch")
+    sha, ref = selection["commit"], selection["ref"]
+    if not (selection["event"] == "push" and selection["stage"] == "development"
+            and selection["m3_mode"] == "targeted" and default and ref.startswith("refs/heads/")
+            and ref != "refs/heads/" + default and sha and sha == selection["event_inputs"].get("after")
+            and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "push"
+            and os.environ.get("GITHUB_SHA") == sha and os.environ.get("GITHUB_REF") == ref):
+        return ""
+    from ci_evidence import actions_metadata
+    try:
+        repo = os.environ["GITHUB_REPOSITORY"]
+        if expected:
+            require(re.fullmatch("[1-9][0-9]*", expected), "Invalid PR run")
+            runs = [json.loads(actions_metadata(repo, "runs/" + expected, timeout=5))]
+        else:
+            endpoint = "workflows/m0.yml/runs?event=pull_request&per_page=5&head_sha=" + sha
+            runs = json.loads(actions_metadata(repo, endpoint, timeout=5))["workflow_runs"]
+        for run in runs:
+            if not (run["event"] == "pull_request" and run["path"] == ".github/workflows/m0.yml"
+                    and run["head_sha"] == sha and "refs/heads/" + run["head_branch"] == ref
+                    and run["repository"]["full_name"] == run["head_repository"]["full_name"] == repo
+                    and run["status"] in ("queued", "in_progress", "completed")
+                    and run["conclusion"] in (None, "success") and len(run["pull_requests"]) == 1
+                    and type(run["id"]) is int and run["id"] > 0):
+                continue
+            pr = run["pull_requests"][0]
+            base, head = pr["base"], pr["head"]
+            if not (base["repo"]["id"] == head["repo"]["id"] == run["repository"]["id"]
+                    and base["ref"] == default and head["sha"] == sha and head["ref"] == run["head_branch"]
+                    and re.fullmatch("[0-9a-f]{40}", base["sha"])):
+                continue
+            # A cumulative PR diff can omit reverted or already merged changes.
+            delta = git_read(ROOT, "diff", "--no-renames", "--name-only", "-z", base["sha"] + "..." + sha, "--")
+            if selection["sensitive_paths"] and set(selection["sensitive_paths"]) <= set(delta.decode().split("\0")):
+                return str(run["id"])
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        pass  # Missing or ambiguous ownership keeps normal feedback. Gate rechecks fail closed.
+    return ""
+
+
 def required_gate(args):
     results = job_results(args)
     expected = {"tier-plan", "m3", "fast", "portable-build", "native-startup", "page-plan", "arm64-page-gaps",
                 "startup-matrix", "full-core", "offline-rebuild"}
     require(isinstance(results, dict) and set(results) == expected, "Complete actual job results required")
     selection = selected_plan(args, results, "tier-plan", TIER_OUTPUTS)
+    owner = results["tier-plan"]["outputs"].get("feedback_run")
+    if owner:
+        require(not args.needs_json and push_feedback_owner(selection, owner) == owner and
+                all(row.get("result") == "skipped" for key, row in results.items() if key != "tier-plan"),
+                "Only verified redundant Push feedback may be deferred to PR")
+        return {"status": "pass", "scope": "ci-required-gate", "selected_jobs": [], "job_results": results,
+                "plan_id": selection["plan_id"], "feedback_run": owner, "product_scope": "deferred",
+                "admission_status": "pending_required", "pending_required": selection["pending_required"],
+                "reason": "Push feedback owned by exact PR run; no product result claimed",
+                "evidence_verified": False, "release_ready": False}
     require(results["m3"].get("result") == "success" and
             results["m3"].get("outputs", {}).get("plan_id") == selection["plan_id"],
             "M3 must complete the same plan before build can succeed")
@@ -832,6 +937,9 @@ def main():
         if args.operation == "plan":
             require(args.event_name and args.event_json, "Tier plan requires event name and payload")
             result = plan(args, allow_replay=not args.github_output)
+            if os.environ.get("CI_VALIDATE_DOCS") == "true" and result["execution_profile"] == "Docs":
+                from ci_docs import check
+                write_json(args.report.with_name("docs.json"), check(ROOT, result["changed_paths"]))
         elif args.operation == "gate":
             result = required_gate(args)
         elif args.operation == "m3-gate":
@@ -852,12 +960,20 @@ def main():
                 result = collect_actions(args.output_dir.resolve(), args.commit)
         if args.operation == "plan" and args.github_output:
             with args.github_output.open("a", encoding="utf-8") as output:
+                if os.environ.get("CI_VALIDATE_DOCS") == "true":
+                    owner = push_feedback_owner(result)
+                    if owner:
+                        output.write("feedback_run=" + owner + "\n")
+                        write_json(args.report.with_name("feedback.json"),
+                                   {"pr_run": owner, "plan_id": result["plan_id"], "product_execution": "deferred"})
+                        print("Push feedback deferred to PR run", owner, "(no admission claimed)")
                 for key in dict.fromkeys(TIER_OUTPUTS + M3_OUTPUTS):
                     output.write(key + "=" + output_value(result[key]) + "\n")
                 for key, value in result["workflow_scope"].items():
                     output.write(key + "=" + json.dumps(value) + "\n")
             if os.environ.get("GITHUB_STEP_SUMMARY"):
                 with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                    summary.write(f"Profile: {result['execution_profile']} / {result['endurance']}. {result['reason']}\n")
                     summary.write("Scope plan (no product execution): " + json.dumps(result["workflow_scope"]) + "\n")
                     summary.write(f"Stage: {result['stage']}; M3: {result['m3_mode']} {result['m3_groups']}; "
                                   f"admission: {result['admission_tier']}; pending: {result['pending_required']}\n")

@@ -292,6 +292,22 @@ P0 可以独立交付；不以 P1 的 producer 合并或复杂证据复用作为
 
 ## 9. P1：供应去重、重验及关键路径（基于实测逐项实施）
 
+### P1 增量调度与 PR #14 回归
+
+#14 的 Push [49962430589](https://github.com/moorefu/qaplet/actions/runs/49962430589) 首次建分支时把 2,348 项当作新增，选择 Fast 和 M3 定向。PR [49962472885](https://github.com/moorefu/qaplet/actions/runs/49962472885) 在五份 Markdown 中把中文 README、CHANGELOG 和路线图归为未知，选择 Full 和双端 extended。保留原事件及首次结果，用原版本回读历史 plan_id。新版先区分执行范围与资格。
+
+| 范围 | 调度和证据 |
+| --- | --- |
+| Docs | 真实差异仅含普通文档。保留 scope、tier-plan、M3 gate、build 和效率记录。在 tier-plan 离线校验链接、锚点、格式、版本、摘要和命令示例，上传 docs.json。示例仅做静态核对，未运行产品 |
+| Fast / Targeted | 普通分支反馈和适用平台定向。仅在已找到同仓、同工作流、同分支和同头、指向默认分支且包含全部相关差异的 PR 运行时，Push 才把重复产品反馈交给该运行。build 再核对该运行与跳过状态，资格仍待验 |
+| Integration | PR 测试合并提交独立选择，M3 严格回读。Push 头的成绩不转签给 PR |
+| Full | 日常 schedule 或手选 `functional-full` 可做完整基础回归和 M3 native，保留 full-qualification 待验 |
+| Endurance | 高风险 PR、手选 `full`、`native-and-soak` 和 RC 的原有资格要求不变。双端 extended 的同次运行、尝试及原件要求照旧 |
+
+新分支取完整历史中与默认分支的唯一 merge-base。缺少基线、未知输入、删除、重命名和模式变化保守处理。SDK、许可证、发行材料、机器合同及路线图的 M2 验收和 §11–12 变更保留完整准入。默认分支、手工、定时、标签和 PR 不委托。查不到对应 PR 时照常反馈，已启动的作业不取消。先 Push 后开 PR 可能仍有两次供件，需据实记录。效率观察保留每次两次元数据请求，普通产品分支查重另用一次，命中再复核一次，Docs 不查重。统计 Runner 时间按非跳过作业的实际区间求和，与账单分钟分开。
+
+固定环境的基准、万轮混合、1h 和 24h 使用已有独立 Harness 实验线。固定源码、锁、配方、供件、环境、负载与回执，保留原始资源记录。实验结果不补签正式资格，24h 仍按 M8 与发行合同执行。替代现有资格运行需另审。
+
 ### P1-1. One Producer, Many Consumers
 
 [C 的 SDK 对照](../reviews/qaplet-m32-full-validation.md#身份和复核)显示两份供应的 CLI、公开头与双架构静态库一致，整包各 958 项中有 16 项不同，涉及 map、日志、测试 Host 与清单。CI06 先比较 `m0.yml` portable-build 和 `m3-acceptance.yml` supply 的输入、配方、编译参数、SDK 布局和字节身份。未证明等价前不得交换 Host 或整包，也不能用断网双构建的六项相同结果推断完整 ZIP 可复现。
