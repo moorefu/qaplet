@@ -159,7 +159,9 @@ class RuntimeVersionContract(unittest.TestCase):
                                  "SDK version input differs from the producer snapshot: compat/matrix.json")
 
             mismatch = "SDK version input differs from the build recipe: "
-            other = ALPHA if original == "0.1.0" else "0.1.0"
+            other = selected["version"]
+            if original == other:
+                other = ALPHA if original == "0.1.0" else "0.1.0"
             changed = rewrite_manifest(producer, copy, "version", other)
             if original == selected["version"]:
                 rejected(changed, "SDK package has an unsupported SDK version")

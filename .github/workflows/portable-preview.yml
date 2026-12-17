@@ -16,6 +16,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - name: Confirm exact release branch before checkout
+        shell: bash
+        run: test "$GITHUB_HEAD_REF" = codex/r2-preview
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
