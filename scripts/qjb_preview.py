@@ -68,6 +68,8 @@ def build(output):
             ape.link_portable(args, report, logs, tree, helpers, name, [obj, archive], binary, work, env,
                               libraries=("-Wl,--wrap=WinMain", "-lm", "-lpthread"))
             ape.headers(binary, ())
+            for link_map in work.glob(name + ".*.map"):
+                shutil.copyfile(link_map, logs / link_map.name)
             shutil.copy(binary, output / binary.name)
             print(ape.sha256(binary), binary.name)
 
