@@ -81,7 +81,7 @@ class DevelopmentSDK(unittest.TestCase):
             plan = dict(report_kind="ci-tier-plan", status="pass", run_full=False, run_cross=True,
                         policy_version=3, validation_profile="full", scope="development", plan_id=args.plan_id)
             for targets, plan_id in ((ci_tiers.NATIVE[:-1], args.plan_id), (ci_tiers.NATIVE, "b" * 64)):
-                args.target_plan.write_text(json.dumps(dict(plan, plan_id=plan_id, native_matrix={"include": targets})))
+                args.target_plan.write_text(json.dumps(dict(plan, plan_id=plan_id, native_matrix={"include": targets})), encoding="utf-8")
                 with self.assertRaises(ValueError):
                     sdk_matrix.matrix(args, {}, None)
 
@@ -103,7 +103,7 @@ class DevelopmentSDK(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(name.encode())
                 item["distribution"].append({"file": name, **identity(path)})
-            args.build_report.write_text(json.dumps(item))
+            args.build_report.write_text(json.dumps(item), encoding="utf-8")
             with patch.object(sdk_guest, "producer", return_value=item):
                 sdk_guest.export(args, {})
             data = arm64_guest.manifest(args)
@@ -120,9 +120,9 @@ class DevelopmentSDK(unittest.TestCase):
                             guest_report=str(root / "missing.json"))
             with self.assertRaisesRegex(BuildError, "Development"):
                 sdk_guest.consume(manifest, root, {})
-            args.manifest.write_text(json.dumps(dict(data, commands=data["commands"][:-1])))
-            selected = json.loads(args.selection.read_text())
-            args.selection.write_text(json.dumps(dict(selected, manifest=identity(args.manifest))))
+            args.manifest.write_text(json.dumps(dict(data, commands=data["commands"][:-1])), encoding="utf-8")
+            selected = json.loads(args.selection.read_text(encoding="utf-8"))
+            args.selection.write_text(json.dumps(dict(selected, manifest=identity(args.manifest))), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "catalog mismatch"):
                 sdk_guest.consume(manifest, root, {}, args.expected_commit, validation=sdk.validation_identity(args),
                                   verified_producer=(item, args.build_report, args.distribution))

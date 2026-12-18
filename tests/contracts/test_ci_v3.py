@@ -23,8 +23,8 @@ class Policy(unittest.TestCase):
 
     def select(self, *paths, manual=None):
         self.args.event_name = "pull_request" if manual is None else "workflow_dispatch"
-        self.args.event_json.write_text(json.dumps({"inputs": {"tier": manual}}))
-        self.args.changed_paths.write_text(json.dumps(paths))
+        self.args.event_json.write_text(json.dumps({"inputs": {"tier": manual}}), encoding="utf-8")
+        self.args.changed_paths.write_text(json.dumps(paths), encoding="utf-8")
         return tiers.plan(self.args)
 
     def test_impact_closure(self):
@@ -73,7 +73,7 @@ class Policy(unittest.TestCase):
         jobs["page-plan"]["outputs"] = {"needs_guest": "true"}
 
         def gate():
-            self.args.needs_json.write_text(json.dumps(jobs))
+            self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
             return tiers.required_gate(self.args)
 
         actual = gate()
