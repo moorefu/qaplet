@@ -411,6 +411,14 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
     repository_id = provider["repository_id"]
     expected_run = {"id": run_id, "repository_id": repository_id, "head_repository_id": repository_id,
                     "head_branch": branch, "head_sha": api_sha}
+    if tag_ref:
+        # Non-selected artifacts may recur on a rerun, but no anonymous or
+        # cross-run record can establish an exception to RC name uniqueness.
+        for row in catalogue.values():
+            if row["name"] not in selected_names:
+                require(all(type(row.get("workflow_run", {}).get(k)) is type(v)
+                            and row["workflow_run"][k] == v for k, v in expected_run.items()),
+                        "Duplicate or invalid provider catalogue identity")
     paths = {}
     for artifact in artifacts:
         number, name, archive = artifact["id"], artifact["name"], artifact["archive"]

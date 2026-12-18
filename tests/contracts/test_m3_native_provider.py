@@ -243,6 +243,18 @@ class NativeProviderSelection(unittest.TestCase):
         self.select_tag_push("v1.0-rc1")
         self.rejects("Duplicate or invalid provider catalogue identity")
 
+    def test_rc_allows_repeated_nonselected_logs_only_from_the_same_verified_run(self):
+        self.fixture()
+        self.select_tag_push("v1.0-rc1")
+        self.rows.extend(dict(id=n, name="m0-tier-" + self.commit,
+                              workflow_run=self.rows[0]["workflow_run"].copy()) for n in (200, 201))
+        self.write_selection()
+        verify_native_provider(self.manifest, self.repo, self.commit)
+        with patch.dict(self.rows[-1]["workflow_run"], head_branch="other"):
+            self.rejects("Duplicate or invalid provider catalogue identity")
+        with patch.dict(self.rows[-1], name=self.rows[0]["name"]):
+            self.rejects("Duplicate or invalid provider catalogue identity")
+
     def test_qualification_dispatch_relaxes_only_unselected_names_on_same_branch(self):
         self.fixture(typescript=True)
         event_path = self.root / "dispatch-event.json"
