@@ -27,6 +27,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def guard_report_target(args):
+    if args.operation == "verify-harness":
+        from workflow_support import guard_evidence_outputs
+        guard_evidence_outputs([args.report], [], roots=[args.supply, args.directory], files=[args.loader])
+        if args.report.exists() or args.report.is_symlink():
+            raise ValueError("Keep a new observation outside original inputs")
+        return
     if args.operation == "stage-m3-native" and os.name == "nt":
         # Win32 can trim these suffixes when creating a missing directory, even after resolve().
         for path in (args.output_dir, args.report):
@@ -888,6 +894,13 @@ def main():
     measured.add_argument("--failure-class", choices=FAILURE_CLASSES, default="Unknown")
     measured.add_argument("--failure-detail", default="")
     measured.add_argument("--report", type=Path, required=True)
+    harness = commands.add_parser("verify-harness", allow_abbrev=False,
+                                  help="Replay a selected local diagnostic without running a product")
+    for name in ("profile", "source-commit", "producer-sha256", "receipt-sha256"):
+        harness.add_argument("--" + name, required=True)
+    for name in ("supply", "directory", "report"):
+        harness.add_argument("--" + name, type=Path, required=True)
+    harness.add_argument("--loader", type=Path)
     automatic = commands.add_parser("efficiency-actions", help="Capture bounded current-run API metadata using the existing Actions token")
     automatic.add_argument("--output-dir", type=Path, required=True)
     automatic.add_argument("--report", type=Path, required=True)
@@ -925,6 +938,12 @@ def main():
                 result = runs(args.input_response, args.commit)
             elif args.operation == "efficiency":
                 result = efficiency(args)
+            elif args.operation == "verify-harness":
+                import quality_harness
+                try:
+                    result = quality_harness.verify(args)
+                except (quality_harness.sdk.BuildError, RuntimeError, IndexError) as error:
+                    raise ValueError(str(error)) from error
             elif args.operation == "reuse":
                 result = reuse(args)
             elif args.operation == "efficiency-actions":
@@ -937,7 +956,10 @@ def main():
         if args.operation == "fetch-actions":
             result["attempts"] = args.attempts
         if target_validated:
-            if args.operation == "stage-m3-native":
+            if args.operation == "verify-harness":
+                result.update(scope="benchmark-endurance", observation_only=True, admission=False,
+                              reuse_allowed=False, gate_passed=False, release_ready=False)
+            if args.operation in ("stage-m3-native", "verify-harness"):
                 try:
                     write_json(report_path, result, exclusive=True)
                 except OSError as error:
