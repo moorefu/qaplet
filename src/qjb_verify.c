@@ -4,7 +4,7 @@
 #include <string.h>
 #include "crypto_sha256.h"
 
-enum { APP = 0, BUILD = 1, RESOURCES = 2, BLOCK = 8192 };
+enum { APP = 0, BUILD = 1, RESOURCES = 2, BLOCK = QJB_FRAGMENT };
 
 const char qjb_build_info[] =
     "{\"compiler\":null,\"nodeOracle\":null,\"schema\":\"qaplet.build-info.v1\","
@@ -79,17 +79,24 @@ static const char *purpose(const char *path) {
   return "asset";
 }
 
+struct member_hash {
+  qaplet_sha256 hash;
+  qjb_digest *next;
+};
+
 static int update_hash(void *context, const unsigned char *data, size_t size) {
-  return qaplet_sha256_update(context, data, size);
+  struct member_hash *h = context;
+  if (h->next && qjb_hash_bytes(data, size, h->next++)) return -1;
+  return qaplet_sha256_update(&h->hash, data, size);
 }
 
 static int hash_member(const qjb_index *idx, const qjb_member *member,
-                       unsigned char buffer[BLOCK], unsigned char digest[32]) {
-  qaplet_sha256 hash;
-  int failed = qaplet_sha256_init(&hash) ||
-               qjb_index_stream(idx, member, buffer, BLOCK, update_hash, &hash) ||
-               qaplet_sha256_finish(&hash, digest);
-  qaplet_sha256_clear(&hash);
+                       unsigned char buffer[BLOCK], unsigned char digest[32], qjb_digest *blocks) {
+  struct member_hash h = {.next = blocks};
+  int failed = qaplet_sha256_init(&h.hash) ||
+               qjb_index_stream(idx, member, buffer, BLOCK, update_hash, &h) ||
+               qaplet_sha256_finish(&h.hash, digest);
+  qaplet_sha256_clear(&h.hash);
   return failed;
 }
 
@@ -148,7 +155,12 @@ const char qjb_resources_prefix[] = "{\"members\":[";
 const char qjb_resources_suffix[] = "],\"schema\":\"qaplet.resources.v1\"}\n";
 
 const qjb_member *qjb_verify_record(const qjb_index *idx, qjb_digest *table, size_t count) {
-  if (!idx || (table && count != qjb_index_count(idx))) return NULL;
+  return qjb_verify_blocks(idx, table, count, NULL);
+}
+
+const qjb_member *qjb_verify_blocks(const qjb_index *idx, qjb_digest *table, size_t count,
+                                    qjb_digest **blocks) {
+  if (!idx || ((table || blocks) && count != qjb_index_count(idx))) return NULL;
   const qjb_member *app = qjb_index_at(idx, APP);
   const qjb_member *build = qjb_index_at(idx, BUILD);
   const qjb_member *resources = qjb_index_at(idx, RESOURCES);
@@ -164,7 +176,7 @@ const qjb_member *qjb_verify_record(const qjb_index *idx, qjb_digest *table, siz
   for (size_t i = 0; i < qjb_index_count(idx); ++i) {
     const qjb_member *member = qjb_index_at(idx, i);
     if (member == resources) continue;
-    if (hash_member(idx, member, buffer, digest)) goto done;
+    if (hash_member(idx, member, buffer, digest, blocks ? blocks[i] : NULL)) goto done;
     if (table) memcpy(table[i].bytes, digest, sizeof(digest));
     if (member == app) {
       entry = app_entry(idx, buffer, member->length);
@@ -175,7 +187,7 @@ const qjb_member *qjb_verify_record(const qjb_index *idx, qjb_digest *table, siz
   }
   if (emit(&out, qjb_resources_suffix, sizeof(qjb_resources_suffix) - 1) || out.remaining ||
       qaplet_sha256_finish(&out.hash, expected) ||
-      hash_member(idx, resources, buffer, digest) || memcmp(digest, expected, sizeof(digest))) goto done;
+      hash_member(idx, resources, buffer, digest, NULL) || memcmp(digest, expected, sizeof(digest))) goto done;
   if (table) memcpy(table[RESOURCES].bytes, digest, sizeof(digest));
   result = entry;
 done:

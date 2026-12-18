@@ -65,6 +65,7 @@ def exercise(build, cwd, standalone):
         (assets / "nested").mkdir(parents=True)
         (assets / "nested/a.txt").write_bytes(b"alpha")
         (assets / "nested/b.txt").write_bytes(b"beta")
+        (assets / "nested/blocks.bin").write_bytes(bytes(range(256)) * 64)
         (assets / "hello world.txt").write_bytes(b"Hello {{name}}!\n")
         (assets / "payload.bin").write_bytes(bytes([0, 255, 128, 65]))
         package = cwd / "resources.qjb"

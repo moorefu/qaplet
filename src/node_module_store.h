@@ -74,6 +74,8 @@ typedef struct qaplet_module_provider {
   JSValue (*url)(const void *,JSContext *,const char *,const char *,qaplet_module_url_mode);
   int (*resource_stat)(const void *,const char *,size_t,char *,struct stat *);
   int (*resource_each)(const void *,const char *,qaplet_resource_visitor,void *);
+  const void *(*resource_file)(const void *, const char *);
+  int (*resource_range)(const void *, const void *, size_t, void *, size_t);
 } qaplet_module_provider;
 static inline int qaplet_module_stat(qaplet_runtime *r,const char *path,struct stat *st) {
   const qaplet_module_provider *p=r->module_provider;

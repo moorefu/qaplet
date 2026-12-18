@@ -17,6 +17,7 @@ struct qjb_app {
   qaplet_module_provider provider;
   char entry[QJB_MAX_PATH + 2];
   qjb_digest *digests;
+  qjb_digest **blocks;
 };
 
 static int member_url(const qjb_mount *mount, const char *path, char *url) {
@@ -96,6 +97,38 @@ static int resource_each(const void *data, const char *path,
   return 0;
 }
 
+static const void *resource_file(const void *data, const char *path) {
+  const qjb_app *app = data;
+  return qjb_index_find(app->mount.index, path + 1);
+}
+
+/* A worker borrows an immutable record. Verify each touched block before
+ * copying any of its bytes, even for a one-byte positional read. */
+static int resource_range(const void *data, const void *file, size_t pos, void *out, size_t n) {
+  const qjb_app *app = data;
+  const qjb_index *idx = app->mount.index;
+  const qjb_member *m = file;
+  if (pos > m->length || n > m->length - pos) return EINVAL;
+  size_t slot = m - qjb_index_at(idx, 0);
+  unsigned char block[QJB_FRAGMENT];
+  while (n) {
+    size_t start = pos - pos % QJB_FRAGMENT;
+    size_t length = m->length - start;
+    if (length > QJB_FRAGMENT) length = QJB_FRAGMENT;
+    const qjb_digest *digest = app->blocks[slot] ?
+        app->blocks[slot] + start / QJB_FRAGMENT : app->digests + slot;
+    if (qjb_index_fragment(idx, m, start, block, length) ||
+        !qjb_digest_matches(digest, block, length)) return EIO;
+    size_t take = length - (pos - start);
+    if (take > n) take = n;
+    memcpy(out, block + (pos - start), take);
+    out = (unsigned char *)out + take;
+    pos += take;
+    n -= take;
+  }
+  return 0;
+}
+
 static JSValue module_url(const void *data, JSContext *c, const char *input,
                           const char *base, qaplet_module_url_mode mode) {
   const qjb_app *app = data;
@@ -132,6 +165,7 @@ static JSValue module_url(const void *data, JSContext *c, const char *input,
 void qjb_app_close(qjb_app *app) {
   if (!app) return;
   qjb_mount_close(&app->mount);
+  free(app->blocks);
   free(app->digests);
   free(app);
 }
@@ -167,13 +201,26 @@ qaplet_code qjb_app_open(const char *path, int embedded, qjb_app **out, const ch
   *message = "Invalid or unsupported QJB package";
   code = QAPLET_MODULE_LOAD;
   size_t count = qjb_index_count(app->mount.index);
-  app->digests = calloc(count, sizeof(*app->digests));
-  if (!app->digests) {
+  size_t capacity = count;
+  for (size_t i = 3; i < count; ++i) {
+    size_t n = qjb_index_at(app->mount.index, i)->length;
+    if (n > QJB_FRAGMENT) capacity += (n + QJB_FRAGMENT - 1) / QJB_FRAGMENT;
+  }
+  app->blocks = calloc(count, sizeof(*app->blocks));
+  app->digests = calloc(capacity, sizeof(*app->digests));
+  if (!app->blocks || !app->digests) {
     code = QAPLET_MEMORY_LIMIT;
     *message = "QJB digest allocation failed";
     goto fail;
   }
-  const qjb_member *entry = qjb_verify_record(app->mount.index, app->digests, count);
+  qjb_digest *next = app->digests + count;
+  for (size_t i = 3; i < count; ++i) {
+    size_t n = qjb_index_at(app->mount.index, i)->length;
+    if (n <= QJB_FRAGMENT) continue;
+    app->blocks[i] = next;
+    next += (n + QJB_FRAGMENT - 1) / QJB_FRAGMENT;
+  }
+  const qjb_member *entry = qjb_verify_blocks(app->mount.index, app->digests, count, app->blocks);
   if (!entry) goto fail;
   code = QAPLET_UNSUPPORTED;
   *message = "QJB preview requires an .mjs or .cjs entry";
@@ -186,7 +233,8 @@ qaplet_code qjb_app_open(const char *path, int embedded, qjb_app **out, const ch
   }
   if (embedded) strcpy(app->mount.prefix, "qaplet://");
   app->provider = (qaplet_module_provider){
-    app, embedded ? "qaplet:" : "qjb:", member_stat, member_read, module_url, resource_stat, resource_each
+    app, embedded ? "qaplet:" : "qjb:", member_stat, member_read, module_url, resource_stat, resource_each,
+    resource_file, resource_range
   };
   app->entry[0] = '/';
   strcpy(app->entry + 1, entry->name);

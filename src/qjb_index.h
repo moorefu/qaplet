@@ -35,6 +35,9 @@ int qjb_index_stream(const qjb_index *, const qjb_member *, void *, size_t, qjb_
 
 /* A member obtained from this index, and a separate caller-owned buffer.
  * Returns zero after reading the entire member and verifying its CRC. */
+/* Internal bounded input for authenticated ranges. Bytes are provisional
+ * until the caller has compared the block against its verified digest. */
+int qjb_index_fragment(const qjb_index *, const qjb_member *, size_t, void *, size_t);
 int qjb_index_read(const qjb_index *, const qjb_member *, void *, size_t);
 
 #endif

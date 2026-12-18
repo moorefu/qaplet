@@ -266,6 +266,15 @@ fail:
   return -1;
 }
 
+int qjb_index_fragment(const qjb_index *idx, const qjb_member *m, size_t pos,
+                       void *dst, size_t length) {
+  if (!idx || !m || !dst) return -1;
+  uintptr_t delta = (uintptr_t)m - (uintptr_t)idx->members;
+  if (delta % sizeof(*m) || delta / sizeof(*m) >= idx->count ||
+      pos > m->length || length > m->length - pos) return -1;
+  return read_at(idx->fd, m->offset + pos, dst, length);
+}
+
 int qjb_index_read(const qjb_index *idx, const qjb_member *m, void *dst, size_t capacity) {
   return qjb_index_stream(idx, m, dst, capacity, NULL, NULL);
 }

@@ -10,7 +10,7 @@
     MKDIR=18, RENAME=19, UNLINK=20, ACCESS=21, EXISTS=22, READDIR=23,
     MKDIR_RECURSIVE=24, RM=25, REALPATH=26, METADATA_ASYNC=27,
     STREAM_READ=28, STREAM_WRITE=29, STREAM_CLOSE=30,
-    IS_RESOURCE=31, RESOURCE_READ=32, RESOURCE_LIST=33, RESOURCE_STAT=34, RESOURCE_EXISTS=35;
+    IS_RESOURCE=31, RESOURCE_READ=32, RESOURCE_LIST=33, RESOURCE_STAT=34, RESOURCE_EXISTS=35, RESOURCE_OPEN=36;
   const {apply,construct}=Reflect;
   const {getPrototypeOf:getProto,getOwnPropertyDescriptor:desc,defineProperty:define,setPrototypeOf}=Object;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
@@ -90,13 +90,25 @@
     return v;
   }
   function mode(v){if(v===undefined||v===null)return 438;if(typeof v==='string'){if(!apply(regexTest,/^[0-7]+$/,[v]))type('ERR_INVALID_ARG_VALUE');v=parseOctal(v,8);}return count(v,4294967295);}
-  function openSync(p,flags='r',m=438){p=validated(p);native(VALIDATE_FLAGS,flags);m=mode(m);const loc=location(p);return native(OPEN,loc[1],flags,m,loc[0]);}
+  function openSync(p,flags='r',m=438){
+    p=filepath(p);
+    if(isResource(p)){resourceFlag(p,flags);mode(m);return native(RESOURCE_OPEN,p);}
+    native(VALIDATE_PATH,p);native(VALIDATE_FLAGS,flags);m=mode(m);const loc=location(p);return native(OPEN,loc[1],flags,m,loc[0]);}
   function open(p,flags,m,callback){
     if(typeof flags==='function'){callback=flags;flags='r';m=undefined;}
     else if(typeof m==='function'){callback=m;m=undefined;}
     if(typeof callback!=='function')type();
     try{
       p=filepath(p);
+      if(isResource(p) && (flags===undefined || flags==='r' || flags===0)){
+        mode(m);
+        nextTick(()=>{
+          let token;
+          try{token=native(RESOURCE_OPEN,p);}catch(error){callback(error);return;}
+          callback(null,token);
+        });
+        return;
+      }
       if(!asyncHostPath(p,callback))return;
       native(VALIDATE_FLAGS,flags);m=mode(m);
       const loc=location(p);
@@ -393,7 +405,8 @@
       this.#handle=isFileHandle(descriptor)?descriptor:undefined;
       this.fd=descriptor==null?null:fd(this.#handle?handleStreamFd(this.#handle):descriptor);
       if(this.fd===null){
-        this.path=validated(path);
+        this.path=filepath(path);
+        if(defaultFlags!=='r'||!isResource(this.path))native(VALIDATE_PATH,this.path);
         this.flags=o.flags===undefined?defaultFlags:o.flags;
         this.mode=o.mode===undefined?438:o.mode;
       }
