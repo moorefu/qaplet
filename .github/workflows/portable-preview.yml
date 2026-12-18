@@ -6,23 +6,33 @@ on:
 permissions:
   contents: read
 env:
-  APP_SHA: '41e0c350e984da011d8efb05e4945398c50f55f369dbb0db2bafa6f022b009f9'
-  CLI_SHA: 'ede6cd5e25d3e515121b3b2062a95cd36679ec3e8fa004ddd30a3e28b5df41a6'
+  APP_SHA: ${{ github.head_ref == 'codex/v02-dx' && '2e67506975657f7102e16cfa9e3014436d52098b1e65271e9b02e3332b975aaf' || '41e0c350e984da011d8efb05e4945398c50f55f369dbb0db2bafa6f022b009f9' }}
+  CLI_SHA: ${{ github.head_ref == 'codex/v02-dx' && 'dc48596a82f0e35c2f21cfd4ecadb99088ab96c2fccd3c9c7c3c8b5b4e108ea9' || 'ede6cd5e25d3e515121b3b2062a95cd36679ec3e8fa004ddd30a3e28b5df41a6' }}
   QJB_SHA: '9d4e346f2d29530016bb921aadb95ea6471a20fd0c540d836932a1e08ecc015b'
 
 jobs:
   supply:
-    if: ${{ github.repository == 'moorefu/qaplet' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/r2-preview' }}
+    if: ${{ github.repository == 'moorefu/qaplet' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'codex/r2-preview' || (github.head_ref == 'codex/v02-dx' && github.event.pull_request.number == 22)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Confirm exact release branch before checkout
         shell: bash
-        run: test "$GITHUB_HEAD_REF" = codex/r2-preview
+        run: |
+          case "$GITHUB_HEAD_REF" in
+            codex/r2-preview|codex/v02-dx) ;;
+            *) exit 1 ;;
+          esac
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Confirm the frozen Alpha.2 product tree
+        if: github.head_ref == 'codex/v02-dx'
+        run: |
+          candidate=598bf4f9d3cc7fc7713e74a295a11365534cbf4d
+          git merge-base --is-ancestor "$candidate" HEAD
+          git diff --exit-code "$candidate" HEAD -- . ':(exclude).github/workflows/portable-preview.yml'
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
@@ -51,6 +61,9 @@ jobs:
           python scripts/qjb_preview.py compile out/portable/commander.qjb --host out/portable/app-host.com -o out/portable/my-app.com
           python scripts/qjb.py verify --embedded out/portable/my-app.com --portable
           cd out/portable
+          if [ "$GITHUB_HEAD_REF" = codex/v02-dx ]; then
+            cp qaplet-one.com qaplet.com
+          fi
           printf '%s  %s\n' "$APP_SHA" my-app.com "$CLI_SHA" qaplet.com "$QJB_SHA" commander.qjb | sha256sum -c -
       - uses: actions/upload-artifact@v7
         with:
@@ -140,6 +153,12 @@ jobs:
                   if ($rule.Direction -ne 'Outbound' -or $rule.Enabled -ne 'True' -or $rule.Action -ne 'Block' -or
                       $rule.Profile -ne 'Any' -or $filter.Program -ne $image -or (Compare-Object $remote $addresses)) {
                       throw 'Effective firewall rule differs'
+                  }
+                  if ($prefix.Count -and $env:GITHUB_HEAD_REF -eq 'codex/v02-dx') {
+                      Invoke-Example @('--version') 0 "qaplet 0.2.0-alpha.2 (Embed SDK ABI 1)`n" '^$'
+                      $built = Join-Path $work 'rebuilt app.com'
+                      Invoke-Example @('compile',$package,'-o',$built) 0 '' '^$'
+                      Confirm-Bytes $built $env:APP_SHA
                   }
                   [IO.File]::WriteAllText("$work/my input.txt", "Hello Qaplet!`n")
                   Invoke-Example ($prefix + @('-s','my input.txt','-o','upper case.txt')) 0 "converted`n" '^$'
