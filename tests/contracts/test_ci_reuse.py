@@ -212,9 +212,9 @@ class StartupReuseContract(unittest.TestCase):
                     cache.mkdir(parents=True, exist_ok=True)
                     (cache / (str(artifact_id) + '-' + name + '.zip')).write_bytes(b'retained corrupt synthetic cache')
                 try:
-                    env = dict(os.environ, GITHUB_TOKEN='must-not-reach-loopback')
-                    if mode == 'previous-attempt':
-                        env.update(GITHUB_RUN_ID='23', GITHUB_RUN_ATTEMPT='2')
+                    # The synthetic provider owns its run identity, including on hosted reruns.
+                    env = dict(os.environ, GITHUB_TOKEN='must-not-reach-loopback',
+                               GITHUB_RUN_ID='23', GITHUB_RUN_ATTEMPT='2' if mode == 'previous-attempt' else '1')
                     process = subprocess.run([sys.executable, str(ROOT / 'scripts/local_check.py'), '--profile', 'engine',
                         '--reuse-only', '--reuse-actions', '--reuse-repository', 'owner/repo',
                         '--reuse-api-base', 'http://127.0.0.1:' + str(server.server_port), '--expected-commit', commit,
