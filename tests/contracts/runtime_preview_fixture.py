@@ -14,7 +14,7 @@ def runtime_preview_tree(root):
     import capabilities
 
     raw = (ROOT / "compat/matrix.json").read_bytes().replace(
-        b'"version": "0.2.0-alpha.1"', b'"version": "0.1.0-alpha.1"', 1)
+        b'"version": "0.2.0-alpha.2"', b'"version": "0.1.0-alpha.1"', 1)
     if hashlib.sha256(raw).hexdigest() != MATRIX_SHA256:
         raise ValueError("Expected the original v0.1.0-alpha.1 matrix")
     (root / "compat").mkdir(parents=True)

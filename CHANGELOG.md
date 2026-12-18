@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-The next target is `v0.2.0-alpha.2` Developer Experience Preview. Work on `v0.1.0` stable continues separately. See the [release roadmap](docs/plans/qaplet-release-roadmap.md).
+[`v0.2.0-alpha.2` Developer Experience Preview](docs/releases/v0.2.0-alpha.2/RELEASE-NOTES.md) is a local candidate. The native CLI packs, inspects, verifies and compiles offline. Try Commander, the standalone Clack wizard and Install Bootstrap with read-only package resources.
+
+Work on `v0.1.0` stable continues separately. See the [release roadmap](docs/plans/qaplet-release-roadmap.md).
 
 ## [v0.2.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.1) · 2026-12-18
 

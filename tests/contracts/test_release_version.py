@@ -14,6 +14,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 ALPHA = "0.1.0-alpha.1"
 PORTABLE = "0.2.0-alpha.1"
+DX = "0.2.0-alpha.2"
 
 
 def copy_scripts(root):
@@ -119,7 +120,7 @@ class RuntimeVersionContract(unittest.TestCase):
         matrix = (supplied / "sdk/compat/matrix.json").read_bytes()
         original = json.loads(matrix)["identity"]["version"]
         self.assertEqual(manifest["version"], original)
-        self.assertIn(original, ("0.1.0", ALPHA, PORTABLE))
+        self.assertIn(original, ("0.1.0", ALPHA, PORTABLE, DX))
         selected = self.check(ROOT)
         if original == selected["version"]:
             check_package(producer, supplied)
@@ -187,11 +188,15 @@ class RuntimeVersionContract(unittest.TestCase):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             from release_version import check_documents, check_source
             facts = check_source()
-        self.assertEqual(facts["version"], PORTABLE)
-        notes = (ROOT / "docs/releases" / ("v" + PORTABLE) / "RELEASE-NOTES.md").read_text(encoding="utf-8")
-        self.assertTrue(notes.startswith(f"# Qaplet v{PORTABLE} · Portable Application Preview\n"))
+        self.assertEqual(facts["version"], DX)
+        releases = ROOT / "docs/releases"
+        notes = (releases / ("v" + DX) / "RELEASE-NOTES.md").read_text(encoding="utf-8")
+        self.assertTrue(notes.startswith(f"# Qaplet v{DX} · Developer Experience Preview\n"))
         self.assertIn(f"`{facts['cli_version_contract'].rstrip()}`", notes)
-        # Do not relabel the Runtime Preview SBOM as a Portable Application kit.
+        previous = (releases / ("v" + PORTABLE) / "RELEASE-NOTES.md").read_text(encoding="utf-8")
+        self.assertTrue(previous.startswith(f"# Qaplet v{PORTABLE} · Portable Application Preview\n"))
+        self.assertIn(f"`qaplet {PORTABLE} (Embed SDK ABI 1)`", previous)
+        # Do not relabel the Runtime Preview SBOM for a later preview.
         with self.assertRaisesRegex(ValueError, "SBOM version"):
             check_documents(ROOT / "docs/releases" / ("v" + ALPHA), facts)
 
