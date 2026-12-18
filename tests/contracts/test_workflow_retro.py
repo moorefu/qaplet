@@ -312,7 +312,7 @@ class CLIWiringContract(unittest.TestCase):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as temp:
             names = ('tier-plan', 'm3', 'fast', 'portable-build', 'native-startup', 'page-plan', 'arm64-page-gaps',
-                     'startup-matrix', 'full-core', 'offline-rebuild')
+                     'startup-matrix', 'full-core', 'offline-rebuild', 'foundation', 'svc-job', 'svc-scm')
             results = {name: {'result': 'success'} for name in names}
             event = Path(temp) / 'event.json'
             event.write_text('{"inputs":{"tier":"full"}}', encoding='utf-8')

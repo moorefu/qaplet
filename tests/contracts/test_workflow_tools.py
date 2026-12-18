@@ -268,10 +268,10 @@ class WorktreeContextCLI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
             subprocess.run(["git", "init", "-q", str(repo)], check=True)
-            path = repo / ".github/workflows/workflow-tools.yml"
+            path = repo / ".github/workflows/m0.yml"
             path.parent.mkdir(parents=True)
             path.write_text(json.dumps({"on": {"push": {}, "pull_request": {}, "workflow_dispatch": {}},
-                "permissions": {"contents": "read"}, "jobs": {"workflow": {"runs-on": "windows-2022", "steps": []}}}), encoding="utf-8")
+                "permissions": {"contents": "read"}, "jobs": {"tier-plan": {"runs-on": "windows-2022", "steps": []}}}), encoding="utf-8")
             output = repo / "out/preflight.json"
             result = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/dev.py"), "preflight",
                                      "--repo", str(repo), "--report", str(output)], capture_output=True, text=True, timeout=15)

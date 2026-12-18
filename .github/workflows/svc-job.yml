@@ -1,8 +1,7 @@
 {
-  "name": "M0-SVC private Job ABI",
+  "name": "Maintenance / Windows Job Object",
   "on": {
-    "push": {},
-    "pull_request": {},
+    "workflow_call": {},
     "workflow_dispatch": {}
   },
   "permissions": {
@@ -28,40 +27,27 @@
           }
         },
         {
-          "name": "Select affected contracts (plan only)",
-          "id": "scope",
-          "uses": "./.github/actions/ci-scope",
-          "with": {
-            "report": "out/svc-job/scope.json"
-          }
-        },
-        {
           "name": "Private Job public contracts and CI layout",
-          "run": "python -m unittest discover -s tests/contracts -p test_svc_job.py -v",
-          "if": "${{ steps.scope.outputs.svc_job == 'true' }}"
+          "run": "python -m unittest discover -s tests/contracts -p test_svc_job.py -v"
         },
         {
           "name": "Acquire exact locked cosmocc archive",
           "env": {
             "GH_TOKEN": "${{ github.token }}"
           },
-          "run": "python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/svc-job/acquisition.json",
-          "if": "${{ steps.scope.outputs.svc_job == 'true' }}"
+          "run": "python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/svc-job/acquisition.json"
         },
         {
           "name": "Explicitly populate fixed toolchain",
-          "run": "python scripts/nightly_toolchain.py fetch --archive .cache/downloads/cosmocc.zip --report out/svc-job/inputs/nightly.json",
-          "if": "${{ steps.scope.outputs.svc_job == 'true' }}"
+          "run": "python scripts/nightly_toolchain.py fetch --archive .cache/downloads/cosmocc.zip --report out/svc-job/inputs/nightly.json"
         },
         {
           "name": "Explicitly populate source-locked helpers",
-          "run": "python scripts/ape_helpers.py fetch --report out/svc-job/inputs/helpers.json",
-          "if": "${{ steps.scope.outputs.svc_job == 'true' }}"
+          "run": "python scripts/ape_helpers.py fetch --report out/svc-job/inputs/helpers.json"
         },
         {
           "name": "Ubuntu application producer and Linux ordinary entry",
-          "run": "python scripts/svc_job.py build --output-dir out/svc-job/artifacts --report out/svc-job/build-info.json",
-          "if": "${{ steps.scope.outputs.svc_job == 'true' }}"
+          "run": "python scripts/svc_job.py build --output-dir out/svc-job/artifacts --report out/svc-job/build-info.json"
         },
         {
           "name": "Retain producer and failures",
@@ -74,10 +60,7 @@
             "retention-days": 7
           }
         }
-      ],
-      "outputs": {
-        "selected": "${{ steps.scope.outputs.svc_job }}"
-      }
+      ]
     },
     "windows-job": {
       "needs": "build",
@@ -125,12 +108,7 @@
             "retention-days": 7
           }
         }
-      ],
-      "if": "${{ needs.build.outputs.selected == 'true' }}"
+      ]
     }
-  },
-  "concurrency": {
-    "group": "${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}",
-    "cancel-in-progress": "${{ github.event_name == 'push' || github.event_name == 'pull_request' }}"
   }
 }

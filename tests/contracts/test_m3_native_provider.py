@@ -15,6 +15,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+import ci_m3_replay
 import evidence_m3_native
 from evidence_m3_native_provider import catalogue_rows, require_pr_attempt, verify_native_provider
 from evidence_m3_actual64k import read_lanes
@@ -241,6 +242,55 @@ class NativeProviderSelection(unittest.TestCase):
         self.rejects("Duplicate or invalid provider catalogue identity")
         self.select_tag_push("v1.0-rc1")
         self.rejects("Duplicate or invalid provider catalogue identity")
+
+    def test_rc_allows_repeated_nonselected_logs_only_from_the_same_verified_run(self):
+        self.fixture()
+        self.select_tag_push("v1.0-rc1")
+        self.rows.extend(dict(id=n, name="m0-tier-" + self.commit,
+                              workflow_run=self.rows[0]["workflow_run"].copy()) for n in (200, 201))
+        self.write_selection()
+        verify_native_provider(self.manifest, self.repo, self.commit)
+        with patch.dict(self.rows[-1]["workflow_run"], head_branch="other"):
+            self.rejects("Duplicate or invalid provider catalogue identity")
+        with patch.dict(self.rows[-1], name=self.rows[0]["name"]):
+            self.rejects("Duplicate or invalid provider catalogue identity")
+
+    def test_branch_cannot_hide_another_attempt_or_missing_dispatch_event(self):
+        self.fixture()
+        row = self.rows[0]
+        for source in (row, row["workflow_run"]):
+            for update in ({"event": "workflow_dispatch"}, {"attempt": 1}, {"run_attempt": 3}):
+                with self.subTest(update=update), patch.dict(source, update):
+                    self.rejects("Provider run/ref/source mismatch")
+
+    def test_qualification_dispatch_relaxes_only_unselected_names_on_same_branch(self):
+        self.fixture(typescript=True)
+        event_path = self.root / "dispatch-event.json"
+        event = {"ref": "codex/m3-acceptance", "inputs": {"tier": "qualification"},
+                 "repository": {"full_name": REPO, "id": REPOSITORY_ID}}
+        self.rows.extend({"id": number, "name": "m0-retry"} for number in (200, 201))
+        row = self.rows[0]
+        run = row["workflow_run"]
+        run.update(event="workflow_dispatch", run_attempt=2)
+
+        def verify():
+            write(event_path, event)
+            self.selection["dispatch_event"] = archive_identity(event_path)
+            self.write_selection()
+            return verify_native_provider(self.manifest, self.repo, self.commit)
+
+        self.assertEqual(verify()["dispatch_event"], archive_identity(event_path))
+        for item, change in (
+            (event, {"ref": "refs/tags/codex/m3-acceptance"}), (event, {"ref": "codex/M3-acceptance"}),
+            (event, {"inputs": {"tier": "development-full"}}), (event, {"event": "push"}),
+            (event, {"attempt": 1}), (event["repository"], {"id": 1}), (event, {"pull_request": {}}),
+            (run, {"event": "push"}), (run, {"run_attempt": 1}), (row, {"attempt": 3}),
+            (run, {"head_branch": REF}), (run, {"head_sha": "0" * 40}),
+            (self.rows[-1], {"name": row["name"]}), (self.rows[-1], {"id": row["id"]}),
+            (self.rows[-1], {"name": "M0-retry"}),
+        ):
+            with self.subTest(change=change), patch.dict(item, change), self.assertRaises(ValueError):
+                verify()
 
     def test_pr_allows_exact_repeats_outside_selected_names(self):
         self.fixture(pull_request=True)
@@ -548,6 +598,40 @@ class NativeProviderSelection(unittest.TestCase):
         self.assertEqual({artifact["id"] for artifact in result["supplies"]}, {100, 101, 102, 103, 104})
         self.assertEqual(before, {path.name: archive_identity(path) for path in self.root.glob("*.zip")})
 
+    def test_guest_preparation_reads_each_member_once_and_matches_independent_stage(self):
+        self.fixture(typescript=True, pull_request=True, lock_upload=True, lock_bytes=b"fixture")
+        self.artifacts.reverse()
+        self.write_selection()
+        provider = verify_native_provider(self.manifest, self.repo, self.commit)
+        reference = self.root / "reference"
+        evidence_m3_native.stage_supplies(provider, reference)
+
+        reads = []
+        original = zipfile.ZipFile.open
+
+        def counted(bundle, entry, *args, **kwargs):
+            reads.append((bundle.filename, entry.filename))
+            return original(bundle, entry, *args, **kwargs)
+
+        output = self.root / "guest"
+        output.mkdir()
+        with (patch.object(ci_m3_replay, "ROOT", self.repo),
+              patch.object(zipfile.ZipFile, "open", counted),
+              patch.object(ci_m3_replay.provider, "freeze_source"),
+              patch.object(ci_m3_replay, "guest_support"),
+              patch("m3_ci_guest.execute") as execute):
+            ci_m3_replay.run_guests(output, self.manifest, self.selection)
+            execute.assert_called_once()
+        expected = []
+        for item in self.artifacts:
+            with zipfile.ZipFile(item["archive"]["path"]) as bundle:
+                expected.extend((bundle.filename, entry.filename) for entry in bundle.infolist() if not entry.is_dir())
+        self.assertCountEqual(reads, expected)
+
+        def contents(root):
+            return {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+        self.assertEqual(contents(output / "staged"), contents(reference))
 
     def replay_failure(self, tag):
         self.assertEqual(self.verify().returncode, 0)
@@ -1153,6 +1237,25 @@ class NativeProviderSelection(unittest.TestCase):
         archive.update(archive_identity(original))
         self.rows[0]["digest"] = "sha256:" + archive["sha256"]
         self.rejects("Bad CRC")
+        with self.assertRaisesRegex(zipfile.BadZipFile, "Bad CRC"):
+            verify_native_provider(self.manifest, self.repo, self.commit, guest_stage=self.root / "stage")
+
+    def test_guest_supply_still_requires_declared_member_length_after_crc(self):
+        self.fixture(typescript=True)
+        archive = self.artifacts[0]["archive"]
+        path = Path(archive["path"])
+        data = bytearray(path.read_bytes())
+        # Only increase the uncompressed size in the single central directory
+        # entry. The stored bytes and their CRC still agree.
+        offset = data.index(b"PK\x01\x02") + 24
+        data[offset:offset + 4] = (len(SUPPLIES[0]) + 1).to_bytes(4, "little")
+        path.write_bytes(data)
+        archive.update(archive_identity(path))
+        self.rows[0]["digest"] = "sha256:" + archive["sha256"]
+        self.write_selection()
+        for stage in (None, self.root / "stage"):
+            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "Provider ZIP member size mismatch"):
+                verify_native_provider(self.manifest, self.repo, self.commit, guest_stage=stage)
 
     def test_explicit_paths_must_identify_the_original_without_aliases(self):
         self.fixture()

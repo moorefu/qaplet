@@ -4,15 +4,19 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 import zipfile
 
 from build_ape import BuildError
+import ci_preview
+import ci_profiles
 import clack_acceptance
 import commander_acceptance
 from core_gate import Evidence, interval, same
@@ -447,6 +451,57 @@ def windows_console(args, output, supply, lineage, report):
     report['status'] = 'pass'
 
 
+CRYPTO_APPS = ci_preview.APPS
+
+
+def package_crypto(args):
+    from qjb import pack
+    from qjb_preview import compile_app
+
+    require(CRYPTO_APPS and ci_preview.DIRECTORY, 'No M3 preview registered')
+    preview, supply = args.preview, args.supply
+    host = preview / 'app-host.com'
+    shutil.copyfile(host, supply / host.name)
+    for name in CRYPTO_APPS:
+        entry = Path(name).stem
+        bundle = supply / (entry + '.qjb')
+        pack(ROOT / ci_preview.DIRECTORY, bundle, entry)
+        compile_app(host, bundle, preview / name)
+    manifest = supply / 'crypto.sha256'
+    manifest.write_bytes(''.join(identity(preview / n)['sha256'] + '  ' + n + '\n'
+                                 for n in (host.name, *CRYPTO_APPS)).encode('ascii'))
+    print('sha256=' + identity(manifest)['sha256'])
+
+
+def crypto_preview(supply, loader, output, report):
+    from qjb_preview import compile_app
+
+    require(CRYPTO_APPS, 'No M3 preview registered')
+    manifest = supply / 'crypto.sha256'
+    require(identity(manifest)['sha256'] == os.environ.get('QAPLET_CRYPTO_SHA256'),
+            'Wrong preview supply digest')
+    apps = CRYPTO_APPS
+    rows = manifest.read_text(encoding='ascii').splitlines()
+    host = supply / 'app-host.com'
+    checks = report['crypto_preview'] = {host.name: identity(host)}
+    require(rows[:1] == [checks[host.name]['sha256'] + '  ' + host.name], 'Wrong preview Host')
+    # The supplied Host and QJBs are immutable. Only logs and identities travel back.
+    with tempfile.TemporaryDirectory(prefix='qaplet-preview-') as directory:
+        for name in apps:
+            app = Path(directory) / name
+            compile_app(host, supply / app.with_suffix('.qjb').name, app)
+            checks[name] = identity(app)
+        require(rows == [checks[name]['sha256'] + '  ' + name for name in checks],
+                'Missing, duplicate or changed preview application')
+        for name in apps:
+            app = Path(directory) / name
+            app.chmod(app.stat().st_mode | 0o111)
+            result, stdout, stderr = command([*loader, app], output, name, cwd=output)
+            checks[name]['command'] = result
+            require(not result['timed_out'] and result['exit_code'] == 0 and not stderr and
+                    stdout.splitlines() == [apps[name]], 'Preview fixture failed: ' + name)
+
+
 def run(args, *, group=None):
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -455,8 +510,9 @@ def run(args, *, group=None):
               'commands': [], 'invocations': []}
     try:
         if group is not None:
-            report['feedback_group'] = group
-            require(args.lane in m3_groups.LANES[group], 'Lane outside the selected feedback group')
+            report.update(feedback_group=group, **m3_groups.plan_fields(args))
+            selected = m3_groups.target_lanes(args.development_profile, args.target, args.groups)
+            require(args.lane in selected.get(group, ()), 'Lane outside the selected feedback group')
             error = lane_input_error(args)
             if error:
                 report.update(status='not_run', reason=error)
@@ -556,6 +612,10 @@ def run(args, *, group=None):
                         require(all(receipt['loader'][key] == report['loader'][key] for key in ('path', 'sha256', 'size_bytes')),
                                 'Underlying route used a different native loader')
                 require(report['exit_code'] == 0, 'The child route did not complete successfully')
+                if (args.lane == 'startup' and args.target in m3_groups.TARGETS
+                        and (os.environ.get('QAPLET_CRYPTO_REQUIRED') == 'true'
+                             or (supply / 'crypto.sha256').exists())):
+                    crypto_preview(supply, loader, output, report)
                 report['status'] = 'pass'
         else:
             modes = {'lifecycle': (1000, True, 1200), 'mixed': (100, True, 1200),
@@ -568,8 +628,9 @@ def run(args, *, group=None):
             script = str(ROOT / 'scripts/sdk_node_endurance.py')
             role = ['--platform'] if per_target else []
             if group is not None:
-                count = m3_groups.SHORT_COUNTS[args.target][args.lane]
-                role = ['--short']
+                lifecycle, mixed = ci_profiles.workloads(args.development_profile)
+                count = {'lifecycle': lifecycle, 'mixed': mixed}[args.lane]
+                role = ['--development-profile', args.development_profile]
             result = output / 'run'
             result_path = result / 'report.json'
             execute = [sys.executable, script, 'run', '--producer', args_endurance, *launch, '--output-dir', result,
@@ -578,7 +639,7 @@ def run(args, *, group=None):
                       '--expect-source', args.commit, '--expect-handoff', report['lineage']['sha256'],
                       '--path-map', original + '=' + supply.as_posix()]
             if group is not None:
-                replay.append('--allow-short')
+                replay.extend(role)
             for argv in (execute, replay):
                 report['exit_code'] = invoke(argv, report)
                 if report['exit_code']:
@@ -588,10 +649,11 @@ def run(args, *, group=None):
                 receipt = read_json(verified)
                 require(receipt['status'] == 'pass', 'Missing successful workload replay receipt')
                 if group is not None:
-                    workload = {key: receipt[key] for key in ('scope', 'mode', 'count')}
-                    require(workload == dict(scope='sensitivity', mode=mode, count=count),
-                            'Short workload replay differs from the requested sample')
-                    report['workload'] = workload
+                    require(receipt['policy_version'] == args.policy_version and receipt['release_ready'] is False
+                            and receipt['run'] == identity(result_path)
+                            and all(receipt[key] == report[key] for key in ('source', 'recipe', 'sdk')),
+                            'Development replay differs from the selected run or supply')
+                    report['workload'] = m3_groups.development_workload(args.development_profile, mode, receipt)
                 report.update(result=identity(verified), status='pass')
     except (AttributeError, BuildError, IndexError, KeyError, OSError, TypeError, ValueError,
             npm_inputs.InputError, zipfile.BadZipFile) as error:
@@ -732,22 +794,29 @@ def run_clack(args, report, output, supply, loader):
     report['status'] = 'pass'
 
 
+def oracle_evaluation(output, supply, lineage, acquired, receipt, cache, *, targeted):
+    acquired_root = PurePosixPath(acquired['lock']['path']).parent.parent
+    roots = {lineage['workspace'], str(acquired_root)}
+    maps = [arg for source in sorted(roots) for arg in ('--path-map', source + '=' + ROOT.as_posix())]
+    if targeted:
+        source_supply = recorded_path(lineage['supplier']['path']).parent.parent
+        originals = Originals([f'{source_supply}={supply.as_posix()}'])
+        m3_signals_cli.map_signed_originals(originals, receipt.resolve(), cache.resolve())
+        maps = [arg for source, dest in originals.maps for arg in ('--path-map', f'{source}={dest}')] + maps
+    return [sys.executable, ROOT / 'scripts/m3_native_matrix.py', 'evaluate', '--selection', output / 'selection.json',
+            '--report', output / 'matrix.json', *maps]
+
+
 def verify_oracle_lane(args, output, supply, lineage, acquired, index, report, *, feedback_suites=None):
     selection = output / 'selection.json'
     verified = output / 'matrix.json'
     write_json(selection, {'schema': 'qaplet-m3-native-selection.v1', 'handoff': identity(supply / LINEAGE),
                            'oracle_acquisition': identity(args.oracle_receipt),
                            'native': {args.target: {'oracle': identity(index)}}})
-    acquired_root = PurePosixPath(acquired['lock']['path']).parent.parent
-    roots = {lineage['workspace'], str(acquired_root)}
-    maps = [arg for source in sorted(roots) for arg in ('--path-map', source + '=' + ROOT.as_posix())]
-    if feedback_suites is not None:
-        source_supply = recorded_path(lineage['supplier']['path']).parent.parent
-        originals = Originals([f'{source_supply}={supply.as_posix()}'])
-        m3_signals_cli.map_signed_originals(originals, args.oracle_receipt.resolve(), args.oracle_cache.resolve())
-        maps = [arg for source, dest in originals.maps for arg in ('--path-map', f'{source}={dest}')] + maps
-    status = invoke([sys.executable, ROOT / 'scripts/m3_native_matrix.py', 'evaluate', '--selection', selection,
-                     '--report', verified, *maps], report)
+    argv = oracle_evaluation(output, supply, lineage, acquired, args.oracle_receipt,
+                             args.oracle_cache if feedback_suites is not None else None,
+                             targeted=feedback_suites is not None)
+    status = invoke(argv, report)
     result = read_json(verified)
     report['raw_replay'] = identity(verified)
     require(status == 1 and result['status'] == 'incomplete' and result['scope'] == 'ci-partial' and 'error' not in result,
@@ -833,6 +902,9 @@ def lane_input_error(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='operation', required=True)
+    crypto = commands.add_parser('package-crypto')
+    crypto.add_argument('--preview', type=Path, required=True)
+    crypto.add_argument('--supply', type=Path, required=True)
     sealer = commands.add_parser('seal')
     public_builds = {f'build-{lane}': commands.add_parser(f'build-{lane}') for lane in PUBLIC_C}
     runner = commands.add_parser('run')
@@ -849,7 +921,7 @@ def main():
         operation.add_argument('--supply', type=Path, required=True)
         operation.add_argument('--commit', required=True)
     for operation in (runner, groups):
-        operation.add_argument('--target', choices=TARGETS if operation is runner else m3_groups.TARGETS, required=True)
+        operation.add_argument('--target', choices=TARGETS, required=True)
         operation.add_argument('--runner', required=True)
         operation.add_argument('--output', type=Path, required=True)
         operation.add_argument('--oracle-cache', type=Path)
@@ -862,11 +934,23 @@ def main():
                         choices=('startup', 'legacy', 'oracle', 'commander', 'clack', 'lifecycle', 'mixed', 'full-mixed', 'soak',
                                  'm2-c9', 'm2-darwin-c9', m3_signals_cli.SCOPE, m3_numeric_nan_profile.SCOPE, m3_typed_capabilities.SCOPE,
                                  *NATIVE_PUBLIC_CASES))
+    # Preserve the local feedback command. Hosted receipts must bind the explicit v3 plan.
+    hosted = ci_facts() is not None
+    groups.add_argument('--development-profile', choices=m3_groups.DEVELOPMENT, default='integration', required=hosted)
+    groups.add_argument('--policy-version', type=int, choices=[ci_profiles.VERSION], default=ci_profiles.VERSION,
+                        required=hosted)
+    groups.add_argument('--plan-scope', choices=['development'], default='development', required=hosted)
+    groups.add_argument('--plan-id', required=hosted)
     groups.add_argument('--groups', required=True, action='extend', type=m3_groups.parse_groups,
                         help='Comma-separated feedback groups: ' + ', '.join(m3_groups.LANES))
     args = parser.parse_args()
-    if args.operation == 'groups' and len(args.groups) != len(set(args.groups)):
-        parser.error('Duplicate M3 group')
+    if args.operation == 'groups':
+        if args.plan_id is not None and not re.fullmatch('[0-9a-f]{64}', args.plan_id):
+            parser.error('Invalid plan ID')
+        try:
+            m3_groups.target_lanes(args.development_profile, args.target, args.groups)
+        except ValueError as error:
+            parser.error(str(error))
     if args.operation == 'run' and (error := lane_input_error(args)):
         parser.error(error)
     try:
@@ -874,7 +958,7 @@ def main():
             return m3_groups.run(args, run)
         if args.operation in public_builds:
             return build_public_c(args)
-        return {'seal': seal, 'run': run, 'oracle-inputs': oracle_inputs,
+        return {'package-crypto': package_crypto, 'seal': seal, 'run': run, 'oracle-inputs': oracle_inputs,
                 'typescript-inputs': m3_typed_capabilities.acquire}[args.operation](args)
     except (BuildError, KeyError, OSError, ValueError, zipfile.BadZipFile) as error:
         parser.exit(1, f'{error}\n')

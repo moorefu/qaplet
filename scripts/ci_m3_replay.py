@@ -1,15 +1,21 @@
-"""Collect one same-repository PR attempt and invoke the offline M3 evidence reader."""
+"""Collect one Actions attempt, execute or independently verify M3 guest and native originals."""
 import argparse
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
+from uuid import UUID
+import zipfile
 import urllib.error
 import urllib.request
 
 import ci_evidence
+import ci_profiles
+import ci_tiers
 from ci_full import NoRedirect, require
 from evidence_m3_actual64k import read_lanes
 from evidence_m3_local_full import same_bytes
@@ -17,7 +23,8 @@ import evidence_m3_native as native
 import evidence_m3_native_provider as provider
 from evidence_store import physical
 from input_lock import InputLock
-from m3_ci_guest import observer_inputs
+import m3_ci_guest
+from m3_ci_guest import observer_inputs, timed
 from node_oracle import require_native_host
 from workflow_support import git_read, identity, normalized_evidence_path, parse_evidence_json, read_json, write_json
 
@@ -27,6 +34,8 @@ API = "https://api.github.com/repos"
 MAX_JSON = 16 * 1024**2
 PAGE_SIZE = 100
 MAX_ARTIFACTS = 1000
+SUPPLY_ROLES = (*provider.SUPPLIES, *provider.INPUTS, provider.TYPESCRIPT)
+RUN_KEYS = ("repository", "repository_id", "run_id", "attempt", "ref", "source_commit")
 FULL_TARGETS = ("linux-x64", "win-x64")
 FULL_LANES = {"full-mixed": ("mixed", 10000), "soak": ("soak", 3600)}
 GUEST_SCOPES = {
@@ -79,26 +88,39 @@ def previous_merge_original(output, repository, sha):
     return identity(path)
 
 
-def current_pr(output, token):
-    require(os.environ["GITHUB_ACTIONS"] == "true" and os.environ["GITHUB_EVENT_NAME"] == "pull_request",
-            "Only Actions pull_request runs can collect M3 originals")
+def current_run(output, token, profile):
+    event = os.environ["GITHUB_EVENT_NAME"]
+    ref, commit = os.environ["GITHUB_REF"], os.environ["GITHUB_SHA"]
+    pull_ref = re.fullmatch(r"refs/pull/([1-9][0-9]*)/merge", ref)
+    tag_ref = provider.RC_TAG.fullmatch(ref)
+    require(os.environ["GITHUB_ACTIONS"] == "true" and (
+        (event == "pull_request" and pull_ref)
+        or (event == "workflow_dispatch" and profile in ("full", "qualification"))
+        or (event == "push" and tag_ref and profile == "qualification")),
+        "Expected an Actions PR, explicit branch dispatch or RC tag qualification")
     repository = os.environ["GITHUB_REPOSITORY"]
     require(re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", repository)
             and repository.split("/")[1] not in (".", ".."), "Invalid repository")
     repo_id = actions_number("GITHUB_REPOSITORY_ID")
-    event_path = output / "pull-request-event.json"
+    event_path = output / {"workflow_dispatch": "dispatch-event.json", "push": "push-event.json",
+                           "pull_request": "pull-request-event.json"}[event]
     with Path(os.environ["GITHUB_EVENT_PATH"]).open("rb") as stream:
         raw = stream.read(MAX_JSON + 1)
-    require(len(raw) <= MAX_JSON, "PR event exceeds limit")
+    require(len(raw) <= MAX_JSON, "Actions event exceeds limit")
     event_path.write_bytes(raw)
-    ref, commit = os.environ["GITHUB_REF"], os.environ["GITHUB_SHA"]
-    pull_ref = re.fullmatch(r"refs/pull/([1-9][0-9]*)/merge", ref)
-    require(pull_ref and re.fullmatch(r"[0-9a-f]{40}", commit)
+    require(re.fullmatch(r"[0-9a-f]{40}", commit)
             and git_read(ROOT, "--no-replace-objects", "rev-parse", "HEAD").decode("ascii").strip() == commit,
-            "Checkout differs from the submitted merge")
+            "Checkout differs from the tested commit")
     context = {"repository": repository, "repository_id": repo_id, "run_id": actions_number("GITHUB_RUN_ID"),
-               "attempt": actions_number("GITHUB_RUN_ATTEMPT"), "ref": ref, "source_commit": commit,
-               "pull_request_event": identity(event_path)}
+               "attempt": actions_number("GITHUB_RUN_ATTEMPT"), "ref": ref, "source_commit": commit}
+    if event == "push":
+        context["push_event"] = provider.tag_push_identity(identity(event_path), context, ROOT)
+        return context, {"ref": tag_ref[1], "sha": commit}
+    if event == "workflow_dispatch":
+        tier = "development-full" if profile == "full" else "qualification"
+        context["dispatch_event"] = provider.dispatch_identity(identity(event_path), context, tier)
+        return context, {"ref": provider.branch_name(ref), "sha": commit}
+    context["pull_request_event"] = identity(event_path)
     branch, head, originals = provider.pull_request_identity(
         context["pull_request_event"], context, pull_ref[1], ROOT,
         load_merge_ref=lambda: merge_reference(output, repository, pull_ref[1], token),
@@ -134,8 +156,9 @@ def catalog(output, context, token, names):
 def required_names(context, mode):
     commit, attempt = context["source_commit"], context["attempt"]
     suffix = f"-{commit}-{attempt}"
-    roles = [*provider.SUPPLIES, *provider.INPUTS, provider.TYPESCRIPT]
-    roles.extend(prefix + target for target in provider.TARGETS for prefix in ("m3-native-", "m3-native-oracle-"))
+    roles = list(SUPPLY_ROLES)
+    if mode != "targeted":
+        roles.extend(prefix + target for target in provider.TARGETS for prefix in ("m3-native-", "m3-native-oracle-"))
     if mode == "extended":
         roles.extend("m3-soak-" + target for target in FULL_TARGETS)
     return [role + suffix for role in roles]
@@ -143,6 +166,8 @@ def required_names(context, mode):
 
 def select(context, head, rows, names):
     by_name = {row["name"]: row for row in rows.values()}
+    event = ("push" if "push_event" in context else
+             "workflow_dispatch" if "dispatch_event" in context else "pull_request")
     expected = {"id": context["run_id"], "repository_id": context["repository_id"],
                 "head_repository_id": context["repository_id"], "head_branch": head["ref"], "head_sha": head["sha"]}
     selected = []
@@ -152,7 +177,7 @@ def select(context, head, rows, names):
         run = row["workflow_run"]
         require(all(type(run[key]) is type(value) and run[key] == value for key, value in expected.items()),
                 "Artifact belongs to another run")
-        provider.require_pr_attempt(row, context["attempt"])
+        provider.require_run_attempt(row, context["attempt"], event)
         endpoint = f"{API}/{context['repository']}/actions/artifacts/{row['id']}"
         require(row["expired"] is False and row["url"] == endpoint and row["archive_download_url"] == endpoint + "/zip"
                 and re.fullmatch(r"sha256:[a-f0-9]{64}", row["digest"]), "Invalid provider metadata")
@@ -270,15 +295,18 @@ def check_native_verdict(path, context, manifest, toolchain):
     verified = report["provider"]
     for key in ("repository", "repository_id", "ref", "run_id", "attempt", "source_commit"):
         require(verified["provider"][key] == context[key], "Unrelated M3 provider")
-    for key, name in (("pull_request_merge_ref", "pull-request-merge-ref.json"),
+    for key, name in (("push_event", "push-event.json"),
+                      ("dispatch_event", "dispatch-event.json"),
+                      ("pull_request_event", "pull-request-event.json"),
+                      ("pull_request_merge_ref", "pull-request-merge-ref.json"),
                       ("pull_request_previous_merge", "pull-request-previous-merge.commit")):
         if key in context or key in verified:
-            require(verified[key] == context[key] == identity(manifest.parent / name), "Changed PR original: " + key)
+            require(verified.get(key) == context.get(key) == identity(manifest.parent / name), "Changed original: " + key)
     require(report["schema"] == "qaplet-m3-strict-native-evidence.v1" and report["status"] == "pass"
             and report["release_ready"] is False and report["product"]["source"] == context["source_commit"]
             and report["product"]["toolchain_archive"] == toolchain
             and verified["status"] == "verified" and verified["selection"] == identity(manifest)
-            and verified["pull_request_event"] == context["pull_request_event"] == identity(manifest.parent / "pull-request-event.json")
+            and len({"pull_request_event", "push_event", "dispatch_event"} & context.keys()) == 1
             and verified["artifact_count"] == 16 and verified["provider_catalog"] == identity(manifest.parent / "provider-catalog.json")
             and report["legacy_continuity"]["source"] == context["source_commit"]
             and report["native_evidence"]["status"] == "replayed" and report["native_acceptance"]["status"] == "pass"
@@ -336,35 +364,227 @@ def guest_support(output, cache, originals):
 
 
 def run_guests(output, manifest, context):
-    from m3_ci_guest import execute
-
     staged = output / "staged"
-    verified = provider.verify_native_provider(manifest, ROOT, context["source_commit"])
-    native.stage_supplies(verified, staged)
+    provider.verify_native_provider(manifest, ROOT, context["source_commit"], guest_stage=staged)
+    native.merge_c_supply(staged)
     cache = ROOT / ".cache/guests"
     source = provider.freeze_source(ROOT, context["source_commit"], staged)
     support = guest_support(output, cache, cache / "support")
-    return execute(source, staged, cache, support, output / "guests")
+    return m3_ci_guest.execute(source, staged, cache, support, output / "guests")
 
 
-def replay(output, receipt, token, actual, cases, run_actual, mode):
-    context, head = current_pr(output, token)
+def check_plan(context, mode, profile, plan_id):
+    args = SimpleNamespace(event_name=os.environ["GITHUB_EVENT_NAME"], ref=context["ref"],
+                           event_json=Path(os.environ["GITHUB_EVENT_PATH"]), changed_paths=None)
+    plan = ci_tiers.plan(args)
+    require(plan["plan_id"] == plan_id and plan["m3_mode"] == mode and plan["commit"] == context["source_commit"]
+            and all(plan[key] == value for key, value in ci_profiles.describe(profile, True).items()),
+            "Guest profile differs from the event plan")
+
+
+def supply_binding(context, head, supplies, mode, profile, plan_id):
+    roles, workflow, uploaded = provider.workflow_roles(ROOT, context["source_commit"])
+    require(roles == SUPPLY_ROLES and [row["name"] for row in supplies] == required_names(context, "targeted"),
+            "Expected exactly the six reviewed M3 supply originals")
+    tree = git_read(ROOT, "--no-replace-objects", "rev-parse", context["source_commit"] + "^{tree}").decode().strip()
+    require(re.fullmatch("[0-9a-f]{40}", tree), "Missing tested Git tree")
+    return {**ci_profiles.describe(profile, True), "plan_id": plan_id, "mode": mode, "head": head, "tree": tree,
+            "provider": {key: context[key] for key in RUN_KEYS}, "workflow_sha256": workflow,
+            "oracle_lock_uploaded": uploaded, "release_ready": False,
+            "supplies": [{"id": item["id"], "name": item["name"], "sha256": item["archive"]["sha256"],
+                          "size_bytes": item["archive"]["size_bytes"]} for item in supplies]}
+
+
+def stage_original(role, item, staged, timings):
+    archive = item["archive"]
+    path = Path(archive["path"])
+    before = provider.metadata(path)
+    with timed(timings, "digest/" + role):
+        provider.checked_identity(path, archive)
+    with timed(timings, "catalog/" + role), zipfile.ZipFile(path) as bundle:
+        files = [entry for entry in ci_evidence.members(bundle, native.LIMIT) if not entry.is_dir()]
+    with timed(timings, "stage/" + role):
+        root, records = provider.stage_supply(role, archive, staged)
+        require(files and [entry.file_size for entry in files] == [row["size_bytes"] for row in records]
+                and provider.metadata(path) == before, "Changed or incomplete supply: " + role)
+    return root
+
+
+def prepare_supplies(work, binding, supplies, archive, timings, *, transport_only=False):
+    staged = work / "staged"
+    # The strict qualification subprocess stages all six independently. Only
+    # the original cache paths used by the guest selections must also exist.
+    roots = {role: stage_original(role, item, staged, timings)
+             for role, item in zip(SUPPLY_ROLES, supplies, strict=True)
+             if not transport_only or role in provider.INPUTS}
+    if transport_only:
+        return
+    native.merge_c_supply(staged)
+    commit = binding["provider"]["source_commit"]
+    with timed(timings, "freeze_source"):
+        source = provider.freeze_source(ROOT, commit, staged)
+    with timed(timings, "supply_selection"):
+        lock = native.bind_oracle_lock(roots, source, binding["oracle_lock_uploaded"])
+        args = SimpleNamespace(source_commit=commit, toolchain_archive=archive)
+        refs, handoff, compiler, product = native.supply_selection(args, binding, roots, source, lock)
+    return (dict(supply_root=roots["m3-ubuntu-supply"], product_source=source, supply_refs=refs, handoff=handoff,
+                 provider=binding["provider"], toolchain_archive=compiler), roots["m3-oracle-inputs"], product)
+
+
+def bind_transfer(work, cache, *, producing):
+    transfer = work / "transfer"
+    guests = transfer / "guests"
+    actual, cases = guests / "actual64.json", guests / "cases64.json"
+    endurance, _ = native.supplement_manifest(actual, {"lanes"})
+    selections, _ = native.supplement_manifest(cases, native.ACTUAL_64K_CASE_SCOPES.keys())
+    version = read_json(ROOT / "toolchains/node-oracle.lock.json")["version"]
+    oracle = work / "staged/m3-oracle-inputs/.cache/node-oracle" / version
+    if not (oracle / "executables/linux-arm64/node").is_file():
+        oracle = guests / "node-oracle" / version
+    platform, differential = m3_ci_guest.selected_inputs(
+        cache, work / "guest-support", oracle, work / "staged/m3-npm-inputs/.cache/npm-m3-02", guests)
+    require(selections["platform"]["inputs"] == platform and selections["differential"]["inputs"] == differential,
+            "Guest selections must reference the locked observers and same-attempt caches")
+    seen = {}
+    for scope, lanes in GUEST_SCOPES.items():
+        key = scope.removeprefix("actual_64k_")
+        group = endurance if key == "endurance" else selections[key]
+        require(set(group["lanes"]) == lanes, "Missing selected guest lane: " + key)
+        for lane, pair in group["lanes"].items():
+            directory = guests / lane
+            report_path = directory / "guest.json"
+            require(pair == {"manifest": identity(directory / "manifest.json"), "guest_report": identity(report_path)},
+                    "Unbound guest lane: " + lane)
+            guest = read_json(report_path)
+            report_id = guest["report_id"]
+            require(str(UUID(report_id)) == report_id and guest["manifest"] == pair["manifest"]
+                    and seen.setdefault(report_id, lane) == lane, "Conflicting guest report identity")
+            if lane == "public" and key == "differential":
+                continue
+            image = cache / "build" / report_id / "initramfs.cpio.gz"
+            retained = transfer / "images" / report_id / image.name
+            source, destination = (image, retained) if producing else (retained, image)
+            require(physical(source) == source and physical(destination) == destination
+                    and guest["qemu"]["rootfs"] == {**identity(source), "path": str(image)},
+                    "Missing or mismatched original guest initramfs")
+            destination.parent.mkdir(parents=True, exist_ok=False)
+            # Native replay rejects aliases, including hard links. Retain the
+            # producer original and give the verifier a single-link local file.
+            shutil.copyfile(source, destination)
+            provider.checked_identity(destination, guest["qemu"]["rootfs"])
+    require(len(seen) == 9, "Incomplete guest transfer")
+    return actual, cases
+
+
+def split_guests(output, receipt, binding, supplies, archive, guest_artifact):
+    producing = guest_artifact is None
+    work = ROOT / "out/m3-guest"
+    timings = receipt["timings_seconds"]
+    if producing:
+        require(output == work, "Early guest output must be out/m3-guest")
+    else:
+        require(physical(work) == work, "Expected a fresh physical guest workspace")
+        work.mkdir()
+    cache = ROOT / ".cache/guests"
+    transfer = work / "transfer"
+    receipt["stage"] = "supply-verification"
+    prepared = prepare_supplies(work, binding, supplies, archive, timings,
+                                transport_only=not producing and binding["scope"] == "qualification")
+    with timed(timings, "guest_support"):
+        support = guest_support(work, cache, cache / "support")
+    if producing:
+        receipt["stage"] = "actual-64k-execution"
+        development = "full" if binding["scope"] == "development" else None
+        m3_ci_guest.execute(prepared[0]["product_source"], work / "staged", cache, support, transfer / "guests",
+                            development_profile=development, timings=timings, parallel=True)
+        with timed(timings, "pack"):
+            actual, cases = bind_transfer(work, cache, producing=True)
+            write_json(transfer / "binding.json", binding, exclusive=True)
+        receipt.update(stage="guest-transfer", status="pass", binding=identity(transfer / "binding.json"),
+                       guest_manifests=[identity(actual), identity(cases)])
+        return
+    receipt["stage"] = "guest-transfer"
+    receipt["guest_artifact"] = guest_artifact
+    with timed(timings, "restore"):
+        original = guest_artifact["archive"]
+        path = Path(original["path"])
+        ci_evidence.unpack(path, transfer, native.LIMIT)
+        provider.checked_identity(path, original)
+        require(read_json(transfer / "binding.json") == binding, "Guest plan, run or supply originals changed")
+        actual, cases = bind_transfer(work, cache, producing=False)
+    receipt["guest_manifests"] = [identity(actual), identity(cases)]
+    if binding["scope"] == "development":
+        receipt["stage"] = "guest-readback"
+        verdict = verify_development(output, binding, prepared, actual, cases, receipt)
+        receipt.update(status="pass", stage="verdict", development_evidence=identity(verdict))
+    return actual, cases
+
+
+def verify_development(output, binding, prepared, actual, cases, receipt):
+    import m3_guest_node_replay as short
+
+    inputs, oracle, product = prepared
+    report = {"schema": "qaplet-m3-development-guest.v1", **binding, "provider": {"provider": binding["provider"]},
+              "product": {**product, "source": binding["provider"]["source_commit"]}, "formal_m3": False}
+    endurance, base = native.supplement_manifest(actual, {"lanes"})
+    selections, _ = native.supplement_manifest(cases, native.ACTUAL_64K_CASE_SCOPES.keys())
+    for name, reader in (("endurance", short.verify_endurance), ("public", native.verify_public_contracts),
+                         ("platform", short.verify_platform), ("differential", native.verify_differential)):
+        group = endurance if name == "endurance" else selections[name]
+        with timed(receipt["timings_seconds"], "verify/" + name):
+            if name in ("endurance", "public"):
+                require(name == "endurance" or set(group) == {"lanes"}, "Unexpected guest selection")
+                section = reader(group["lanes"], base, **inputs)
+            else:
+                section = reader(group, base, oracle_root=oracle, **inputs)
+            report["actual_64k_" + name] = section
+    check_guest_verdict(report, actual, cases, receipt["guest_manifests"])
+    verdict = output / "replay/development-guest.json"
+    write_json(verdict, {**report, "status": "pass"}, exclusive=True)
+    return verdict
+
+
+def replay(output, receipt, token, actual, cases, run_actual, mode, phase=None, profile=None, plan_id=None):
+    timings = receipt["timings_seconds"] = {}
+    if phase:
+        require((mode, profile) in (("targeted", "full"), ("functional", "qualification"))
+                and re.fullmatch("[0-9a-f]{64}", plan_id or "") and not (actual or cases or run_actual),
+                "Split replay requires a matching v3 profile and plan, without local supplements")
+        receipt.update(phase=phase, plan_id=plan_id, **ci_profiles.describe(profile, True))
+    else:
+        require(mode != "targeted" and not (profile or plan_id), "Development guests require a split plan")
+    context, head = current_run(output, token, profile)
+    if phase:
+        check_plan(context, mode, profile, plan_id)
     receipt.update(source_commit=context["source_commit"], run_id=context["run_id"], attempt=context["attempt"], mode=mode)
     require(mode in ("functional", "extended") or not (actual or cases or run_actual), "Native replay excludes Full supplements")
     receipt["stage"] = "toolchain"
     archive = provider.selected_file(str(ROOT / ".cache/downloads/cosmocc.zip"), ROOT)
     toolchain = provider.checked_identity(archive, InputLock().component("cosmocc")["archive"])
     receipt["stage"] = "catalog"
-    names = required_names(context, mode)
-    rows, catalog_ref = catalog(output, context, token, names)
-    selected = select(context, head, rows, names)
+    names = required_names(context, "targeted" if phase == "guest" else mode)
+    if phase == "verify":
+        names.append(f"m3-guest-{context['source_commit']}-{context['attempt']}")
+    with timed(timings, "catalog"):
+        rows, catalog_ref = catalog(output, context, token, names)
+        selected = select(context, head, rows, names)
     receipt["stage"] = "download"
-    originals = download(output, selected, token)
+    with timed(timings, "download"):
+        originals = download(output, selected, token)
+    receipt["download_bytes"] = sum(item["archive"]["size_bytes"] for item in originals)
+    guest_artifact = originals.pop() if phase == "verify" else None
     extended = [item for item in originals if item["name"].startswith("m3-soak-")]
     native_inputs = [item for item in originals if not item["name"].startswith("m3-soak-")]
     manifest = output / "provider.json"
     write_json(manifest, {"schema_version": 1, **context, "provider_catalog": catalog_ref,
                           "artifacts": native_inputs}, exclusive=True)
+    if phase:
+        supplies = originals[:len(SUPPLY_ROLES)]
+        binding = supply_binding(context, head, supplies, mode, profile, plan_id)
+        pair = split_guests(output, receipt, binding, supplies, archive, guest_artifact)
+        if phase == "guest" or mode == "targeted":
+            return
+        actual, cases = pair
     supplements = []
     if mode == "extended":
         write_json(output / "extended.json", {"schema_version": 1, **context, "provider_catalog": catalog_ref,
@@ -381,7 +601,8 @@ def replay(output, receipt, token, actual, cases, run_actual, mode):
     if actual and cases:
         receipt["guest_manifests"] = [identity(actual), identity(cases)]
         supplements.extend(("--actual-64k-manifest", str(actual), "--actual-64k-cases-manifest", str(cases)))
-    with (output / "reader.stdout.log").open("xb") as stdout, (output / "reader.stderr.log").open("xb") as stderr:
+    with timed(timings, "native_reader"), (output / "reader.stdout.log").open("xb") as stdout, \
+            (output / "reader.stderr.log").open("xb") as stderr:
         result = subprocess.run(
             [sys.executable, "-B", str(ROOT / "scripts/evidence_m3_native.py"), "--repo", str(ROOT),
              "--manifest", str(manifest), "--source-commit", context["source_commit"], "--toolchain-archive", str(archive),
@@ -410,7 +631,10 @@ def main():
     parser.add_argument("--actual-64k-manifest", type=Path)
     parser.add_argument("--actual-64k-cases-manifest", type=Path)
     parser.add_argument("--run-actual-64k", action="store_true")
-    parser.add_argument("--mode", choices=("native", "functional", "extended"), default="extended")
+    parser.add_argument("--mode", choices=("targeted", "native", "functional", "extended"), default="extended")
+    parser.add_argument("--phase", choices=("guest", "verify"))
+    parser.add_argument("--validation-profile", choices=("full", "qualification"))
+    parser.add_argument("--plan-id")
     args = parser.parse_args()
     output = args.output_dir.absolute()
     token = os.environ.pop("GITHUB_TOKEN", "")
@@ -426,7 +650,7 @@ def main():
     try:
         require(token and token.isascii() and not any(char.isspace() for char in token), "Invalid Actions read token")
         replay(output, receipt, token, args.actual_64k_manifest, args.actual_64k_cases_manifest,
-               args.run_actual_64k, args.mode)
+               args.run_actual_64k, args.mode, args.phase, args.validation_profile, args.plan_id)
     except Exception as error:
         receipt["error_type"] = type(error).__name__
         # Preserve the failing check without recording signed URLs or request headers.

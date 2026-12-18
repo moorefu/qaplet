@@ -1,5 +1,5 @@
 {
-  "name": "M3 acceptance evidence",
+  "name": "Runtime verification and manual endurance",
   "on": {
     "workflow_call": {
       "outputs": {
@@ -39,7 +39,11 @@
         "m3_mode": "${{ steps.plan.outputs.m3_mode }}",
         "m3_groups": "${{ steps.plan.outputs.m3_groups }}",
         "m3_matrix": "${{ steps.plan.outputs.m3_matrix }}",
-        "plan_id": "${{ steps.plan.outputs.plan_id }}"
+        "plan_id": "${{ steps.plan.outputs.plan_id }}",
+        "run_crypto": "${{ steps.plan.outputs.run_crypto }}",
+        "validation_profile": "${{ steps.plan.outputs.validation_profile }}",
+        "scope": "${{ steps.plan.outputs.scope }}",
+        "policy_version": "${{ steps.plan.outputs.policy_version }}"
       },
       "steps": [
         {
@@ -91,7 +95,10 @@
       "outputs": {
         "artifact-id": "${{ steps.upload-supply.outputs.artifact-id }}",
         "sdk-artifact-id": "${{ steps.upload-sdk.outputs.artifact-id }}",
-        "c-artifact-id": "${{ steps.upload-c-supply.outputs.artifact-id }}"
+        "c-artifact-id": "${{ steps.upload-c-supply.outputs.artifact-id }}",
+        "crypto-sha256": "${{ steps.crypto.outputs.sha256 }}",
+        "npm-artifact-id": "${{ steps.upload-npm.outputs.artifact-id }}",
+        "lineage-sha256": "${{ steps.seal.outputs.lineage-sha256 }}"
       },
       "steps": [
         {
@@ -148,196 +155,222 @@
         {
           "name": "Bind the portable supply to the workflow commit",
           "id": "seal",
-          "run": "python scripts/m3_ci.py seal --supply out/m3-ci/supply --commit ${{ github.sha }}"
+          "run": "python scripts/m3_ci.py seal --supply out/m3-ci/supply --commit ${{ github.sha }}\necho \"lineage-sha256=$(sha256sum out/m3-ci/supply/lineage.json | cut -d ' ' -f1)\" >> \"$GITHUB_OUTPUT\""
         },
         {
           "name": "Build the package-external endurance Host",
-          "run": "python scripts/sdk_node_endurance.py build --handoff out/m3-ci/supply/lineage.json --supplier out/m3-ci/supply/sdk/build.json --archive out/m3-ci/supply/sdk/artifacts/qaplet-sdk.zip --output-dir out/m3-ci/supply/endurance"
+          "run": "python scripts/sdk_node_endurance.py build --handoff out/m3-ci/supply/lineage.json --supplier out/m3-ci/supply/sdk/build.json --archive out/m3-ci/supply/sdk/artifacts/qaplet-sdk.zip --output-dir out/m3-ci/supply/endurance",
+          "if": "${{ needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'endurance') }}"
         },
         {
           "name": "Build the historical public C9 fixture",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && needs.m3-plan.outputs.m3_mode != 'targeted' }}",
           "run": "python scripts/sdk_m2_cycles.py build --producer out/m3-ci/supply/sdk/build.json --supplied out/m3-ci/supply/sdk/artifacts --output-dir out/m3-ci/supply/m2-cycles/artifacts --report out/m3-ci/supply/m2-cycles/build.json"
         },
         {
           "name": "Build the sealed-package public C process-view consumer",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'process')) }}",
           "run": "python scripts/m3_ci.py build-process-view-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package EventEmitter listener consumer",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted') }}",
           "run": "python scripts/m3_ci.py build-event-listeners-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the controlled EventEmitter warning retirement consumer",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted') }}",
           "run": "python scripts/m3_ci.py build-event-warning-retirement --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package process diagnostic consumers",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted') }}",
           "run": "python scripts/m3_ci.py build-process-diagnostics --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public TTY C consumer",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'terminal')) }}",
           "run": "python scripts/m3_ci.py build-tty-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package non-TTY Readline C consumer",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'terminal')) }}",
           "run": "python scripts/m3_ci.py build-readline-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package Readline terminal consumers",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'terminal')) }}",
           "run": "python scripts/m3_ci.py build-readline-terminal --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public C checkpoint consumers",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'engine')) }}",
           "run": "python scripts/m3_ci.py build-checkpoint-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public Path/URL C consumer",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'files')) }}",
           "run": "python scripts/m3_ci.py build-path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build sealed Path/URL heap pressure and wrapped GC Hosts",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted') }}",
           "run": "python scripts/m3_ci.py build-path-url-engine-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public C format Host",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'modules')) }}",
           "run": "python scripts/m3_ci.py build-format-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build sealed-package controlled C format fault Hosts",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted') }}",
           "run": "python scripts/m3_ci.py build-format-faults-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build sealed exit and finish C Hosts",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted') }}",
           "run": "python scripts/m3_ci.py build-exit-finish-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public C exception contracts",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted') }}",
           "run": "python scripts/m3_ci.py build-exception-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build package-external mixed-resource Host",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || needs.m3-plan.outputs.validation_profile == 'full') }}",
           "run": "python scripts/m3_ci.py build-resource-termination-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public C JSON consumer",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'modules')) }}",
           "run": "python scripts/m3_ci.py build-json-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public Abort/EventTarget C consumer",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted') }}",
           "run": "python scripts/m3_ci.py build-abort-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build sealed Abort engine first-cause and wrapped GC Hosts",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'engine')) }}",
           "run": "python scripts/m3_ci.py build-abort-engine-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public C resolver consumer",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'modules')) }}",
           "run": "python scripts/m3_ci.py build-package-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the controlled package resolver allocation fault consumer",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted') }}",
           "run": "python scripts/m3_ci.py build-package-controlled-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public C filesystem consumer",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'files')) }}",
           "run": "python scripts/m3_ci.py build-files-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public Buffer C consumer",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'buffer-stream')) }}",
           "run": "python scripts/m3_ci.py build-buffer-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public C Writable and Readable consumers",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'buffer-stream')) }}",
           "run": "python scripts/m3_ci.py build-stream-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the public C Duplex and Stream composition budget consumers",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'buffer-stream')) }}",
           "run": "python scripts/m3_ci.py build-stream-budget-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public C standard-stream consumers",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'process')) }}",
           "run": "python scripts/m3_ci.py build-stdio-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public C util and console consumers",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'terminal')) }}",
           "run": "python scripts/m3_ci.py build-util-console-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the package-external synchronous filesystem C consumers",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'files')) }}",
           "run": "python scripts/m3_ci.py build-sync-files-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the package-external native async file consumer",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'files')) }}",
           "run": "python scripts/m3_ci.py build-async-files-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the package-external CJS and staged interop C consumers",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'modules')) }}",
           "run": "python scripts/m3_ci.py build-cjs-interop-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed CJS allocation and uncertain close fault consumers",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted') }}",
           "run": "python scripts/m3_ci.py build-cjs-controlled-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the package-external Commander Host",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'applications')) }}",
           "run": "python scripts/m3_ci.py build-commander-host --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the package-external execution control C consumers",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted') }}",
           "run": "python scripts/m3_ci.py build-execution-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the package-external managed child C Host",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'process')) }}",
           "run": "python scripts/m3_ci.py build-child-sdk-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the sealed-package public builtin capability consumer",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'sdk')) }}",
           "run": "python scripts/m3_ci.py build-builtin-capabilities --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the package-external explicit signal consumers",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'process')) }}",
           "run": "python scripts/m3_ci.py build-signals-c --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
           "name": "Build the package-external Node entry and relocation consumers",
-          "if": "${{ !cancelled() && steps.seal.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'sdk')) }}",
           "run": "python scripts/m3_ci.py build-relocated --supply out/m3-ci/supply --commit ${{ github.sha }}"
+        },
+        {
+          "name": "Acquire and verify the seven original npm packages and metadata",
+          "id": "fetch-npm",
+          "if": "${{ !cancelled() && (needs.m3-plan.outputs.run_crypto == 'true' || needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'applications')) }}",
+          "run": "python scripts/npm_inputs.py fetch --cache .cache/npm-m3-02 --report out/m3-ci/npm/acquisition.json"
+        },
+        {
+          "id": "upload-npm",
+          "if": "${{ !cancelled() && steps.fetch-npm.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'applications')) }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-npm-inputs-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/npm/acquisition.json\n.cache/npm-m3-02/*.tgz\n.cache/npm-m3-02/*.json",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "include-hidden-files": true
+          }
+        },
+        {
+          "name": "Package the opt-in preview once on Ubuntu",
+          "id": "crypto",
+          "shell": "bash",
+          "if": "${{ needs.m3-plan.outputs.run_crypto == 'true' }}",
+          "run": "set -eu\npython scripts/ci_preview.py --mode \"${{ needs.m3-plan.outputs.m3_mode }}\" --output out/m3-ci/preview\npython scripts/m3_ci.py package-crypto --preview out/m3-ci/preview --supply out/m3-ci/supply >> \"$GITHUB_OUTPUT\""
         },
         {
           "id": "upload-supply",
@@ -345,7 +378,7 @@
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-ubuntu-supply-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-ci/supply/\n!out/m3-ci/supply/sdk/**\n!out/m3-ci/supply/execution-c/**\n!out/m3-ci/supply/exit-finish-c/**\n!out/m3-ci/supply/process-diagnostics/**\n!out/m3-ci/supply/util-console-c/**",
+            "path": "out/m3-ci/supply/\n!out/m3-ci/supply/sdk/**\n!out/m3-ci/supply/execution-c/**\n!out/m3-ci/supply/exit-finish-c/**\n!out/m3-ci/supply/process-diagnostics/**\n!out/m3-ci/supply/util-console-c/**\n!out/m3-ci/supply/checkpoint-c/**\n!out/m3-ci/supply/abort-engine-c/**",
             "if-no-files-found": "error",
             "retention-days": 7,
             "include-hidden-files": true
@@ -369,7 +402,7 @@
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-ubuntu-c-supply-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-ci/supply/execution-c/\nout/m3-ci/supply/exit-finish-c/\nout/m3-ci/supply/process-diagnostics/\nout/m3-ci/supply/util-console-c/",
+            "path": "out/m3-ci/supply/execution-c/\nout/m3-ci/supply/exit-finish-c/\nout/m3-ci/supply/process-diagnostics/\nout/m3-ci/supply/util-console-c/\nout/m3-ci/supply/checkpoint-c/\nout/m3-ci/supply/abort-engine-c/",
             "if-no-files-found": "error",
             "retention-days": 7,
             "include-hidden-files": true
@@ -380,7 +413,7 @@
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-ubuntu-failed-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-ci/",
+            "path": "out/m3-ci/\n!out/m3-ci/preview/**/*.com\n!out/m3-ci/supply/app-host.com",
             "if-no-files-found": "error",
             "retention-days": 7,
             "include-hidden-files": true
@@ -395,7 +428,6 @@
       "timeout-minutes": 25,
       "outputs": {
         "artifact-id": "${{ steps.upload-oracle.outputs.artifact-id }}",
-        "npm-artifact-id": "${{ steps.upload-npm.outputs.artifact-id }}",
         "typescript-artifact-id": "${{ steps.upload-typescript.outputs.artifact-id }}"
       },
       "steps": [
@@ -428,27 +460,9 @@
           }
         },
         {
-          "name": "Acquire and verify the seven original npm packages and metadata",
-          "id": "fetch-npm",
-          "if": "${{ !cancelled() }}",
-          "run": "python scripts/npm_inputs.py fetch --cache .cache/npm-m3-02 --report out/m3-ci/npm/acquisition.json"
-        },
-        {
-          "id": "upload-npm",
-          "if": "${{ !cancelled() && steps.fetch-npm.outcome == 'success' }}",
-          "uses": "actions/upload-artifact@v7",
-          "with": {
-            "name": "m3-npm-inputs-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-ci/npm/acquisition.json\n.cache/npm-m3-02/*.tgz\n.cache/npm-m3-02/*.json",
-            "if-no-files-found": "error",
-            "retention-days": 7,
-            "include-hidden-files": true
-          }
-        },
-        {
           "name": "Verify the pinned TypeScript compiler for SDK declaration validation",
           "id": "fetch-typescript",
-          "if": "${{ !cancelled() }}",
+          "if": "${{ !cancelled() && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'sdk')) }}",
           "run": "python scripts/m3_ci.py typescript-inputs --cache .cache/typescript-m3 --output out/m3-ci/typescript --fetch"
         },
         {
@@ -469,7 +483,7 @@
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-oracle-failed-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-ci/oracle/\nout/m3-ci/npm/\nout/m3-ci/typescript/",
+            "path": "out/m3-ci/oracle/\nout/m3-ci/typescript/",
             "if-no-files-found": "error",
             "retention-days": 7
           }
@@ -482,7 +496,7 @@
         "supply",
         "oracle-inputs"
       ],
-      "if": "${{ needs.m3-plan.outputs.m3_mode == 'targeted' && needs.m3-plan.outputs.m3_groups != '' && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' && needs.oracle-inputs.outputs.artifact-id != '' && needs.oracle-inputs.outputs.npm-artifact-id != '' && needs.oracle-inputs.outputs.typescript-artifact-id != '' }}",
+      "if": "${{ needs.m3-plan.outputs.m3_mode == 'targeted' && needs.m3-plan.outputs.m3_groups != '' && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' && needs.oracle-inputs.outputs.artifact-id != '' && (!contains(needs.m3-plan.outputs.m3_groups, 'applications') || needs.supply.outputs.npm-artifact-id != '') && (!contains(needs.m3-plan.outputs.m3_groups, 'sdk') || needs.oracle-inputs.outputs.typescript-artifact-id != '') }}",
       "runs-on": "${{ matrix.runner }}",
       "timeout-minutes": 70,
       "strategy": {
@@ -539,9 +553,10 @@
           "id": "download-npm",
           "uses": "actions/download-artifact@v8",
           "with": {
-            "artifact-ids": "${{ needs.oracle-inputs.outputs.npm-artifact-id }}",
+            "artifact-ids": "${{ needs.supply.outputs.npm-artifact-id }}",
             "path": "."
-          }
+          },
+          "if": "${{ contains(needs.m3-plan.outputs.m3_groups, 'applications') }}"
         },
         {
           "id": "download-typescript",
@@ -549,14 +564,17 @@
           "with": {
             "artifact-ids": "${{ needs.oracle-inputs.outputs.typescript-artifact-id }}",
             "path": "."
-          }
+          },
+          "if": "${{ contains(needs.m3-plan.outputs.m3_groups, 'sdk') }}"
         },
         {
           "name": "Run selected M3 groups",
           "env": {
-            "M3_GROUPS": "${{ needs.m3-plan.outputs.m3_groups }}"
+            "M3_GROUPS": "${{ needs.m3-plan.outputs.m3_groups }}",
+            "QAPLET_CRYPTO_REQUIRED": "${{ needs.m3-plan.outputs.run_crypto }}",
+            "QAPLET_CRYPTO_SHA256": "${{ needs.supply.outputs.crypto-sha256 }}"
           },
-          "run": "python scripts/m3_ci.py groups --groups \"${{ runner.os == 'Windows' && '$env:M3_GROUPS' || '$M3_GROUPS' }}\" --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json --npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json --typescript-archive .cache/typescript-m3/typescript-6.0.3.tgz --typescript-receipt out/m3-ci/typescript/acquisition.json"
+          "run": "python scripts/m3_ci.py groups --groups \"${{ runner.os == 'Windows' && '$env:M3_GROUPS' || '$M3_GROUPS' }}\" --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json --npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json --typescript-archive .cache/typescript-m3/typescript-6.0.3.tgz --typescript-receipt out/m3-ci/typescript/acquisition.json --development-profile ${{ needs.m3-plan.outputs.validation_profile }} --policy-version ${{ needs.m3-plan.outputs.policy_version }} --plan-scope ${{ needs.m3-plan.outputs.scope }} --plan-id ${{ needs.m3-plan.outputs.plan_id }}"
         },
         {
           "if": "${{ always() }}",
@@ -565,6 +583,27 @@
             "name": "m3-targeted-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
             "path": "out/m3-ci/results/\n.cache/node-oracle/v24.21.0/executables/${{ matrix.target }}/",
             "include-hidden-files": true,
+            "if-no-files-found": "error",
+            "retention-days": 7
+          },
+          "id": "originals"
+        },
+        {
+          "id": "summary",
+          "run": "python scripts/ci_targeted.py",
+          "env": {
+            "CI_JOB_RESULTS": "${{ toJSON(needs) }}",
+            "M3_TARGET": "${{ matrix.target }}",
+            "M3_RUNNER": "${{ matrix.runner }}",
+            "ARCHIVE_ID": "${{ steps.originals.outputs.artifact-id }}",
+            "ARCHIVE_DIGEST": "${{ steps.originals.outputs.artifact-digest }}"
+          }
+        },
+        {
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-summary-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}-${{ steps.summary.outputs.sha256 }}",
+            "path": "out/m3-summary/summary.json",
             "if-no-files-found": "error",
             "retention-days": 7
           }
@@ -648,7 +687,11 @@
         {
           "name": "Run startup",
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
-          "run": "python scripts/m3_ci.py run --lane startup --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/startup"
+          "run": "python scripts/m3_ci.py run --lane startup --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/startup",
+          "env": {
+            "QAPLET_CRYPTO_REQUIRED": "${{ needs.m3-plan.outputs.run_crypto }}",
+            "QAPLET_CRYPTO_SHA256": "${{ needs.supply.outputs.crypto-sha256 }}"
+          }
         },
         {
           "name": "Run legacy",
@@ -719,9 +762,9 @@
         {
           "id": "download-npm",
           "uses": "actions/download-artifact@v8",
-          "if": "${{ !cancelled() && needs.oracle-inputs.outputs.npm-artifact-id != '' }}",
+          "if": "${{ !cancelled() && needs.supply.outputs.npm-artifact-id != '' }}",
           "with": {
-            "artifact-ids": "${{ needs.oracle-inputs.outputs.npm-artifact-id }}",
+            "artifact-ids": "${{ needs.supply.outputs.npm-artifact-id }}",
             "path": "."
           }
         },
@@ -1059,14 +1102,137 @@
         }
       ]
     },
+    "early-guest": {
+      "needs": [
+        "m3-plan",
+        "supply",
+        "oracle-inputs"
+      ],
+      "if": "${{ ((needs.m3-plan.outputs.m3_mode == 'targeted' && needs.m3-plan.outputs.validation_profile == 'full') || needs.m3-plan.outputs.m3_mode == 'functional') && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' && needs.supply.outputs.npm-artifact-id != '' && needs.oracle-inputs.outputs.artifact-id != '' && needs.oracle-inputs.outputs.typescript-artifact-id != '' }}",
+      "runs-on": "ubuntu-22.04",
+      "timeout-minutes": 170,
+      "permissions": {
+        "contents": "read",
+        "actions": "read"
+      },
+      "outputs": {
+        "plan_id": "${{ steps.replay.outputs.plan_id }}",
+        "mode": "${{ steps.replay.outputs.mode }}"
+      },
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false,
+            "fetch-depth": 0
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "name": "Verify locked compiler archive",
+          "run": "python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/replay-input.json"
+        },
+        {
+          "name": "Install the locked QEMU major/minor runtime with repository caches",
+          "run": "mkdir -p .cache/apt/cache/archives/partial .cache/apt/lists/partial\nsudo apt-get -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" update\nsudo apt-get -y --no-install-recommends -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" install qemu-system-arm"
+        },
+        {
+          "name": "Select the fixed same-repository guest input supply",
+          "id": "guest-input-plan",
+          "run": "python scripts/guest_inputs.py plan --config guests/ci-inputs.json --github-output \"$GITHUB_OUTPUT\" --report out/guest-inputs/supply-plan.json"
+        },
+        {
+          "name": "Read the pinned guest input commit from this repository",
+          "id": "guest-input-checkout",
+          "uses": "actions/checkout@v7",
+          "with": {
+            "repository": "${{ github.repository }}",
+            "ref": "${{ steps.guest-input-plan.outputs.source_commit }}",
+            "path": ".cache/guest-base",
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Read the locked M3 observer and Oracle inputs",
+          "uses": "actions/checkout@v7",
+          "with": {
+            "repository": "${{ github.repository }}",
+            "ref": "d656f4423fc8db0e676cbac9d3a95d7a84b1860b",
+            "path": ".cache/guests",
+            "persist-credentials": false
+          }
+        },
+        {
+          "name": "Verify and explicitly import the complete locked guest profile",
+          "env": {
+            "CI_GUEST_INPUT_COMMIT": "${{ steps.guest-input-plan.outputs.source_commit }}"
+          },
+          "run": "python scripts/guest_inputs.py import --source-dir .cache/guest-base --source-commit \"$CI_GUEST_INPUT_COMMIT\" --cache .cache/guests --page-size 65536 --report out/guest-inputs/supply-import.json"
+        },
+        {
+          "name": "Prepare verified guest kernel and userland offline",
+          "run": "python scripts/arm64_guest.py prepare --cache .cache/guests --page-size 65536 --report out/guest-inputs/prepared.json"
+        },
+        {
+          "id": "replay",
+          "name": "Run the selected 64 KiB guest contracts from Ubuntu supply",
+          "shell": "bash",
+          "env": {
+            "GITHUB_TOKEN": "${{ github.token }}",
+            "PLAN_ID": "${{ needs.m3-plan.outputs.plan_id }}",
+            "M3_MODE": "${{ needs.m3-plan.outputs.m3_mode }}",
+            "VALIDATION_PROFILE": "${{ needs.m3-plan.outputs.validation_profile }}"
+          },
+          "run": "python scripts/ci_m3_replay.py --mode \"$M3_MODE\" --phase guest --output-dir out/m3-guest --validation-profile \"$VALIDATION_PROFILE\" --plan-id \"$PLAN_ID\"\nprintf 'plan_id=%s\\nmode=%s\\n' \"$PLAN_ID\" \"$M3_MODE\" >> \"$GITHUB_OUTPUT\""
+        },
+        {
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-guest-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-guest/transfer/",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "include-hidden-files": true
+          }
+        },
+        {
+          "if": "${{ always() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-guest-diagnostics-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/replay-input.json\nout/guest-inputs/\nout/m3-guest/*.json\nout/m3-guest/*.log",
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        },
+        {
+          "if": "${{ failure() && steps.replay.outcome == 'failure' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-guest-failed-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-guest/receipt.json\nout/m3-guest/transfer/guests/",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "include-hidden-files": true
+          }
+        }
+      ]
+    },
     "pr-replay": {
       "needs": [
         "m3-plan",
         "native",
-        "extended-endurance"
+        "extended-endurance",
+        "targeted",
+        "early-guest"
       ],
-      "if": "${{ always() && !cancelled() && github.event_name == 'pull_request' && (needs.m3-plan.outputs.m3_mode == 'functional' || contains(github.event.pull_request.labels.*.name, 'ci:full-replay')) && needs.m3-plan.result == 'success' && needs.native.result == 'success' && (needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'functional') && needs.extended-endurance.result == 'skipped' }}",
-      "runs-on": "${{ needs.m3-plan.outputs.m3_mode == 'functional' && 'ubuntu-22.04' || 'ubuntu-24.04' }}",
+      "if": "${{ always() && !cancelled() && needs.m3-plan.result == 'success' && needs.extended-endurance.result == 'skipped' && ((needs.early-guest.result == 'success' && (((needs.m3-plan.outputs.m3_mode == 'targeted' && needs.m3-plan.outputs.validation_profile == 'full') && needs.targeted.result == 'success') || (needs.m3-plan.outputs.m3_mode == 'functional' && needs.native.result == 'success'))) || ((needs.m3-plan.outputs.m3_mode == 'native' && github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full-replay')) && needs.native.result == 'success')) }}",
+      "runs-on": "${{ needs.early-guest.result == 'success' && 'ubuntu-22.04' || 'ubuntu-24.04' }}",
       "timeout-minutes": 170,
       "permissions": {
         "contents": "read",
@@ -1097,13 +1263,13 @@
         {
           "name": "Install the locked QEMU major/minor runtime with repository caches",
           "run": "mkdir -p .cache/apt/cache/archives/partial .cache/apt/lists/partial\nsudo apt-get -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" update\nsudo apt-get -y --no-install-recommends -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" install qemu-system-arm",
-          "if": "${{ needs.m3-plan.outputs.m3_mode == 'functional' }}"
+          "if": "${{ needs.early-guest.result == 'success' }}"
         },
         {
           "name": "Select the fixed same-repository guest input supply",
           "id": "guest-input-plan",
           "run": "python scripts/guest_inputs.py plan --config guests/ci-inputs.json --github-output \"$GITHUB_OUTPUT\" --report out/guest-inputs/supply-plan.json",
-          "if": "${{ needs.m3-plan.outputs.m3_mode == 'functional' }}"
+          "if": "${{ needs.early-guest.result == 'success' }}"
         },
         {
           "name": "Read the pinned guest input commit from this repository",
@@ -1115,7 +1281,7 @@
             "path": ".cache/guest-base",
             "persist-credentials": false
           },
-          "if": "${{ needs.m3-plan.outputs.m3_mode == 'functional' }}"
+          "if": "${{ needs.early-guest.result == 'success' }}"
         },
         {
           "name": "Read the locked M3 observer and Oracle inputs",
@@ -1126,7 +1292,7 @@
             "path": ".cache/guests",
             "persist-credentials": false
           },
-          "if": "${{ needs.m3-plan.outputs.m3_mode == 'functional' }}"
+          "if": "${{ needs.early-guest.result == 'success' }}"
         },
         {
           "name": "Verify and explicitly import the complete locked guest profile",
@@ -1134,23 +1300,24 @@
             "CI_GUEST_INPUT_COMMIT": "${{ steps.guest-input-plan.outputs.source_commit }}"
           },
           "run": "python scripts/guest_inputs.py import --source-dir .cache/guest-base --source-commit \"$CI_GUEST_INPUT_COMMIT\" --cache .cache/guests --page-size 65536 --report out/guest-inputs/supply-import.json",
-          "if": "${{ needs.m3-plan.outputs.m3_mode == 'functional' }}"
+          "if": "${{ needs.early-guest.result == 'success' }}"
         },
         {
           "name": "Prepare verified guest kernel and userland offline",
           "run": "python scripts/arm64_guest.py prepare --cache .cache/guests --page-size 65536 --report out/guest-inputs/prepared.json",
-          "if": "${{ needs.m3-plan.outputs.m3_mode == 'functional' }}"
+          "if": "${{ needs.early-guest.result == 'success' }}"
         },
         {
           "id": "replay",
-          "name": "Replay the five native targets and all selected Full supplements",
+          "name": "Verify the selected guest originals and qualification native evidence",
           "shell": "bash",
           "env": {
             "GITHUB_TOKEN": "${{ github.token }}",
             "PLAN_ID": "${{ needs.m3-plan.outputs.plan_id }}",
-            "M3_MODE": "${{ needs.m3-plan.outputs.m3_mode }}"
+            "M3_MODE": "${{ needs.m3-plan.outputs.m3_mode }}",
+            "VALIDATION_PROFILE": "${{ needs.m3-plan.outputs.validation_profile }}"
           },
-          "run": "args=(--mode \"$M3_MODE\")\nif [[ \"$M3_MODE\" == functional ]]; then args+=(--run-actual-64k); fi\npython scripts/ci_m3_replay.py --output-dir out/m3-replay \"${args[@]}\"\nprintf 'plan_id=%s\\nmode=%s\\n' \"$PLAN_ID\" \"$M3_MODE\" >> \"$GITHUB_OUTPUT\""
+          "run": "if [[ \"$M3_MODE\" == native ]]; then\n  python scripts/ci_m3_replay.py --mode native --output-dir out/m3-replay\nelse\n  python scripts/ci_m3_replay.py --mode \"$M3_MODE\" --phase verify --output-dir out/m3-replay --validation-profile \"$VALIDATION_PROFILE\" --plan-id \"$PLAN_ID\"\nfi\nprintf 'plan_id=%s\\nmode=%s\\n' \"$PLAN_ID\" \"$M3_MODE\" >> \"$GITHUB_OUTPUT\""
         },
         {
           "if": "${{ always() }}",
@@ -1166,6 +1333,7 @@
     },
     "m3-gate": {
       "needs": [
+        "early-guest",
         "pr-replay",
         "m3-plan",
         "supply",
@@ -1195,11 +1363,21 @@
           }
         },
         {
+          "if": "${{ needs.m3-plan.outputs.m3_mode == 'targeted' }}",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "pattern": "m3-summary-*-${{ github.sha }}-${{ github.run_attempt }}-*",
+            "path": "out/m3-summaries",
+            "merge-multiple": false
+          }
+        },
+        {
           "id": "gate",
           "name": "Check all selected M3 job results against the plan",
           "shell": "bash",
           "env": {
-            "CI_JOB_RESULTS": "${{ toJSON(needs) }}"
+            "CI_JOB_RESULTS": "${{ toJSON(needs) }}",
+            "GITHUB_TOKEN": "${{ github.token }}"
           },
           "run": "python scripts/ci_tiers.py m3-gate --github-output \"$GITHUB_OUTPUT\" --report out/m3-gate/gate.json"
         },
@@ -1208,12 +1386,16 @@
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-gate-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-gate/gate.json",
+            "path": "out/m3-gate/",
             "if-no-files-found": "error",
             "retention-days": 7
           }
         }
-      ]
+      ],
+      "permissions": {
+        "contents": "read",
+        "actions": "read"
+      }
     }
   }
 }

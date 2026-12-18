@@ -148,8 +148,8 @@
     },
     {
       "path": "scripts/evidence.py",
-      "sha256": "ca095533f951d7174047dd49ef2693465bd20ccbbb962872721ce3cb65bc4592",
-      "size_bytes": 7833
+      "sha256": "6e009d8b986ae2223056421f5f085d72b4da0a015746af6cab73d0cd3722543e",
+      "size_bytes": 6628
     },
     {
       "path": "scripts/foundation.py",

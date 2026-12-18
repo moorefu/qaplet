@@ -9,7 +9,7 @@ import posixpath
 from build_ape import BuildError, identity
 from core_gate import Evidence, interval, normalized, require, same, unique
 from input_lock import loader_inputs, component, consume_identity
-from startup import check_ci_commit, loader_bundle, needs_portable_loader
+from startup import loader_bundle, needs_portable_loader
 import sdk
 import sdk_m2_example
 
@@ -18,10 +18,10 @@ TARGETS = (("linux-x86_64", "Linux", "x86_64"), ("windows-x86_64", "Windows", "x
            ("linux-aarch64", "Linux", "aarch64"))
 
 
-def catalog(host):
+def catalog(host, *, development=False):
     """Expected behavior comes from the same public-process contract as run."""
     result = []
-    for suffix, arguments, output in sdk.HOST_CASES:
+    for suffix, arguments, output in sdk.native_host_cases(development):
         if suffix == "m3-execfile-held" and host.get("os") == "Windows":
             continue
         if suffix == "facts":
@@ -100,9 +100,11 @@ def validate_timeout(case_id, case, command, host):
                 "Native explicit deadline differs from authoritative catalog")
 
 
-def validate_native(args, incoming, producer, selected, evidence, directory):
+def validate_native(args, incoming, producer, selected, evidence, directory, *, validation=None):
+    sdk.check_validation(incoming, validation)
+    development = bool(validation and validation["validation_scope"] == "development")
     consume_identity(incoming, {})
-    check_ci_commit(producer, incoming)
+    sdk.check_sdk_execution(producer, incoming, validation)
     consumer = incoming.get("consumer_identity", {})
     require(consumer.get("contract") == sdk.consumer_contract(), "Native consumer helper/test/calling catalog identity differs")
     retained = unique(consumer.get("inputs", []), "file")
@@ -132,7 +134,7 @@ def validate_native(args, incoming, producer, selected, evidence, directory):
         require(same(artifact, supplied[name]) and artifact.get("sha256_after") == artifact["sha256"],
                 "Native APE bytes changed/differ from supplied producer: " + name)
     cases = unique(incoming["cases"], "case_id")
-    expected = catalog(host)
+    expected = catalog(host, development=development)
     require(set(cases) == {item[0] for item in expected}, "Complete authoritative SDK/CLI/application catalog required")
     required_cases, unavailable = [], []
     for case_id, name, arguments, code, output, error, contains in expected:
@@ -232,8 +234,12 @@ def validate_native(args, incoming, producer, selected, evidence, directory):
         require(not immediate or elapsed < 2, "CLI unsettled entry did not fail immediately")
     require(incoming["required_cases"] == required_cases and incoming["unavailable_cases"] == unavailable,
             "Native required/unavailable catalog differs")
-    minimum = 1000 if (host["os"], host["execution_arch"]) == ("Linux", "x86_64") else 100
     lifecycle = incoming["lifecycle"]
+    if development:
+        require(lifecycle == {"status": "not_selected", "reason": "Fixed SDK loops require qualification"},
+                "Development SDK sample cannot claim a lifecycle loop")
+        return lifecycle
+    minimum = 1000 if (host["os"], host["execution_arch"]) == ("Linux", "x86_64") else 100
     require(lifecycle["case_id"] == "qaplet-host.lifetime" and lifecycle["status"] == "pass" and
             lifecycle["minimum_cycles"] == minimum and lifecycle["completed_cycles"] == 1000 and
             lifecycle["completed_cycles"] >= minimum, "Insufficient actual create/close/destroy lifecycle evidence")
@@ -241,11 +247,19 @@ def validate_native(args, incoming, producer, selected, evidence, directory):
 
 
 def matrix(args, report, directory):
+    validation = sdk.validation_identity(args)
     targets = TARGETS[:1] if args.profile == "fast" else TARGETS
     if args.target_plan:
         from ci_tiers import native_targets
         require(args.profile == "cross", "Target plan requires Cross profile")
         selected_targets = native_targets(args.target_plan)
+        if validation:
+            plan = sdk.read_json(args.target_plan)
+            require(plan.get("scope") == validation["validation_scope"] and
+                    all(plan.get(key) == validation[key] for key in ("policy_version", "validation_profile", "plan_id")),
+                    "Native target plan differs from SDK validation request")
+            require(validation["validation_profile"] not in ("full", "qualification") or len(selected_targets) == len(TARGETS),
+                    "Full and qualification require all native SDK targets")
         targets = tuple(row for row in TARGETS if (row[1], row[2]) in selected_targets)
         report["target_plan"] = identity(args.target_plan)
     report.update(report_kind="qaplet-sdk-matrix", profile=args.profile, release_ready=False,
@@ -259,6 +273,10 @@ def matrix(args, report, directory):
         raise BuildError("Actual supplied Ubuntu SDK producer/artifact and native reports required", "blocked")
     selected = identity(args.build_report)
     producer = sdk.read_json(args.build_report)
+    if validation:
+        sdk.check_sdk_execution(producer, report, validation)
+        if args.target_plan:
+            require(plan["commit"] == producer["sdk_recipe"]["git_commit"], "Native SDK plan commit mismatch")
     consume_identity(producer, report)
     require(producer["report_kind"] == "qaplet-sdk" and producer["scope"] == "build" and producer["status"] == "pass",
             "Successful actual SDK producer required")
@@ -287,10 +305,11 @@ def matrix(args, report, directory):
             target = next((name for name, system, arch in TARGETS if (system, arch) == (host["os"], host["execution_arch"])), None)
             slot = next((slot for slot in report["coverage"] if slot["target"] == target), None)
             require(slot is not None, "Native report does not cover a required matrix target")
-            lifecycle = validate_native(args, incoming, producer, selected, evidence, directory)
+            require(not validation or not slot["reports"], "Duplicate native SDK target")
+            lifecycle = validate_native(args, incoming, producer, selected, evidence, directory, validation=validation)
             slot["reports"].append({**identity(path), "report_id": incoming["report_id"], "host": host,
                                     "loader": incoming["loader"], "unavailable_cases": incoming["unavailable_cases"]})
-            slot.update(status="pass", reason="Complete actual SDK/CLI/application contracts and lifecycle verified", lifecycle=lifecycle,
+            slot.update(status="pass", reason="Selected SDK/CLI/application contracts verified", lifecycle=lifecycle,
                         required_cases=len(incoming["required_cases"]))
             report["inputs"].append(identity(path))
         report.update(status="pass" if all(slot["status"] == "pass" for slot in report["coverage"]) else "blocked",

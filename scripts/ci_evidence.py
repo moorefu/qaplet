@@ -27,6 +27,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def guard_report_target(args):
+    if args.operation == "verify-harness":
+        from workflow_support import guard_evidence_outputs
+        guard_evidence_outputs([args.report], [], roots=[args.supply, args.directory], files=[args.loader])
+        if args.report.exists() or args.report.is_symlink():
+            raise ValueError("Keep a new observation outside original inputs")
+        return
     if args.operation == "stage-m3-native" and os.name == "nt":
         # Win32 can trim these suffixes when creating a missing directory, even after resolve().
         for path in (args.output_dir, args.report):
@@ -556,6 +562,8 @@ def reuse(args):
             "Only a successful actual local execution can be reused")
     require(value.get("commit") == args.commit and re.fullmatch(r"[0-9a-f]{40}", args.commit), "Reuse requires the same exact commit")
     require(value.get("profile") == args.profile and args.profile != "ci", "Reuse requires the same product contract profile")
+    fast = local_check.fast_scope()
+    require(all(value.get(key) == expected for key, expected in fast.items()), "Fast validation scope changed")
     require(value.get("contract_sha256") == local_check.contract_identity(args.profile)["sha256"], "Test contract changed")
     expected = local_check.current_recipe()
     require(value.get("current_recipe_sha256") == expected["sha256"], "Product recipe changed")
@@ -594,13 +602,19 @@ def reuse(args):
             original_reports.append(ref)
             continue
         if key == "runtime":
+            require(incoming.get("report_kind") == "qaplet-local-sdk" and incoming.get("scope") == "selected-run" and
+                    all(incoming.get(field) == expected for field, expected in fast.items()),
+                    "Original SDK execution is outside the Fast scope")
+            lifecycle = incoming["lifecycle"]
+            require(isinstance(lifecycle, dict) and lifecycle == section["lifecycle"] and lifecycle.get("status") == "not_selected" and
+                    set(lifecycle) == {"status", "reason"}, "Fast SDK execution cannot claim lifecycle cycles")
             host = incoming["host"]
             require((host["os"], host["execution_arch"]) == (args.expected_os, args.expected_arch) and
                     host["execution_mode"] == "native" and host.get("cpu", host["execution_arch"]) == host["execution_arch"],
                     "Original execution does not cover the requested native platform")
             require(host == value["runtime"]["host"] and incoming.get("ci") == value.get("ci"), "Original execution host/CI identity differs")
         with local_check.selected_catalog(local_check.select_cases(args.profile)):
-            wanted = {row[0]: row for row in catalog(value["runtime"]["host"])}
+            wanted = {row[0]: row for row in catalog(value["runtime"]["host"], development=True)}
         require(len(incoming["cases"]) == len(wanted) and {case["case_id"] for case in incoming["cases"]} == set(wanted), "Incomplete selected test catalog")
         for case in incoming["cases"]:
             _, _, _, code, output, error, contains = wanted[case["case_id"]]
@@ -622,6 +636,7 @@ def reuse(args):
             require(all(observed[field] == artifact[field] for field in ("sha256", "size_bytes")), "Executed artifact changed")
         original_reports.append(ref)
     return {"status": "pass", "scope": "verified-local-result-reuse", "execution_status": "reused_previous",
+        **fast,
         "commit": args.commit, "profile": args.profile, "recipe_sha256": expected["sha256"],
         "contract_sha256": value["contract_sha256"], "original_execution": identity(args.input_report),
         "original_ci": value.get("ci"), "original_host": value["runtime"]["host"], "original_finished_at": value["finished_at"],
@@ -888,6 +903,13 @@ def main():
     measured.add_argument("--failure-class", choices=FAILURE_CLASSES, default="Unknown")
     measured.add_argument("--failure-detail", default="")
     measured.add_argument("--report", type=Path, required=True)
+    harness = commands.add_parser("verify-harness", allow_abbrev=False,
+                                  help="Replay a selected local diagnostic without running a product")
+    for name in ("profile", "source-commit", "producer-sha256", "receipt-sha256"):
+        harness.add_argument("--" + name, required=True)
+    for name in ("supply", "directory", "report"):
+        harness.add_argument("--" + name, type=Path, required=True)
+    harness.add_argument("--loader", type=Path)
     automatic = commands.add_parser("efficiency-actions", help="Capture bounded current-run API metadata using the existing Actions token")
     automatic.add_argument("--output-dir", type=Path, required=True)
     automatic.add_argument("--report", type=Path, required=True)
@@ -925,6 +947,12 @@ def main():
                 result = runs(args.input_response, args.commit)
             elif args.operation == "efficiency":
                 result = efficiency(args)
+            elif args.operation == "verify-harness":
+                import quality_harness
+                try:
+                    result = quality_harness.verify(args)
+                except (quality_harness.sdk.BuildError, RuntimeError, IndexError) as error:
+                    raise ValueError(str(error)) from error
             elif args.operation == "reuse":
                 result = reuse(args)
             elif args.operation == "efficiency-actions":
@@ -937,7 +965,10 @@ def main():
         if args.operation == "fetch-actions":
             result["attempts"] = args.attempts
         if target_validated:
-            if args.operation == "stage-m3-native":
+            if args.operation == "verify-harness":
+                result.update(scope="benchmark-endurance", observation_only=True, admission=False,
+                              reuse_allowed=False, gate_passed=False, release_ready=False)
+            if args.operation in ("stage-m3-native", "verify-harness"):
                 try:
                     write_json(report_path, result, exclusive=True)
                 except OSError as error:

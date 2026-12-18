@@ -3,6 +3,8 @@
 """Replay an exact M3 GitHub native selection and explicit evidence supplements offline."""
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
+from time import monotonic
 from pathlib import Path, PurePosixPath
 import os
 import re
@@ -22,7 +24,7 @@ from evidence_m3_legacy_continuity import verify_target as verify_legacy_target
 from evidence_m3_local_full import verify_local_full
 import evidence_m3_local_useful_cli as local_cli
 from evidence_m3_m0_continuity import verify_m0_continuity
-from evidence_m3_native_provider import ORACLE_LOCK, freeze_source, selected_file, verify_native_provider
+from evidence_m3_native_provider import ORACLE_LOCK, freeze_source, selected_file, stage_supply, verify_native_provider
 from input_lock import InputLock, check_loader_bundle
 import m3_application_evidence
 import m3_native_matrix as matrix
@@ -63,18 +65,16 @@ def stage_supplies(provider, output):
     roots = {}
     for artifact in provider["supplies"]:
         role = artifact["name"].rsplit("-", 2)[0]
-        root = roots[role] = (roots["m3-ubuntu-supply"] / "sdk" if role == "m3-ubuntu-sdk"
-                              else output / role)
-        archive = artifact["archive"]
-        files = ci_evidence.unpack(Path(archive["path"]), root, LIMIT,
-                                   portable_names=role in {"m3-ubuntu-supply", "m3-ubuntu-c-supply"})
-        require(files and ci_evidence.matches(Path(archive["path"]), archive),
-                "Shared provider original is empty or changed during staging: " + role)
-    if "m3-ubuntu-c-supply" not in roots:
-        return roots
-    supply = roots["m3-ubuntu-supply"]
+        roots[role], _ = stage_supply(role, artifact["archive"], output)
+    if "m3-ubuntu-c-supply" in roots:
+        merge_c_supply(output)
+    return roots
+
+
+def merge_c_supply(output):
+    supply = output / "m3-ubuntu-supply"
     occupied = {child.name.casefold() for child in supply.iterdir()}
-    lanes = list(roots["m3-ubuntu-c-supply"].iterdir())
+    lanes = list((output / "m3-ubuntu-c-supply").iterdir())
     for lane in lanes:
         name = lane.name.casefold()
         require(lane.is_dir() and name not in occupied and
@@ -83,7 +83,6 @@ def stage_supplies(provider, output):
         occupied.add(name)
     for lane in lanes:
         lane.rename(supply / lane.name)
-    return roots
 
 
 def reported_path(prefix, suffix):
@@ -629,6 +628,29 @@ def replay_local_useful_cli(args, selection, roots, source, oracle_lock, supply,
             "targets": rows, "file_error_observations": observations}
 
 
+def read_target(job):
+    target = job[-3]
+    started = monotonic()
+    try:
+        row = replay_target(*job)
+        legacy = row.pop("legacy_continuity")
+    except RAW_ERRORS as error:
+        legacy = {"status": "invalid", "reason": str(error)}
+        row = {"target": target, **legacy}
+    return target, row, legacy, monotonic() - started
+
+
+def read_targets(jobs, workers):
+    # The supplier and source are read-only. Each worker writes only its
+    # target-named partition, staging, selection and verdict in a fresh root.
+    if workers == 1:
+        return list(map(read_target, jobs))
+    if workers != 2:
+        raise ValueError("Native replay supports one or two workers")
+    with ProcessPoolExecutor(max_workers=2) as pool:
+        return list(pool.map(read_target, jobs))
+
+
 def evaluate(args, output, report):
     local_path = getattr(args, "local_useful_cli_manifest", None)
     local_only = getattr(args, "local_useful_cli_only", False)
@@ -643,13 +665,21 @@ def evaluate(args, output, report):
             report["local_useful_cli"] = {"status": "invalid", "reason": str(error)}
             if local_only:
                 return
+    timings = report["timings_seconds"] = {}
+    started = monotonic()
     if local_only:
         provider = verify_native_provider(args.manifest, args.repo, args.source_commit, local_useful_cli_only=True)
     else:
         provider = verify_native_provider(args.manifest, args.repo, args.source_commit)
+    timings["verify_native_provider"] = monotonic() - started
     report["provider"] = provider
+    started = monotonic()
     roots = stage_supplies(provider, output)
+    timings["stage_supplies"] = monotonic() - started
+    started = monotonic()
     source = freeze_source(args.repo, args.source_commit, output)
+    timings["freeze_source"] = monotonic() - started
+    started = monotonic()
     oracle_lock = bind_oracle_lock(roots, source, provider["workflow"]["oracle_lock_uploaded"])
     supply, handoff, compiler, product = supply_selection(args, provider, roots, source, oracle_lock)
     report["product"] = {"source": args.source_commit, "source_archive": identity(output / "product-source.zip"),
@@ -665,20 +695,23 @@ def evaluate(args, output, report):
         if report["local_useful_cli"]["status"] == "pass":
             report["status"] = "pass"
         return
+    timings["select_supply"] = monotonic() - started
+    started = monotonic()
     replay_local_full(args, report, source, roots["m3-ubuntu-supply"], supply, handoff)
     replay_case_and_continuity_supplements(args, report, source, roots, supply, handoff, provider, compiler)
     rows = report["native_evidence"]["targets"]
     continuity = []
-    for target, partitions in provider["native"].items():
-        try:
-            row = replay_target(args, output, roots, source, oracle_lock, supply, handoff, compiler,
-                                target, partitions, provider["provider"])
-            legacy = row.pop("legacy_continuity")
-        except RAW_ERRORS as error:
-            legacy = {"status": "invalid", "reason": str(error)}
-            row = {"target": target, **legacy}
+    timings["supplements"] = monotonic() - started
+    jobs = [(args, output, roots, source, oracle_lock, supply, handoff, compiler,
+             target, partitions, provider["provider"]) for target, partitions in provider["native"].items()]
+    started = monotonic()
+    workers = getattr(args, "replay_workers", 1)
+    report["replay_workers"] = workers
+    for target, row, legacy, elapsed in read_targets(jobs, workers):
+        timings["replay_target/" + target] = elapsed
         rows.append(row)
         continuity.append({"target": target, **legacy})
+    timings["targets_wall"] = monotonic() - started
     continuity_pass = bool(continuity) and all(row["status"] == "pass" for row in continuity)
     report["legacy_continuity"] = {"status": "pass" if continuity_pass else "invalid",
                                    "source": args.source_commit, "targets": continuity}
@@ -696,6 +729,7 @@ def evaluate(args, output, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--replay-workers", type=int, choices=(1, 2), default=1)
     parser.add_argument("--repo", type=Path, default=ROOT)
     parser.add_argument("--manifest", required=True, type=Path)
     parser.add_argument("--source-commit", required=True)

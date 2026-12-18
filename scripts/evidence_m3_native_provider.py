@@ -14,7 +14,7 @@ import subprocess
 import zipfile
 import zlib
 
-from ci_evidence import members, selection, unpack
+from ci_evidence import matches, members, selection, unpack
 from evidence_store import metadata, physical
 from node_oracle import TARGETS
 from workflow_support import identity, normalized_evidence_path, parse_evidence_json, read_json
@@ -29,6 +29,7 @@ INPUTS = ("m3-oracle-inputs", "m3-npm-inputs")
 LOCAL_CLI_SUPPLIES = SUPPLIES[:2] + INPUTS
 TYPESCRIPT = "m3-typescript-inputs"
 ORACLE_LOCK = "toolchains/node-oracle.lock.json"
+RC_TAG = re.compile(r"refs/tags/(v[^/]*(?:rc|RC)[^/]*)")
 
 
 def require(condition, message):
@@ -71,7 +72,15 @@ def workflow_roles(repository, commit):
     if (TYPESCRIPT + TAIL in oracle or "typescript-artifact-id" in jobs["oracle-inputs"].get("outputs", {})
             or any(step.get("id") == "download-typescript" for step in jobs["native"]["steps"])):
         required_inputs += (TYPESCRIPT,)
-    for declarations, roles in ((supplier, SUPPLIES), (oracle, required_inputs), (native, (NATIVE, ORACLE))):
+    # New workflows acquire npm in supply for the preview. Historical workflows
+    # uploaded it from oracle-inputs. Bind the role to the reviewed job output.
+    npm = INPUTS[1]
+    moved = "npm-artifact-id" in jobs["supply"].get("outputs", {})
+    require(not moved or "npm-artifact-id" not in jobs["oracle-inputs"].get("outputs", {}),
+            "Ambiguous npm supply output")
+    owner, other = (supplier, oracle) if moved else (oracle, supplier)
+    require(owner[npm + TAIL] == 1 and not other[npm + TAIL], "Expected exactly one reviewed npm upload")
+    for declarations, roles in ((supplier, SUPPLIES), (oracle, set(required_inputs) - {npm}), (native, (NATIVE, ORACLE))):
         require(all(declarations[role + TAIL] == 1 for role in roles),
                 "Reviewed M3 workflow lacks unique required provider uploads")
     targets = jobs["native"]["strategy"]["matrix"]["include"]
@@ -278,6 +287,25 @@ def matches_event_attempt(record, event, attempt):
                     for key in ("run_attempt", "attempt") if key in record))
 
 
+def branch_name(ref):
+    branch = ref.removeprefix("refs/heads/")
+    require(ref != branch and re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", branch),
+            "Expected an explicit GitHub branch ref, repository, run ID and attempt")
+    return branch
+
+
+def dispatch_identity(reference, provider, tier):
+    event, original = event_original(reference, "dispatch_event")
+    ref = provider["ref"]
+    branch = branch_name(ref)
+    require(event.get("ref") in (branch, ref) and event.get("inputs", {}).get("tier") == tier
+            and not {"pull_request", "after", "before"} & event.keys()
+            and same_repository(event.get("repository"), provider)
+            and matches_event_attempt(event, "workflow_dispatch", provider["attempt"]),
+            "Unexpected manual dispatch identity")
+    return original
+
+
 def tag_push_identity(reference, provider, repo):
     event, original = event_original(reference, "push_event")
     ref, commit = provider["ref"], provider["source_commit"]
@@ -304,7 +332,27 @@ def require_pr_attempt(row, attempt):
     require_run_attempt(row, attempt, "pull_request")
 
 
-def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_only=False):
+def member_sizes(bundle, files):
+    for entry in files:
+        try:
+            with bundle.open(entry) as stream:
+                size = sum(len(block) for block in iter(lambda: stream.read(1024 * 1024), b""))
+        except (RuntimeError, OSError, EOFError, zipfile.BadZipFile, zlib.error, lzma.LZMAError) as error:
+            raise ValueError(f"Provider ZIP member {entry.filename}: {error}") from error
+        yield size
+
+
+def stage_supply(role, archive, output):
+    root = output / "m3-ubuntu-supply/sdk" if role == "m3-ubuntu-sdk" else output / role
+    path = Path(archive["path"])
+    files = unpack(path, root, 8 * 1024**3,
+                   portable_names=role in {"m3-ubuntu-supply", "m3-ubuntu-c-supply"})
+    require(files and matches(path, archive),
+            "Shared provider original is empty or changed during staging: " + role)
+    return root, files
+
+
+def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_only=False, guest_stage=None):
     """Bind originals and return stageable partition selections for semantic replay."""
     manifest = selected_file(str(manifest), Path.cwd())
     selection_identity = identity(manifest)
@@ -319,9 +367,11 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
             and all(positive(provider[key]) for key in ("repository_id", "run_id", "attempt")),
             "Expected an explicit GitHub repository, run ID and attempt")
     pull_ref = re.fullmatch(r"refs/pull/([1-9][0-9]*)/merge", provider["ref"])
-    tag_ref = re.fullmatch(r"refs/tags/(v[^/]*(?:rc|RC)[^/]*)", provider["ref"])
+    tag_ref = RC_TAG.fullmatch(provider["ref"])
+    dispatch = "dispatch_event" in selected
     require(pull_ref or "pull_request_event" not in selected, "Unexpected pull_request_event")
     require(tag_ref or "push_event" not in selected, "Unexpected push_event")
+    require(not dispatch or not (pull_ref or tag_ref), "Unexpected dispatch_event")
     events = {}
     api_sha = source_commit
     if pull_ref:
@@ -333,10 +383,9 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
         branch = tag_ref[1]
         events["push_event"] = tag_push_identity(selected.get("push_event"), provider, repo)
     else:
-        branch = provider["ref"].removeprefix("refs/heads/")
-        require(provider["ref"] != branch
-                and re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", branch),
-                "Expected an explicit GitHub branch ref, repository, run ID and attempt")
+        branch = branch_name(provider["ref"])
+        if dispatch:
+            events["dispatch_event"] = dispatch_identity(selected["dispatch_event"], provider, "qualification")
     require("pull_request_merge_ref" not in selected or "pull_request_merge_ref" in events,
             "Unexpected pull_request_merge_ref")
     require("pull_request_previous_merge" not in selected or "pull_request_previous_merge" in events,
@@ -357,11 +406,19 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
         require(selected_names == names, "Native provider selection differs from the complete reviewed workflow artifact set")
 
     catalogue, catalog_identity = catalogue_rows(selected["provider_catalog"], manifest.parent,
-                                                unique_names=selected_names if pull_ref else None)
+                                                unique_names=selected_names if pull_ref or tag_ref or dispatch else None)
     run_id = provider["run_id"]
     repository_id = provider["repository_id"]
     expected_run = {"id": run_id, "repository_id": repository_id, "head_repository_id": repository_id,
                     "head_branch": branch, "head_sha": api_sha}
+    if tag_ref:
+        # Non-selected artifacts may recur on a rerun, but no anonymous or
+        # cross-run record can establish an exception to RC name uniqueness.
+        for row in catalogue.values():
+            if row["name"] not in selected_names:
+                require(all(type(row.get("workflow_run", {}).get(k)) is type(v)
+                            and row["workflow_run"][k] == v for k, v in expected_run.items()),
+                        "Duplicate or invalid provider catalogue identity")
     paths = {}
     for artifact in artifacts:
         number, name, archive = artifact["id"], artifact["name"], artifact["archive"]
@@ -374,6 +431,11 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
             require_pr_attempt(row, provider["attempt"])
         elif tag_ref:
             require_run_attempt(row, provider["attempt"], "push")
+        elif dispatch:
+            require_run_attempt(row, provider["attempt"], "workflow_dispatch")
+        else:
+            # A legacy branch manifest cannot attest a dispatch or another attempt.
+            require_run_attempt(row, provider["attempt"], "push")
         endpoint = f"https://api.github.com/repos/{provider['repository']}/actions/artifacts/{number}"
         require(row["expired"] is False and row["url"] == endpoint and row["archive_download_url"] == endpoint + "/zip",
                 "Expired provider original or wrong provider artifact path: " + name)
@@ -383,6 +445,11 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
         paths[name] = selected_file(archive["path"], manifest.parent, basename=f"{number}-{name}.zip")
 
     verified = {}
+    if guest_stage is not None:
+        # Check every native partition first. Stage the supplies in workflow order
+        # so the SDK always lands inside the already unpacked Ubuntu supply.
+        order = {name: index for index, name in enumerate(supply_names)}
+        artifacts.sort(key=lambda item: order.get(item["name"], -1))
     for artifact in artifacts:
         path = paths[artifact["name"]]
         before = metadata(path)
@@ -390,12 +457,15 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
         with zipfile.ZipFile(path) as bundle:
             files = [entry for entry in members(bundle, 8 * 1024**3) if not entry.is_dir()]
             require(files, "Provider archive is empty: " + path.name)
-            for entry in files:
-                try:
-                    with bundle.open(entry) as stream:
-                        size = sum(len(block) for block in iter(lambda: stream.read(1024 * 1024), b""))
-                except (RuntimeError, OSError, EOFError, zipfile.BadZipFile, zlib.error, lzma.LZMAError) as error:
-                    raise ValueError(f"Provider ZIP member {entry.filename}: {error}") from error
+            if guest_stage is not None and artifact["name"] in supply_names:
+                # unpack streams every member to EOF (CRC) and measures the bytes
+                # written. Retain the provider's independent declared length check.
+                role = artifact["name"].removesuffix(suffix)
+                _, records = stage_supply(role, measured, guest_stage)
+                sizes = (record["size_bytes"] for record in records)
+            else:
+                sizes = member_sizes(bundle, files)
+            for entry, size in zip(files, sizes, strict=True):
                 require(size == entry.file_size, "Provider ZIP member size mismatch: " + entry.filename)
         require(metadata(path) == before, "Provider archive changed during verification: " + path.name)
         verified[artifact["name"]] = {**artifact, "archive": measured}

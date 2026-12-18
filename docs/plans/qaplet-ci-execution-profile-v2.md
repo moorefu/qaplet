@@ -387,7 +387,7 @@ CI05 先验证同一 Run 的失败作业重跑，核实工作流依赖和严格�
 | 文件 | 主要工作 |
 |---|---|
 | `scripts/ci_tiers.py` | 统一 scope、risk、stage、group、准入集合与门禁 |
-| `.github/actions/ci-scope/` | 复用共享作用域入口，核对传递依赖 |
+| `scripts/ci_tiers.py` | 统一计划和调用方分流，核对传递依赖 |
 | `.github/workflows/m0.yml` | 保留 Fast/Cross/Full、required build，优化公共供件与 64K |
 | `.github/workflows/m3-acceptance.yml` | stage/group/platform/workload 选择，移除普通 push 强制长测 |
 | `scripts/m3_ci.py` | 复用现有 lane，提供明确选择、报告与验证 |

@@ -59,10 +59,13 @@ class EfficiencyContract(unittest.TestCase):
     def test_actual_private_paths_and_unknown_service_names_preserve_dependency_boundaries(self):
         for path in ("apps/svc/probes/scm_main.c", "apps/svc/probes/scm_callbacks.c",
                      "apps/svc/probes/scm_abi.h", "scripts/svc_scm_windows.py",
-                     "tests/contracts/test_svc_scm.py", ".github/workflows/svc-scm.yml"):
+                     "tests/contracts/test_svc_scm.py"):
             with self.subTest(path=path):
                 self.assertEqual(self.plan([path])["workflow_scope"], {"m0": False,
                     "foundation": False, "svc_scm": True, "svc_job": False, "workflow_tools": False})
+        for job in ("svc-scm", "svc-job", "foundation"):
+            value = self.plan([".github/workflows/" + job + ".yml"], "pull_request")
+            self.assertTrue(value["run_full"] and value["workflow_scope"][job.replace("-", "_")])
         for path in ("apps/svc/probes/job_probe.c", "scripts/svc_job_windows.py",
                      "tests/contracts/fixtures/svc-job-missing-export.json"):
             with self.subTest(path=path):
@@ -93,27 +96,6 @@ class EfficiencyContract(unittest.TestCase):
             self.assertEqual(len(value["native_matrix"]["include"]), 5)
             if event != "push":
                 self.assertTrue(all(row["required"] for row in value["contracts"][:4]))
-
-    def test_manual_fast_cross_and_full_are_isolated_in_every_workflow_job(self):
-        workflow = json.loads((ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8"))
-        # Execute the actual limited Actions boolean/ternary expressions, rather
-        # than inferring cancellation from a second policy implementation.
-        def evaluate(expression, event, full, run):
-            expression = expression.split("${{", 1)[1].split("}}", 1)[0]
-            for key, value in (("github.event_name", event), ("needs.tier-plan.outputs.run_full", str(full).lower()),
-                               ("github.run_id", run), ("github.ref", "refs/heads/topic")):
-                expression = expression.replace(key, repr(value))
-            return eval(expression.replace("&&", " and ").replace("||", " or "), {"__builtins__": {}})
-        for name, job in workflow["jobs"].items():
-            if name == "ci-efficiency" or "concurrency" not in job:
-                continue
-            concurrency = job["concurrency"]
-            for event, full, cancel in (("workflow_dispatch", False, False), ("workflow_dispatch", True, False),
-                                        ("push", False, True), ("pull_request", False, True), ("push", True, False)):
-                with self.subTest(job=name, event=event, full=full):
-                    self.assertEqual(evaluate(concurrency["cancel-in-progress"], event, full, "123"), cancel)
-                    self.assertEqual(evaluate("${{" + concurrency["group"].rsplit("${{", 1)[-1], event, full, "123"),
-                                     "refs/heads/topic" if cancel else "123")
 
     def test_windows_fixture_selects_real_windows_and_shared_process_selects_all_hosts(self):
         value = self.plan(["tests/native/sdk_process_winchild.c"])
@@ -185,10 +167,10 @@ class RequiredGateContract(unittest.TestCase):
                          "full-offline-fail", "full-guest-fail", "full-pass", "full-native-pass"):
                 with self.subTest(mode=mode):
                     results = {name: {"result": "skipped"} for name in ("fast", "portable-build", "native-startup", "page-plan",
-                        "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild")}
+                        "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild", "svc-scm", "svc-job", "foundation")}
                     event, changed, output = work / "event.json", work / "paths.json", work / "outputs"
                     event.write_text("{}", encoding="utf-8")
-                    source = "docs/INDEX.md" if mode == "docs" else "src/values.c"
+                    source = "docs/INDEX.md" if mode == "docs" else "src/cli.c"
                     if mode.startswith("full-"):
                         source = "include/qaplet.h"
                     changed.write_text(json.dumps([source]), encoding="utf-8")
@@ -203,6 +185,8 @@ class RequiredGateContract(unittest.TestCase):
                                    capture_output=True, check=True, timeout=20)
                     outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
                     results["m3"] = {"result": "success", "outputs": {"plan_id": outputs["plan_id"]}}
+                    if outputs["m3_mode"] == "none":
+                        results["m3"] = {"result": "skipped"}
                     results["tier-plan"] = {"result": "success", "outputs": outputs}
                     results["fast"]["result"] = "success"
                     if mode == "fast-fail": results["fast"]["result"] = "failure"
@@ -212,6 +196,9 @@ class RequiredGateContract(unittest.TestCase):
                     if mode.startswith(("cross-", "full-")):
                         outputs.update(run_fast="false", run_cross="true")
                         results["portable-build"]["result"] = "success"
+                    if mode.startswith("cross-"):
+                        for name in ("foundation", "svc-job", "svc-scm"):
+                            results[name]["result"] = "success"
                     if mode == "cross-pass":
                         for name in ("native-startup", "startup-matrix"):
                             results[name]["result"] = "success"

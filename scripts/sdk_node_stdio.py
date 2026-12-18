@@ -187,11 +187,13 @@ def private_console_case(command):
             if menu and not sent and b'question>' in terminal.output:
                 terminal.send('1\r')
                 sent = True
+        timed_out = terminal.child.poll() is None
     finally:
         cleanup = terminal.finish()
+    cleanup.update(argv=command, exit_code=terminal.child.returncode, timed_out=timed_out)
     (cwd / 'screen.bin').write_bytes(terminal.output)
     (cwd / 'console.json').write_text(json.dumps(cleanup), encoding='utf-8')
-    return int(terminal.child.returncode != 0 or sent != menu or b'windows-cli-pass' not in terminal.output
+    return int(timed_out or terminal.child.returncode != 0 or sent != menu or b'windows-cli-pass' not in terminal.output
                or cleanup['supervisor_killed'] or not cleanup['terminal_restored'] or not cleanup['borrower_usable'])
 
 

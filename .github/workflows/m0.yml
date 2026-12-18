@@ -1,5 +1,5 @@
 {
-  "name": "M0 Fast / Cross / Full (locked inputs)",
+  "name": "Qaplet CI",
   "on": {
     "push": {
       "branches": [
@@ -22,7 +22,10 @@
             "fast",
             "cross",
             "full",
-            "functional-full"
+            "functional-full",
+            "integration",
+            "development-full",
+            "qualification"
           ]
         }
       }
@@ -47,7 +50,11 @@
         "native_matrix": "${{ steps.plan.outputs.native_matrix }}",
         "cache_key": "${{ steps.plan.outputs.cache_key }}",
         "run_fast": "${{ steps.plan.outputs.run_fast }}",
-        "workflow_scope": "${{ steps.plan.outputs.workflow_scope }}"
+        "workflow_scope": "${{ steps.plan.outputs.workflow_scope }}",
+        "m3_mode": "${{ steps.plan.outputs.m3_mode }}",
+        "scope": "${{ steps.plan.outputs.scope }}",
+        "policy_version": "${{ steps.plan.outputs.policy_version }}",
+        "validation_profile": "${{ steps.plan.outputs.validation_profile }}"
       },
       "steps": [
         {
@@ -73,6 +80,11 @@
             "CI_REF": "${{ github.ref }}"
           },
           "run": "python scripts/ci_tiers.py plan --event-name \"$CI_EVENT_NAME\" --event-json \"$GITHUB_EVENT_PATH\" --ref \"$CI_REF\" --github-output \"$GITHUB_OUTPUT\" --report out/tier/plan.json"
+        },
+        {
+          "name": "Validate repository inputs and generators",
+          "if": "${{ !steps.plan.outputs.feedback_run && (steps.plan.outputs.foundation == 'true' || steps.plan.outputs.workflow_tools == 'true' || steps.plan.outputs.run_cross == 'true') }}",
+          "run": "python scripts/dev.py preflight --report out/tier/preflight.json"
         },
         {
           "if": "${{ always() }}",
@@ -156,11 +168,11 @@
         },
         {
           "name": "Execute complete Linux Fast SDK contracts and 1000 lifecycle cycles",
-          "run": "python scripts/sdk.py run --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --expected-os Linux --expected-arch x86_64 --runner-label ubuntu-24.04 --report out/sdk/fast/run.json"
+          "run": "python scripts/sdk.py run --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --expected-os Linux --expected-arch x86_64 --runner-label ubuntu-24.04 --report out/sdk/fast/run.json --validation-profile \"${{ needs.tier-plan.outputs.validation_profile }}\" --plan-id \"${{ needs.tier-plan.outputs.plan_id }}\""
         },
         {
           "name": "Consume actual SDK ZIP outside the source tree on Ubuntu",
-          "run": "python scripts/sdk.py package-consume --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --output-dir out/sdk/external --loader-dir out/m0/loaders --report out/sdk/package-consume.json"
+          "run": "python scripts/sdk.py package-consume --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --output-dir out/sdk/external --loader-dir out/m0/loaders --report out/sdk/package-consume.json --validation-profile \"${{ needs.tier-plan.outputs.validation_profile }}\" --plan-id \"${{ needs.tier-plan.outputs.plan_id }}\""
         },
         {
           "name": "Verify creation rollback with a separate Ubuntu controlled system fixture",
@@ -168,7 +180,7 @@
         },
         {
           "name": "Verify Linux Fast native SDK evidence and lifecycle",
-          "run": "python scripts/sdk.py matrix --profile fast --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --input-report out/sdk/fast/run.json --report out/sdk/fast-matrix.json"
+          "run": "python scripts/sdk.py matrix --profile fast --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --input-report out/sdk/fast/run.json --report out/sdk/fast-matrix.json --validation-profile \"${{ needs.tier-plan.outputs.validation_profile }}\" --plan-id \"${{ needs.tier-plan.outputs.plan_id }}\""
         },
         {
           "name": "Ubuntu-build independent M2 waker and socket probes",
@@ -252,11 +264,7 @@
         }
       ],
       "needs": "tier-plan",
-      "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}",
-      "concurrency": {
-        "group": "m0-build-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
-      }
+      "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}"
     },
     "native-startup": {
       "needs": [
@@ -310,7 +318,7 @@
         {
           "name": "Execute supplied SDK contracts and lifecycle on the same measured native host",
           "if": "${{ !cancelled() }}",
-          "run": "python scripts/sdk.py run --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} --report out/sdk-native/${{ matrix.runner }}/run.json"
+          "run": "python scripts/sdk.py run --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} --report out/sdk-native/${{ matrix.runner }}/run.json --validation-profile \"${{ needs.tier-plan.outputs.validation_profile }}\" --plan-id \"${{ needs.tier-plan.outputs.plan_id }}\""
         },
         {
           "name": "Measure M2 native waker and socket facts using supplied bytes",
@@ -437,11 +445,7 @@
           }
         }
       ],
-      "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}",
-      "concurrency": {
-        "group": "m0-native-startup-${{ matrix.runner }}-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
-      }
+      "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}"
     },
     "page-plan": {
       "needs": [
@@ -449,7 +453,7 @@
         "portable-build",
         "native-startup"
       ],
-      "if": "${{ always() && needs.tier-plan.outputs.run_full == 'true' && needs.portable-build.result == 'success' }}",
+      "if": "${{ always() && (needs.tier-plan.outputs.run_full == 'true' || needs.tier-plan.outputs.validation_profile == 'full') && needs.portable-build.result == 'success' }}",
       "runs-on": "ubuntu-22.04",
       "timeout-minutes": 5,
       "outputs": {
@@ -481,7 +485,7 @@
         {
           "name": "Compute only missing measured page configurations",
           "id": "plan",
-          "run": "python scripts/startup.py page-gaps --input-report out/native-arm64/startup.json --github-output \"$GITHUB_OUTPUT\" --report out/page-plan/plan.json"
+          "run": "python scripts/startup.py page-gaps --input-report out/native-arm64/startup.json --github-output \"$GITHUB_OUTPUT\" --report out/page-plan/plan.json --sdk-scope \"${{ needs.tier-plan.outputs.validation_profile }}\""
         },
         {
           "if": "${{ always() }}",
@@ -493,11 +497,7 @@
             "retention-days": 7
           }
         }
-      ],
-      "concurrency": {
-        "group": "m0-page-plan-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
-      }
+      ]
     },
     "arm64-page-gaps": {
       "needs": [
@@ -505,7 +505,7 @@
         "portable-build",
         "page-plan"
       ],
-      "if": "${{ always() && needs.tier-plan.outputs.run_full == 'true' && needs.portable-build.result == 'success' && needs.page-plan.outputs.needs_guest == 'true' }}",
+      "if": "${{ always() && (needs.tier-plan.outputs.run_full == 'true' || needs.tier-plan.outputs.validation_profile == 'full') && needs.portable-build.result == 'success' && needs.page-plan.outputs.needs_guest == 'true' }}",
       "runs-on": "ubuntu-22.04",
       "timeout-minutes": "${{ matrix.page_size == 65536 && 60 || 35 }}",
       "strategy": {
@@ -624,17 +624,23 @@
         {
           "name": "Export the same SDK critical contracts to an independent 64K payload",
           "if": "${{ !cancelled() && matrix.page_size == 65536 }}",
-          "run": "python scripts/sdk_guest.py export --build-report out/sdk/build.json --distribution out/sdk/artifacts --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --report out/page-gaps/${{ matrix.page_size }}/sdk/export.json"
+          "run": "python scripts/sdk_guest.py export --build-report out/sdk/build.json --distribution out/sdk/artifacts --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --report out/page-gaps/${{ matrix.page_size }}/sdk/export.json --validation-profile \"${{ needs.tier-plan.outputs.validation_profile }}\" --plan-id \"${{ needs.tier-plan.outputs.plan_id }}\""
         },
         {
           "name": "Execute actual SDK contracts on the missing locked 64K kernel",
-          "if": "${{ !cancelled() && matrix.page_size == 65536 }}",
+          "if": "${{ !cancelled() && matrix.page_size == 65536 && needs.tier-plan.outputs.validation_profile == 'qualification' }}",
           "run": "python scripts/arm64_guest.py run --sdk-64k --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --timeout 2400 --command-timeout 60 --report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json"
+        },
+        {
+          "name": "Run the selected development SDK sample on 64 KiB",
+          "if": "${{ !cancelled() && matrix.page_size == 65536 && needs.tier-plan.outputs.validation_profile == 'full' }}",
+          "run": "python scripts/arm64_guest.py run --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --timeout 600 --command-timeout 30 --report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json"
         },
         {
           "name": "Independently verify the SDK 64K serial semantics and byte identities",
           "if": "${{ !cancelled() && matrix.page_size == 65536 }}",
-          "run": "python scripts/sdk_guest.py import --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --guest-report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json --report out/page-gaps/${{ matrix.page_size }}/sdk/import.json"
+          "run": "python scripts/sdk_guest.py import --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --guest-report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json --report out/page-gaps/${{ matrix.page_size }}/sdk/import.json --validation-profile \"${{ needs.tier-plan.outputs.validation_profile }}\" --plan-id \"${{ needs.tier-plan.outputs.plan_id }}\" --github-output \"$GITHUB_OUTPUT\"",
+          "id": "sdk-import"
         },
         {
           "name": "Download identical M2 probe bytes for the missing 64K target",
@@ -707,9 +713,8 @@
           }
         }
       ],
-      "concurrency": {
-        "group": "m0-arm64-page-gaps-${{ matrix.page_size }}-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
+      "outputs": {
+        "sdk_plan_id": "${{ steps.sdk-import.outputs.sdk_plan_id }}"
       }
     },
     "startup-matrix": {
@@ -763,7 +768,8 @@
           "with": {
             "pattern": "m0-page-gap-*-${{ github.sha }}",
             "path": "out/startup-results"
-          }
+          },
+          "if": "${{ needs.tier-plan.outputs.run_full == 'true' }}"
         },
         {
           "name": "Require all six measured targets on the new producer identities",
@@ -792,7 +798,7 @@
         {
           "name": "Require complete same-byte SDK contracts and lifecycle on all five native hosts",
           "if": "${{ !cancelled() }}",
-          "run": "python scripts/sdk.py matrix --profile cross --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --input-dir out/sdk-native --report out/sdk-matrix/matrix.json --target-plan out/tier/plan.json"
+          "run": "python scripts/sdk.py matrix --profile cross --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --input-dir out/sdk-native --report out/sdk-matrix/matrix.json --target-plan out/tier/plan.json --validation-profile \"${{ needs.tier-plan.outputs.validation_profile }}\" --plan-id \"${{ needs.tier-plan.outputs.plan_id }}\""
         },
         {
           "if": "${{ always() }}",
@@ -814,11 +820,7 @@
             "retention-days": 7
           }
         }
-      ],
-      "concurrency": {
-        "group": "m0-startup-matrix-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
-      }
+      ]
     },
     "full-core": {
       "needs": [
@@ -875,11 +877,7 @@
             "retention-days": 7
           }
         }
-      ],
-      "concurrency": {
-        "group": "m0-full-core-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
-      }
+      ]
     },
     "fast": {
       "name": "Fast / Linux x64 runtime",
@@ -966,11 +964,7 @@
             "include-hidden-files": true
           }
         }
-      ],
-      "concurrency": {
-        "group": "m0-fast-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
-      }
+      ]
     },
     "offline-rebuild": {
       "name": "Full / disconnected rebuild and supplier refusals",
@@ -1048,15 +1042,11 @@
             "if-no-files-found": "error"
           }
         }
-      ],
-      "concurrency": {
-        "group": "m0-offline-rebuild-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
-      }
+      ]
     },
     "m3": {
       "needs": "tier-plan",
-      "if": "${{ !needs.tier-plan.outputs.feedback_run }}",
+      "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.m3_mode != 'none' }}",
       "uses": "./.github/workflows/m3-acceptance.yml"
     },
     "build": {
@@ -1070,21 +1060,20 @@
         "arm64-page-gaps",
         "startup-matrix",
         "full-core",
-        "offline-rebuild"
+        "offline-rebuild",
+        "foundation",
+        "svc-job",
+        "svc-scm"
       ],
       "if": "${{ always() }}",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 5,
-      "concurrency": {
-        "group": "m0-required-build-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
-      },
       "steps": [
         {
           "uses": "actions/checkout@v7",
           "with": {
-              "persist-credentials": false,
-              "fetch-depth": 0
+            "persist-credentials": false,
+            "fetch-depth": 0
           }
         },
         {
@@ -1167,6 +1156,24 @@
         }
       ],
       "continue-on-error": true
+    },
+    "foundation": {
+      "uses": "./.github/workflows/foundation.yml",
+      "needs": "tier-plan",
+      "if": "${{ !needs.tier-plan.outputs.feedback_run && (fromJSON(needs.tier-plan.outputs.workflow_scope).foundation || (fromJSON(needs.tier-plan.outputs.workflow_scope).workflow_tools && needs.tier-plan.outputs.run_cross != 'true')) }}",
+      "with": {
+        "portable": "${{ needs.tier-plan.outputs.run_cross == 'true' }}"
+      }
+    },
+    "svc-job": {
+      "uses": "./.github/workflows/svc-job.yml",
+      "needs": "tier-plan",
+      "if": "${{ !needs.tier-plan.outputs.feedback_run && fromJSON(needs.tier-plan.outputs.workflow_scope).svc_job }}"
+    },
+    "svc-scm": {
+      "uses": "./.github/workflows/svc-scm.yml",
+      "needs": "tier-plan",
+      "if": "${{ !needs.tier-plan.outputs.feedback_run && fromJSON(needs.tier-plan.outputs.workflow_scope).svc_scm }}"
     }
   }
 }

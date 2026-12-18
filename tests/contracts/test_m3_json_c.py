@@ -28,7 +28,6 @@ class JsonCWorkflow(unittest.TestCase):
         upload = next(step for step in steps if step.get('id') == 'upload-supply')
         self.assertLess(steps.index(seal), steps.index(build))
         self.assertLess(steps.index(build), steps.index(upload))
-        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
         self.assertEqual(build['run'], 'python scripts/m3_ci.py build-json-c '
                          '--supply out/m3-ci/supply --commit ${{ github.sha }}')
         native_job = jobs['native']

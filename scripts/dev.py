@@ -88,29 +88,15 @@ def preflight(repo, receipt=None, *, controlled_probe=False):
         purpose = "probe" if controlled_probe else "build"
         result["input_lock"] = InputLock(repo / "toolchains/qaplet.lock.json", purpose).identity()
         result["input_consumers"] = audit_consumers(repo)
-    workflow = repo / ".github/workflows/workflow-tools.yml"
+    workflow = repo / ".github/workflows/m0.yml"
     if (repo / "scripts/dev.py").is_file() and not workflow.is_file():
         raise ValueError("Repository workflow tooling must have its CI guard")
     if workflow.is_file():
         value = read_json(workflow)
-        if set(value.get("on", {})) != {"push", "pull_request", "workflow_dispatch"}:
-            raise ValueError("Tooling CI must run on push, pull_request and workflow_dispatch")
-        if value.get("permissions") != {"contents": "read"}:
-            raise ValueError("Tooling CI requires read-only repository permission")
-        jobs = value.get("jobs", {})
-        if set(jobs) != {"workflow"} or not str(jobs["workflow"].get("runs-on", "")).startswith("ubuntu-"):
+        if value.get("jobs", {}).get("tier-plan", {}).get("runs-on") != "ubuntu-24.04":
             raise ValueError("Tooling checks must run on Ubuntu")
-        from ci_tiers import check_scopes
-        result["scope_ci"] = check_scopes(repo)
-        steps = jobs["workflow"].get("steps", [])
-        required = ["python scripts/dev.py preflight --report out/workflow/preflight.json",
-                    "python -B -m unittest discover -s tests/contracts -p 'test_workflow*.py' -v"]
-        from ci_tiers import check_scoped_job
-        if check_scoped_job(value, "workflow", "workflow_tools") != required or any(step.get("continue-on-error") for step in steps):
-            raise ValueError("Tooling CI must run preflight before required CLI contracts")
-        if not any(step.get("if") == "${{ always() }}" and step.get("uses", "").startswith("actions/upload-artifact@")
-                   and step.get("with", {}).get("if-no-files-found") == "error" for step in steps):
-            raise ValueError("Tooling CI must retain failure evidence")
+        from ci_tiers import check_tier_transport
+        check_tier_transport(value)
         result["tooling_ci"] = "pass"
     if receipt:
         from core_gate import validate_recipe_comparison

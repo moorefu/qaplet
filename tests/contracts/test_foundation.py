@@ -251,7 +251,7 @@ class FoundationContract(unittest.TestCase):
         project = self.copy_project()
         path = project / ".github/workflows/foundation.yml"
         workflow = json.loads(path.read_text(encoding="utf-8"))
-        workflow["jobs"]["bootstrap"]["strategy"]["matrix"]["include"][0]["os"] = "windows-2022"
+        workflow["jobs"]["bootstrap"]["runs-on"] = "windows-2022"
         path.write_text(json.dumps(workflow), encoding="utf-8")
         result, report = self.run_cli("check-ci")
         self.assertEqual(result.returncode, 1, result.stderr)
@@ -266,10 +266,9 @@ class FoundationContract(unittest.TestCase):
 
     def test_ci_ubuntu_compiler_builds_through_the_shared_entry_point(self):
         workflow = json.loads((ROOT / ".github/workflows/foundation.yml").read_text(encoding="utf-8"))
-        ubuntu = next(row for row in workflow["jobs"]["bootstrap"]["strategy"]["matrix"]["include"]
-                      if row["os"] == "ubuntu-24.04")
+        ubuntu = workflow["jobs"]["bootstrap"]["env"]
         result, report = self.run_cli("test-foundation", "--profile", "bootstrap",
-                                      env=dict(os.environ, CC=ubuntu["cc"]))
+                                      env=dict(os.environ, CC=ubuntu["CC"]))
         self.assertEqual(result.returncode, 0, report["reason"] if report else result.stderr)
         self.assertEqual(report["cases"][0]["actual"]["answer"], 42)
 
@@ -277,8 +276,8 @@ class FoundationContract(unittest.TestCase):
         project = self.copy_project()
         path = project / ".github/workflows/foundation.yml"
         workflow = json.loads(path.read_text(encoding="utf-8"))
-        ubuntu = workflow["jobs"]["bootstrap"]["strategy"]["matrix"]["include"][0]
-        ubuntu["cc"] = r"C:\msys64\mingw64\bin\gcc.exe"
+        ubuntu = workflow["jobs"]["bootstrap"]["env"]
+        ubuntu["CC"] = r"C:\msys64\mingw64\bin\gcc.exe"
         path.write_text(json.dumps(workflow), encoding="utf-8")
         result, report = self.run_cli("check-ci")
         self.assertEqual(result.returncode, 1, result.stderr)

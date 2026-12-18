@@ -302,7 +302,6 @@ class ProcessViewCReplayContract(unittest.TestCase):
         build, = [step for step in supply["steps"] if " build-process-view-c " in step.get("run", "")]
         self.assertLess(supply["steps"].index(seal), supply["steps"].index(build))
         self.assertLess(supply["steps"].index(build), supply["steps"].index(upload))
-        self.assertEqual(build["if"], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
         self.assertEqual(build["run"], "python scripts/m3_ci.py build-process-view-c "
                          "--supply out/m3-ci/supply --commit ${{ github.sha }}")
         run, = [step for step in native["steps"] if " --lane process-view-c " in step.get("run", "")]

@@ -61,7 +61,6 @@ class AsyncFilesCatalog(unittest.TestCase):
         build, = [step for step in supply if 'build-async-files-c ' in step.get('run', '')]
         self.assertLess(next(i for i, step in enumerate(supply) if step.get('id') == 'seal'), supply.index(build))
         self.assertLess(supply.index(build), next(i for i, step in enumerate(supply) if step.get('id') == 'upload-supply'))
-        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
         run, = [step for step in jobs['native']['steps'] if '--lane async-files-c ' in step.get('run', '')]
         self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
         self.assertIn('--output out/m3-ci/results/async-files-c', run['run'])

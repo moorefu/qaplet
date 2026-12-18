@@ -84,7 +84,14 @@ def command(case, argv, exit_code=0, timeout=30):
             'expected_stderr': '', 'timeout_seconds': timeout}
 
 
-def endurance_catalog(lane):
+def endurance_catalog(lane, development_profile=None):
+    if development_profile is not None:
+        from ci_profiles import workloads
+        require(development_profile == 'full' and lane in ('single-lifecycle', 'mixed'),
+                'Development guests require one planned workload per launch')
+        lifecycle, mixed = workloads(development_profile)
+        mode, count = ('lifecycle', lifecycle) if lane == 'single-lifecycle' else ('mixed', mixed)
+        return [(f'{mode}-{count}', mode, count)]
     if lane == 'single-lifecycle':
         return [('lifecycle-1000', 'lifecycle', 1000)]
     if lane in LIFECYCLE_LANES:
@@ -94,11 +101,19 @@ def endurance_catalog(lane):
     return [(mode, mode, count) for mode, count in COUNTS.items()]
 
 
-def endurance_commands(lane):
-    timeout = LONG_LIFECYCLE_TIMEOUT if lane == 'single-lifecycle' else 300
+def endurance_commands(lane, development_profile=None):
+    timeout = LONG_LIFECYCLE_TIMEOUT if lane == 'single-lifecycle' and not development_profile else 300
     return [command('m3-' + case, [CAPTURE, 'endurance', LOADER, ENDURANCE,
                     'path=' + ENDURANCE_ENTRY, 'path=' + ENDURANCE, LOADER, mode, str(count), '0'], timeout=timeout)
-            for case, mode, count in endurance_catalog(lane)]
+            for case, mode, count in endurance_catalog(lane, development_profile)]
+
+
+def endurance_selection(args, producer):
+    selection = supplier_selection(args, producer, endurance=args.endurance)
+    if getattr(args, 'development_profile', None):
+        from ci_profiles import VERSION
+        selection.update(policy_version=VERSION, scope='development', validation_profile=args.development_profile)
+    return selection
 
 
 def endurance_inputs(args, seed):
@@ -342,8 +357,9 @@ def export_endurance(args):
     with seed.open('xb') as stream:
         stream.write(SEED)
     files, producer = endurance_inputs(args, seed)
-    write_json(args.output, {'schema_version': 1, 'page_size': 65536, 'files': files, 'commands': endurance_commands(args.lane),
-                             **supplier_selection(args, producer, endurance=args.endurance)})
+    commands = endurance_commands(args.lane, getattr(args, 'development_profile', None))
+    write_json(args.output, {'schema_version': 1, 'page_size': 65536, 'files': files, 'commands': commands,
+                             **endurance_selection(args, producer)})
 
 
 def capture(raw, expected):
@@ -483,17 +499,19 @@ def verify_endurance(args, evidence, report):
     seed = args.manifest.parent / 'input.bin'
     files, producer = endurance_inputs(args, seed)
     original_mixed = args.lane == 'original-mixed'
+    profile = getattr(args, 'development_profile', None)
     failed_exits = {'m3-lifecycle': 137} if original_mixed else None
     report['guest'], cases = replay_transport(evidence, report, args.guest_report, args.manifest, files,
-                                               endurance_commands(args.lane), failed_exits=failed_exits,
-                                               selections=supplier_selection(args, producer, endurance=args.endurance),
-                                               long_lifecycle=args.lane == 'single-lifecycle', product_source=product_root(args))
+                                               endurance_commands(args.lane, profile), failed_exits=failed_exits,
+                                               selections=endurance_selection(args, producer),
+                                               long_lifecycle=args.lane == 'single-lifecycle' and profile is None,
+                                               product_source=product_root(args))
     report['lane'] = args.lane
     report['reader'] = checked(Path(sdk_node_endurance.__file__))
     if original_mixed:
         report['excluded_lifecycle_failure'] = cases['m3-lifecycle']
     report['workloads'] = {}
-    for name, mode, count in endurance_catalog(args.lane):
+    for name, mode, count in endurance_catalog(args.lane, profile):
         if original_mixed and mode != 'mixed':
             continue
         case = cases['m3-' + name]
@@ -508,6 +526,13 @@ def verify_endurance(args, evidence, report):
         # The sealed PID 1 journal logs whole wall-clock seconds around the
         # launch and capture. Either endpoint can lose a fractional second.
         sdk_node_endurance.verify_outer_elapsed(result, (end - start).total_seconds() * 1000, rounding_ms=1000)
+        if profile:
+            require(result['warmup_count'] == 3 and result['count'] == result['final']['completed'] == count,
+                    'Short guest workload did not complete the planned measured cycles')
+            if mode == 'mixed':
+                require(result['measured_workloads'] == dict.fromkeys(('load', 'cancel', 'error'), count // 3),
+                        'Short guest mixed workload did not exercise every measured branch')
+            report.update(scope='development', validation_profile=profile)
         report['workloads'][name] = result
     return producer
 
@@ -619,6 +644,7 @@ def main():
                                               'export-oracle', 'verify-differential', 'verify-lifecycle-batches'))
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--lane', choices=('unbatched', 'mixed', 'original-mixed', 'single-lifecycle', *LIFECYCLE_LANES), default='unbatched')
+    parser.add_argument('--development-profile', choices=('full',))
     for name in ('supplier', 'distribution', 'endurance', 'example-report', 'example-host', 'manifest', 'guest-report',
                  'oracle-cache', 'oracle-acquisition', 'oracle-libraries', 'product-manifest', 'product-report', 'batch-root', 'paths'):
         parser.add_argument('--' + name, type=Path)
@@ -636,6 +662,8 @@ def main():
         if not (args.batch_root and args.endurance):
             parser.error('Batch verification requires --batch-root and --endurance')
         return replay(args, verify_lifecycle_batches)
+    if args.development_profile and args.operation != 'export-endurance':
+        parser.error('Development workloads require the dedicated development reader')
     if args.operation.endswith('endurance') and not args.endurance:
         parser.error('Endurance operations require --endurance')
     if args.operation.endswith(('contracts', 'differential')) and not (args.example_report and args.example_host):

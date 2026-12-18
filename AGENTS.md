@@ -39,6 +39,12 @@ Build artifacts and SDK distributions on Ubuntu; other platforms validate suppli
 
 Before environment diagnosis, compiler selection, cache layout changes, or CI changes, read `docs/development.md` for execution-context evidence, the local check entry point, and CI failure triage.
 
+### CI verification
+
+Verification cost should be proportional to change impact and delivery stage. Development checks must disclose their scope. Qualification requires independently verified evidence for all required contracts. Short runs cannot substitute for endurance evidence.
+
+Use [ADR 0015](docs/adr/0015-ci-verification-scope.md) and the [CI guide](docs/development/ci.md) when changing selection, execution or replay. Keep the required build and preserve explicit qualification escalation.
+
 ### Review
 
 Before dispatching Standards/Spec reviews, generate and verify separate axis packets. See `docs/agents/review.md`.

@@ -4,13 +4,14 @@ from pathlib import Path
 import subprocess
 from time import monotonic
 
+import ci_profiles
 from m3_native_matrix import (BOOTSTRAP, CHECKPOINTS_ORACLE, CHILD_PROCESS, CURRENT_PROCESS,
                               DIRECTORY_METADATA, DIRECTORY_MUTATIONS, INTEROP, MODULE_FORMAT,
                               PACKAGE_RESOLUTION, PATH_URL, PROMISE_HOOKS, catalog, current_ci_suites)
 import m3_stream_oracle
 import m3_sync_files
 from startup import ci_facts
-from workflow_support import identity, now, read_json, write_json
+from workflow_support import identity, now, parse_evidence_json, write_json
 
 
 TARGETS = ('linux-x64', 'win-x64')
@@ -25,12 +26,55 @@ LANES = {
     'applications': ('commander', 'commander-host', 'clack'),
     'endurance': ('lifecycle', 'mixed'),
 }
-# The Windows PowerShell sampler can start after a ten-cycle host has exited.
-# Keep native samples mandatory and give that host enough work to observe.
-SHORT_COUNTS = {
-    'linux-x64': {'lifecycle': 10, 'mixed': 9},
-    'win-x64': {'lifecycle': 100, 'mixed': 30},
+# The primary x64 pair runs the selected feature groups. Other Full hosts
+# exercise native differences with the same sealed C consumers and workloads.
+DARWIN = {
+    'engine': ('startup', 'checkpoint-c'),
+    'files': ('sync-files-c', 'async-files-c', 'files-c', 'path-url-c', 'oracle'),
+    'process': ('child-sdk-c', 'stdio-c', 'signals-c', 'oracle'),
+    'terminal': ('tty-c', 'readline-terminal'),
+    'sdk': ('relocated',),
+    'endurance': LANES['endurance'],
 }
+ARM_LINUX = {
+    'engine': ('startup', 'checkpoint-c'),
+    'buffer-stream': ('buffer-c', 'numeric-nan-profile'),
+    'sdk': ('builtin-capabilities', 'relocated'),
+    'endurance': LANES['endurance'],
+}
+DIFFERENTIAL = {'darwin-arm64': DARWIN, 'darwin-x64': DARWIN, 'linux-arm64': ARM_LINUX}
+DEVELOPMENT = {'fast': ('linux-x64',), 'integration': TARGETS, 'full': (*TARGETS, *DIFFERENTIAL)}
+
+
+def target_lanes(profile, target, groups):
+    if target not in DEVELOPMENT.get(profile, ()):
+        raise ValueError(f'Invalid M3 development profile or target: {profile}/{target}')
+    selected = list(groups)
+    if not selected or len(set(selected)) != len(selected) or not set(selected) <= LANES.keys():
+        raise ValueError('Missing, duplicate or unknown M3 groups')
+    available = DIFFERENTIAL.get(target, LANES)
+    result = {name: available[name] for name in selected if name in available}
+    if not result:
+        raise ValueError(f'No applicable M3 lanes for {target}')
+    return result
+
+
+def plan_fields(args):
+    return dict(validation_profile=args.development_profile, policy_version=args.policy_version,
+                plan_scope=args.plan_scope, plan_id=args.plan_id)
+
+
+def development_workload(profile, mode, verified):
+    lifecycle, mixed = ci_profiles.workloads(profile)
+    count = {'lifecycle': lifecycle, 'mixed': mixed}[mode]
+    outcomes = dict.fromkeys(('load', 'cancel', 'error'), mixed // 3 if mode == 'mixed' else 0)
+    expected = dict(scope='development', validation_profile=profile, mode=mode, count=count,
+                    warmup_count=3, measured_workloads=outcomes)
+    actual = {key: verified[key] for key in expected}
+    if (actual != expected or type(actual['count']) is not int or type(actual['warmup_count']) is not int
+            or any(type(value) is not int for value in actual['measured_workloads'].values())):
+        raise ValueError('Development replay differs from the requested workload')
+    return actual
 
 
 def oracle_suite(name):
@@ -88,13 +132,29 @@ def check_console(records):
         raise ValueError('Missing, duplicate or failing Windows console CLI observation')
 
 
+def check_public_replay(scope, target, replay):
+    # These readers return flat case maps. Other consumers group observations
+    # by contract type, including controlled and ordinary cases.
+    if scope == 'format-c':
+        from m3_format_c import applicable_cases
+        outcomes = [replay[name] for name in applicable_cases(target)]
+    elif scope == 'typed-capabilities':
+        outcomes = [replay['compiler']]
+    else:
+        outcomes = [item for cases in replay.values() for item in cases.values()]
+    if not outcomes or any(item.get('status') != 'pass' for item in outcomes):
+        raise ValueError(f'Incomplete or failed {scope} replay')
+
+
 def record_lane(args, group, result, summary):
     path = args.output / 'lane.json'
-    lane = read_json(path)
+    lane = parse_evidence_json(path.read_bytes())
     result['receipt'] = identity(path)
     if (lane['schema'] != 'qaplet-m3-ci-lane.v1' or lane['scope'] != args.lane
             or lane['target'] != args.target or lane['formal_m3'] is not False or lane['feedback_group'] != group):
         raise ValueError('Wrong targeted lane receipt')
+    if not plan_fields(args).items() <= lane.items():
+        raise ValueError('Wrong targeted plan identity')
     if isinstance(lane.get('cases'), dict):
         result['cases'] = list(lane['cases'])
     for key in ('verified_cases', 'oracle_suites', 'workload', 'missing_suites', 'missing_cases', 'missing_file'):
@@ -104,31 +164,42 @@ def record_lane(args, group, result, summary):
         result.update(status='not_run' if lane['status'] == 'not_run' else 'fail',
                       reason=lane.get('reason', f'Lane status {lane["status"]}, exit {result["exit_code"]}'))
         return
+    if any(lane.get(key) for key in ('missing_suites', 'missing_cases', 'missing_file')):
+        raise ValueError('Passing lane reports missing evidence')
     if args.target == 'win-x64' and args.lane == 'stdio-c':
         check_console(lane['console_cli'])
+    if group == 'endurance':
+        development_workload(args.development_profile, args.lane, lane['workload'])
+    elif args.lane not in ('startup', 'oracle', 'commander', 'clack'):
+        check_public_replay(args.lane, args.target, lane['replay'])
     for key in ('source', 'recipe', 'sdk', 'lineage'):
         if not lane[key] or summary.setdefault(key, lane[key]) != lane[key]:
             raise ValueError(f'Inconsistent lane {key}')
     summary.setdefault('host', lane['host'])
     result['status'] = 'pass'
+    return lane
 
 
 def run(args, run_lane):
+    selected = target_lanes(args.development_profile, args.target, args.groups)
     start = monotonic()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     path = output / 'groups.json'
     lanes = {f'{group}/{lane}': dict(group=group, lane=lane, status='not_run')
-             for group in args.groups for lane in LANES[group]}
+             for group, names in selected.items() for lane in names}
     supplied = {key: str(path.resolve()) for key, path in vars(args).items()
                 if isinstance(path, Path) and key not in ('output', 'supply')}
-    summary = dict(schema='qaplet-m3-ci-groups.v1', scope='targeted-feedback', status='incomplete',
+    summary = dict(**plan_fields(args), schema='qaplet-m3-ci-groups.v1', scope='targeted-feedback', status='incomplete',
                    formal_m3=False, release_ready=False, qualification='not_run',
                    pending_required=['full-native-matrix', 'extended-endurance', 'actual-64k', 'strict-replay'],
                    started_at=now(), source=args.commit, supply=str(args.supply.resolve()), provided_inputs=supplied,
                    target=args.target, runner=args.runner, ci=ci_facts(),
                    evaluators=[identity(Path(__file__).with_name(name)) for name in ('m3_ci.py', 'm3_groups.py')],
-                   selected_groups=args.groups, not_selected_groups=[g for g in LANES if g not in args.groups],
+                   selected_groups=list(selected), not_selected_groups=[g for g in LANES if g not in selected],
+                   excluded_lanes={g: [lane for lane in LANES[g] if lane not in selected.get(g, ())]
+                                   for g in args.groups if LANES[g] != selected.get(g)},
+                   exclusion_reason='Platform differences only' if args.target in DIFFERENTIAL else None,
                    lanes=lanes)
 
     def save():
@@ -154,8 +225,8 @@ def run(args, run_lane):
             result['elapsed_seconds'] = monotonic() - before
             save()
     summary['group_statuses'] = {
-        group: 'pass' if all(lanes[f'{group}/{lane}']['status'] == 'pass' for lane in LANES[group]) else 'fail'
-        for group in args.groups
+        group: 'pass' if all(lanes[f'{group}/{lane}']['status'] == 'pass' for lane in names) else 'fail'
+        for group, names in selected.items()
     }
     passed = (bool(lanes) and not summary['missing_lanes'] and not summary['failed_lanes']
               and all(row['status'] == 'pass' and row['receipt'] == identity(output / name / 'lane.json')

@@ -9,7 +9,8 @@ import sys
 import uuid
 import zipfile
 
-from arm64_guest import SDK_64K_CJS_CASE, SDK_64K_CJS_TIMEOUT, command_timeout, init_script
+from arm64_guest import (SDK_64K_CJS_CASE, SDK_64K_CJS_TIMEOUT, SDK_DEVELOPMENT_COMMAND_TIMEOUT,
+                         command_timeout, init_script)
 from build_ape import BuildError, headers, identity
 from core_gate import Evidence, interval, require, same, unique, verify_guest_transport
 from evidence import read_json
@@ -18,11 +19,25 @@ from input_lock import consume_scoped_identity, check_portable_helper
 from nightly_toolchain import write_json
 import sdk
 import sdk_m2_example
-from startup import ci_facts, check_ci_commit
+from startup import ci_facts
 from workflow_support import guard_evidence_outputs, write_evidence_report
 
 
-def catalog(page):
+# Keep public SDK, CLI and application probes in one short payload. The
+# parallel pages64k suite owns mmap, mprotect and unaligned mapping refusals.
+DEVELOPMENT_CASES = (
+    "qaplet-host.facts", "qaplet-host.abi", "qaplet-host.scalar", "qaplet-host.m2-runtime",
+    "qaplet-host.m2-close", "qaplet-host.m3-runtime", "qaplet-host.m3-capabilities",
+    "qaplet-host.bytes", "qaplet-host.value-limits", "qaplet-host.resource-bridge",
+    "qaplet-host.m2-aggregate-native", "qaplet-host.m2-stdio-js-bytes", "qaplet-host.m2-tty-validation",
+    "qaplet-host.m2-process-js-bytes", "qaplet-host.m2-process-cleanup", "qaplet-host.m2-work-file",
+    "qaplet-host.m2-timers-js", "qaplet-host.modules", "qaplet-host.module-policy",
+    "qaplet.eval-number", "qaplet.eval-bytes", "qaplet.run-argv", "qaplet-example.application",
+    "qaplet-m2-example.normal", "qaplet-m2-example.cancel",
+)
+
+
+def catalog(page, *, development=False):
     """One required public process catalog; no optional guest cases."""
     result = []
     loader, modules = "/payload/ape-aarch64.elf", "/payload/sdk/modules"
@@ -51,6 +66,10 @@ def catalog(page):
         if command['case_id'] in sdk.HOST_TIMEOUTS:
             case = command['case_id']
             command['timeout_seconds'] = SDK_64K_CJS_TIMEOUT if page == 65536 and case == SDK_64K_CJS_CASE else sdk.HOST_TIMEOUTS[case]
+    if development:
+        require(page == 65536, "Development SDK requires a 64 KiB guest")
+        by_id = unique(result)
+        return [by_id[name] for name in DEVELOPMENT_CASES]
     return result
 
 
@@ -72,7 +91,10 @@ def verify_deadline(case, expected):
 
 
 def verify_64k_init(original, manifest, token, *, sdk_64k=True):
-    expected = init_script(manifest, token, 60 if sdk_64k else 30, sdk_64k=sdk_64k)
+    timeout = 60 if sdk_64k else 30
+    if "sdk_development_plan_id" in manifest:
+        timeout = SDK_DEVELOPMENT_COMMAND_TIMEOUT
+    expected = init_script(manifest, token, timeout, sdk_64k=sdk_64k)
     # The runner seeds the guest clock when constructing the initramfs.
     clock_seed = re.compile(rb"(?m)^(/bin/busybox date -u -s ')\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(' >/dev/null)$")
     timestamp = rb"\g<1><timestamp>\g<2>"
@@ -111,14 +133,15 @@ def producer(evidence, reference, distribution, report, expected_commit=None, *,
     return item
 
 
-def payload(item, distribution, page):
+def payload(item, distribution, page, *, development_plan=None):
     names = ["ape-aarch64.elf", "qaplet-host.com", "qaplet.com", "qaplet-example.com", "qaplet-m2-example.com", "sdk/m2-example-input.bin"]
     names += [entry["file"] for entry in item["sdk"]["components"] if entry["file"].startswith("sdk/modules/")]
     delivered = unique(item["distribution"], "file")
     return {"schema_version": 1, "page_size": page, "files": [
         {"guest_path": "/payload/" + name, "path": str(distribution / name),
          "sha256": delivered[name]["sha256"], "size_bytes": delivered[name]["size_bytes"]} for name in names],
-        "commands": catalog(page)}
+        "commands": catalog(page, development=development_plan is not None),
+        **({"sdk_development_plan_id": development_plan} if development_plan is not None else {})}
 
 
 def export(args, report):
@@ -132,14 +155,16 @@ def export(args, report):
     supplied = args.distribution.resolve()
     item = producer(evidence, str(args.build_report.resolve()), supplied, report, args.expected_commit,
                     controlled_probe=args.controlled_probe)
-    check_ci_commit(item, report)
-    data = payload(item, supplied, args.page_size)
+    validation = sdk.validation_identity(args)
+    sdk.check_sdk_execution(item, report, validation)
+    development_plan = args.plan_id if validation.get("validation_profile") == "full" else None
+    data = payload(item, supplied, args.page_size, development_plan=development_plan)
     write_json(args.manifest, data)
     selection = {"schema_version": 1, "report_kind": "qaplet-sdk-guest-selection", "page_size": args.page_size,
         "producer_report": identity(args.build_report), "distribution_root": str(supplied),
         "input_lock": item["input_lock"], "sdk_sha256": item["sdk"]["sha256"],
         "sdk_recipe_sha256": item["sdk_recipe"]["sha256"], "qaplet_commit": item["sdk_recipe"]["git_commit"],
-        "package": item["package"], "manifest": identity(args.manifest)}
+        "package": item["package"], "manifest": identity(args.manifest), **validation}
     if args.controlled_probe:
         selection["controlled_probe"] = True
     write_json(args.selection, selection)
@@ -148,7 +173,8 @@ def export(args, report):
                   evidence_verified=False)
 
 
-def consume(manifest, base, report, expected_commit=None, evidence=None, verified_producer=None, *, controlled_probe=False):
+def consume(manifest, base, report, expected_commit=None, evidence=None, verified_producer=None, *,
+            controlled_probe=False, validation=None):
     """Read-only semantic import; also reused by the final M1 evidence gate."""
     required = {"schema_version", "profile", "selection", "guest_report"}
     require(required <= set(manifest) <= required | {"transports", "path_mappings"}, "SDK guest selections have missing/unknown fields")
@@ -156,6 +182,9 @@ def consume(manifest, base, report, expected_commit=None, evidence=None, verifie
     evidence = evidence if evidence is not None else Evidence(manifest, base)
     try:
         selected = evidence.json(manifest["selection"])
+        sdk.check_validation(selected, validation)
+        development = bool(validation and validation["validation_profile"] == "full")
+        development_plan = validation["plan_id"] if development else None
         require(selected.get("controlled_probe", False) is controlled_probe, "Selection scope differs from SDK guest validation")
         require(not controlled_probe or verified_producer is None, "Controlled guest requires its own producer verification")
         require(selected["schema_version"] == 1 and selected["report_kind"] == "qaplet-sdk-guest-selection", "Versioned SDK guest selection required")
@@ -174,8 +203,10 @@ def consume(manifest, base, report, expected_commit=None, evidence=None, verifie
                 selected["package"] == item["package"], "SDK guest selection differs from selected producer identities")
         page = selected["page_size"]
         require(type(page) is int and page in (4096, 65536), "SDK guest selection requires actual ARM64 page target")
+        require(not validation or page == 65536, "CI SDK guest requires a 64 KiB target")
         original_payload = evidence.json(selected["manifest"])
-        expected_payload = payload(item, supplied, page)
+        expected_payload = payload(item, supplied, page, development_plan=development_plan)
+        require(original_payload.get("sdk_development_plan_id") == development_plan, "SDK guest payload plan mismatch")
         # Original paths remain immutable when evidence moves; compare resolved bytes.
         require(original_payload["schema_version"] == 1 and original_payload["page_size"] == page and
                 original_payload["commands"] == expected_payload["commands"], "SDK guest exported invocation/expected catalog mismatch")
@@ -187,9 +218,15 @@ def consume(manifest, base, report, expected_commit=None, evidence=None, verifie
             evidence.read(entry)
             require(evidence.resolve(entry["path"]) == Path(expected_files[name]["path"]), "SDK guest payload path differs from selected distribution")
         guest = evidence.report(manifest["guest_report"], "arm64-guest")
-        check_ci_commit(item, guest)
+        sdk.check_sdk_execution(item, guest, validation)
+        if validation:
+            sdk.check_sdk_execution(item, report, validation)
+        if development:
+            require(guest.get("plan_id") == development_plan and same(guest["manifest"], selected["manifest"]),
+                    "Development SDK guest must execute the exact planned manifest")
         require(same(guest["source"]["runner"], identity(ROOT / "scripts/arm64_guest.py")), "SDK guest runner source differs from current protocol")
-        files, cases = verify_guest_transport(evidence, guest, report, sdk_64k=page == 65536)
+        files, cases = verify_guest_transport(evidence, guest, report, sdk_64k=page == 65536,
+                                              sdk_development=development)
         require(guest["guest"]["page_size"] == page, "SDK guest measured page differs from selected target")
         executed_payload = evidence.json(guest["manifest"])
         require(same(guest["manifest"], selected["manifest"]) or selected["manifest"] in executed_payload.get("input_manifests", []),
@@ -200,17 +237,18 @@ def consume(manifest, base, report, expected_commit=None, evidence=None, verifie
         if page == 65536:
             token = "QAPLET_" + guest["report_id"].replace("-", "")
             verify_64k_init(evidence.read(guest["qemu"]["init"]), executed_payload, token)
+            default_timeout = SDK_DEVELOPMENT_COMMAND_TIMEOUT if development else 60
             for name, command in all_commands.items():
                 case = cases[name]
                 require(case["argv"] == command["argv"], "SDK guest invocation differs from executed manifest: " + name)
                 timeout = case["timeout_seconds"]
-                require(type(timeout) is int and timeout == command_timeout(command, 60, sdk_64k=True),
+                require(type(timeout) is int and timeout == command_timeout(command, default_timeout, sdk_64k=True),
                         "SDK guest timeout differs from executed manifest watchdog: " + name)
         require(unique(executed_payload["files"], "guest_path") == files, "SDK guest executed manifest differs from reported payload")
         for name, entry in expected_files.items():
             require(name in files and same(files[name], entry), "SDK guest lacks selected SDK/loader/module bytes")
             evidence.read(files[name])
-        required_cases = unique(catalog(page))
+        required_cases = unique(expected_payload["commands"])
         require({name for name in cases if name.startswith(("qaplet-host.", "qaplet.", "qaplet-example.", "qaplet-m2-example."))} == set(required_cases),
                 "SDK guest required case catalog is incomplete or has unknown SDK cases")
         selected_cases = []
@@ -245,7 +283,7 @@ def consume(manifest, base, report, expected_commit=None, evidence=None, verifie
             selection=manifest["selection"], producer_report=selected["producer_report"], guest_report=manifest["guest_report"],
             sdk_sha256=item["sdk"]["sha256"], sdk_recipe_sha256=item["sdk_recipe"]["sha256"], qaplet_commit=item["sdk_recipe"]["git_commit"],
             package=item["package"], page_size=page, execution_mode="emulated-system", guest=guest["guest"], cases=selected_cases,
-            required_cases=list(required_cases), evidence_verified=True,
+            required_cases=list(required_cases), command_count=len(selected_cases), evidence_verified=True,
             scope_notes="ARM64 kernel supplementation only; native Cross, full M1/Core/offline and release gates remain independent")
     finally:
         report["evidence_index"] = list(evidence.index.values())
@@ -259,6 +297,8 @@ def main():
         parser.add_argument("--" + name, type=Path)
     parser.add_argument("--page-size", type=int, choices=(4096, 65536), default=65536)
     parser.add_argument("--expected-commit")
+    parser.add_argument("--github-output", type=Path)
+    sdk.validation_options(parser, ("full", "qualification"))
     parser.add_argument("--controlled-probe", action="store_true")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
@@ -276,6 +316,10 @@ def main():
               "report_id": str(uuid.uuid4()), "started_at": now(), "status": "not_run", "ci": ci_facts(),
               "evidence_verified": False, "release_ready": False, "controlled_probe": args.controlled_probe}
     try:
+        validation = sdk.validation_identity(args)
+        report.update(validation)
+        if validation:
+            require(args.page_size == 65536, "CI SDK guest requires a 64 KiB target")
         if args.operation == "export":
             export(args, report)
         else:
@@ -284,7 +328,7 @@ def main():
             manifest = read_json(args.input_manifest) if args.input_manifest else {
                 "schema_version": 1, "profile": "sdk-guest", "selection": str(args.selection.resolve()), "guest_report": str(args.guest_report.resolve())}
             consume(manifest, args.input_manifest.resolve().parent if args.input_manifest else ROOT, report,
-                    args.expected_commit, controlled_probe=args.controlled_probe)
+                    args.expected_commit, controlled_probe=args.controlled_probe, validation=validation)
     except BuildError as error:
         report.update(status=error.status, reason=str(error))
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
@@ -296,6 +340,11 @@ def main():
         print(json.dumps({"status": "fail", "reason": str(error), "validation_reason": report.get("reason"),
                           "evidence_verified": False, "report_written": False}))
         return 1
+    if args.github_output and report["status"] == "pass":
+        if args.operation != "import" or not args.plan_id or not report["evidence_verified"]:
+            return 1
+        with args.github_output.open("a", encoding="utf-8") as output:
+            output.write("sdk_plan_id=" + args.plan_id + "\n")
     print(json.dumps({**{key: report[key] for key in ("status", "reason", "scope", "evidence_verified", "release_ready")}, "report_written": True}))
     return {"pass": 0, "fail": 1, "blocked": 2}[report["status"]]
 

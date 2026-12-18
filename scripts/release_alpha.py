@@ -140,7 +140,8 @@ def direct_sdk_target(producer, argv):
     require(isinstance(ci, dict) and ci.keys() == fields
             and all(isinstance(v, str) and v.isprintable() and v == v.strip() and v for v in ci.values())
             and all(re.fullmatch(r"[1-9][0-9]*", ci[key]) for key in ("run_id", "run_attempt"))
-            and (ci["workflow"] == caller or (target == m3 and ci["workflow"] == "M3 acceptance evidence"))
+            and (ci["workflow"] in (caller, "Qaplet CI") or (target == m3 and ci["workflow"] in
+                ("M3 acceptance evidence", "Runtime verification and manual endurance")))
             and ci["commit"] == producer["sdk_recipe"]["git_commit"]
             and ci["runner_os"] == "Linux" and ci["runner_arch"] == "X64"
             and ci["image_os"] == "ubuntu24",

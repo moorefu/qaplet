@@ -1,4 +1,5 @@
-"""Execution Profile V2: feedback is not a candidate qualification."""
+"""CI v3 development feedback and qualification contracts."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,13 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import ci_tiers
+import ci_targeted
+import m3_ci
+import startup
+from workflow_support import identity, write_json
+
+PREVIEW = "src/fixture_preview.js"
+APP = "fixture.mjs.com"
 
 
 class Profile(unittest.TestCase):
@@ -35,7 +43,6 @@ class Profile(unittest.TestCase):
             ("src/node_stream.js", {"buffer-stream", "process"}, ["linux-x64"]),
             ("src/node_readline.c", {"terminal", "applications", "endurance"}, ["linux-x64"]),
             ("src/node_package_resolver.c", {"modules", "files"}, ["linux-x64", "win-x64"]),
-            ("src/modules.c", {"modules", "files", "applications", "sdk", "endurance"}, ["linux-x64", "win-x64"]),
             ("src/host_module.c", {"modules", "process"}, ["linux-x64", "win-x64"]),
         ):
             with self.subTest(path=path):
@@ -44,17 +51,19 @@ class Profile(unittest.TestCase):
                 self.assertTrue(value["run_fast"])
                 self.assertEqual(value["m3_matrix"]["include"], [])
                 self.assertEqual(value["extended_targets"], [])
-                self.assertEqual(value["pending_required"], ["integration"])
+                native = path.endswith((".c", ".inc"))
+                self.assertEqual(value["pending_required"], ["development-full" if native else "integration"])
                 self.assertEqual(value["planned_groups"], ["network", "packaging", "large-assets"])
                 self.assertEqual(value["execution_status"], "not_run")
                 integration = self.select(path, "pull_request")
-                self.assertEqual((integration["tier"], integration["m3_mode"]), ("integration", "targeted"))
+                self.assertEqual((integration["tier"], integration["m3_mode"]), ("cross" if native else "integration", "targeted"))
                 actual = [row["target"] for row in integration["m3_matrix"]["include"]]
-                self.assertEqual(actual, ["linux-x64", "win-x64"])
+                self.assertEqual(actual, list(ci_tiers.M3_TARGETS) if native else ["linux-x64", "win-x64"])
                 self.assertTrue(set(targets) <= set(actual))
                 self.assertTrue(groups <= set(integration["m3_groups"].split(",")))
                 self.assertEqual(integration["qualification"], "deferred")
-                self.assertFalse(integration["run_cross"] or integration["run_fast"])
+                self.assertEqual(integration["run_cross"], native)
+                self.assertFalse(integration["run_fast"] or integration["run_full"])
         for name in ("push", "pull_request"):
             for path in ("README.md", "docs/guides/intro.md", ".scratch/demo/README.md"):
                 docs = self.select(path, name)
@@ -67,7 +76,7 @@ class Profile(unittest.TestCase):
         self.assertTrue(mixed["run_fast"] and not mixed["m3_matrix"]["include"])
 
     def test_development_cannot_grant_qualification(self):
-        for path in (".scratch/qaplet-m2/issues/27-strict-m2-evidence-gate.md", ".scratch/demo/issues/01-demo.md",
+        for path in ("src/modules.c", ".scratch/qaplet-m2/issues/27-strict-m2-evidence-gate.md", ".scratch/demo/issues/01-demo.md",
                      "include/qaplet.h", "scripts/ci_tiers.py", "scripts/sdk.py", "src/loop.c", "src/process.c",
                      "src/work.c", "src/new.c", "toolchains/qaplet.lock.json", "third_party/quickjs/source.lock.json",
                      "docs/development/node-files.md", "docs/plans/qaplet-release-roadmap.md",
@@ -170,7 +179,8 @@ class Profile(unittest.TestCase):
         self.args.changed_paths = self.args.needs_json = self.args.commit = None
         self.args.event_name, self.args.ref = "workflow_dispatch", "refs/heads/main"
         runner_event.write_text('{"inputs":{"tier":"full"}}', encoding="utf-8")
-        runner = dict(os.environ, GITHUB_ACTIONS="true", GITHUB_SHA=tested, GITHUB_REF=self.args.ref,
+        runner = dict(os.environ, GITHUB_ACTIONS="true", GITHUB_SHA=tested, GITHUB_RUN_ID="123",
+                      GITHUB_RUN_ATTEMPT="1", GITHUB_REPOSITORY="owner/project", GITHUB_REF=self.args.ref,
                       GITHUB_EVENT_NAME=self.args.event_name, GITHUB_EVENT_PATH=str(runner_event))
         with patch.object(os, "environ", runner), \
                 patch.object(ci_tiers, "git_read", return_value=tested.encode()):
@@ -195,19 +205,407 @@ class Profile(unittest.TestCase):
                     "extended": ["native", "extended-endurance"]}[selection["m3_mode"]]
         if selection["independent_replay"] == "selected":
             selected.append("pr-replay")
-        for name in ("supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"):
+        if selection["validation_profile"] == "full" or selection["m3_mode"] == "functional":
+            selected.extend(("early-guest", "pr-replay"))
+        for name in ("early-guest", "supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"):
             run = name in selected or bool(selected) and name in ("supply", "oracle-inputs")
             jobs[name] = {"result": "success" if run else "skipped"}
+        jobs["early-guest"]["outputs"] = {"plan_id": selection["plan_id"], "mode": selection["m3_mode"]}
         jobs["pr-replay"]["outputs"] = {"plan_id": selection["plan_id"], "mode": selection["m3_mode"]}
-        for name, prefixes, start in (("supply", ("", "sdk-", "c-"), 1), ("oracle-inputs", ("", "npm-", "typescript-"), 4)):
+        for name, prefixes, start in (("supply", ("", "sdk-", "c-", "npm-"), 1), ("oracle-inputs", ("", "typescript-"), 5)):
             jobs[name]["outputs"] = {key + "artifact-id": str(index) for index, key in enumerate(prefixes, start)}
         return jobs
 
     def gate(self, jobs):
         self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
-        return ci_tiers.m3_gate(self.args)
+        # Path-only fixtures have no hosted run. Supply its independently fixed
+        # context at the provider boundary after the ordinary plan checks.
+        verify = ci_targeted.verify
+
+        def with_context(results, selection, replay):
+            return verify(results, dict(selection, run_context=self.run_context), replay)
+
+        with patch.object(ci_targeted, "verify", with_context):
+            return ci_tiers.m3_gate(self.args)
+
+    @patch.object(ci_tiers, "CRYPTO_INPUTS", set())
+    @patch.object(ci_tiers, "CRYPTO_NATIVE", set())
+    def test_unregistered_infrastructure_keeps_its_risk(self):
+        for path in ("src/builtins.json", "scripts/embed_builtins.py", "src/crypto_sha256.c", "src/crypto_sha256.h"):
+            plan = self.select(path, "pull_request")
+            self.assertFalse(plan["run_crypto"])
+            self.assertEqual(plan["validation_profile"], "full" if path.endswith(".json") else "qualification")
+
+    @patch.object(ci_tiers, "CRYPTO_INPUTS", {PREVIEW})
+    @patch.object(ci_tiers, "CRYPTO_NATIVE", {"src/fixture_preview.c"})
+    def test_preview_and_shared_ownership_have_distinct_requirements(self):
+        for path in ci_tiers.CRYPTO_INPUTS:
+            push = self.select(path, "push", "refs/heads/main")
+            self.assertTrue(push["run_fast"])
+            self.assertFalse(push["run_crypto"])
+            plan = self.select(path, "pull_request")
+            self.assertEqual(plan["m3_groups"], "buffer-stream,endurance,engine,modules")
+            self.assertTrue(plan["run_crypto"])
+            self.assertEqual(plan["qualification"], "deferred")
+            self.assertEqual([k for k, v in plan["workflow_scope"].items() if v], ["m0"])
+            self.assertEqual([r["target"] for r in plan["m3_matrix"]["include"]], ["linux-x64", "win-x64"])
+        for path in ci_tiers.CRYPTO_NATIVE:
+            plan = self.select(path, "pull_request")
+            self.assertTrue(plan["run_crypto"] and plan["run_full"], path)
+        for path in (*ci_tiers.CRYPTO_NATIVE, "src/node_resources.c", "src/runtime.c", "src/new_builtin.js",
+                     "scripts/embed_builtins_other.py", ".github/workflows/m3-acceptance.yml"):
+            plan = self.select(path, "pull_request")
+            self.assertTrue(plan["run_full"], path)
+            self.args.changed_paths.write_text(json.dumps([PREVIEW, path]), encoding="utf-8")
+            mixed = ci_tiers.plan(self.args)
+            self.assertTrue(mixed["run_full"] and mixed["run_crypto"])
+        for path in ("src/runtime.c", "src/modules.c", "src/cli.c", "src/node_files.c", "scripts/qjb_preview.py"):
+            self.assertFalse(self.select(path, "pull_request")["run_crypto"], path)
+        self.assertTrue(self.replay_plan(PREVIEW)["run_crypto"])
+
+    def targeted_evidence(self, plan, jobs):
+        directory = self.args.event_json.parent / plan["plan_id"][:12]
+        self.args.needs_json = directory / "jobs.json"
+        self.run_context = dict(GITHUB_RUN_ID="10", GITHUB_RUN_ATTEMPT="2", GITHUB_REPOSITORY="owner/repo",
+                                repository_id=91, head_repository_id=91, head_branch="topic")
+        environment = patch.dict(os.environ, GITHUB_RUN_ID="10", GITHUB_RUN_ATTEMPT="2",
+                                 GITHUB_REPOSITORY="owner/repo", GITHUB_REPOSITORY_ID="91")
+        environment.start()
+        self.addCleanup(environment.stop)
+        suffix = "-" + plan["commit"] + "-2"
+        rows = []
+
+        def archive(name, number):
+            rows.append(dict(name=name, id=int(number), expired=False, size_in_bytes=123,
+                             digest="sha256:" + "f" * 64, workflow_run=dict(id=10, head_sha=plan["commit"],
+                             repository_id=91, head_repository_id=91, head_branch="topic")))
+
+        for name, number in ci_targeted.inputs(jobs).items():
+            archive(name + suffix, number)
+        for index, host in enumerate(plan["m3_matrix"]["include"], 7):
+            target = host["target"]
+            root = directory / target
+            # Gate tests model the provider boundary. The host tests below
+            # construct originals and call summarize directly.
+            jobs["supply"]["outputs"]["lineage-sha256"] = "b" * 64
+            binding = ci_targeted.binding(jobs, plan["commit"], **host)
+            lanes = {key: hashlib.sha256(key.encode()).hexdigest() for key in ci_targeted.lanes(binding)}
+            result = dict(binding, lanes=lanes, report="e" * 64, archive_id=str(index), archive_sha256="f" * 64)
+            archive("m3-targeted-" + target + suffix, index)
+            summary = root / "summary.json"
+            write_json(summary, result)
+            name = "m3-summary-" + target + suffix + "-" + identity(summary)["sha256"]
+            archive(name, index + 10)
+            write_json(directory / "m3-summaries" / name / "summary.json", result)
+        write_json(directory / "artifacts.json", dict(total_count=len(rows), artifacts=rows))
+        return directory
+
+    def test_successful_matrix_cannot_hide_missing_or_mismatched_targeted_results(self):
+        self.args.commit = "a" * 40
+        plan = self.select("src/node_stream.js", "pull_request")
+        jobs = self.jobs(plan)
+        root = self.targeted_evidence(plan, jobs)
+        summaries = root / "m3-summaries"
+        self.assertEqual(set(self.gate(jobs)["targeted_summaries"]), {"linux-x64", "win-x64"})
+        with patch.dict(os.environ):
+            os.environ.pop("GITHUB_REPOSITORY", None)
+            os.environ.pop("GITHUB_REPOSITORY_ID", None)
+            self.assertEqual(set(self.gate(jobs)["targeted_summaries"]), {"linux-x64", "win-x64"})
+        folder, = summaries.glob("m3-summary-win-*")
+        path = folder / "summary.json"
+        original = path.read_bytes()
+        receipt = json.loads(original)
+        catalog = root / "artifacts.json"
+        rows = json.loads(catalog.read_bytes())["artifacts"]
+
+        def reject(label):
+            with self.subTest(fault=label), self.assertRaises((ValueError, OSError)):
+                self.gate(jobs)
+
+        for field, wrong in (("GITHUB_RUN_ATTEMPT", "1"), ("GITHUB_RUN_ID", "9")):
+            with patch.dict(self.run_context, {field: wrong}):
+                reject(field)
+        for field, wrong in (("repository_id", 1), ("head_repository_id", 92), ("head_branch", "wrong")):
+            with patch.dict(rows[0]["workflow_run"], {field: wrong}):
+                write_json(catalog, dict(total_count=len(rows), artifacts=rows))
+                reject(field)
+        write_json(catalog, dict(total_count=len(rows), artifacts=rows))
+        folder.rename(root / "missing")
+        reject("missing Windows result")
+        (root / "missing").rename(folder)
+        duplicate = folder / "copy.json"
+        duplicate.write_bytes(original)
+        reject("duplicate result")
+        duplicate.unlink()
+        for data in (b"{", b'{"target":1,"target":2}', original + b" "):
+            path.write_bytes(data)
+            reject("corrupt, repeated key or wrong summary digest")
+        path.write_bytes(original)
+        for name in ("m3-ubuntu-sdk", "m3-targeted-win", "m3-summary-linux"):
+            kept = [row for row in rows if not row["name"].startswith(name)]
+            write_json(catalog, dict(total_count=len(kept), artifacts=kept))
+            reject("missing archive " + name)
+        # A prior attempt can have unrelated same-name artifacts.
+        extra = [dict(rows[0], id=i, name="old") for i in (30, 31)]
+        write_json(catalog, dict(total_count=len(rows) + 2, artifacts=rows + extra))
+        self.assertEqual(self.gate(jobs)["m3_mode"], "targeted")
+        write_json(catalog, dict(total_count=len(rows) + 1, artifacts=rows + [dict(rows[0], id=30)]))
+        reject("duplicate current supply")
+        raw = next(row for row in rows if row["id"] == 8)
+        for change in (dict(expired=True), dict(id=7), dict(digest="sha256:" + "0" * 64),
+                       dict(workflow_run={"id": 9, "head_sha": plan["commit"]}),
+                       dict(workflow_run={"id": 10, "head_sha": "e" * 40}), dict(run_attempt=1), dict(size_in_bytes=0)):
+            with patch.dict(raw, change):
+                write_json(catalog, dict(total_count=len(rows), artifacts=rows))
+                reject(str(change))
+
+        # Recompute the file digest and update the catalog too. A valid transport
+        # must not make an incomplete or stale execution result admissible.
+        entry = next(row for row in rows if row["name"] == folder.name)
+        changes = [dict(target="linux-x64"), dict(runner="ubuntu-24.04"), dict(source="b" * 40),
+                   dict(plan_id="e" * 64), dict(run_attempt="1"), dict(run_id="9"), dict(inputs={}),
+                   dict(lineage="e" * 64), dict(archive_id="7"), dict(report="bad"), dict(lanes={})]
+        for state in ("fail", "skipped", "cancelled", "not_run"):
+            changes.append(dict(groups=dict(receipt["groups"], engine=state)))
+        for change in changes:
+            write_json(path, dict(receipt, **change))
+            name = folder.name.rsplit("-", 1)[0] + "-" + identity(path)["sha256"]
+            moved = folder.rename(summaries / name)
+            with patch.dict(entry, name=name):
+                write_json(catalog, dict(total_count=len(rows), artifacts=rows))
+                reject(str(change))
+            moved.rename(folder)
+
+    def test_targeted_actions_catalog_binds_pr_head_and_tested_merge(self):
+        self.args.commit = "a" * 40
+        plan = self.select("src/node_stream.js", "pull_request")
+        plan["event_inputs"]["pull_request"] = {"head": {"sha": "e" * 40}}
+        jobs = self.jobs(plan)
+        root = self.targeted_evidence(plan, jobs)
+        catalog = json.loads((root / "artifacts.json").read_bytes())
+        for row in catalog["artifacts"]:
+            row["workflow_run"]["head_sha"] = "e" * 40
+        with patch.dict(os.environ, GITHUB_REPOSITORY="owner/repo", GITHUB_TOKEN="fixture"), \
+                patch.object(ci_targeted, "Path", return_value=root), \
+                patch("ci_m3_replay.api_bytes", return_value=json.dumps(catalog).encode()) as request:
+            self.assertEqual(set(ci_targeted.verify(jobs, dict(plan, run_context=self.run_context), None)), {"linux-x64", "win-x64"})
+            self.assertEqual(request.call_count, 1)
+            self.assertTrue(request.call_args.args[0].endswith("/actions/runs/10/artifacts?per_page=100&page=1"))
+
+    def startup_fixture(self, plan, jobs):
+        root = self.args.event_json.parent / "linux-x64"
+        supply = root / "supply"
+        output = root / "results/engine/startup"
+        raw = output / "evidence/startup"
+        raw.mkdir(parents=True)
+        loader = supply / "loaders/ape-x86_64.elf"
+        loader.parent.mkdir(parents=True)
+        loader.write_bytes(b"fixture")
+        manifest = loader.parent / "helpers.json"
+        helper = dict(identity(loader), os="Linux", arch="x86_64", file=loader.name)
+        write_json(manifest, dict(schema_version=1, report_kind="ape-loaders", status="pass", helpers=[helper]))
+        artifacts = supply / "startup/artifacts"
+        artifacts.mkdir(parents=True)
+        binaries = {}
+        for name in startup.NAMES:
+            path = artifacts / (name + ".com")
+            path.write_bytes(name.encode())
+            binaries[name] = dict(identity(path), name=name, sha256_after=identity(path)["sha256"])
+        build = supply / m3_ci.BOOTSTRAP
+        write_json(build, dict(artifacts=list(binaries.values())))
+        lineage = supply / "lineage.json"
+        common = dict(status="pass", source=plan["commit"], sdk="b" * 64, recipe="d" * 64)
+        write_json(lineage, dict(common, schema="qaplet-m3-ci-supply.v1", loaders=identity(manifest),
+                                 bootstrap=identity(build), supplier={"path": "/ubuntu/supply/sdk/build.json"}))
+        jobs["supply"]["outputs"]["lineage-sha256"] = identity(lineage)["sha256"]
+        env = patch.dict(os.environ, GITHUB_RUN_ID="10", GITHUB_RUN_ATTEMPT="2", GITHUB_ACTIONS="true",
+                         GITHUB_SHA=plan["commit"], RUNNER_OS="Linux", RUNNER_ARCH="X64")
+        env.start()
+        self.addCleanup(env.stop)
+        host = dict(os="Linux", execution_arch="x86_64", cpu="x86_64", kernel="test", page_size=4096,
+                    execution_mode="native", runner_label="ubuntu-24.04")
+        common.update(validation_profile=plan["validation_profile"], policy_version=3, plan_scope=plan["scope"],
+                      plan_id=plan["plan_id"], lineage=identity(lineage), target="linux-x64", ci=ci_targeted.ci_facts(),
+                      formal_m3=False, host=host)
+        cases = []
+        for case_id, name, arguments, kind in startup.CASES:
+            stdout = startup.EXPECTED_STDOUT.get(kind, "")
+            if kind == "facts":
+                stdout = json.dumps(dict(probe=name, arch="x86_64", page_size=4096))
+            stderr = "" if stdout else kind
+            cmd = dict(argv=[str(loader), binaries[name]["path"], *arguments], exit_code=int(bool(stderr)),
+                       started_at="2026-12-18T01:00:00Z", finished_at="2026-12-18T01:00:01Z", timed_out=False)
+            for stream, text in (("stdout", stdout), ("stderr", stderr)):
+                log = raw / f"{case_id}.{stream}.log"
+                log.write_bytes(text.encode())
+                cmd[stream + "_log"] = str(log)
+            cases.append(startup.evaluate_case(case_id, name, kind, host, cmd, stdout, stderr, binaries[name]))
+        result = output / "startup.json"
+        write_json(result, dict(schema_version=1, report_kind="ape-startup", status="pass", controlled_probe=False,
+                               host=host, ci=common["ci"], qemu={"status": "not_applicable"}, evidence_directory=str(raw),
+                               loader=dict(helper, sha256_after=helper["sha256"]), artifacts=list(binaries.values()),
+                               producer_report=identity(build), cases=cases))
+        argv = [sys.executable, str(ROOT / "scripts/startup.py"), "run", "--expected-os", host["os"],
+                "--expected-arch", host["execution_arch"], "--runner-label", host["runner_label"],
+                "--loader-dir", str(loader.parent), "--build-report", str(build), "--artifact-dir", str(artifacts), "--report", str(result)]
+        record = dict(common, schema="qaplet-m3-ci-lane.v1", scope="startup", feedback_group="engine",
+                      exit_code=0, invocations=[dict(argv=argv, exit_code=0)], result=identity(result), loader=helper)
+        if plan["run_crypto"]:
+            checks = record["crypto_preview"] = {"app-host.com": dict(sha256="1" * 64)}
+            for number, (app, expected) in enumerate(m3_ci.CRYPTO_APPS.items(), 2):
+                stdout, stderr = (output / (app + suffix) for suffix in (".stdout.log", ".stderr.log"))
+                stdout.write_bytes(expected.encode())
+                stderr.touch()
+                command = dict(argv=[str(loader), app], cwd=str(output), exit_code=0, timed_out=False,
+                               timeout_seconds=30, stdout_log=str(stdout), stderr_log=str(stderr))
+                checks[app] = dict(path=app, sha256=str(number) * 64, command=command)
+            manifest = supply / "crypto.sha256"
+            manifest.write_bytes("".join(f"{v['sha256']}  {k}\n" for k, v in checks.items()).encode())
+            jobs["supply"]["outputs"]["crypto-sha256"] = identity(manifest)["sha256"]
+        lane = output / "lane.json"
+        write_json(lane, record)
+        row = dict(group="engine", lane="startup", status="pass", exit_code=0, receipt=identity(lane))
+        write_json(root / "results/groups.json", dict(common, schema="qaplet-m3-ci-groups.v1", provided_inputs={},
+                   scope="targeted-feedback", runner=host["runner_label"], selected_groups=["engine"],
+                   group_statuses={"engine": "pass"}, missing_lanes=[], failed_lanes=[], lanes={"engine/startup": row}))
+        return root
+
+    @patch.object(ci_targeted, "target_lanes", lambda *args: {"engine": ("startup",)})
+    def test_host_cannot_summarize_wrong_or_incomplete_lane_receipts(self):
+        self.args.commit = "a" * 40
+        plan = self.select("src/node_stream.js", "pull_request")
+        jobs = self.jobs(plan)
+        root = self.startup_fixture(plan, jobs)
+        groups = root / "results/groups.json"
+        report = json.loads(groups.read_bytes())
+        lane = root / "results/engine/startup/lane.json"
+        receipt = json.loads(lane.read_bytes())
+
+        def summarize():
+            return ci_targeted.summarize(root, jobs, "linux-x64", "ubuntu-24.04", "7", "f" * 64)
+
+        with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_SHA=plan["commit"], RUNNER_OS="Linux", RUNNER_ARCH="X64"):
+            self.assertEqual(summarize()["report"], identity(groups)["sha256"])
+            for change in (dict(status="fail"), dict(failed_lanes=["engine/startup"]), dict(lanes={}),
+                           dict(group_statuses={}), dict(selected_groups=[]), dict(source="b" * 40)):
+                write_json(groups, dict(report, **change))
+                with self.assertRaises(ValueError):
+                    summarize()
+            write_json(groups, report)
+            lane.write_bytes(lane.read_bytes() + b" ")
+            with self.assertRaises(ValueError):
+                summarize()
+            command, = receipt["invocations"]
+            argv = command["argv"]
+            for change in (dict(invocations=[dict(command, argv=argv[:3] + argv[5:])]),
+                           dict(invocations=[dict(command, argv=argv + ["--controlled-probe"])]),
+                           dict(invocations=[dict(command, argv=argv[:10] + ["other"] + argv[11:])]),
+                           dict(invocations=[]), dict(result={}), dict(exit_code=1),
+                           dict(invocations=[dict(receipt["invocations"][0], exit_code=1)]),
+                           dict(invocations=[dict(receipt["invocations"][0], argv=["python", "other", "run"])]),
+                           dict(status="skipped"), dict(target="win-x64"), dict(recipe="a" * 64),
+                           dict(sdk="e" * 64), dict(ci=dict(receipt["ci"], run_attempt="1"))):
+                write_json(lane, dict(receipt, **change))
+                report["lanes"]["engine/startup"]["receipt"] = identity(lane)
+                write_json(groups, report)
+                with self.assertRaises(ValueError):
+                    summarize()
+            write_json(lane, {k: v for k, v in receipt.items() if k not in ("result", "exit_code", "invocations")})
+            report["lanes"]["engine/startup"]["receipt"] = identity(lane)
+            write_json(groups, report)
+            with self.assertRaisesRegex(ValueError, "driver"):
+                summarize()
+            write_json(lane, receipt)
+            report["lanes"]["engine/startup"]["receipt"] = identity(lane)
+            write_json(groups, report)
+            log = lane.parent / "evidence/startup/quickjs-eval.value.stdout.log"
+            log.write_bytes(b"wrong")
+            with self.assertRaisesRegex(ValueError, "startup output"):
+                summarize()
+            log.unlink()
+            with self.assertRaises(OSError):
+                summarize()
+            lane.unlink()
+            with self.assertRaises(OSError):
+                summarize()
+
+    @patch.object(ci_tiers, "CRYPTO_INPUTS", {PREVIEW})
+    @patch.dict(m3_ci.CRYPTO_APPS, {APP: "preview passed"}, clear=True)
+    @patch.object(ci_targeted, "target_lanes", lambda *args: {"engine": ("startup",)})
+    def test_missing_or_failed_crypto_execution_cannot_be_summarized(self):
+        self.args.commit = "a" * 40
+        plan = self.select(PREVIEW, "pull_request")
+        jobs = self.jobs(plan)
+        root = self.startup_fixture(plan, jobs)
+        groups = root / "results/groups.json"
+        report = json.loads(groups.read_bytes())
+        lane = root / "results/engine/startup/lane.json"
+        receipt = json.loads(lane.read_bytes())
+        checks = receipt["crypto_preview"]
+        app = checks[APP]
+        with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_SHA=plan["commit"], RUNNER_OS="Linux", RUNNER_ARCH="X64"):
+            self.assertTrue(ci_targeted.summarize(root, jobs, "linux-x64", "ubuntu-24.04", "7", "f" * 64))
+            cases = [{}, {**checks, APP: dict(app, sha256="0" * 64)}]
+            for fields in (dict(exit_code=1), dict(argv=["other-program", app["path"]]), dict(cwd="other"),
+                           dict(stdout_log="other"), dict(stderr_log="other"), dict(timed_out=True)):
+                cases.append({**checks, APP: dict(app, command=dict(app["command"], **fields))})
+            for change in cases:
+                write_json(lane, dict(receipt, crypto_preview=change))
+                report["lanes"]["engine/startup"]["receipt"] = identity(lane)
+                write_json(groups, report)
+                with self.assertRaisesRegex(ValueError, "Crypto"):
+                    ci_targeted.summarize(root, jobs, "linux-x64", "ubuntu-24.04", "7", "f" * 64)
+            replacement = root / "other-program"
+            replacement.write_bytes(b"fixture")
+            receipt["loader"].update(identity(replacement))
+            for item in checks.values():
+                if "command" in item:
+                    item["command"]["argv"][0] = str(replacement.resolve())
+            write_json(lane, receipt)
+            report["lanes"]["engine/startup"]["receipt"] = identity(lane)
+            write_json(groups, report)
+            with self.assertRaisesRegex(ValueError, "Crypto loader identity"):
+                ci_targeted.summarize(root, jobs, "linux-x64", "ubuntu-24.04", "7", "f" * 64)
+
+    @patch.object(ci_tiers, "CRYPTO_INPUTS", {PREVIEW})
+    @patch.dict(m3_ci.CRYPTO_APPS, {APP: "preview passed"}, clear=True)
+    def test_targeted_gate_checks_required_inputs_platforms_and_duplicate_results(self):
+        self.args.commit = "a" * 40
+        for path, required in ((PREVIEW, set()), ("src/node_files_windows.inc", {"typescript-artifact-id", "npm-artifact-id"}),
+                               ("src/node_readline.js", {"npm-artifact-id"})):
+            plan = self.select(path, "pull_request")
+            jobs = self.jobs(plan)
+            inputs = jobs["oracle-inputs"]["outputs"]
+            def provider(key):
+                return jobs["supply"]["outputs"] if key == "npm-artifact-id" else inputs
+            for key in {"npm-artifact-id", "typescript-artifact-id"} - required:
+                del provider(key)[key]
+            if plan["run_crypto"]:
+                with self.assertRaisesRegex(ValueError, "crypto supply"):
+                    self.gate(jobs)
+                jobs["supply"]["outputs"]["crypto-sha256"] = "c" * 64
+            self.targeted_evidence(plan, jobs)
+            self.assertEqual(self.gate(jobs)["m3_mode"], "targeted")
+            for key in required | {"artifact-id"}:
+                value = provider(key).pop(key)
+                with self.assertRaisesRegex(ValueError, "artifact"):
+                    self.gate(jobs)
+                provider(key)[key] = value
+            inputs["artifact-id"] = jobs["supply"]["outputs"]["artifact-id"]
+            with self.assertRaisesRegex(ValueError, "repeated"):
+                self.gate(jobs)
+            inputs["artifact-id"] = "4"
+            plan["m3_matrix"]["include"].pop()
+            jobs["m3-plan"]["outputs"]["m3_matrix"] = ci_tiers.output_value(plan["m3_matrix"])
+            with self.assertRaisesRegex(ValueError, "m3_matrix"):
+                self.gate(jobs)
+        for data in ('{"targeted":{},"targeted":{}}', '{"targeted":'):
+            self.args.needs_json.write_text(data, encoding="utf-8")
+            with self.assertRaises(ValueError):
+                ci_tiers.job_results(self.args)
 
     def test_gate_requires_exact_jobs_artifacts_and_plan(self):
+        self.args.commit = "a" * 40
         for name, path, mode, inputs in (
                 ("push", "README.md", "none", {}),
                 ("push", "src/node_files_windows.inc", "none", {}),
@@ -218,7 +616,7 @@ class Profile(unittest.TestCase):
                 ("workflow_dispatch", None, "extended", {"workload": "native-and-soak"}),
                 ("workflow_dispatch", None, "native", {"tier": "full"}),
                 ("schedule", None, "native", {}),
-                ("push", None, "native", {})):
+                ("push", None, "functional", {})):
             ref = "refs/tags/v1.0-rc1" if name == "push" and not path else "refs/heads/topic"
             selection = self.select(path, name, ref, **inputs)
             self.assertEqual(selection["m3_mode"], mode)
@@ -226,7 +624,17 @@ class Profile(unittest.TestCase):
                 self.assertIn("full-qualification", selection["pending_required"])
             if "workload" in inputs:
                 self.assertIn("m0-full", selection["pending_required"])
-            result = self.gate(self.jobs(selection))
+            jobs = self.jobs(selection)
+            if mode == "targeted":
+                self.targeted_evidence(selection, jobs)
+            result = self.gate(jobs)
+            if ref.startswith("refs/tags/"):
+                self.assertTrue({"early-guest", "pr-replay"} <= set(result["selected_jobs"]))
+                for job in ("early-guest", "pr-replay"):
+                    for outputs in ({}, {"plan_id": selection["plan_id"], "mode": "native"},
+                                    {"plan_id": "wrong", "mode": mode}):
+                        with patch.dict(jobs[job], outputs=outputs), self.assertRaises(ValueError):
+                            self.gate(jobs)
             self.assertFalse(result["release_ready"])
             for job in result["selected_jobs"]:
                 for state in ("cancelled", "failure", "skipped", "timed_out", "not_run", None):
@@ -280,6 +688,7 @@ class Profile(unittest.TestCase):
                 ("tier-plan", "m3", "portable-build", "native-startup", "startup-matrix", "full-core",
                  "page-plan", "arm64-page-gaps", "offline-rebuild")}
         jobs["fast"] = {"result": "skipped"}
+        jobs.update({key: {"result": "skipped"} for key in ci_tiers.SUPPORT_JOBS})
         jobs["tier-plan"]["outputs"] = outputs
         jobs["page-plan"]["outputs"] = {"needs_guest": "true"}
         jobs["m3"]["outputs"] = {"plan_id": value["plan_id"]}

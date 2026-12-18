@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import time
 
+import ci_profiles
 from build_ape import identity
 from foundation import host_facts
 from input_lock import loader_inputs, check_loader_bundle, check_portable_helper, consume_identity, consume_scoped_identity
@@ -57,6 +58,8 @@ HISTORICAL_WORKLOADS = {
 }
 MODE_LIMITS = {'lifecycle': 1000, 'mixed': 10000, 'soak': 3600}
 PLATFORM_LIMITS = {'lifecycle': 1000, 'mixed': 100}
+DEVELOPMENT_PROFILES = ('fast', 'integration', 'full')
+OUTCOMES = ('load', 'cancel', 'error')
 DARWIN_RESOURCE_SOURCE = 'XNU proc_info(PROC_PIDLISTFDS+PROC_PIDLISTTHREADIDS+PROC_PIDTASKINFO)'
 
 
@@ -273,11 +276,12 @@ def verify_cycle(raw, app, index, phase, outcome, baseline=None):
     first_ms, prior = raw.peek()['at_ms'], raw.time
     mixed = None
     if outcome != 3:
-        mixed, timing = verify_batch(raw, app, ('load', 'cancel', 'error')[outcome], 1)
+        mixed, timing = verify_batch(raw, app, OUTCOMES[outcome], 1)
         finished_ms = raw.peek()['at_ms']
     quiescent_ms = verify_finished(raw, app, 1 if outcome == 3 else 9)
     row = raw.take('cycle', app)
-    require(values(row, ('phase', 'index', 'outcome')) == (phase, index, outcome),
+    require(type(row['index']) is int and type(row['outcome']) is int and
+            values(row, ('phase', 'index', 'outcome')) == (phase, index, outcome),
             'Cycle order or result changed')
     if baseline:
         verify_os_baseline(baseline, row)
@@ -336,7 +340,8 @@ def verify_cycle_timings(cycles, ready_ms, checkpoints):
 
 def verify_os_baseline(baseline, row):
     for key in ('handles', 'threads'):
-        require(0 < row[key] <= baseline[key], f'Post-destroy native {key} exceeds the fixed warm baseline')
+        require(type(row[key]) is int and 0 < row[key] <= baseline[key],
+                f'Post-destroy native {key} exceeds the fixed warm baseline')
 
 
 def verify_darwin_samples(warmup, baseline, measured, ready):
@@ -454,7 +459,37 @@ def verify_open(raw, final, phase_ms, count, start_rows, os_baseline, warmup_sta
 
 
 
-def run_host(args):
+def prepare_executable(executable, *, immutable_supply):
+    if not os.access(executable, os.X_OK):
+        require(not immutable_supply, 'Host needs execute permission on immutable supply')
+        # Artifact transport can drop the execute bits from the verified Host.
+        executable.chmod(executable.stat().st_mode | 0o111)
+
+
+def check_workload(scope, mode, count, phase_ms, development_profile):
+    require(type(count) is int and count > 0, 'Invalid workload count')
+    if development_profile is not None:
+        require(scope == 'development' and development_profile in DEVELOPMENT_PROFILES,
+                'Expected a development workload')
+        lifecycle, mixed = ci_profiles.workloads(development_profile)
+        require(phase_ms == 0 and count == {'lifecycle': lifecycle, 'mixed': mixed}.get(mode),
+                'Workload differs from the development profile')
+        return
+    minimum = PLATFORM_LIMITS if scope == 'platform' else MODE_LIMITS
+    require(scope in ('local', 'platform', 'sensitivity') and mode in minimum, 'Invalid workload scope and mode')
+    require(scope == 'sensitivity' or (count >= minimum[mode] and (mode != 'soak' or phase_ms == 10000)),
+            'Workload is below the selected minimum')
+
+
+def run_host(args, *, immutable_supply=False):
+    profile = getattr(args, 'development_profile', None)
+    require(sum((args.short, args.platform, profile is not None)) <= 1, 'Conflicting workload scopes')
+    scope = 'sensitivity' if args.short else 'platform' if args.platform else 'local'
+    if profile:
+        scope = 'development'
+    phase_ms = args.phase_ms if args.mode == 'soak' else 0
+    count = args.count
+    check_workload(scope, args.mode, count, phase_ms, profile)
     selection = args.producer.resolve(strict=True)
     producer = json.loads(selection.read_bytes())
     consume_scoped_identity(producer, {}, args.controlled_probe)
@@ -466,14 +501,6 @@ def run_host(args):
     fixture = require_identity(selection.parent / FIXTURE.name, producer['fixture'])
     source = require_identity(selection.parent / SOURCE.name, producer['host_source'])
     loader = identity(args.loader.resolve(strict=True)) if args.loader else None
-    phase_ms = args.phase_ms if args.mode == 'soak' else 0
-    count = args.count
-    scope = 'sensitivity' if args.short else 'platform' if args.platform else 'local'
-    minimum = PLATFORM_LIMITS if args.platform else MODE_LIMITS
-    require(args.mode in minimum and not (args.platform and args.short), 'Invalid workload scope and mode')
-    if count <= 0 or (not args.short and
-                      (count < minimum[args.mode] or (args.mode == 'soak' and phase_ms != 10000))):
-        raise ValueError('The workload is below the selected minimum, use --short for sensitivity runs')
     measured = measured_host()
     darwin = measured['os'] == 'Darwin'
     manifest = identity(args.loader_manifest.resolve(strict=True)) if args.loader_manifest else None
@@ -509,6 +536,8 @@ def run_host(args):
                   argv=argv, input=identity(seed), cwd=str(directory))
     if darwin:
         report['loader_manifest'] = manifest
+    if profile:
+        report.update(validation_profile=profile, policy_version=ci_profiles.VERSION)
     report['input_lock'] = producer['input_lock']
     if args.controlled_probe:
         report.update(controlled_probe=True)
@@ -517,16 +546,19 @@ def run_host(args):
     report['driver_snapshot'] = require_identity(driver_copy, report['driver'])
     write_json(directory / 'started.json', report)
     try:
+        if immutable_supply:
+            report['started_capture'] = identity(directory / 'started.json')
         executable = Path(host['path'])
-        if os.name != 'nt' and not os.access(executable, os.X_OK):
-            # Artifact transport can drop the execute bits from the verified Host.
-            executable.chmod(executable.stat().st_mode | 0o111)
-        if darwin:
+        if os.name != 'nt':
+            prepare_executable(executable, immutable_supply=immutable_supply)
+        # Short workloads can finish before the external sampler attaches.
+        # Supervise the process tree and verify the Host's per-cycle OS observations.
+        if darwin or profile:
             start = time.monotonic()
             command = supervised(argv, directory / 'command', args.timeout, os.environ.copy(), 65536,
                                  stdio='regular-files', cwd=directory)
             command['elapsed_seconds'] = time.monotonic() - start
-            passed = darwin_command_passed(command)
+            passed = darwin_command_passed(command) if darwin else development_command_passed(command, measured['os'])
         else:
             command = observe_command(argv, directory, directory / 'command', args.timeout, args.interval,
                                       target_progress=directory / 'progress.ndjson')
@@ -538,10 +570,12 @@ def run_host(args):
         captured = dict(barriers=directory / 'barriers.ndjson', progress=directory / 'progress.ndjson',
                         stdout=Path(command['stdout_log']), stderr=Path(command['stderr_log']),
                         output=directory / 'output.bin')
-        if not darwin:
+        if not darwin and not profile:
             captured.update(samples=Path(command['samples_log']),
                             native_samples=directory / 'command/windows-native-samples.ndjson')
         report['raw'] = {name: identity(path) if path.is_file() else None for name, path in captured.items()}
+        if immutable_supply:
+            require_identity(directory / 'started.json', report['started_capture'])
         report['status'] = 'observed' if passed else 'fail'
     finally:
         write_json(directory / 'report.json', report)
@@ -560,7 +594,9 @@ def verify_logs(barriers_path, progress_path, stdout_path, mode, count, phase_ms
     ready, final = progress[0], progress[-1]
     require(values(final, ('type', 'phase', 'application_id')) ==
             ('final', 'complete', 4 if mode == 'soak' else 0), 'Missing Host final observation')
-    require(all(values(row, PROCESS) == values(ready, PROCESS) and row['requested'] == count for row in progress),
+    require(all(type(item) is int and item > 0 for item in values(ready, PROCESS)) and
+            all(values(row, PROCESS) == values(ready, PROCESS) and type(row['requested']) is int and
+                row['requested'] == count and type(row['completed']) is int for row in progress),
             'Host process, owner, or requested count changed')
     clocks = [row['at_ms'] for row in progress]
     require(all(type(clock) is int and clock >= 0 for clock in clocks) and clocks == sorted(clocks),
@@ -576,9 +612,10 @@ def verify_logs(barriers_path, progress_path, stdout_path, mode, count, phase_ms
     baseline = raw.take('os-baseline')
     source = {'Linux': '/proc/self/fd+/proc/self/task', 'Windows': 'GetProcessHandleCount+Toolhelp32Threads',
               'Darwin': DARWIN_RESOURCE_SOURCE}
-    require(baseline['source'] == source.get(native_os) and min(baseline['handles'], baseline['threads']) > 0,
+    require(native_os in source and baseline['source'] == source[native_os] and
+            all(type(item) is int and item > 0 for item in values(baseline, ('handles', 'threads'))),
             'Missing native post-warmup resource baseline')
-    waits, measured, measured_ms = [], [], final['elapsed_ms']
+    waits, measured = [], []
     if mode == 'soak':
         opening = raw.peek()['at_ms']
         completed_end, _ = verify_sequential_timings(cycle_timings, ready['at_ms'], opening,
@@ -607,12 +644,18 @@ def verify_logs(barriers_path, progress_path, stdout_path, mode, count, phase_ms
             'Progress elapsed clocks disagree with the Host monotonic span')
     if mode != 'soak':
         verify_cycle_timings(cycle_timings, ready['at_ms'], checkpoints)
+        # The final Host stopwatch also includes warmup and baseline setup.
+        measured_ms = sum(row['elapsed_ms'] for row in measured)
     require(stdout_path.read_bytes() == b'stdio\n' * len(batches), 'STDOUT differs from acknowledged native writes')
     result = dict(mode=mode, count=len(measured), measured_ms=measured_ms, batches=len(batches),
-                  workloads={phase: sum(row['phase'] == phase for row in batches) for phase in ('load', 'cancel', 'error')},
+                  workloads={phase: sum(row['phase'] == phase for row in batches) for phase in OUTCOMES},
                   latency_ms={stat: function(row['elapsed_ms'] for row in measured)
                               for stat, function in (('minimum', min), ('maximum', max))},
                   resource_baseline=baseline, idle_waits=waits, ready=ready, final=final)
+    if mode != 'soak':
+        result.update(warmup_count=len(warmup), warmup_ms=sum(row['elapsed_ms'] for row in warmup),
+                      measured_workloads={phase: sum(row['phase'] == phase for row in batches[len(warmup):])
+                                          for phase in OUTCOMES})
     if darwin:
         result['native_observations'] = verify_darwin_samples(warmup, baseline, measured, ready)
     return result
@@ -708,6 +751,21 @@ def darwin_loader_route(receipt, resolve, *, controlled_probe=False):
     return [loader['path']], expected['origin']
 
 
+def development_command_passed(command, system):
+    if command['supervisor_reason'] is not None or command['timed_out'] is not False or command['exit_code'] != 0:
+        return False
+    cleanup = command['supervisor_cleanup']
+    if system == 'Windows':
+        retired = (cleanup['scope'] == 'owned non-breakaway Job' and cleanup['created_suspended'] is True and
+                   cleanup['assigned_before_resume'] is True and cleanup['active_processes'] == 0)
+    else:
+        retired = (system == 'Linux' and cleanup['scope'] == 'owned POSIX process group' and
+                   cleanup['live_group_members_after'] == 0 and cleanup['escaped_sessions_claimed'] is False)
+    return (retired and cleanup['complete'] is True and type(cleanup['retained_processes_before_cleanup']) is int and
+            cleanup['retained_processes_before_cleanup'] == 0 and
+            command['parent_fstat_regular'] == [True] * 3 and command['capture']['truncated'] is False)
+
+
 def darwin_command_passed(command):
     cleanup = command.get('supervisor_cleanup', {})
     return (command['exit_code'] == 0 and command['timed_out'] is False and
@@ -787,26 +845,29 @@ def verify_application_loader(report, supplier, loader, manifest):
 
 
 def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expected_handoff=None, *,
-                historical_driver=None, controlled_probe=False):
+                historical_driver=None, controlled_probe=False, development_profile=None):
     receipt = read_json(run_path)
     require(receipt.get('controlled_probe', False) is controlled_probe, 'Endurance run scope differs')
     require(values(receipt, ('schema', 'status')) == ('qaplet-node-endurance-run.v1', 'observed'),
             'Incomplete or failed workload')
     short = receipt['scope'] == 'sensitivity'
-    require(receipt['scope'] in ('sensitivity', 'local', 'platform') and (not short or allow_short),
-            'Sensitivity does not qualify as a full workload')
+    require(not short or allow_short, 'Sensitivity does not qualify as a full workload')
+    require(receipt.get('validation_profile') == development_profile and
+            (development_profile is None or (not allow_short and receipt.get('policy_version') == ci_profiles.VERSION)),
+            'Endurance development profile differs')
     mode, count, phase_ms = values(receipt, ('mode', 'requested', 'phase_ms'))
-    minimum = PLATFORM_LIMITS if receipt['scope'] == 'platform' else MODE_LIMITS
-    require(mode in minimum and count > 0 and
-            (short or (count >= minimum[mode] and (mode != 'soak' or phase_ms == 10000))),
-            'Workload is below the selected minimum')
+    check_workload(receipt['scope'], mode, count, phase_ms, development_profile)
     command = receipt['command'].copy()
     require(command['argv'] == receipt['argv'] and command['cwd'] == receipt['cwd'],
             'Workload launch differs from the selected command')
     darwin = receipt['host']['os'] == 'Darwin'
+    sampled = not darwin and development_profile is None
     if darwin:
         require(mode in PLATFORM_LIMITS and phase_ms == 0, 'Invalid Darwin platform workload')
         verify_darwin_command(command, resolve)
+    elif development_profile:
+        require(development_command_passed(command, receipt['host']['os']),
+                'Development launch failed or required supervisor intervention')
     else:
         require(values(command, ('exit_code', 'timed_out', 'supervisor_terminated', 'sampler_exit_code')) ==
                 (0, False, False, 0),
@@ -858,7 +919,7 @@ def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expe
     records = receipt['raw']
     raw = {name: selected_file(record, resolve) if record else None for name, record in records.items()}
     logs = [('stdout_log', 'stdout'), ('stderr_log', 'stderr')]
-    if not darwin:
+    if sampled:
         logs += [('samples_log', 'samples'), ('native_samples_log', 'native_samples'), ('progress_log', 'progress')]
     for field, name in logs:
         require(command[field] == (records[name]['path'] if records[name] else None), f'Mismatched raw {name} path')
@@ -870,19 +931,21 @@ def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expe
                 'Final output differs from the final file workload')
     result = verify_logs(raw['barriers'], raw['progress'], raw['stdout'], mode, count, phase_ms, receipt['host']['os'])
     observer_seconds = command['elapsed_seconds']
-    process_seconds = observer_seconds if darwin else command['process_elapsed_seconds']
+    process_seconds = command['process_elapsed_seconds'] if sampled else observer_seconds
     require(all(type(seconds) in (int, float) and math.isfinite(seconds) for seconds in (process_seconds, observer_seconds))
             and 0 < process_seconds <= observer_seconds, 'Invalid supervisor monotonic clock observations')
     verify_outer_elapsed(result, process_seconds * 1000, rounding_ms=1)
-    target_pid = command['pid'] if darwin else command['target_pid']
+    target_pid = command['target_pid'] if sampled else command['pid']
     require(result['ready']['process_id'] == command['pid'] == target_pid,
             'The sampled process identity differs from the actual native Host')
     if mode == 'soak':
         validate_duration(command, result['final'], count)
         result['native_observations'] = sample_summary(command)
         result['native_idle_samples'] = inspect_idle_samples(command, result['idle_waits'], result['ready'], short)
-    elif not darwin and not short and mode == 'mixed':
+    elif sampled and not short and mode == 'mixed':
         result['native_observations'] = sample_summary(command)
+    if development_profile:
+        result.update(validation_profile=development_profile, policy_version=ci_profiles.VERSION, release_ready=False)
     result.update(status='pass', scope=receipt['scope'], source=receipt['source'], recipe=receipt['recipe'],
                   sdk=receipt['sdk'], host=receipt['host'], producer=receipt['producer'], loader_route=route,
                   run=identity(run_path))
@@ -896,7 +959,8 @@ def inspect_run(run_path, resolve, allow_short=False, expected_source=None, expe
 def verify_run(args):
     require(not args.report.exists(), 'Verification report path already exists')
     result = inspect_run(args.run, path_resolver(args.path_map), args.allow_short,
-                         args.expect_source, args.expect_handoff, controlled_probe=args.controlled_probe)
+                         args.expect_source, args.expect_handoff, controlled_probe=args.controlled_probe,
+                         development_profile=args.development_profile)
     write_json(args.report, result)
     print(result['status'], args.report)
     return 0
@@ -980,8 +1044,10 @@ def main():
     consumer.add_argument('--mode', choices=MODE_LIMITS, required=True)
     consumer.add_argument('--count', type=int, required=True, help='Measured cycles, or minimum OPEN seconds')
     consumer.add_argument('--phase-ms', type=int, default=10000)
-    consumer.add_argument('--short', action='store_true')
-    consumer.add_argument('--platform', action='store_true', help='Apply the per-native-target lifecycle or mixed minimum')
+    scope = consumer.add_mutually_exclusive_group()
+    scope.add_argument('--short', action='store_true')
+    scope.add_argument('--platform', action='store_true', help='Apply the per-native-target lifecycle or mixed minimum')
+    scope.add_argument('--development-profile', choices=DEVELOPMENT_PROFILES, help='Require the exact CI cycle count')
     consumer.add_argument('--timeout', type=float, default=4800)
     consumer.add_argument('--interval', type=float, default=1.0)
     evaluator = sub.add_parser('verify-run')
@@ -990,7 +1056,10 @@ def main():
                              help='Use the selected SDK and its frozen dev.py workflow, never Local Full')
     evaluator.add_argument('--run', type=Path, required=True)
     evaluator.add_argument('--report', type=Path, required=True)
-    evaluator.add_argument('--allow-short', action='store_true')
+    expected = evaluator.add_mutually_exclusive_group()
+    expected.add_argument('--allow-short', action='store_true')
+    expected.add_argument('--development-profile', choices=DEVELOPMENT_PROFILES,
+                          help='Require this development profile from the selected CI plan')
     evaluator.add_argument('--expect-source')
     evaluator.add_argument('--expect-handoff')
     evaluator.add_argument('--path-map', action='append', default=[])

@@ -510,13 +510,14 @@ def page_gaps(args, report):
             if page in (4096, 65536):
                 covered.add(page)
     missing = [page for page in (4096, 65536) if page not in covered]
+    scheduled = sorted(set(missing) | ({65536} if getattr(args, "sdk_scope", None) == "full" else set()))
     report.update(status="pass", reason="Scheduling plan only; native startup failures and full matrix acceptance remain separate",
                   observations=observations, measured_native_pages=sorted(measured), covered_native_pages=sorted(covered),
-                  missing_pages=missing, matrix={"include": [{"page_size": page} for page in missing]})
+                  missing_pages=missing, matrix={"include": [{"page_size": page} for page in scheduled]})
     if args.github_output:
         with args.github_output.open("a", encoding="utf-8") as stream:
             stream.write("matrix=" + json.dumps(report["matrix"], separators=(",", ":")) + "\n")
-            stream.write("needs_guest=" + ("true" if missing else "false") + "\n")
+            stream.write("needs_guest=" + ("true" if scheduled else "false") + "\n")
             stream.write("native_page_size=" + (str(next(iter(measured))) if len(measured) == 1 else "") + "\n")
 
 
@@ -555,6 +556,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("run", "matrix", "guest-manifest", "import-guest", "page-gaps"))
     parser.add_argument("--controlled-probe", action="store_true", help="consume candidate probes without issuing ordinary or full-matrix acceptance")
+    parser.add_argument("--sdk-scope", choices=("full", "qualification"), help="Also schedule the development 64 KiB sample")
     parser.add_argument("--profile", choices=("full", "cross"), default="full", help="matrix coverage: six page targets or five native hosts")
     parser.add_argument("--target-plan", type=Path, help="Explicit native selection; Full remains complete")
     parser.add_argument("--build-report", type=Path)

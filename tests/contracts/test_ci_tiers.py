@@ -24,7 +24,7 @@ class CITiersContract(unittest.TestCase):
         self.assertIn(state, ("selected_pending_validation", "pinned"))
         key = "QAPLET_VALIDATION_LOCK_SHA256"
         ref_key = "QAPLET_VALIDATION_REF"
-        for name in ("foundation", "workflow-tools", "m0", "m3-acceptance", "svc-scm", "svc-job"):
+        for name in ("foundation", "acquire-nightly", "m0", "m3-acceptance", "svc-scm", "svc-job"):
             workflow = json.loads((ROOT / ".github/workflows" / (name + ".yml")).read_bytes())
             with self.subTest(workflow=name):
                 if state == "pinned":
@@ -328,7 +328,7 @@ class CITiersContract(unittest.TestCase):
             event, report = work / "event.json", work / "plan.json"
             event.write_text("{}", encoding="utf-8")
             paths = work / "paths.json"
-            paths.write_text('["src/values.c"]', encoding="utf-8")
+            paths.write_text('["src/cli.c"]', encoding="utf-8")
             result = subprocess.run([sys.executable, str(CLI), "plan", "--event-name", "push",
                 "--event-json", str(event), "--changed-paths", str(paths),
                 "--report", str(report)], capture_output=True, text=True, timeout=20)
@@ -356,7 +356,7 @@ class CITiersContract(unittest.TestCase):
             ):
                 event.write_text(json.dumps({"inputs": inputs, "repository": {"default_branch": "main"}}), encoding="utf-8")
                 paths = work / "paths.json"
-                paths.write_text('["src/values.c"]', encoding="utf-8")
+                paths.write_text('["src/cli.c"]', encoding="utf-8")
                 result = subprocess.run([sys.executable, str(CLI), "plan", "--event-name", name,
                     "--event-json", str(event), "--changed-paths", str(paths), "--ref", ref, "--report", str(report)], capture_output=True, text=True, timeout=20)
                 value = json.loads(report.read_text(encoding="utf-8"))
@@ -401,7 +401,7 @@ class CITiersContract(unittest.TestCase):
             changed = work / "paths.json"
             report = work / "plan.json"
             event.write_text("{}", encoding="utf-8")
-            changed.write_text('["src/values.c"]', encoding="utf-8")
+            changed.write_text('["src/cli.c"]', encoding="utf-8")
             def plan(name):
                 result = subprocess.run([sys.executable, str(CLI), "plan", "--event-name", name,
                     "--event-json", str(event), "--changed-paths", str(changed),
@@ -417,4 +417,4 @@ class CITiersContract(unittest.TestCase):
             self.assertFalse(elevated["run_cross"])
             self.assertEqual(elevated["m3_mode"], "targeted")
             self.assertFalse(elevated["write_cache"])
-            self.assertEqual(elevated["sensitive_paths"], ["src/values.c"])
+            self.assertEqual(elevated["sensitive_paths"], ["src/cli.c"])

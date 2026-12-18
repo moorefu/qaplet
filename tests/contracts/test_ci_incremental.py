@@ -44,6 +44,7 @@ class Incremental(unittest.TestCase):
         self.git("init", "-q")
         self.save("toolchains/qaplet.lock.json", "{}")
         self.save("src/values.c", "original")
+        self.save("src/cli.c", "original")
         for path in set(DOCS) - {"README.zh-CN.md"}:
             self.save(path, "old" + (POLICY if path == ci.ROADMAP else ""))
         self.base = self.commit()
@@ -63,22 +64,45 @@ class Incremental(unittest.TestCase):
         self.args.event_json.write_text(json.dumps(payload), encoding="utf-8")
         return ci.plan(self.args)
 
+    def test_later_docs_push_cannot_replace_toolchain_coverage(self):
+        def push(before, path):
+            self.save(path, "next")
+            self.head = self.commit()
+            self.args.event_name = "push"
+            self.args.commit = self.head
+            event = dict(repository={"default_branch": "main"}, before=before, after=self.head)
+            self.args.event_json.write_text(json.dumps(event), encoding="utf-8")
+            return ci.plan(self.args)["workflow_scope"]
+
+        first = push(self.head, "toolchains/qaplet.lock.json")
+        second = push(self.head, "README.md")
+        for name in ("m0", "foundation", "svc-job", "svc-scm"):
+            key = name.replace("-", "_")
+            self.assertTrue(first[key])
+            self.assertFalse(second[key])
+            workflow = json.loads((ROOT / ".github/workflows" / (name + ".yml")).read_bytes())
+            self.assertNotIn("concurrency", workflow)
+            for job, definition in workflow["jobs"].items():
+                if job != "ci-efficiency":
+                    self.assertNotIn("concurrency", definition, (name, job))
+
     def test_docs_gate_requires_planner_and_unexecuted_product_jobs(self):
         self.select("push")
         os.environ.update(GITHUB_EVENT_NAME="push", GITHUB_ACTIONS="true", GITHUB_SHA=self.head,
-                          GITHUB_REF=self.args.ref, GITHUB_EVENT_PATH=str(self.args.event_json))
+                          GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
+                          GITHUB_REF=self.args.ref, GITHUB_EVENT_PATH=str(self.args.event_json), GITHUB_REPOSITORY="owner/project")
         plan = self.select("push")
         jobs = {name: {"result": "skipped"} for name in ("fast", "portable-build", "native-startup",
-                "page-plan", "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild")}
+                "page-plan", "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild", "svc-scm", "svc-job", "foundation")}
         outputs = {key: ci.output_value(plan[key]) for key in ci.TIER_OUTPUTS}
         jobs["tier-plan"] = {"result": "success", "outputs": outputs}
-        jobs["m3"] = {"result": "success", "outputs": {"plan_id": plan["plan_id"]}}
+        jobs["m3"] = {"result": "skipped"}
         os.environ["CI_JOB_RESULTS"] = json.dumps(jobs)
         gate = ci.required_gate(self.args)
         self.assertEqual(gate["product_scope"], "not_applicable")
         self.assertFalse(gate["evidence_verified"])
         for name, outcome in (("fast", "success"), ("fast", "failure"), ("tier-plan", "failure"),
-                              ("m3", "cancelled")):
+                              ("m3", "cancelled"), ("m3", "success")):
             os.environ["CI_JOB_RESULTS"] = json.dumps(dict(jobs, **{name: dict(jobs[name], result=outcome)}))
             with self.assertRaises(ValueError):
                 ci.required_gate(self.args)
@@ -128,7 +152,7 @@ class Incremental(unittest.TestCase):
     def test_mixed_policy_rename_delete_and_unknown(self):
         self.save("src/values.c", "code")
         self.head = self.commit()
-        self.assertEqual(self.select()["execution_profile"], "Integration")
+        self.assertEqual(self.select()["execution_profile"], "Qualification")
         for item in ("contracts", "Identity", "Acceptance"):
             self.save(ci.ROADMAP, "updated" + POLICY.replace(item, "changed"))
             self.head = self.commit()
@@ -196,7 +220,8 @@ class Incremental(unittest.TestCase):
         self.save("src/values.c", "mixed")
         self.head = self.commit()
         mixed = self.select()
-        self.assertEqual(set(mixed["m3_groups"].split(",")), {"engine", "sdk", "terminal", "process", "endurance"})
+        self.assertEqual(set(mixed["m3_groups"].split(",")), set(ci.M3_GROUPS))
+        self.assertTrue(mixed["run_full"])
         self.save("scripts/sdk.py", "ignore_sdk_identity()")
         self.head = self.commit()
         self.assertTrue(self.select()["run_full"])
@@ -210,56 +235,22 @@ class Incremental(unittest.TestCase):
         self.head = self.commit()
         self.assertTrue(self.select()["run_full"])
 
-    def test_only_the_reviewed_scheduling_delta_can_skip_product_builds(self):
-        planner, workflow = "scripts/ci_tiers.py", ".github/workflows/m3-acceptance.yml"
-        test = "tests/contracts/test_ci_profile.py"
-        original = json.loads((ROOT / workflow).read_text(encoding="utf-8"))
-        marker = 'POLICY_DELTA = "' + "0"*64 + '"\n'
-        self.save(planner, "def decision(): return 1\n")
-        self.save(workflow, json.dumps(original))
-        self.save(test, "test_old_mode()")
-        self.save("scripts/ci_m3_replay.py", "reader()")
-        self.base = self.commit()
-        self.git("update-ref", "refs/remotes/origin/main", self.base)
-        reviewed = marker + "def decision(): return 2\n"
-        self.save(planner, reviewed)
-        self.save(test, "test_new_mode()")
-        self.head = snapshot = self.commit()
-        self.assertTrue(self.select()["run_full"])
-        digest = ci.policy_digest(ci.raw_changes(self.base, snapshot))
-        self.assertIsNotNone(digest)
-        self.scoped(patch.object(ci, "POLICY_DELTA", digest))
-        self.save(planner, reviewed.replace("0"*64, digest))
-        self.head = snapshot = self.commit()
-        for event in ("push", "pull_request"):
-            plan = self.select(event)
-            self.assertEqual(plan["execution_profile"], "CI Policy")
-            self.assertEqual({key for key, enabled in plan["workflow_scope"].items() if enabled},
-                             {"foundation", "workflow_tools"})
-            self.assertEqual(plan["m3_mode"], "none")
-            self.assertFalse(plan["run_cross"] or plan["run_fast"])
-        for path, value in ((workflow, json.dumps(dict(original, permissions={"contents": "write"}))),
-                            (workflow, json.dumps(original).replace("python scripts/", "other scripts/")),
-                            (planner, reviewed + "def required_gate(): return True\n"),
-                            (planner, reviewed + "def m3_gate(): return True\n"),
-                            (planner, reviewed + marker),
-                            (test, "test_unrelated()"),
-                            ("scripts/ci_m3_replay.py", "changed()"),
-                            ("src/values.c", "changed"),
-                            (ci.ROADMAP, POLICY.replace("contracts", "changed"))):
-            self.save(path, value)
+    def test_planner_and_gate_edits_cannot_exempt_themselves(self):
+        for path in ("scripts/ci_tiers.py", "scripts/ci_targeted.py", ".github/workflows/m3-acceptance.yml", "scripts/m3_ci.py"):
+            self.save(path, "old")
+            self.base = self.commit()
+            self.save(path, "new")
             self.head = self.commit()
             self.assertTrue(self.select()["run_full"], path)
-            self.git("restore", "--source", snapshot, "--", path)
-            self.git("add", path)
-        self.save("unknown", "new")
-        self.head = self.commit()
-        self.assertTrue(self.select()["run_full"])
+        for raw in (b"header\0path", b"header\0path\0header\0"):
+            with patch.object(ci, "git_read", return_value=raw), self.assertRaises(ValueError):
+                ci.raw_changes(self.base, self.head)
 
     def test_push_delegation_requires_current_pr_and_gate_recheck(self):
-        self.save("src/values.c", "code")
+        self.save("src/cli.c", "code")
         self.head = self.commit()
         os.environ.update(GITHUB_EVENT_NAME="push", GITHUB_ACTIONS="true", GITHUB_SHA=self.head,
+                          GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
                           GITHUB_REF=self.args.ref, GITHUB_EVENT_PATH=str(self.args.event_json),
                           GITHUB_REPOSITORY="owner/project")
         plan = self.select("push")
@@ -289,7 +280,7 @@ class Incremental(unittest.TestCase):
             self.assertEqual(ci.push_feedback_owner(dict(plan, event="pull_request")), "")
             self.assertEqual(ci.push_feedback_owner(dict(plan, ref="refs/heads/main")), "")
             jobs = {name: {"result": "skipped"} for name in ("m3", "fast", "portable-build", "native-startup",
-                    "page-plan", "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild")}
+                    "page-plan", "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild", "svc-scm", "svc-job", "foundation")}
             outputs = {key: ci.output_value(plan[key]) for key in ci.TIER_OUTPUTS}
             jobs["tier-plan"] = {"result": "success", "outputs": dict(outputs, feedback_run="17")}
             os.environ["CI_JOB_RESULTS"] = json.dumps(jobs)

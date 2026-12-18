@@ -2,6 +2,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 
@@ -65,11 +66,11 @@ class GuestContracts(unittest.TestCase):
         self.calls = []
         self.failure = None
 
-    def execute(self):
+    def execute(self, **kwargs):
         with patch.object(guest.sys, "platform", "linux"), patch.object(
                 guest.platform, "freedesktop_os_release", return_value={"ID": "ubuntu"}), patch.object(
                 guest.subprocess, "run", side_effect=self.command):
-            return guest.execute(self.root, self.stage, self.cache, self.support, self.output)
+            return guest.execute(self.root, self.stage, self.cache, self.support, self.output, **kwargs)
 
     def command(self, argv, *, cwd, check, env, stdin):
         self.assertTrue(check)
@@ -91,6 +92,8 @@ class GuestContracts(unittest.TestCase):
             self.assertEqual((script, operation), ("scripts/arm64_guest.py", "run"))
             manifest = Path(options[options.index("--manifest") + 1])
             lane = manifest.parent.name
+            if lane.startswith("platform-") and hasattr(self, "pair"):
+                self.pair.wait(timeout=5)
             if lane == "platform-oracle" and self.failure == "exit":
                 raise subprocess.CalledProcessError(2, argv)
             if lane == "tty" and self.failure == "missing":
@@ -139,6 +142,27 @@ class GuestContracts(unittest.TestCase):
         self.assertEqual(paths.resolve(self.library["path"]), self.cache / "node-oracle-arm64-20261031/libm.so.6")
         self.assertEqual(paths.resolve(OLD_ORACLE + "/SHASUMS256.txt"), Path(inputs["oracle_cache"]) / "SHASUMS256.txt")
         self.assertFalse((self.oracle / "executables").exists())
+
+    def test_full_exports_and_paired_guests_have_independent_paths_and_timings(self):
+        self.pair = Barrier(2)
+        timings = {}
+        self.execute(development_profile="full", timings=timings, parallel=True)
+        exports = {Path(row[-1]).parent.name: row for row in self.calls[1:10]}
+        runs = {Path(row[row.index("--report") + 1]).parent.name: row for row in self.calls[10:]}
+        self.assertEqual(set(exports), set(runs))
+        self.assertEqual(len(runs), 9)
+        self.assertEqual(set(timings), {"npm", *("export/" + key for key in runs), *("run/" + key for key in runs)})
+        for lane, row in exports.items():
+            self.assertEqual("--development-profile" in row, lane in (*guest.ENDURANCE, *guest.PLATFORM))
+            self.assertNotIn("--long-lifecycle", runs[lane])
+        self.assertFalse(any(value < 0 for value in timings.values()))
+
+    def test_failed_parallel_guest_prevents_both_selections(self):
+        self.pair, self.failure = Barrier(2), "exit"
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.execute(development_profile="full", parallel=True)
+        self.assertFalse((self.output / "cases64.json").exists())
+        self.assertFalse((self.output / "actual64.json").exists())
 
     def test_platform_retains_observers_but_binds_copied_payloads_to_originals(self):
         directory = self.root / "out/tty"

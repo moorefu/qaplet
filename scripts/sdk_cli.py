@@ -218,13 +218,15 @@ def execute(args, report, directory, name, argv, code, expected, stderr=b"", dat
         "scope":"Actual supplied public CLI, exact raw bytes/status; timeout never proves cleanup"})
 
 
-def check_child_channels(args, report, directory, loader, cli, host):
-    windows = os.name == "nt"
+def check_child_channels(args, report, directory, loader, cli, host, *, emit=None, windows=None):
+    emit = emit or execute
+    if windows is None:
+        windows = os.name == "nt"
     childargs=[str(host),"--m2-cli-emit"] if windows else [str(loader[0]),str(host),"--m2-cli-emit"]
-    emit=bytes(range(256))*512
+    payload=bytes(range(256))*512
     for controlled_read in (False, True):
         source=dual_channel_source(childargs,controlled_read)
-        execute(args,report,directory,"process-read-backpressure" if controlled_read else "process-dual-channel",[*loader,cli,"eval","--source",source],0,emit+b"ENTRY\n",emit)
+        emit(args,report,directory,"process-read-backpressure" if controlled_read else "process-dual-channel",[*loader,cli,"eval","--source",source],0,payload+b"ENTRY\n",payload)
         if controlled_read:report['cases'][-1]['controlled_application_refusal']='Each read adapter refuses once before delegation; actual supplied child/streams and exact bytes remain required'
 
 
@@ -308,13 +310,14 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
     record_supplied_cli(report, cli)
 
 
-def check_windows_null_stdin(args, report, directory, cli, modules):
+def check_windows_null_stdin(args, report, directory, cli, modules, *, emit=None):
+    emit = emit or execute
     discovery = [cli, "run", "--compat=node", modules / "node-builtin-discovery.mjs"]
-    execute(args, report, directory, "node-null-stdin-write-only", discovery,
+    emit(args, report, directory, "node-null-stdin-write-only", discovery,
             1, b"", b"qaplet: code=6 UNSUPPORTED\n", pipes=True, null_stdin="wb")
-    execute(args, report, directory, "node-null-stdin-readable", discovery,
+    emit(args, report, directory, "node-null-stdin-readable", discovery,
             0, b"", pipes=True, null_stdin="rb")
-    execute(args, report, directory, "node-null-stdin-eof",
+    emit(args, report, directory, "node-null-stdin-eof",
             [cli, "run", "--compat=node", modules.parent / "node-stdio/windows-cli.mjs", "--", "eof"],
             0, b"windows-cli-pass\n", pipes=True, null_stdin="rb")
 

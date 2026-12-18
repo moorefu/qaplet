@@ -11,8 +11,9 @@ import re
 import sys
 from typing import NamedTuple
 
+import ci_profiles
 from arm64_guest import SDK_64K_RUN_TIMEOUT
-from workflow_support import git_read, identity, now, read_json, write_json
+from workflow_support import git_read, identity, now, parse_evidence_json, read_json, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = [
@@ -169,44 +170,24 @@ def native_targets(path):
     return [(row["os"], row["arch"]) for row in rows]
 
 
-def check_scoped_job(workflow, name, scope):
-    job = workflow["jobs"][name]
-    steps = job["steps"]
-    planner = [step for step in steps if step.get("id") == "scope"]
-    directory = {"foundation": "scope", "workflow_tools": "workflow", "svc_scm": "svc-scm", "svc_job": "svc-job"}[scope]
-    require(len(planner) == 1 and planner[0].get("uses") == "./.github/actions/ci-scope" and "if" not in planner[0] and
-            planner[0].get("with") == {"report": "out/" + directory + "/scope.json"},
-            "Scope selector must always execute the shared fail-closed policy")
-    require("if" not in job, "Existing required-check producer must remain created for every scope")
-    require(any(step.get("uses", "").startswith("actions/checkout@") and
-                step.get("with", {}).get("fetch-depth") == 0 for step in steps), "Changed paths require complete Git history")
-    runs = [step for step in steps if "run" in step and step.get("id") != "scope" and
-            step.get("name") != "Record unrelated scope without claiming execution"]
-    require(all(step.get("if") == "${{ steps.scope.outputs." + scope + " == 'true' }}" for step in runs),
-            "Only affected contracts may execute after the scope selector")
-    require(workflow.get("concurrency") == {"group": "${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}",
-            "cancel-in-progress": "${{ github.event_name == 'push' || github.event_name == 'pull_request' }}"},
-            "Only superseded ordinary push/PR runs may be cancelled")
-    return [step["run"] for step in runs]
+SUPPORT_JOBS = ("foundation", "svc-job", "svc-scm")
 
 
-def check_scopes(root):
-    action = read_json(root / ".github/actions/ci-scope/action.yml")
-    steps = action.get("runs", {}).get("steps", [])
-    require(action.get("runs", {}).get("using") == "composite" and len(steps) == 1 and steps[0].get("id") == "plan" and
-            steps[0].get("run") == 'python scripts/ci_tiers.py plan --event-name "$CI_EVENT_NAME" --event-json "$GITHUB_EVENT_PATH" --ref "$CI_REF" --github-output "$GITHUB_OUTPUT" --report "$CI_SCOPE_REPORT"' and
-            "if" not in steps[0], "Scope action must execute only the shared selector")
-    for name, job, scope in (("foundation", "bootstrap", "foundation"), ("workflow-tools", "workflow", "workflow_tools"),
-                             ("svc-scm", "build", "svc_scm"), ("svc-job", "build", "svc_job")):
-        check_scoped_job(read_json(root / ".github/workflows" / (name + ".yml")), job, scope)
-    return "pass"
+def support_jobs(plan):
+    scopes = plan["workflow_scope"]
+    jobs = [name for name in SUPPORT_JOBS if scopes[name.replace("-", "_")]]
+    if scopes["workflow_tools"] and not plan["run_cross"] and "foundation" not in jobs:
+        jobs.append("foundation")
+    return jobs
 
 
 M3_GROUPS = ("engine", "modules", "files", "buffer-stream", "process", "terminal", "sdk",
              "applications", "endurance")
 M3_TARGETS = ("linux-x64", "win-x64", "darwin-x64", "darwin-arm64", "linux-arm64")
-M3_OUTPUTS = ("plan_id", "m3_mode", "m3_matrix", "m3_groups")
-TIER_OUTPUTS = ("tier", "run_fast", "run_cross", "run_full", "run_cli", "write_cache",
+SDK_PLAN_ARGS = " --validation-profile \"${{ needs.tier-plan.outputs.validation_profile }}\" --plan-id \"${{ needs.tier-plan.outputs.plan_id }}\""
+PROFILE_OUTPUTS = ("validation_profile", "scope", "policy_version")
+M3_OUTPUTS = PROFILE_OUTPUTS + ("run_crypto", "plan_id", "m3_mode", "m3_matrix", "m3_groups")
+TIER_OUTPUTS = PROFILE_OUTPUTS + ("m3_mode", "tier", "run_fast", "run_cross", "run_full", "run_cli", "write_cache",
                 "native_matrix", "cache_key", "workflow_scope", "plan_id")
 WINDOWS_PATHS = {"tests/native/sdk_process_winchild.c", "scripts/m2_process_pe.py",
                  "src/node_files_windows.inc", "src/node_file_remove_windows.inc"}
@@ -239,7 +220,7 @@ def event_inputs(args, payload):
         inputs = payload.get("inputs", {})
         require(isinstance(inputs, dict), "Invalid workflow inputs")
         require(inputs.get("workload") in (None, "native", "native-and-soak"), "Unknown M3 workload")
-        require(inputs.get("tier", "cross") in ("fast", "cross", "full", "functional-full"), "Unknown manual tier")
+        require(inputs.get("tier", "cross") in ci_profiles.MANUAL, "Unknown manual tier")
         event["inputs"] = {key: inputs[key] for key in ("tier", "workload") if inputs.get(key) is not None}
     elif not args.changed_paths and args.event_name == "pull_request":
         event["pull_request"] = {side: {"sha": revision(payload["pull_request"][side]["sha"])}
@@ -282,6 +263,7 @@ def narrative_roadmap(base, after):
 def raw_changes(base, after):
     data = git_read(ROOT, "diff", "--no-renames", "--raw", "--no-abbrev", "-z", base, after, "--")
     fields = data.decode().split("\0")[:-1]
+    require((not data or data.endswith(b"\0")) and len(fields) % 2 == 0, "Incomplete Git diff")
     return dict(zip(fields[1::2], fields[::2]))
 
 
@@ -359,7 +341,14 @@ def node_groups(path):
         return {"terminal", "process", "buffer-stream", "applications", "endurance"}
     if path.startswith(("src/node_module", "src/node_package", "src/cjs", "tests/fixtures/modules/")):
         return {"modules", "files", "applications"}
+    if path.startswith(("src/node_events", "src/node_abort", "src/node_exit", "src/node_timers", "src/node_util")):
+        return {"engine", "process", "terminal", "endurance"}
     return set()
+
+
+# The CI branch carries no product preview registration. A product that
+# opts in must also supply its builder, fixtures and exact launch contract.
+from ci_preview import INPUTS as CRYPTO_INPUTS, NATIVE as CRYPTO_NATIVE
 
 
 def classify(paths):
@@ -371,30 +360,37 @@ def classify(paths):
               "scripts/input_lock.py", "scripts/nightly_toolchain.py", "scripts/fetch_locked_toolchain.py",
               "scripts/workflow_support.py", "scripts/evidence.py", "scripts/foundation.py", "scripts/startup.py"}
     private_scm = {"apps/svc/probes/scm_main.c", "apps/svc/probes/scm_callbacks.c", "apps/svc/probes/scm_abi.h",
-                   "scripts/svc_scm.py", "scripts/svc_scm_windows.py", "tests/contracts/test_svc_scm.py",
-                   ".github/workflows/svc-scm.yml"}
+                   "scripts/svc_scm.py", "scripts/svc_scm_windows.py", "tests/contracts/test_svc_scm.py"}
     private_job = {"apps/svc/probes/job_probe.c", "scripts/svc_job.py", "scripts/svc_job_windows.py",
-                   "tests/contracts/test_svc_job.py", "tests/contracts/fixtures/svc-job-missing-export.json",
-                   ".github/workflows/svc-job.yml"}
+                   "tests/contracts/test_svc_job.py", "tests/contracts/fixtures/svc-job-missing-export.json"}
     native_sources = {"src/" + name for name in ("work.c", "values.c", "timers.c", "runtime_internal.h", "runtime.c",
-        "process.c", "modules.c", "loop.c", "io_internal.h", "io.c", "host_module.c", "execution.c", "events.c", "cli.c")}
+        "process.c", "loop.c", "io_internal.h", "io.c", "host_module.c", "execution.c", "events.c", "cli.c")}
     for path in paths:
         if documentation(path):
             continue
         windows_only &= path in WINDOWS_PATHS
         affected = node_groups(path)
-        if path in shared or path in ("examples/SDK-README.md", "scripts/ci_tiers.py", "Makefile",
-                                      ".github/actions/ci-scope/action.yml") or path.startswith(
+        if path.startswith(".github/") or path in shared or path in ("examples/SDK-README.md", "scripts/ci_tiers.py", "Makefile") or path.startswith(
                 ("toolchains/", "patches/", "guests/", "third_party/")):
             scopes = dict.fromkeys(scopes, True)
             rank = max(rank, 3)
             reasons.append("toolchain/build/ABI dependency")
             groups.update(("engine", "sdk"))
+        elif path in CRYPTO_INPUTS or path in ("src/builtins.json", "scripts/embed_builtins.py"):
+            scopes["m0"] = True
+            groups.update(("engine", "modules", "buffer-stream"))
+            rank = max(rank, 3 if path == "scripts/embed_builtins.py" else 2 if path == "src/builtins.json" else 1)
+            reasons.append("registered optional application or builtin infrastructure")
+        elif path in CRYPTO_NATIVE or path in ("src/crypto_sha256.c", "src/crypto_sha256.h", "src/modules.c"):
+            scopes["m0"] = True
+            rank = 3
+            groups.update(("engine", "modules", "sdk", "endurance"))
+            reasons.append("native hash ownership or shared module registration")
         elif path in private_scm:
             scopes["svc_scm"] = True
         elif path in private_job:
             scopes["svc_job"] = True
-        elif path in (".github/workflows/foundation.yml", "tests/contracts/test_foundation.py"):
+        elif path == "tests/contracts/test_foundation.py":
             scopes["foundation"] = True
         elif path.startswith(("tests/native/", "tests/fixtures/modules/")):
             # Individual native probes and module cases can require the full CLI consumer.
@@ -406,12 +402,13 @@ def classify(paths):
         elif affected and (ROOT / path).is_file() and path.endswith((".js", ".inc", ".c", ".h")):
             scopes["m0"] = True
             groups.update(affected)
-            rank = max(rank, 2 if path in WINDOWS_PATHS else 1)
+            rank = max(rank, 2 if path.endswith((".inc", ".c")) or path.endswith(".h") and not path.endswith("_source.h") else 1)
             reasons.append("Node capability dependencies")
         elif path in ("src/execution.c", "src/values.c"):
             scopes["m0"] = True
             groups.update(("engine", "sdk"))
-            rank = max(rank, 1)
+            reasons.append("shared execution or value ownership")
+            rank = 3
         elif path.startswith("include/"):
             scopes["m0"] = True
             rank = max(rank, 3)
@@ -426,14 +423,14 @@ def classify(paths):
         elif path in ("src/cli.c", "tests/fixtures/node-stdio/windows-cli.mjs"):
             scopes["m0"] = True
             groups.update(("engine", "process", "terminal", "endurance"))
-            rank = max(rank, 2)
+            rank = max(rank, 1)
             reasons.append("CLI console and child I/O")
         elif path in native_sources:
             scopes["m0"] = True
             rank = max(rank, 2)
             reasons.append("native OS behavior")
             groups.update(("process", "sdk", "endurance"))
-            if path in ("src/modules.c", "src/host_module.c"):
+            if path == "src/host_module.c":
                 groups.update(("modules", "files", "applications"))
         elif path.startswith("examples/"):
             scopes["m0"] = True
@@ -450,6 +447,11 @@ def classify(paths):
             rank = 3
             reasons.append("unknown change risk")
             groups.update(("engine", "sdk"))
+    modules = {path.removesuffix(".js").removesuffix("_source.h") for path in paths
+               if path.startswith("src/") and path.endswith((".js", "_source.h"))}
+    if len(modules) > 1:
+        rank = max(rank, 2)
+        reasons.append("multiple embedded modules")
     return rank, scopes, sorted(set(reasons)), windows_only, groups
 
 
@@ -468,35 +470,40 @@ def plan(args, *, allow_replay=False):
     require(commit is None or isinstance(commit, str) and re.fullmatch("[0-9a-f]{40}", commit), "Invalid tested commit")
     event = event_inputs(args, source["event_inputs"] if retained else source)
     result = decision(args, event, commit, source.get("diff_base") if retained else None)
+    if (os.environ.get("GITHUB_ACTIONS") == "true" and not args.changed_paths
+            and str(args.event_json) == os.environ.get("GITHUB_EVENT_PATH")):
+        require(commit and commit == os.environ.get("GITHUB_SHA"), "Wrong event revision")
+        context = {k: os.environ.get(k) for k in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_REPOSITORY")}
+        require(all(context.values()), "Missing run identity")
+        require(git_read(ROOT, "rev-parse", "HEAD").decode().strip() == commit, "Wrong CI checkout")
+        if name == "pull_request":
+            parents = git_read(ROOT, "show", "-s", "--format=%P", commit).decode().split()
+            require(parents == [event["pull_request"][k]["sha"] for k in ("base", "head")], "Unexpected PR parents")
+        if name == "push" and event.get("after"):
+            require(commit == event["after"], "Wrong push checkout")
+        if result["m3_mode"] == "targeted":
+            repo_id = source["repository"]["id"]
+            head = source.get("pull_request", {}).get("head")
+            require(str(repo_id) == os.environ["GITHUB_REPOSITORY_ID"]
+                    and source["repository"]["full_name"] == context["GITHUB_REPOSITORY"],
+                    "Targeted event repository differs from runner")
+            context.update(repository_id=repo_id, head_repository_id=head["repo"]["id"] if head else repo_id,
+                           head_branch=head["ref"] if head else re.sub("^refs/(heads|tags)/", "", ref))
+        result["run_context"] = dict(context, tree=git_read(ROOT, "rev-parse", "HEAD^{tree}").decode().strip())
+    elif retained and "run_context" in source:
+        context = source["run_context"]
+        require(isinstance(context, dict) and commit and git_read(
+            ROOT, "rev-parse", "HEAD").decode().strip() == commit and
+            context.get("tree") == git_read(ROOT, "rev-parse", "HEAD^{tree}").decode().strip(),
+            "Retained plan requires its exact tested checkout and tree")
+        require(all(re.fullmatch("[1-9][0-9]*", context.get(k, "")) for k in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+                and context.get("GITHUB_REPOSITORY"), "Missing retained run identity")
+        result["run_context"] = context
     result["plan_id"] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
     if retained:
         require(result["plan_id"] == source.get("plan_id"), "Recomputed plan_id differs from retained plan")
     result["planned_at"] = now()
     return result
-
-
-# One reviewed transition, not a standing exemption for future planner, gate or test edits.
-# Bind the sorted raw Git delta including modes, both object IDs and every path. The
-# planner's new ID uses its content with just this self-referential digest blanked.
-POLICY_DELTA = "72b1d6d64f592ad0be201ab1477c3860f9f739f5fe4187e82767dec68161ad4c"
-
-
-def policy_digest(changes):
-    planner = "scripts/ci_tiers.py"
-    rows = []
-    for path, header in sorted(changes.items()):
-        old, new, before, after, status = header.split()
-        if (old, new, status) != (":100644", "100644", "M"):
-            return None
-        if path == planner:
-            blob = git_read(ROOT, "cat-file", "blob", after)
-            marker = rb'(?m)^POLICY_DELTA = "[0-9a-f]{64}"$'
-            normalized, count = re.subn(marker, b'POLICY_DELTA = ""', blob)
-            if count != 1:
-                return None
-            after = hashlib.sha256(normalized).hexdigest()
-        rows.append([path, old, new, before, after, status])
-    return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
 
 
 def decision(args, event, commit, retained_base=None):
@@ -512,30 +519,12 @@ def decision(args, event, commit, retained_base=None):
         risk, scopes, windows_only = 3, dict.fromkeys(scopes, True), False
         risks.append("added, deleted, renamed, type changed or empty diff")
         groups.update(("sdk", "engine"))
-    policy = False
-    if (base and base != "0" * 40 and not (deleted or added or imported)
-            and "scripts/ci_tiers.py" in paths and (ROADMAP not in paths or narrative)):
-        after = event["pull_request"]["head"]["sha"] if name == "pull_request" else event["after"]
-        policy = policy_digest(raw_changes(base, after)) == POLICY_DELTA
-    # Rehearse a reviewed planner transition with the same real product lanes as a console PR.
-    rehearsal = policy and "scripts/m3_ci.py" in paths
-    policy = policy and not rehearsal
-    if rehearsal:
-        scopes = dict.fromkeys(scopes, False)
-        scopes.update(m0=True, workflow_tools=True, foundation=True)
-        risk, windows_only = 2, False
-        groups = {"engine", "process", "terminal", "endurance"}
-        risks = ["Console and child I/O: x64 integration with short lifecycle"]
-    if policy:
-        scopes = dict.fromkeys(scopes, False)
-        scopes.update(foundation=True, workflow_tools=True)
-        risk, windows_only, groups = 0, False, set()
-        risks = ["CI scheduling only: both bootstrap architectures, contract suite and workflow checks"]
     if replay:
         scopes["m0"] = True
-        risk, windows_only, policy = 3, False, False
+        risk, windows_only = 3, False
         risks.append("explicit full PR replay")
-    admission = "full" if risk == 3 else "cross" if scopes["m0"] else "none"
+    admission = ("full" if risk == 3 else "development-full" if risk == 2 else
+                 "cross" if scopes["m0"] else "none")
     reason = ", ".join(risks) or "ordinary scoped change"
     if tag or name == "schedule":
         stage = "release" if tag else "scheduled"
@@ -543,19 +532,14 @@ def decision(args, event, commit, retained_base=None):
         reason = "scheduled or release candidate Full"
         scopes["m0"] = True
         windows_only = False
-        mode = "native"
+        mode = "functional" if tag else "native"
     elif name == "pull_request":
         stage = "integration"
-        tier = admission if scopes["m0"] else "fast"
-        if scopes["m0"] and risk < 3 and not any("darwin" in path.lower() or "arm64" in path.lower()
-                                                  for path in sensitive):
-            tier = admission = "integration"
-            mode = "targeted"
-            groups.add("engine")
-            if "terminal" in groups:
-                groups.update(("process", "endurance"))
-        else:
-            mode = "functional" if risk == 3 else "native"
+        tier = {3: "full", 2: "cross"}.get(risk, "integration") if scopes["m0"] else "fast"
+        mode = "functional" if risk == 3 else "targeted"
+        if tier == "integration":
+            admission = "integration"
+            groups.update(("engine", "endurance"))
     elif name == "push":
         stage = "development"
         tier = "fast"
@@ -566,9 +550,12 @@ def decision(args, event, commit, retained_base=None):
         requested = inputs.get("tier", "cross")
         candidate = workload == "native-and-soak"
         stage = "candidate" if candidate else "diagnostic"
-        tier = "full" if candidate or requested == "functional-full" or risk == 3 else requested
+        tier = ("full" if candidate or risk == 3 or requested in ("functional-full", "qualification") else
+                "cross" if requested == "development-full" else requested)
         admission = "full"
-        mode = "extended" if candidate else "targeted" if requested == "fast" else "native"
+        mode = "extended" if candidate else "targeted" if tier != "full" and requested in ("fast", "integration", "development-full") else "native"
+        if requested == "qualification" and not candidate:
+            mode = "functional"
         reason = "explicit qualification" if candidate else "diagnostic only; no proven admission diff"
         scopes = dict.fromkeys(scopes, True)
         groups.update(("engine", "sdk"))
@@ -578,21 +565,27 @@ def decision(args, event, commit, retained_base=None):
     docs = bool(not replay and base != "0" * 40 and paths and not sensitive and not deleted and (name == "pull_request" or name == "push" and not tag))
     if docs:
         reason = "Documentation only: no product inputs or protected policy changes"
+    dev_full = tier == "cross" and mode == "targeted"
     if not scopes["m0"]:
         mode = "none"
+    elif manual and mode == "targeted":
+        groups.update(("engine", "endurance"))
+    if dev_full:
+        groups = set(M3_GROUPS)
+        windows_only = False
     all_native = mode in ("native", "functional", "extended")
     if all_native:
         groups = set(M3_GROUPS)
-    targets = list(M3_TARGETS) if all_native else []
+    targets = list(M3_TARGETS) if all_native or dev_full else []
     if tier == "integration":
         targets = ["linux-x64", "win-x64"]
-    elif mode == "targeted":
+    elif mode == "targeted" and not dev_full:
         targets = [] if windows_only else ["linux-x64"]
         if WINDOWS_PATHS.intersection(paths) or "files" in groups:
             targets.append("win-x64")
     pending = []
     if admission != "none" and (stage in ("development", "diagnostic") or mode != "extended" and admission == "full"):
-        pending.append("full-qualification" if admission == "full" else "integration")
+        pending.append("full-qualification" if admission == "full" else "development-full" if admission == "development-full" else "integration")
     if stage == "release":
         pending.append("independent-release-decision")
     if manual and workload:
@@ -609,6 +602,8 @@ def decision(args, event, commit, retained_base=None):
                  {"id": "runtime-soak", "state": "implemented", "stage": "M3", "required": mode == "extended"},
                  {"id": "network-tls-security", "state": "not_implemented", "stage": "M4", "required": False},
                  {"id": "original-archive-retention", "state": "missing_resource", "stage": "release/06", "required": False, "required_for_release": True}]
+    if dev_full:
+        contracts.append({"id": "sdk-and-node-64k-samples", "state": "implemented", "stage": "M0/M3", "required": True})
     matrix = [row for row in NATIVE if not windows_only or tier == "full" or row["os"] == "Windows"]
     cli_paths = any(path.startswith(('src/', 'include/', 'examples/', 'scripts/sdk', 'scripts/m2_cli',
                                      'tests/native/sdk_cli', 'tests/fixtures/modules/')) or path in ('scripts/m2_process_pe.py', 'tests/native/sdk_process_winchild.c')
@@ -616,20 +611,31 @@ def decision(args, event, commit, retained_base=None):
     run_cli = scopes['m0'] and tier in ('cross', 'full') and (tier == 'full' or cli_paths)
     if tier == "integration":
         matrix = []  # No second M0 producer or duplicate SDK startup matrix.
-    profile = ("Docs" if docs else "CI Policy" if policy else "Scoped" if not scopes["m0"] else
-               "Integration" if tier == "integration" else "Full" if tier == "full" else
-               "Integration" if mode == "native" else "Targeted" if tier == "cross" else "Fast")
-    result = {"schema_version": 1, "report_kind": "ci-tier-plan", "status": "pass",
+    profile = ("Docs" if docs else "Scoped" if not scopes["m0"] else "Full" if dev_full else
+               "Qualification" if all_native else "Integration" if tier == "integration" else "Fast")
+    policy = ci_profiles.describe(profile.lower(), mode != "none" and "endurance" in groups)
+    workflows = [".github/workflows/m0.yml", ".github/workflows/m3-acceptance.yml"]
+    lock_digest = identity(ROOT / "toolchains/qaplet.lock.json")["sha256"]
+    result = {**policy,
+            "inputs_sha256": {"toolchains/qaplet.lock.json": lock_digest,
+                              **{path: identity(ROOT / path)["sha256"] for path in workflows if (ROOT / path).is_file()}}, "schema_version": 1, "report_kind": "ci-tier-plan", "status": "pass",
+            "run_crypto": name == "pull_request" and bool((CRYPTO_INPUTS | CRYPTO_NATIVE).intersection(paths)),
             "diff_base": base, "imported_paths": imported, "execution_profile": profile,
             "validation_level": ("Release" if tag or mode == "extended" else "Qualification" if all_native
                                  else "Integration" if tier == "integration" else "Development"),
-            "qualification": "selected" if all_native else "deferred",
-            "independent_replay": "selected" if replay or stage == "integration" and mode == "functional" else "deferred",
+            "qualification": "selected" if tier == "full" else "deferred",
+            "independent_replay": "selected" if replay or mode == "functional" else "deferred",
             "endurance": "extended" if mode == "extended" else "not-run" if mode == "none" else "deferred",
             "long_tests": {"mixed-10000": "selected" if mode == "extended" else "deferred",
                            "soak-1h": "selected" if mode == "extended" else "deferred",
                            "soak-24h": "deferred", "benchmark": "deferred"},
-            "skip_reasons": {"product": reason, "endurance": reason} if docs or policy else
+            "scheduled_workloads": {"standard": "required" if all_native else "not_run",
+                                    "mixed-10000": "required" if mode == "extended" else "not_run",
+                                    "soak-1h": "required" if mode == "extended" else "not_run",
+                                    "benchmark": "not_run"},
+            "skip_reasons": {"qualification": "Development Full uses representative platform and 64 KiB samples.",
+                             "endurance": "Only development samples selected."} if dev_full else
+                {"product": reason, "endurance": reason} if docs else
                 ({"qualification": "Integration consumes the M3 supply on two x64 hosts. Full and replay deferred.",
                   "endurance": "Short samples only."} if tier == "integration" else
                  {"m3": "Push runs Fast only. Use PR integration for native M3."} if stage == "development" else
@@ -649,7 +655,7 @@ def decision(args, event, commit, retained_base=None):
             "workflow_scope": scopes, "risk_reasons": risks,
             "native_matrix": {"include": matrix}, "contracts": contracts,
             "release_ready": False, "execution_status": "not_run",
-            "cache_key": "locked-inputs-v1-" + identity(ROOT / "toolchains/qaplet.lock.json")["sha256"]}
+            "cache_key": "locked-inputs-v1-" + lock_digest}
     return result
 
 
@@ -826,16 +832,25 @@ def check_tier_transport(workflow):
     require(triggers["push"] == {"branches": ["**"], "tags": ["v*rc*", "v*RC*"]}, "Fast every push and Full RC tags must remain scheduled")
     require(triggers["workflow_dispatch"]["inputs"]["tier"] == {
         "description": "Replay a tier on this exact ref", "type": "choice", "required": True,
-        "default": "cross", "options": ["fast", "cross", "full", "functional-full"]}, "Manual replay must select an explicit tier")
+        "default": "cross", "options": list(ci_profiles.MANUAL)}, "Manual replay must select an explicit tier")
     jobs = workflow["jobs"]
     required = {"tier-plan", "fast", "build", "portable-build", "offline-rebuild", "native-startup", "page-plan", "arm64-page-gaps", "startup-matrix", "full-core"}
     require(required <= jobs.keys(), "Missing required tier job")
     require(jobs.get("m3") == {"uses": "./.github/workflows/m3-acceptance.yml", "needs": "tier-plan",
-                               "if": "${{ !needs.tier-plan.outputs.feedback_run }}"},
-            "Only redundant Push feedback may defer M3 to the matching PR")
+                               "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.m3_mode != 'none' }}"},
+            "Run M3 only when the shared plan selects work")
+    for name in SUPPORT_JOBS:
+        selector = "fromJSON(needs.tier-plan.outputs.workflow_scope)." + name.replace("-", "_")
+        if name == "foundation":
+            selector = "(" + selector + " || (fromJSON(needs.tier-plan.outputs.workflow_scope).workflow_tools && needs.tier-plan.outputs.run_cross != 'true'))"
+        call = {"uses": "./.github/workflows/" + name + ".yml", "needs": "tier-plan",
+                "if": "${{ !needs.tier-plan.outputs.feedback_run && " + selector + " }}"}
+        if name == "foundation":
+            call["with"] = {"portable": "${{ needs.tier-plan.outputs.run_cross == 'true' }}"}
+        require(jobs.get(name) == call, "Missing or misrouted support checks: " + name)
     gate = jobs["build"]
     require(gate.get("if") == "${{ always() }}" and gate.get("runs-on") == "ubuntu-24.04" and
-            set(gate.get("needs", [])) == (required - {"build"}) | {"m3"} and "name" not in gate and
+            set(gate.get("needs", [])) == (required - {"build"}) | {"m3"} | set(SUPPORT_JOBS) and "name" not in gate and
             any(step.get("uses", "").startswith("actions/checkout@") and step.get("with", {}).get("fetch-depth") == 0
                 for step in gate["steps"]) and
             [step.get("run") for step in gate["steps"] if "run" in step] ==
@@ -865,8 +880,8 @@ def check_tier_transport(workflow):
                 for step in jobs["fast"]["steps"]), "Fast must retain original supplier SDK/report/logs, including ARM archive, without build objects")
     selected = {
         "native-startup": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}",
-        "page-plan": "${{ always() && needs.tier-plan.outputs.run_full == 'true' && needs.portable-build.result == 'success' }}",
-        "arm64-page-gaps": "${{ always() && needs.tier-plan.outputs.run_full == 'true' && needs.portable-build.result == 'success' && needs.page-plan.outputs.needs_guest == 'true' }}",
+        "page-plan": "${{ always() && (needs.tier-plan.outputs.run_full == 'true' || needs.tier-plan.outputs.validation_profile == 'full') && needs.portable-build.result == 'success' }}",
+        "arm64-page-gaps": "${{ always() && (needs.tier-plan.outputs.run_full == 'true' || needs.tier-plan.outputs.validation_profile == 'full') && needs.portable-build.result == 'success' && needs.page-plan.outputs.needs_guest == 'true' }}",
         "startup-matrix": "${{ always() && needs.tier-plan.outputs.run_cross == 'true' && needs.portable-build.result == 'success' }}",
         "full-core": "${{ always() && needs.tier-plan.outputs.run_full == 'true' && needs.portable-build.result == 'success' }}",
     }
@@ -875,7 +890,11 @@ def check_tier_transport(workflow):
     planning = jobs["tier-plan"]
     require(planning.get("runs-on") == "ubuntu-24.04" and "if" not in planning, "Tier planner must always run on Ubuntu")
     calls = [step for step in planning["steps"] if "run" in step]
-    require(len(calls) == 1 and calls[0].get("id") == "plan" and calls[0]["run"] ==
+    require(len(calls) == 2 and calls[1].get("if") ==
+            "${{ !steps.plan.outputs.feedback_run && (steps.plan.outputs.foundation == 'true' || steps.plan.outputs.workflow_tools == 'true' || steps.plan.outputs.run_cross == 'true') }}"
+            and calls[1]["run"] == "python scripts/dev.py preflight --report out/tier/preflight.json",
+            "Selected preflight must run once after planning")
+    require(calls[0].get("id") == "plan" and calls[0]["run"] ==
         'python scripts/ci_tiers.py plan --event-name "$CI_EVENT_NAME" --event-json "$GITHUB_EVENT_PATH" --ref "$CI_REF" --github-output "$GITHUB_OUTPUT" --report out/tier/plan.json', "Workflow must call the shared tier planner")
     require("if" not in calls[0] and calls[0].get("env", {}).get("CI_VALIDATE_DOCS") == "true",
             "The required tier planner and documentation check cannot be skipped")
@@ -936,10 +955,10 @@ def check_tier_transport(workflow):
             sealing[0]["run"] == "python scripts/ci_tiers.py seal-offline --offline-report out/full-offline/offline/offline-integrity.json --report out/full-offline/offline/transport-receipt.json", "Full must retain actual offline helper bytes and recipe receipt")
     sdk_fast = [
         "python scripts/sdk.py build --output-dir out/sdk/artifacts --report out/sdk/build.json",
-        "python scripts/sdk.py run --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --expected-os Linux --expected-arch x86_64 --runner-label ubuntu-24.04 --report out/sdk/fast/run.json",
-        "python scripts/sdk.py package-consume --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --output-dir out/sdk/external --loader-dir out/m0/loaders --report out/sdk/package-consume.json",
+        "python scripts/sdk.py run --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --expected-os Linux --expected-arch x86_64 --runner-label ubuntu-24.04 --report out/sdk/fast/run.json" + SDK_PLAN_ARGS,
+        "python scripts/sdk.py package-consume --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --output-dir out/sdk/external --loader-dir out/m0/loaders --report out/sdk/package-consume.json" + SDK_PLAN_ARGS,
         "python scripts/sdk.py fault-consume --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --output-dir out/sdk/fault-artifacts --loader-dir out/m0/loaders --report out/sdk/fault-consume.json",
-        "python scripts/sdk.py matrix --profile fast --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --input-report out/sdk/fast/run.json --report out/sdk/fast-matrix.json",
+        "python scripts/sdk.py matrix --profile fast --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --input-report out/sdk/fast/run.json --report out/sdk/fast-matrix.json" + SDK_PLAN_ARGS,
         "python scripts/sdk.py cli-consume --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --output-dir out/sdk/cli/artifacts --report out/sdk/cli/consumer.json",
     ]
     require([step["run"] for step in build if "scripts/sdk.py" in step.get("run", "")] == sdk_fast,
@@ -956,12 +975,12 @@ def check_tier_transport(workflow):
             "Native jobs must download the same SDK producer bytes")
     sdk_native = [step for step in native if "scripts/sdk.py" in step.get("run", "")]
     require(len(sdk_native) == 1 and sdk_native[0].get("if") == "${{ !cancelled() }}" and sdk_native[0]["run"] ==
-            "python scripts/sdk.py run --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} --report out/sdk-native/${{ matrix.runner }}/run.json",
+            "python scripts/sdk.py run --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} --report out/sdk-native/${{ matrix.runner }}/run.json" + SDK_PLAN_ARGS,
             "Five existing native jobs must execute supplied SDK contracts on their measured host")
     check_cli_transport(workflow)
     sdk_matrix = [step for step in jobs["startup-matrix"]["steps"] if "scripts/sdk.py matrix" in step.get("run", "")]
     require(len(sdk_matrix) == 1 and sdk_matrix[0].get("if") == "${{ !cancelled() }}" and sdk_matrix[0]["run"] ==
-            "python scripts/sdk.py matrix --profile cross --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --input-dir out/sdk-native --report out/sdk-matrix/matrix.json --target-plan out/tier/plan.json",
+            "python scripts/sdk.py matrix --profile cross --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --input-dir out/sdk-native --report out/sdk-matrix/matrix.json --target-plan out/tier/plan.json" + SDK_PLAN_ARGS,
             "Cross must retain missing/failed SDK targets through the shared native matrix CLI")
     page_gaps = jobs["arm64-page-gaps"]
     require(page_gaps.get("timeout-minutes") == "${{ matrix.page_size == 65536 && 60 || 35 }}",
@@ -969,13 +988,22 @@ def check_tier_transport(workflow):
     sdk_guest = [step for step in page_gaps["steps"] if "scripts/sdk_guest.py" in step.get("run", "") or
                  "/sdk/payload.json --timeout" in step.get("run", "")]
     require([step["run"] for step in sdk_guest] == [
-        "python scripts/sdk_guest.py export --build-report out/sdk/build.json --distribution out/sdk/artifacts --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --report out/page-gaps/${{ matrix.page_size }}/sdk/export.json",
+        "python scripts/sdk_guest.py export --build-report out/sdk/build.json --distribution out/sdk/artifacts --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --report out/page-gaps/${{ matrix.page_size }}/sdk/export.json" + SDK_PLAN_ARGS,
         "python scripts/arm64_guest.py run --sdk-64k --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json"
         f" --timeout {SDK_64K_RUN_TIMEOUT} --command-timeout 60 --report out/page-gaps/${{{{ matrix.page_size }}}}/sdk/guest.json",
-        "python scripts/sdk_guest.py import --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --guest-report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json --report out/page-gaps/${{ matrix.page_size }}/sdk/import.json"],
+        "python scripts/arm64_guest.py run --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --timeout 600 --command-timeout 30 --report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json",
+        "python scripts/sdk_guest.py import --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --guest-report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json --report out/page-gaps/${{ matrix.page_size }}/sdk/import.json" + SDK_PLAN_ARGS + ' --github-output "$GITHUB_OUTPUT"'],
         "Full must execute and independently import the actual changed SDK on the missing locked 64K kernel")
-    require(all(step.get("if") == "${{ !cancelled() && matrix.page_size == 65536 }}" for step in sdk_guest),
+    require([step.get("if") for step in sdk_guest] == [
+        "${{ !cancelled() && matrix.page_size == 65536 }}",
+        "${{ !cancelled() && matrix.page_size == 65536 && needs.tier-plan.outputs.validation_profile == 'qualification' }}",
+        "${{ !cancelled() && matrix.page_size == 65536 && needs.tier-plan.outputs.validation_profile == 'full' }}",
+        "${{ !cancelled() && matrix.page_size == 65536 }}"],
             "SDK guest execution must preserve native-first missing-64K selection and retain failures")
+    require(page_gaps.get("outputs") == {"sdk_plan_id": "${{ steps.sdk-import.outputs.sdk_plan_id }}"}
+            and sdk_guest[-1].get("id") == "sdk-import"
+            and any(step.get("run") == "python scripts/startup.py page-gaps --input-report out/native-arm64/startup.json --github-output \"$GITHUB_OUTPUT\" --report out/page-plan/plan.json --sdk-scope \"${{ needs.tier-plan.outputs.validation_profile }}\""
+                    for step in jobs["page-plan"]["steps"]), "The mandatory SDK sample must reach build")
     core = jobs["full-core"]
     require(core.get("needs") == ["tier-plan", "portable-build", "native-startup", "arm64-page-gaps", "startup-matrix", "offline-rebuild"] and core.get("runs-on") == "ubuntu-24.04", "Full Core must await all selected same-commit jobs including offline evidence")
     require([step["run"] for step in core["steps"] if "run" in step] == [
@@ -983,18 +1011,20 @@ def check_tier_transport(workflow):
         'python scripts/ci_tiers.py manifest --collection-report out/full/collection.json --commit "$CI_COMMIT" --report out/full/manifest.json',
         'python scripts/core_gate.py evaluate --input-manifest out/full/manifest.json --report out/full/core.json'], "Full requires original ZIP verification, explicit same-commit selection and existing Core consumer")
     require(all("if" not in step for step in core["steps"] if "run" in step), "Required Full collection/selection/Core consumer cannot be skipped")
+    startup_downloads = [step for step in jobs["startup-matrix"]["steps"]
+                         if step.get("with", {}).get("path") == "out/startup-results"]
+    require([(s.get("with", {}).get("pattern"), s.get("if")) for s in startup_downloads] == [
+        ("m0-startup-*-${{ github.sha }}", None),
+        ("m0-page-gap-*-${{ github.sha }}", "${{ needs.tier-plan.outputs.run_full == 'true' }}")],
+        "Cross requires a native-only matrix. Include guest startup originals for Qualification only")
     matrix = [step for step in jobs["startup-matrix"]["steps"] if "scripts/startup.py matrix" in step.get("run", "")]
     require(len(matrix) == 1 and '--profile "$CI_TIER"' in matrix[0]["run"] and matrix[0].get("env") == {"CI_TIER": "${{ needs.tier-plan.outputs.tier }}"}, "Cross and Full must use matching aggregate profiles")
     for name in required:
         require(any(step.get("uses", "").startswith("actions/upload-artifact@") and step.get("if") == "${{ always() }}" and
                     step.get("with", {}).get("if-no-files-found") == "error" for step in jobs[name]["steps"]), "Failure evidence retention missing: " + name)
-    for name, job in jobs.items():
-        if name in ("tier-plan", "ci-efficiency", "m3"):
-            continue
-        concurrency = job.get("concurrency", {})
-        require(concurrency.get("cancel-in-progress") == "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}" and
-                "(github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref" in concurrency.get("group", ""),
-                "Manual/Full/RC evidence cannot be auto-cancelled: " + name)
+    require("concurrency" not in workflow and all("concurrency" not in job for name, job in jobs.items()
+                                                 if name != "ci-efficiency"),
+            "M0 must preserve coverage from independent runs")
     measured = jobs.get("ci-efficiency", {})
     require(measured.get("if") == "${{ always() }}" and measured.get("continue-on-error") is True and
             measured.get("concurrency", {}).get("cancel-in-progress") is False and
@@ -1036,8 +1066,8 @@ def output_value(value):
 def job_results(args):
     if args.needs_json:
         require("CI_JOB_RESULTS" not in os.environ, "Actions gate requires actual job results")
-        return read_json(args.needs_json)
-    return json.loads(os.environ.get("CI_JOB_RESULTS", "null"))
+        return parse_evidence_json(args.needs_json.read_bytes())
+    return parse_evidence_json(os.environ.get("CI_JOB_RESULTS", "null"))
 
 
 def selected_plan(args, results, job, keys):
@@ -1059,8 +1089,10 @@ def selected_plan(args, results, job, keys):
 
 
 def m3_gate(args):
+    import ci_targeted
+
     results = job_results(args)
-    expected = {"m3-plan", "supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"}
+    expected = {"early-guest", "m3-plan", "supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"}
     require(isinstance(results, dict) and set(results) == expected, "Incomplete M3 job results")
     selection = selected_plan(args, results, "m3-plan", M3_OUTPUTS)
     mode = selection["m3_mode"]
@@ -1069,21 +1101,27 @@ def m3_gate(args):
         selected.update(("supply", "oracle-inputs", "targeted" if mode == "targeted" else "native"))
         if mode == "extended":
             selected.add("extended-endurance")
-        if selection["independent_replay"] == "selected":
+        if selection["validation_profile"] == "full" or mode == "functional":
+            selected.add("early-guest")
+            guest = results["early-guest"].get("outputs", {})
+            require(guest.get("plan_id") == selection["plan_id"] and guest.get("mode") == mode,
+                    "Missing actual Guest for the selected plan")
+        if selection["independent_replay"] == "selected" or selection["validation_profile"] == "full":
             selected.add("pr-replay")
             replay = results["pr-replay"].get("outputs", {})
             require(replay.get("plan_id") == selection["plan_id"] and replay.get("mode") == mode,
                     "Missing strict PR replay for this plan and mode")
-        supplies = [results[job].get("outputs", {}).get(prefix + "artifact-id")
-                    for job, prefixes in (("supply", ("", "sdk-", "c-")),
-                                          ("oracle-inputs", ("", "npm-", "typescript-")))
-                    for prefix in prefixes]
-        require(all(isinstance(number, str) and re.fullmatch("[1-9][0-9]*", number) for number in supplies)
-                and len(set(supplies)) == len(supplies), "Missing or repeated M3 input artifact")
+        if selection["run_crypto"]:
+            require(re.fullmatch("[0-9a-f]{64}", results["supply"].get("outputs", {}).get("crypto-sha256", "")),
+                    "Missing opt-in crypto supply")
+        if mode != "targeted":
+            ci_targeted.inputs(results)
     for job in expected:
         required = "success" if job in selected else "skipped"
         require(results[job].get("result") == required, f"M3 job {job} must be {required}")
+    summaries = ci_targeted.verify(results, selection, args.needs_json) if mode == "targeted" else {}
     return {"status": "pass", "scope": "m3-selected-jobs", "plan_id": selection["plan_id"],
+            "targeted_summaries": summaries,
             "m3_mode": mode, "selected_jobs": sorted(selected), "job_results": results,
             "long_tests": selection["long_tests"], "pending_required": selection["pending_required"], "evidence_verified": False, "release_ready": False}
 
@@ -1126,8 +1164,9 @@ def push_feedback_owner(selection, expected=None, observation=None):
             # A cumulative PR diff can omit reverted or already merged changes.
             args = argparse.Namespace(event_name="pull_request", ref="refs/pull/merge", changed_paths=None)
             coverage = decision(args, {"pull_request": pr}, None)
-            if ((coverage["run_cross"] and coverage["m3_mode"] in ("native", "functional") or coverage["tier"] == "integration")
+            if ((coverage["run_cross"] and coverage["m3_mode"] in ("native", "functional", "targeted") or coverage["tier"] == "integration")
                     and (selection["admission_tier"] != "full" or coverage["run_full"])
+                    and (selection["admission_tier"] != "development-full" or coverage["run_cross"])
                     and selection["sensitive_paths"]
                     and set(selection["sensitive_paths"]) <= set(coverage["sensitive_paths"])):
                 return str(run["id"])
@@ -1140,7 +1179,7 @@ def required_gate(args):
     results = job_results(args)
     expected = {"tier-plan", "m3", "fast", "portable-build", "native-startup", "page-plan", "arm64-page-gaps",
                 "startup-matrix", "full-core", "offline-rebuild"}
-    require(isinstance(results, dict) and set(results) == expected, "Complete actual job results required")
+    require(isinstance(results, dict) and set(results) == expected | set(SUPPORT_JOBS), "Complete actual job results required")
     selection = selected_plan(args, results, "tier-plan", TIER_OUTPUTS)
     owner = results["tier-plan"]["outputs"].get("feedback_run")
     if owner:
@@ -1153,14 +1192,21 @@ def required_gate(args):
                 "admission_status": "pending_required", "long_tests": selection["long_tests"], "pending_required": selection["pending_required"],
                 "reason": "Push feedback owned by exact PR run; no product result claimed",
                 "evidence_verified": False, "release_ready": False}
-    require(results["m3"].get("result") == "success" and
-            results["m3"].get("outputs", {}).get("plan_id") == selection["plan_id"],
-            "M3 must complete the same plan before build can succeed")
+    support = support_jobs(selection)
+    for name in SUPPORT_JOBS:
+        expected_result = "success" if name in support else "skipped"
+        require(results[name].get("result") == expected_result, f"{name} must report {expected_result}")
+    m3 = results["m3"]
+    if selection["m3_mode"] == "none":
+        require(m3.get("result") == "skipped", "Unselected M3 must be skipped")
+    else:
+        require(m3.get("result") == "success" and m3.get("outputs", {}).get("plan_id") == selection["plan_id"],
+                "M3 must complete the same plan before build can succeed")
     if selection["tier"] == "integration":
         require(selection["m3_mode"] == "targeted" and all(
-            row.get("result") == "skipped" for key, row in results.items() if key not in ("tier-plan", "m3")),
+            row.get("result") == "skipped" for key, row in results.items() if key not in ("tier-plan", "m3", *SUPPORT_JOBS)),
             "Integration requires only the shared M3 supply and its selected consumers")
-    if selection["execution_profile"] in ("Docs", "CI Policy"):
+    if selection["execution_profile"] == "Docs":
         # Legacy path-only replays can include surplus successes. Live gates require actual skips.
         allowed = ("skipped", "success") if args.needs_json and args.changed_paths else ("skipped",)
         require(all(row.get("result") in allowed for key, row in results.items()
@@ -1173,18 +1219,27 @@ def required_gate(args):
     selected = ["fast"] if flags[0] == "true" else []
     if flags[1] == "true": selected += ["portable-build", "native-startup", "startup-matrix"]
     if flags[2] == "true":
-        selected += ["page-plan", "offline-rebuild", "full-core"]
+        selected += ["offline-rebuild", "full-core"]
+    if flags[2] == "true" or selection["validation_profile"] == "full":
+        selected.append("page-plan")
         needs_guest = results["page-plan"].get("outputs", {}).get("needs_guest")
         require(needs_guest in ("true", "false"), "Actual Full page-gap selection required")
+        if selection["validation_profile"] == "full":
+            require(needs_guest == "true" and results["arm64-page-gaps"].get("outputs", {}).get(
+                "sdk_plan_id") == selection["plan_id"], "Missing independently verified development SDK 64 KiB evidence")
         if needs_guest == "true":
             selected.append("arm64-page-gaps")
     failed = [name for name in selected if results[name].get("result") != "success"]
     require(not failed, "Required selected jobs failed, cancelled or were skipped: " + ", ".join(failed))
-    return {"status": "pass", "scope": "ci-required-gate", "selected_jobs": selected + ["m3"],
+    if selection["m3_mode"] != "none":
+        selected.append("m3")
+    return {"status": "pass", "scope": "ci-required-gate", "selected_jobs": selected, "support_jobs": support,
+            "validation_profile": selection["validation_profile"], "policy_version": selection["policy_version"],
             "qualification": selection["qualification"], "validation_level": selection["validation_level"],
             "stage": selection["stage"], "plan_id": selection["plan_id"], "m3_mode": selection["m3_mode"],
             "admission_tier": selection["admission_tier"], "long_tests": selection["long_tests"], "pending_required": selection["pending_required"],
-            "admission_status": "integration_passed" if selection["tier"] == "integration" else
+            "admission_status": "development_full_passed" if selection["validation_profile"] == "full" else
+                                "integration_passed" if selection["tier"] == "integration" else
                                 "pending_required" if selection["pending_required"] else "not_assessed",
             "job_results": results, "product_scope": "selected" if selected or selection["tier"] == "integration" else "not_applicable",
             "evidence_verified": False, "release_ready": False,
