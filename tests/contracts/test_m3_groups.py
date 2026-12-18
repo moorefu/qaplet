@@ -147,6 +147,16 @@ class GroupContracts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check()
 
+    def signed_acquisition(self, target):
+        logs = {name: {'path': f'/ubuntu/oracle/acquisition-raw/signature.{name}.log'}
+                for name in ('stdout', 'stderr')}
+        signature = dict(verification='verified', original={'path': '/ubuntu/cache/SHASUMS256.txt.sig'},
+                         keyring={'path': '/ubuntu/oracle/release-key.gpg'}, command={'logs': logs})
+        acquisition = dict(status='pass', signature=signature, checksums={'path': '/ubuntu/cache/SHASUMS256.txt'},
+                           lock={'path': '/ubuntu/toolchains/node-oracle.lock.json'},
+                           targets={target: {'status': 'verified'}})
+        write_json(self.root / 'acquisition.json', acquisition)
+
     def test_targeted_oracle_rechecks_selected_suites_and_case_observations(self):
         target = 'win-x64'
         suites = m3_groups.oracle_suites('engine', target)
@@ -158,14 +168,17 @@ class GroupContracts(unittest.TestCase):
                 cases[route['suite']].update(dict.fromkeys(route['cases'], 'pass'))
                 if not contract.get('c_route') and not contract.get('native_route'):
                     passed.append(name)
-        cli = self.supply / 'qaplet.com'
-        cli.parent.mkdir()
+        cli = self.supply / m3_ci.CLI
+        cli.parent.mkdir(parents=True)
         cli.write_bytes(b'cli')
-        sealed = dict(schema=matrix.CI_SUPPLY, primary_artifacts=[identity(cli)], status='pass')
+        sealed = dict(schema=matrix.CI_SUPPLY, primary_artifacts=[identity(cli)], status='pass',
+                      workspace='/ubuntu', supplier={'path': '/ubuntu/out/m3-ci/supply/sdk/build.json'})
         write_json(self.supply / 'lineage.json', sealed)
         handoff = identity(self.supply / 'lineage.json')
-        write_json(self.root / 'signed.json', {})
-        acquired = identity(self.root / 'signed.json')
+        self.signed_acquisition(target)
+        source, cache = self.root / 'acquisition.json', self.root / 'cache'
+        acquired = identity(source)
+        replay = ci_targeted.LaneReplay(self.supply, sealed, dict(oracle_receipt=source, oracle_cache=cache))
         index = self.output / 'oracle/index.json'
         selection, result = self.output / 'selection.json', self.output / 'matrix.json'
         statuses = dict.fromkeys(suites, 'pass')
@@ -175,11 +188,14 @@ class GroupContracts(unittest.TestCase):
         write_json(selection, dict(schema='qaplet-m3-native-selection.v1', handoff=handoff,
                                    oracle_acquisition=acquired, native={target: {'oracle': identity(index)}}))
         driver = [sys.executable, str(ROOT / 'scripts/m3_native_matrix.py')]
-        collect = [*driver, 'oracle', '--target', target, '--output-dir', str(index.parent), '--handoff', handoff['path']]
+        collect = [*driver, 'oracle', '--target', target, '--handoff', handoff['path'], '--cli', str(cli),
+                   '--cache', str(cache), '--acquisition', str(source), '--output-dir', str(index.parent)]
         for suite in suites:
             collect.extend(('--suite', suite))
-        evaluate = [*driver, 'evaluate', '--selection', str(selection), '--report', str(result)]
+        evaluate = list(map(str, m3_ci.oracle_evaluation(self.output, self.supply, sealed, read_json(source),
+                                                        source, cache, targeted=True)))
         lane = dict(target=target, feedback_group='engine', result=identity(index), lineage=handoff, exit_code=0,
+                    scope='oracle', host=host, loader=dict(status='not_applicable', route='Windows PE CreateProcess'),
                     invocations=[dict(argv=collect, exit_code=0), dict(argv=evaluate, exit_code=1)],
                     oracle_suites=statuses, verified_cases=passed)
         row = dict(target=target, oracle=dict(errors={}, replayed_suites=cases), cases={'pass': passed, 'nonpassing': {}})
@@ -187,13 +203,26 @@ class GroupContracts(unittest.TestCase):
         def check():
             write_json(result, dict(scope='ci-partial', status='incomplete', native=[row], selection=identity(selection)))
             lane['raw_replay'] = identity(result)
-            ci_targeted.check_oracle(lane, self.output, matrix.Originals([]), sealed, acquired)
+            replay.check(lane, self.output)
 
         def observations(originals, reference, suite, *args, **kwargs):
             return {name: dict(status=status) for name, status in cases[suite].items()}
 
         with patch.object(matrix, 'oracle_suite', side_effect=observations):
             check()
+            relative = collect.copy()
+            relative[relative.index('--cache') + 1] = cache.name
+            relative[relative.index('--acquisition') + 1] = source.name
+            with patch.object(matrix, 'ROOT', self.root), patch.dict(lane['invocations'][0], argv=relative):
+                ci_targeted.check_invocations(lane, [(collect, 0), (evaluate, 1)])
+            for flag in ('--cli', '--cache', '--acquisition', '--handoff'):
+                i = collect.index(flag)
+                with patch.dict(lane['invocations'][0], argv=collect[:i + 1] + ['other'] + collect[i + 2:]), \
+                        self.assertRaisesRegex(ValueError, 'targeted command'):
+                    check()
+            for argv in (evaluate[:-2], evaluate + evaluate[-2:], evaluate[:-4] + evaluate[-2:] + evaluate[-4:-2]):
+                with patch.dict(lane['invocations'][1], argv=argv), self.assertRaisesRegex(ValueError, 'targeted command'):
+                    check()
             with patch.dict(lane, verified_cases=passed[:-1]), self.assertRaises(ValueError):
                 check()
             with patch.dict(lane['invocations'][1], exit_code=0), self.assertRaises(ValueError):
@@ -289,6 +318,49 @@ class GroupContracts(unittest.TestCase):
         with self.assertRaises(ValueError):
             m3_groups.target_lanes('full', 'darwin-arm64', ['applications'])
 
+    def test_targeted_workload_checks_both_drivers_before_replay(self):
+        loader = self.supply / 'loaders/ape-aarch64.macho'
+        loader.parent.mkdir(parents=True)
+        loader.write_bytes(b'loader')
+        manifest = self.supply / m3_ci.LOADER_MANIFEST
+        write_json(manifest, dict(helpers=[dict(identity(loader), file=loader.name, os='Darwin', arch='aarch64')]))
+        sealed = dict(supplier={'path': '/ubuntu/supply/sdk/build.json'}, loaders=identity(manifest))
+        lineage = self.supply / m3_ci.LINEAGE
+        write_json(lineage, sealed)
+        producer = self.supply / 'endurance/report.json'
+        write_json(producer, {})
+        run, verified = self.output / 'run/report.json', self.output / 'verified.json'
+        write_json(run, dict(producer=identity(producer), loader=identity(loader), loader_manifest=identity(manifest)))
+        workload = dict(mode='mixed', count=12, warmup_count=3, scope='development', validation_profile='full',
+                        measured_workloads=dict(load=4, cancel=4, error=4))
+        host = dict(os='Darwin', execution_arch='aarch64', page_size=16384)
+        common = dict(source='a' * 40, sdk='b' * 64, recipe='c' * 64, host=host)
+        actual = dict(**common, **workload, status='pass', producer=identity(producer), run=identity(run))
+        write_json(verified, actual)
+        driver = [sys.executable, str(ROOT / 'scripts/sdk_node_endurance.py')]
+        execute = [*driver, 'run', '--producer', str(producer), '--loader', str(loader),
+                   '--loader-manifest', str(manifest), '--output-dir', str(run.parent), '--mode', 'mixed',
+                   '--count', '12', '--timeout', '1200', '--development-profile', 'full']
+        verify = [*driver, 'verify-run', '--run', str(run), '--report', str(verified), '--expect-source',
+                  common['source'], '--expect-handoff', identity(lineage)['sha256'], '--path-map',
+                  '/ubuntu/supply=' + self.supply.as_posix(), '--development-profile', 'full']
+        commands = [dict(argv=argv, exit_code=0) for argv in (execute, verify)]
+        lane = dict(**common, scope='mixed', validation_profile='full', workload=workload, target='darwin-arm64',
+                    loader=identity(loader), lineage=identity(lineage), result=identity(verified),
+                    exit_code=0, invocations=commands)
+        replay = ci_targeted.LaneReplay(self.supply, sealed, {})
+        with patch('sdk_node_endurance.inspect_run', return_value=actual) as inspect:
+            replay.check(lane, self.output)
+            for command, flag in ((commands[0], '--producer'), (commands[0], '--loader'),
+                                  (commands[0], '--loader-manifest'), (commands[0], '--timeout'),
+                                  (commands[1], '--path-map'), (commands[1], '--expect-handoff')):
+                argv = command['argv']
+                i = argv.index(flag)
+                for wrong in (argv[:i] + argv[i + 2:], argv[:i + 1] + ['wrong'] + argv[i + 2:], argv + ['--short']):
+                    with patch.dict(command, argv=wrong), self.assertRaisesRegex(ValueError, 'targeted command'):
+                        replay.check(lane, self.output)
+            inspect.assert_called_once()
+
     def test_profile_replay_requires_exact_warmup_counts_paths_and_plan(self):
         def invoke(argv, report):
             mode = report['scope']
@@ -367,14 +439,7 @@ class GroupContracts(unittest.TestCase):
 
     def test_files_differential_uses_exact_applicable_suites_and_replays_originals(self):
         target = 'win-x64'
-        logs = {name: {'path': f'/ubuntu/oracle/acquisition-raw/signature.{name}.log'}
-                for name in ('stdout', 'stderr')}
-        signature = dict(verification='verified', original={'path': '/ubuntu/cache/SHASUMS256.txt.sig'},
-                         keyring={'path': '/ubuntu/oracle/release-key.gpg'}, command={'logs': logs})
-        acquisition = dict(status='pass', signature=signature, checksums={'path': '/ubuntu/cache/SHASUMS256.txt'},
-                           lock={'path': '/ubuntu/toolchains/node-oracle.lock.json'},
-                           targets={target: {'status': 'verified'}})
-        write_json(self.root / 'acquisition.json', acquisition)
+        self.signed_acquisition(target)
         suites = set(m3_groups.oracle_suites('files', target))
         self.assertTrue({matrix.m3_sync_files.SUITE, 'tests/fixtures/node-oracle/fs-async-suite.json',
                          matrix.DIRECTORY_METADATA, matrix.DIRECTORY_MUTATIONS, matrix.PATH_URL} <= suites)

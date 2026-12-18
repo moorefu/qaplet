@@ -794,22 +794,28 @@ def run_clack(args, report, output, supply, loader):
     report['status'] = 'pass'
 
 
+def oracle_evaluation(output, supply, lineage, acquired, receipt, cache, *, targeted):
+    acquired_root = PurePosixPath(acquired['lock']['path']).parent.parent
+    roots = {lineage['workspace'], str(acquired_root)}
+    maps = [arg for source in sorted(roots) for arg in ('--path-map', source + '=' + ROOT.as_posix())]
+    if targeted:
+        source_supply = recorded_path(lineage['supplier']['path']).parent.parent
+        originals = Originals([f'{source_supply}={supply.as_posix()}'])
+        m3_signals_cli.map_signed_originals(originals, receipt.resolve(), cache.resolve())
+        maps = [arg for source, dest in originals.maps for arg in ('--path-map', f'{source}={dest}')] + maps
+    return [sys.executable, ROOT / 'scripts/m3_native_matrix.py', 'evaluate', '--selection', output / 'selection.json',
+            '--report', output / 'matrix.json', *maps]
+
+
 def verify_oracle_lane(args, output, supply, lineage, acquired, index, report, *, feedback_suites=None):
     selection = output / 'selection.json'
     verified = output / 'matrix.json'
     write_json(selection, {'schema': 'qaplet-m3-native-selection.v1', 'handoff': identity(supply / LINEAGE),
                            'oracle_acquisition': identity(args.oracle_receipt),
                            'native': {args.target: {'oracle': identity(index)}}})
-    acquired_root = PurePosixPath(acquired['lock']['path']).parent.parent
-    roots = {lineage['workspace'], str(acquired_root)}
-    maps = [arg for source in sorted(roots) for arg in ('--path-map', source + '=' + ROOT.as_posix())]
-    if feedback_suites is not None:
-        source_supply = recorded_path(lineage['supplier']['path']).parent.parent
-        originals = Originals([f'{source_supply}={supply.as_posix()}'])
-        m3_signals_cli.map_signed_originals(originals, args.oracle_receipt.resolve(), args.oracle_cache.resolve())
-        maps = [arg for source, dest in originals.maps for arg in ('--path-map', f'{source}={dest}')] + maps
-    status = invoke([sys.executable, ROOT / 'scripts/m3_native_matrix.py', 'evaluate', '--selection', selection,
-                     '--report', verified, *maps], report)
+    argv = oracle_evaluation(output, supply, lineage, acquired, args.oracle_receipt, args.oracle_cache,
+                             targeted=feedback_suites is not None)
+    status = invoke(argv, report)
     result = read_json(verified)
     report['raw_replay'] = identity(verified)
     require(status == 1 and result['status'] == 'incomplete' and result['scope'] == 'ci-partial' and 'error' not in result,

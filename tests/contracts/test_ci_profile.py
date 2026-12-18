@@ -445,8 +445,9 @@ class Profile(unittest.TestCase):
                                host=host, ci=common["ci"], qemu={"status": "not_applicable"}, evidence_directory=str(raw),
                                loader=dict(helper, sha256_after=helper["sha256"]), artifacts=list(binaries.values()),
                                producer_report=identity(build), cases=cases))
-        argv = [sys.executable, str(ROOT / "scripts/startup.py"), "run", "--build-report", str(build),
-                "--artifact-dir", str(artifacts), "--report", str(result)]
+        argv = [sys.executable, str(ROOT / "scripts/startup.py"), "run", "--expected-os", host["os"],
+                "--expected-arch", host["execution_arch"], "--runner-label", host["runner_label"],
+                "--loader-dir", str(loader.parent), "--build-report", str(build), "--artifact-dir", str(artifacts), "--report", str(result)]
         record = dict(common, schema="qaplet-m3-ci-lane.v1", scope="startup", feedback_group="engine",
                       exit_code=0, invocations=[dict(argv=argv, exit_code=0)], result=identity(result), loader=helper)
         if plan["run_crypto"]:
@@ -494,7 +495,12 @@ class Profile(unittest.TestCase):
             lane.write_bytes(lane.read_bytes() + b" ")
             with self.assertRaises(ValueError):
                 summarize()
-            for change in (dict(invocations=[]), dict(result={}), dict(exit_code=1),
+            command, = receipt["invocations"]
+            argv = command["argv"]
+            for change in (dict(invocations=[dict(command, argv=argv[:3] + argv[5:])]),
+                           dict(invocations=[dict(command, argv=argv + ["--controlled-probe"])]),
+                           dict(invocations=[dict(command, argv=argv[:10] + ["other"] + argv[11:])]),
+                           dict(invocations=[]), dict(result={}), dict(exit_code=1),
                            dict(invocations=[dict(receipt["invocations"][0], exit_code=1)]),
                            dict(invocations=[dict(receipt["invocations"][0], argv=["python", "other", "run"])]),
                            dict(status="skipped"), dict(target="win-x64"), dict(recipe="a" * 64),

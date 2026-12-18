@@ -106,28 +106,39 @@ def child_result(receipt, key, path):
     return parse_evidence_json(path.read_bytes())
 
 
-def check_invocations(receipt, script, steps):
+def check_invocations(receipt, steps):
     require(type(receipt.get("exit_code")) is int and receipt["exit_code"] == 0,
             "Unsuccessful targeted driver")
-    for command, (operation, code, flags) in zip(receipt["invocations"], steps, strict=True):
-        argv = command["argv"]
-        require(type(command["exit_code"]) is int and command["exit_code"] == code
-                and argv[:3] == [sys.executable, str(matrix.ROOT / "scripts" / script), operation],
-                "Wrong targeted command or exit")
-        for flag, value in flags.items():
-            require(argv.count(flag) == 1 and argv[argv.index(flag) + 1] == str(value),
-                    "Wrong targeted command argument " + flag)
+    commands = receipt.get("invocations")
+    require(isinstance(commands, list) and len(commands) == len(steps), "Incomplete targeted driver")
+    for command, (argv, code) in zip(commands, steps, strict=True):
+        expected = list(map(str, argv))
+        actual = command.get("argv")
+        require(type(command.get("exit_code")) is int and command["exit_code"] == code
+                and isinstance(actual, list) and len(actual) == len(expected), "Wrong targeted command or exit")
+        # Only these two Oracle inputs retain CLI spelling while groups.json stores resolved paths.
+        for i, value in enumerate(expected):
+            if actual[i] == value:
+                continue
+            require(i > 0 and expected[i - 1] in ("--cache", "--acquisition")
+                    and Path(value).is_relative_to(matrix.ROOT)
+                    and actual[i] == str(Path(value).relative_to(matrix.ROOT)), "Wrong targeted command argument")
 
 
-def check_startup(receipt, output, supply, sealed):
+def check_startup(receipt, output, supply, sealed, loader):
     import startup
     from foundation import decode
     from m3_ci import BOOTSTRAP, require_identity
 
     build = supply / BOOTSTRAP
     path = output / "startup.json"
-    check_invocations(receipt, "startup.py", [("run", 0, {"--build-report": build, "--report": path,
-                                                        "--artifact-dir": supply / "startup/artifacts"})])
+    host = receipt["host"]
+    directory = Path(loader["path"]).parent if loader else supply / "loaders"
+    argv = [sys.executable, matrix.ROOT / "scripts/startup.py", "run",
+            "--expected-os", host["os"], "--expected-arch", host["execution_arch"],
+            "--runner-label", host["runner_label"], "--loader-dir", directory,
+            "--build-report", build, "--artifact-dir", supply / "startup/artifacts", "--report", path]
+    check_invocations(receipt, [(argv, 0)])
     item = child_result(receipt, "result", path)
     require(item["status"] == "pass" and item["controlled_probe"] is False
             and item["ci"] == receipt["ci"] and item["host"] == receipt["host"]
@@ -139,19 +150,12 @@ def check_startup(receipt, output, supply, sealed):
     except startup.BuildError as error:
         raise ValueError(str(error)) from error
     prefix = []
-    if receipt["target"] != "win-x64":
-        loader = receipt["loader"]
-        if receipt["target"] == "linux-arm64" and receipt["host"]["page_size"] != 65536:
-            selected = require_identity(supply / "official-arm64/ape-aarch64.elf", sealed["official_arm_loader"])
-        else:
-            manifest = supply / "loaders/helpers.json"
-            require_identity(manifest, sealed["loaders"])
-            entry, = [h for h in parse_evidence_json(manifest.read_bytes())["helpers"]
-                      if (h["os"], h["arch"]) == TARGETS[receipt["target"]]]
-            selected = require_identity(manifest.parent / entry["file"], entry)
-        require(selected.items() <= loader.items() and selected.items() <= item["loader"].items()
+    if loader:
+        require(loader.items() <= item["loader"].items()
                 and item["loader"]["sha256_after"] == loader["sha256"], "Wrong startup loader")
         prefix.append(loader["path"])
+    else:
+        require(item["loader"] == receipt["loader"], "Wrong startup Windows launch route")
     directory = Path(item["evidence_directory"])
     require(directory.parent == output / "evidence", "Wrong startup capture directory")
     for case, (case_id, name, arguments, _) in zip(item["cases"], startup.CASES, strict=True):
@@ -167,17 +171,24 @@ def check_startup(receipt, output, supply, sealed):
                     "Wrong startup output " + case_id)
 
 
-def check_workload(receipt, output, supply_map):
+def check_workload(receipt, output, supply, supply_map, launch, loader, manifest):
     import sdk_node_endurance as endurance
 
     run = output / "run/report.json"
     verified = output / "verified.json"
+    producer = supply / "endurance/report.json"
     profile, mode = receipt["validation_profile"], receipt["scope"]
-    role = {"--development-profile": profile}
-    check_invocations(receipt, "sdk_node_endurance.py", [
-        ("run", 0, {**role, "--mode": mode, "--count": receipt["workload"]["count"], "--output-dir": run.parent}),
-        ("verify-run", 0, {**role, "--run": run, "--report": verified, "--expect-source": receipt["source"],
-                           "--expect-handoff": receipt["lineage"]["sha256"]})])
+    count = m3_groups.development_workload(profile, mode, receipt["workload"])["count"]
+    role = ["--development-profile", profile]
+    driver = [sys.executable, matrix.ROOT / "scripts/sdk_node_endurance.py"]
+    execute = [*driver, "run", "--producer", producer, *launch, "--output-dir", run.parent,
+               "--mode", mode, "--count", count, "--timeout", "1200", *role]
+    verify = [*driver, "verify-run", "--run", run, "--report", verified, "--expect-source", receipt["source"],
+              "--expect-handoff", receipt["lineage"]["sha256"], "--path-map", supply_map, *role]
+    check_invocations(receipt, [(execute, 0), (verify, 0)])
+    observed = parse_evidence_json(run.read_bytes())
+    require(observed["producer"] == identity(producer) and observed["loader"] == loader
+            and observed.get("loader_manifest") == manifest, "Wrong targeted workload inputs")
     result = child_result(receipt, "result", verified)
     actual = endurance.inspect_run(run, endurance.path_resolver([supply_map]), expected_source=receipt["source"],
                                    expected_handoff=receipt["lineage"]["sha256"], development_profile=profile)
@@ -187,19 +198,27 @@ def check_workload(receipt, output, supply_map):
             "Wrong targeted workload replay")
 
 
-def check_oracle(receipt, output, originals, sealed, acquisition):
+def check_oracle(receipt, output, originals, sealed, acquisition, supply, cache, launch, loader, manifest):
+    import m3_ci
+
     target = receipt["target"]
     suites = m3_groups.oracle_suites(receipt["feedback_group"], target)
     statuses = dict.fromkeys(suites, "pass")
     selection = output / "selection.json"
-    check_invocations(receipt, "m3_native_matrix.py", [
-        ("oracle", 0, {"--target": target, "--output-dir": output / "oracle",
-                       "--handoff": receipt["lineage"]["path"]}),
-        # The matrix is deliberately partial for a single selected group.
-        ("evaluate", 1, {"--selection": selection, "--report": output / "matrix.json"})])
-    argv = receipt["invocations"][0]["argv"]
+    source = Path(acquisition["path"])
+    evaluate = m3_ci.oracle_evaluation(output, supply, sealed, originals.read(acquisition), source, cache,
+                                        targeted=True)
+    cli = supply / m3_ci.CLI
+    collect = [sys.executable, matrix.ROOT / "scripts/m3_native_matrix.py", "oracle", "--target", target,
+               "--handoff", supply / m3_ci.LINEAGE, "--cli", cli, *launch, "--cache", cache,
+               "--acquisition", source, "--output-dir", output / "oracle"]
+    for suite in suites:
+        collect.extend(("--suite", suite))
+    # The matrix is deliberately partial for a single selected group.
+    check_invocations(receipt, [(collect, 0), (evaluate, 1)])
     index = child_result(receipt, "result", output / "oracle/index.json")
-    require([argv[i + 1] for i, arg in enumerate(argv) if arg == "--suite"] == suites
+    require(index["cli"] == m3_ci.require_identity(cli, sealed["primary_artifacts"][0])
+            and index["loader"] == loader and index.get("loader_manifest") == manifest
             and receipt["oracle_suites"] == index["suite_statuses"] == statuses
             and index["suites"].keys() == statuses.keys() and index.get("scope") is None
             and index["handoff"] == receipt["lineage"] and index["acquisition"] == acquisition,
@@ -343,12 +362,37 @@ class LaneReplay:
         import m3_application_evidence as applications
 
         lane, target = receipt["scope"], receipt["target"]
-        if lane == "startup":
-            return check_startup(receipt, output, self.supply, self.sealed)
-        if lane in m3_groups.LANES["endurance"]:
-            return check_workload(receipt, output, self.supply_map)
-        if lane == "oracle":
-            return check_oracle(receipt, output, self.originals, self.sealed, self.signed_inputs())
+        if lane in ("startup", "oracle", *m3_groups.LANES["endurance"]):
+            supply, sealed = self.supply, self.sealed
+            require(receipt["lineage"] == identity(supply / m3_ci.LINEAGE), "Wrong targeted handoff")
+            loader = manifest = None
+            launch = []
+            if target == "win-x64":
+                require(receipt["loader"] == {"status": "not_applicable", "route": "Windows PE CreateProcess"},
+                        "Wrong targeted Windows launch route")
+            else:
+                portable = target == "linux-arm64" and receipt["host"]["page_size"] == 65536
+                if target == "linux-arm64" and not portable:
+                    loader = m3_ci.require_identity(supply / "official-arm64" / m3_ci.ARM_LOADER,
+                                                    sealed["official_arm_loader"])
+                else:
+                    path = supply / m3_ci.LOADER_MANIFEST
+                    bundle = m3_ci.require_identity(path, sealed["loaders"])
+                    entry, = [h for h in parse_evidence_json(path.read_bytes())["helpers"]
+                              if (h["os"], h["arch"]) == TARGETS[target]]
+                    loader = m3_ci.require_identity(path.parent / entry["file"], entry)
+                    if target.startswith("darwin-") or (portable and lane == "oracle"):
+                        manifest = bundle
+                require(loader.items() <= receipt["loader"].items(), "Wrong targeted loader")
+                launch = ["--loader", loader["path"]]
+                if manifest:
+                    launch.extend(("--loader-manifest", manifest["path"]))
+            if lane == "startup":
+                return check_startup(receipt, output, supply, sealed, loader)
+            if lane == "oracle":
+                return check_oracle(receipt, output, self.originals, sealed, self.signed_inputs(),
+                                    supply, self.inputs["oracle_cache"], launch, loader, manifest)
+            return check_workload(receipt, output, supply, self.supply_map, launch, loader, manifest)
         if lane in applications.LANES:
             selection = dict(handoff=receipt["lineage"], oracle_acquisition=self.signed_inputs(),
                              npm_acquisition=identity(self.inputs["npm_receipt"]))
