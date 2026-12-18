@@ -196,6 +196,9 @@ class RequiredGateContract(unittest.TestCase):
                     if mode.startswith(("cross-", "full-")):
                         outputs.update(run_fast="false", run_cross="true")
                         results["portable-build"]["result"] = "success"
+                    if mode.startswith("cross-"):
+                        for name in ("foundation", "svc-job", "svc-scm"):
+                            results[name]["result"] = "success"
                     if mode == "cross-pass":
                         for name in ("native-startup", "startup-matrix"):
                             results[name]["result"] = "success"
