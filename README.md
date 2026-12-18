@@ -2,6 +2,14 @@
 
 English · [简体中文](README.zh-CN.md)
 
+## [Developer Experience Preview · v0.2.0-alpha.2](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.2)
+
+[Download the kit](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.2/qaplet-0.2.0-alpha.2.zip) · [SHA256SUMS](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.2/SHA256SUMS)
+
+The single-file tool builds apps offline from local sources and pinned inputs. Run `./qaplet.com verify commander.qjb` in the extracted folder. On Linux enable IPv4 loopback and run `chmod +x *.com` first.
+
+The [Alpha.3 development build](docs/development/embedded-builtins.md) optionally provides incremental SHA-256 in Node mode. Only UTF-8 strings, Buffer and Uint8Array input with hex or Buffer output are covered. The released kit and default SDK do not enable this provider.
+
 ## Portable Application Preview · [v0.2.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.1)
 
 [qaplet-0.2.0-alpha.1.zip](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.1/qaplet-0.2.0-alpha.1.zip) · [SHA256SUMS](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.1/SHA256SUMS) · [Build and deploy offline](docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md)

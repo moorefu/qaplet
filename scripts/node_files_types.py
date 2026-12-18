@@ -2,6 +2,8 @@
 """Closed declarations for the Node file provider."""
 METHODS={
  'open':'{ (path: PathLike, callback: OpenCallback): void; (path: PathLike, flags: string | number, callback: OpenCallback): void; (path: PathLike, flags: string | number, mode: string | number, callback: OpenCallback): void; }',
+ 'fsyncSync':'(fd: number) => void',
+ 'fsync':'(fd: number, callback: (error: Error | null) => void) => void',
  'close':'(fd: number, callback: (error: Error | null) => void) => void',
  'read':'{ (fd: number, callback: ReadCallback<QapletBuffer>): void; (fd: number, options: ReadOptions, callback: ReadCallback<QapletBuffer>): void; <T extends ArrayBufferView>(fd: number, options: ReadOptions & { buffer: T }, callback: ReadCallback<T>): void; <T extends ArrayBufferView>(fd: number, buffer: T, callback: ReadCallback<T>): void; <T extends ArrayBufferView>(fd: number, buffer: T, options: ReadOptions, callback: ReadCallback<T>): void; <T extends ArrayBufferView>(fd: number, buffer: T, offset: number, length: number, position: number | bigint | null, callback: ReadCallback<T>): void; }',
  'write':'{ <T extends ArrayBufferView>(fd: number, data: T, callback: WriteCallback<T>): void; <T extends ArrayBufferView>(fd: number, data: T, options: WriteOptions, callback: WriteCallback<T>): void; <T extends ArrayBufferView>(fd: number, data: T, offset: number, length: number, position: number | null, callback: WriteCallback<T>): void; (fd: number, data: string, callback: WriteCallback<string>): void; (fd: number, data: string, position: number | null, callback: WriteCallback<string>): void; (fd: number, data: string, position: number | null, encoding: string, callback: WriteCallback<string>): void; }',
@@ -61,6 +63,7 @@ FILE_HANDLE={'fd':('number','number'),
  'read':('function','{ (): Promise<ReadResult<QapletBuffer>>; (options: ReadOptions): Promise<ReadResult<QapletBuffer>>; <T extends ArrayBufferView>(options: ReadOptions & { buffer: T }): Promise<ReadResult<T>>; <T extends ArrayBufferView>(buffer: T, options?: ReadOptions): Promise<ReadResult<T>>; <T extends ArrayBufferView>(buffer: T, offset: number, length: number, position: number | bigint | null): Promise<ReadResult<T>>; }'),
  'write':('function','{ <T extends ArrayBufferView>(buffer: T, options?: WriteOptions): Promise<WriteResult<T>>; <T extends ArrayBufferView>(buffer: T, offset: number, length: number, position: number | null): Promise<WriteResult<T>>; (data: string, position?: number | null, encoding?: string): Promise<WriteResult<string>>; }'),
  'stat':('function','(options?: { bigint?: false }) => Promise<Stats>'),
+ 'sync':('function','() => Promise<void>'),
  'close':('function','() => Promise<void>'),
  'createReadStream':('function','CreateHandleReadStream'),
  'createWriteStream':('function','(options?: Omit<WriteStreamOptions, "fd"> | null) => WriteStream')}

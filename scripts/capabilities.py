@@ -66,7 +66,55 @@ CJS_RESOLVE = {
 }
 
 
-def validate(matrix, root=ROOT):
+CRYPTO_EXPORTS = {
+    "createHash": ("function", '(algorithm: `${"s"|"S"}${"h"|"H"}${"a"|"A"}${""|"-"}256`) => QapletSHA256'),
+    "default": ("object", "{ createHash: typeof createHash }"),
+}
+
+
+_CODEC_MODE = '"gzip" | "gunzip" | "xz"'
+_CODEC_OPTIONS = '{ maxOutputBytes?: number; signal?: AbortSignal }'
+_ARCHIVE_OPTIONS = ('{ allowSymlinks?: boolean; maxEntries?: number; maxBytes?: number; maxFileBytes?: number; '
+                    'signal?: AbortSignal; onEntry?: (entry: { name: string; type: "file" | "dir" | "symlink"; '
+                    'size: number; target: string | null; mode: number }) => void }')
+_ARCHIVE_REPORT = ('{ entries: number; bytes: number; files: number; directories: number; '
+                   'links: number; sha256: string }')
+INSTALLER_EXPORTS = {
+    'qaplet:fs': {
+        'lockSync': '(path: string) => { close(): void }',
+        'syncDirectorySync': '(path: string) => void',
+        'replaceSync': '(source: string, destination: string) => void',
+        'chmodSync': '(path: string, mode: number) => void',
+        'symlinkSync': '(target: string, path: string) => void',
+        'readlinkSync': '(path: string) => string',
+        'mkdtempSync': '(prefix: string) => string',
+        'copyFileSync': '(source: string, destination: string) => void',
+        'cpSync': '(source: string, destination: string, options?: { recursive?: boolean }) => void',
+    },
+    'qaplet:compression': {
+        'createCodec': (f'(mode: {_CODEC_MODE}, options?: {_CODEC_OPTIONS}) => '
+                        '{ process(chunk: Uint8Array, emit: (chunk: QapletBuffer) => void): void; '
+                        'finish(emit: (chunk: QapletBuffer) => void): void; close(): void }'),
+        'codecFileSync': (f'(mode: {_CODEC_MODE}, source: string, destination: string, '
+                          f'options?: {_CODEC_OPTIONS}) => number'),
+    },
+    'qaplet:archive': {
+        'inspectSync': f'(archive: string, options?: {_ARCHIVE_OPTIONS} & {{ sha256?: string }}) => {_ARCHIVE_REPORT}',
+        'extractSync': (f'(archive: string, directory: string, options: {_ARCHIVE_OPTIONS} & '
+                        f'{{ sha256: string }}) => {_ARCHIVE_REPORT}'),
+    },
+}
+
+
+def installer_exports():
+    for module, functions in INSTALLER_EXPORTS.items():
+        for name, declaration in functions.items():
+            yield module, name, 'function', declaration
+        members = '; '.join(f'{name}: typeof {name}' for name in functions)
+        yield module, 'default', 'object', '{ ' + members + ' }'
+
+
+def validate(matrix, root=ROOT, *, node_crypto=False, installer=False):
     schema_check(matrix, read(root / 'compat/matrix.schema.json'))
     lock = read(root / 'toolchains/node-oracle.lock.json')
     if matrix['oracle'] != {k: lock[k] for k in ('version', 'flags', 'profile')}:
@@ -82,11 +130,18 @@ def validate(matrix, root=ROOT):
     ids = set()
     for item in matrix['builtins']:
         canonical = item['id']
+        if installer and canonical in INSTALLER_EXPORTS:
+            if canonical in ids or item['bare'] or not item['registered'] or item['provider'] != 'installer':
+                raise ValueError('Invalid installer module identity: ' + canonical)
+            ids.add(canonical)
+            continue
         if not canonical.startswith('node:') or canonical.startswith('node:node:') or canonical in ids:
             raise ValueError('Duplicate or invalid canonical builtin identity')
         ids.add(canonical)
         if item['registered'] != (item['provider'] != ''):
             raise ValueError('Registered builtin must have an actual provider')
+        if node_crypto and (item['provider'], canonical) == ('crypto', 'node:crypto'):
+            continue
         if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32'),('url','node:url'),('files','node:fs'),('files','node:fs/promises'),('stream','node:stream'),('stream','node:stream/promises'),('stream','node:tty'),('readline','node:readline'),('readline','node:readline/promises'),('timers','node:timers'),('timers','node:timers/promises'),('performance','node:perf_hooks'),('child_process','node:child_process'),('util','node:util')):
             raise ValueError('No implemented loader for provider: ' + item['provider'])
     from node_abort_types import IMPLEMENTED as abort_implemented
@@ -161,6 +216,15 @@ def validate(matrix, root=ROOT):
     actual.update(timers_implemented)
     from node_util_types import IMPLEMENTED as util_implemented
     actual.update(util_implemented)
+    if node_crypto:
+        actual.update({('node:crypto', k): v for k, v in CRYPTO_EXPORTS.items()})
+    if installer:
+        factories = read(root / 'src/builtins.json')['installer']
+        if {spec['id']: spec['namedExports'] for spec in factories} != {
+                module: list(functions) for module, functions in INSTALLER_EXPORTS.items()}:
+            raise ValueError('Installer factory export drift')
+        actual.update({(module, name): (shape, declaration)
+                       for module, name, shape, declaration in installer_exports()})
     found = {}
     for entry in matrix['entries']:
         if entry['id'] in entries or entry['module'] not in ids | {'global'}:
@@ -238,6 +302,9 @@ def outputs(matrix, raw):
     lines += ['typedef struct { const char *id; int bare, registered; } qaplet_builtin_identity;',
               'static const qaplet_builtin_identity qaplet_builtin_identities[] = {']
     for b in matrix['builtins']:
+        # installer_register owns qaplet: host modules. Keep them out of node:module discovery.
+        if not b['id'].startswith('node:'):
+            continue
         lines.append('  {' + json.dumps(b['id']) + ',' + str(int(b['bare'])) + ',' + str(int(b['registered'])) + '},')
     lines += ['};', '#define QAPLET_BUILTIN_COUNT (sizeof(qaplet_builtin_identities)/sizeof(qaplet_builtin_identities[0]))',
               'typedef enum { QAPLET_BUILTIN_MODULES, QAPLET_IS_BUILTIN, QAPLET_CREATE_REQUIRE, QAPLET_SYNC_BUILTIN_ESM_EXPORTS } qaplet_builtin_export_kind;',

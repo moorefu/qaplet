@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "factories": [
+    {
+      "id": "node:crypto",
+      "aliases": ["crypto"],
+      "source": "src/node_crypto.js",
+      "filename": "<qaplet:node-crypto>",
+      "bindings": ["start", "append", "finish"],
+      "dependencies": ["node:buffer"],
+      "load": "after-buffer",
+      "namedExports": ["createHash"]
+    }
+  ],
+  "installer": [
+    {
+      "id": "qaplet:fs",
+      "parameters": ["fs", "lock", "unlock", "syncDirectory", "replace", "chmod", "symlink", "readlink", "mkdtemp"],
+      "namedExports": ["lockSync", "syncDirectorySync", "replaceSync", "chmodSync", "symlinkSync", "readlinkSync", "mkdtempSync", "copyFileSync", "cpSync"]
+    },
+    {
+      "id": "qaplet:compression",
+      "parameters": ["create", "process", "close", "fs", "Buffer"],
+      "namedExports": ["createCodec", "codecFileSync"]
+    },
+    {
+      "id": "qaplet:archive",
+      "parameters": ["walk", "fs"],
+      "namedExports": ["inspectSync", "extractSync"]
+    }
+  ]
+}

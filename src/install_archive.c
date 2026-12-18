@@ -1,0 +1,291 @@
+/* SPDX-License-Identifier: MIT */
+#include "installer.h"
+#include "node_files.h"
+#include <stdbool.h>
+#include "crypto_sha256.h"
+#include <archive.h>
+#include <archive_entry.h>
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "libc/dce.h"
+#include "install_output.inc"
+#include "install_memory.inc"
+
+enum {
+  BLOCK = 32768, INPUT_LIMIT = 128 << 20, MAX_OUTPUT = 256 << 20,
+  MAX_FILE = 64 << 20, MAX_ENTRIES = INSTALL_TREE_LIMIT, MAX_NAME = 768, MAX_DEPTH = 32
+};
+
+typedef struct {
+  qaplet_runtime *runtime;
+  qaplet_sha256 digest;
+  install_decoder *decoder;
+  int input, done, zip;
+  size_t offset, length, read, expected, expanded, zero_tail;
+  unsigned entries, zip_count;
+  uint64_t total;
+  unsigned char raw[BLOCK], data[BLOCK];
+} reader;
+
+/* Hash the same bounded blocks consumed by the format parser. No reopen
+ * between authentication and extraction. Never publish a partial tree. */
+static int refill(reader *s) {
+  if (s->length != s->offset) return 0;
+  ssize_t n = read(s->input, s->raw, BLOCK);
+  if (n < 0 || (size_t)n > INPUT_LIMIT - s->read ||
+      (n && qaplet_sha256_update(&s->digest, s->raw, n))) return -1;
+  s->read += n;
+  s->length = n;
+  s->offset = 0;
+  return 0;
+}
+
+static la_ssize_t pump(struct archive *a, void *opaque, const void **span) {
+  reader *s = opaque;
+  for (;;) {
+    if (qaplet_execution_check(s->runtime) || refill(s)) return -1;
+    size_t n = s->length - s->offset;
+    if (s->done) return n ? -1 : 0;
+    const unsigned char *out = s->raw + s->offset;
+    size_t used = n;
+    if (s->decoder) {
+      if (install_decoder_step(s->decoder, out, n, !n, &used, &out, &n, &s->done))
+        return -1;
+    } else if (!n) s->done = 1;
+    s->offset += used;
+    if (!n) {
+      if (!used && !s->done) return -1;
+      continue;
+    }
+    if (n > MAX_OUTPUT - s->expanded) return -1;
+    s->expanded += n;
+    size_t i = n;
+    while (i && !out[i-1]) --i;
+    s->zero_tail = i ? n-i : s->zero_tail+n;
+    *span = out;
+    return n;
+  }
+}
+
+static unsigned short u16(const unsigned char *p) {
+  return p[0] | (unsigned)p[1] << 8;
+}
+static uint32_t u32(const unsigned char *p) {
+  return u16(p) | (uint32_t)u16(p+2) << 16;
+}
+
+static int safe_component(const char *p, size_t n) {
+  if (!n || n > 255 || p[n-1] == ' ' || p[n-1] == '.') return 0;
+  size_t stem = 0;
+  for (size_t i = 0; i < n; ++i) {
+    if (p[i] < 32 || p[i] >= 127 || strchr("/\\:\"<>|?*", p[i])) return 0;
+    if (stem == i && p[i] != '.') stem++;
+  }
+  while (stem && p[stem-1] == ' ') stem--;
+  if (stem == 3 && (!strncasecmp(p,"con",3) || !strncasecmp(p,"nul",3) ||
+                    !strncasecmp(p,"prn",3) || !strncasecmp(p,"aux",3))) return 0;
+  if (stem == 4 && isdigit(p[3]) && (!strncasecmp(p,"com",3) || !strncasecmp(p,"lpt",3))) return 0;
+  return 1;
+}
+
+static int safe_name(const char *name) {
+  const char *p = name;
+  for (unsigned depth = 0; depth < MAX_DEPTH; ++depth) {
+    const char *end = strchr(p, '/');
+    if (!safe_component(p, end ? (size_t)(end-p) : strlen(p))) return 0;
+    if (!end) return 1;
+    p = end+1;
+  }
+  return 0;
+}
+
+/* ZIP streaming cannot infer UNIX symlinks from local headers. Restrict
+ * the profile to single-disk STORE/Deflate without descriptors or ZIP64.
+ * Bind central names and sizes to the physical sequence of local records. */
+static int zip_directory(reader *s) {
+  unsigned char end[22], central[46], local[30];
+  if (s->expected < sizeof end ||
+      pread(s->input,end,sizeof end,s->expected-sizeof end) != sizeof end ||
+      u32(end) != 0x06054b50 || u32(end+4) || u16(end+8) != u16(end+10) || u16(end+20))
+    return -1;
+  s->zip_count = u16(end+10);
+  uint64_t cursor = u32(end+16), limit = s->expected-sizeof end, pos = 0;
+  if (s->zip_count > MAX_ENTRIES || cursor+u32(end+12) != limit) return -1;
+  for (unsigned i=0; i<s->zip_count; ++i) {
+    if (qaplet_execution_check(s->runtime) || cursor+sizeof central > limit ||
+        pread(s->input,central,sizeof central,cursor) != sizeof central ||
+        u32(central) != 0x02014b50 || u32(central+42) != pos || u16(central+34) ||
+        (u16(central+8) & ~0x806) || (u16(central+10) && u16(central+10)!=8) ||
+        u32(central+24) > MAX_FILE || pos+sizeof local > limit ||
+        pread(s->input,local,sizeof local,pos) != sizeof local ||
+        u32(local) != 0x04034b50 || memcmp(central+8,local+6,20)) return -1;
+    unsigned mode = u16(central+40) & 0170000;
+    if (mode && mode != 0100000 && mode != 0040000) return -1;
+    unsigned n = u16(central+28);
+    char first[MAX_NAME+1], second[MAX_NAME+1];
+    if (!n || n > MAX_NAME || n != u16(local+26) ||
+        pread(s->input,first,n,cursor+46) != n || pread(s->input,second,n,pos+30) != n ||
+        memcmp(first,second,n) || memchr(first,0,n)) return -1;
+    first[n - (first[n-1]=='/')] = 0;
+    if (!safe_name(first)) return -1;
+    pos += 30 + n + u16(local+28) + (uint64_t)u32(local+18);
+    cursor += 46 + n + u16(central+30) + u16(central+32);
+  }
+  return cursor == limit && pos == u32(end+16) ? 0 : -1;
+}
+
+static int prepare(reader *s, struct archive *a, const char *input) {
+  struct stat st;
+  if (lstat(input,&st) || !S_ISREG(st.st_mode)) return -1;
+  if (!temporary_file_reserve(s->runtime)) return -1;
+  s->input = open(input, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  temporary_file_open_complete(s->runtime, s->input != -1);
+  if (s->input < 0 || fstat(s->input,&st) || !S_ISREG(st.st_mode) ||
+      st.st_size < 6 || st.st_size > INPUT_LIMIT) return -1;
+  s->expected = st.st_size;
+  if (qaplet_sha256_init(&s->digest) || refill(s) || s->length < 6) return -1;
+  s->zip = !memcmp(s->raw, "PK\003\004", 4);
+  if (s->zip) {
+    if (zip_directory(s) || archive_read_support_format_zip_streamable(a) != ARCHIVE_OK) return -1;
+  } else {
+    int xz = !memcmp(s->raw,"\3757zXZ\0",6);
+    if (xz || !memcmp(s->raw,"\037\213",2)) {
+      s->decoder = install_decoder_open(s->runtime, xz, MAX_OUTPUT);
+      if (!s->decoder) return -1;
+    }
+    if (archive_read_support_format_tar(a) != ARCHIVE_OK) return -1;
+  }
+  return archive_read_open(a, s, NULL, pump, NULL) == ARCHIVE_OK ? 0 : -1;
+}
+
+static int announce(JSContext *c, JSValueConst visit, const char *name,
+                    const char *kind, uint64_t size, const char *target, unsigned mode) {
+  JSValue args[] = { JS_NewString(c,name), JS_NewString(c,kind), JS_NewInt64(c,size),
+                     target ? JS_NewString(c,target) : JS_NULL, JS_NewUint32(c,mode) };
+  int failed = 0;
+  for (int i=0; i<5; i++) failed |= JS_IsException(args[i]);
+  if (!failed) {
+    JSValue result = JS_Call(c,visit,JS_UNDEFINED,5,args);
+    failed = JS_IsException(result);
+    JS_FreeValue(c,result);
+  }
+  for (int i=0; i<5; i++) JS_FreeValue(c,args[i]);
+  return failed;
+}
+
+static const char *walk(reader *s, struct archive *a, output_handle root, int links,
+                        JSValueConst visit, char hash[65]) {
+  struct archive_entry *entry;
+  int status;
+  unsigned remaining = INSTALL_TREE_LIMIT;
+  while ((status = archive_read_next_header(a, &entry)) == ARCHIVE_OK) {
+    if (++s->entries > MAX_ENTRIES) return "Entry limit exceeded";
+    const char *path = archive_entry_pathname(entry);
+    size_t n = path ? strnlen(path,MAX_NAME+1) : 0;
+    int kind = archive_entry_filetype(entry);
+    int dir = kind == AE_IFDIR;
+    const char *link = archive_entry_symlink(entry);
+    int64_t size = archive_entry_size(entry);
+    if (!n || n > MAX_NAME || archive_entry_hardlink(entry) || archive_entry_is_encrypted(entry) ||
+        archive_entry_sparse_count(entry) || (kind != AE_IFREG && !dir && kind != AE_IFLNK) ||
+        (kind == AE_IFLNK) != !!link || (link && (!links || !safe_component(link,strlen(link)))) ||
+        size < 0 || size > MAX_FILE || ((link || dir) && size) || (uint64_t)size > MAX_OUTPUT - s->total)
+      return "Unsupported archive entry or resource limit";
+    char name[MAX_NAME+1];
+    if (dir && path[n-1]=='/') n--;
+    memcpy(name,path,n);
+    name[n]=0;
+    if (!safe_name(name)) return "Unsafe archive path";
+    unsigned mode = archive_entry_perm(entry) & 0777;
+    if (announce(s->runtime->context,visit,name,dir ? "dir" : link ? "symlink" : "file",
+                 size,link,mode)) return "Entry callback failed";
+    output_handle file = -1;
+    if (root != -1 && materialize(s->runtime,root,name,dir,mode & 0111,link,&file,&remaining)) return "Cannot create archive entry";
+    int64_t actual=0;
+    const char *error=NULL;
+    for (;;) {
+      if (qaplet_execution_check(s->runtime)) { error="Archive interrupted"; break; }
+      la_ssize_t count = archive_read_data(a,s->data,BLOCK);
+      if (count < 0 || count > size-actual) { error="Invalid archive data"; break; }
+      if (!count) break;
+      actual += count;
+      if (file != -1 && write_output(file,s->data,count)) { error="Archive write failed"; break; }
+    }
+    if (file != -1 && close_output(s->runtime, file)) return "Archive file close failed";
+    if (error) return error;
+    if (actual != size) return "Incomplete archive entry";
+    s->total += actual;
+  }
+  if (status != ARCHIVE_EOF || !s->entries || (s->zip && s->entries != s->zip_count))
+    return "Invalid archive directory";
+  /* The TAR end marker can precede the codec footer. Consume and verify both. */
+  const void *rest;
+  while ((status=pump(a,s,&rest)) > 0) {}
+  if (status || s->read != s->expected || (!s->zip && (s->expanded % 512 || s->zero_tail < 1024)))
+    return "Incomplete archive or codec trailer";
+  unsigned char bytes[32];
+  if (qaplet_sha256_finish(&s->digest,bytes)) return "Digest failed";
+  const char *alphabet="0123456789abcdef";
+  for (int i=0;i<32;i++) {
+    hash[i*2]=alphabet[bytes[i]>>4];
+    hash[i*2+1]=alphabet[bytes[i]&15];
+  }
+  hash[64]=0;
+  return NULL;
+}
+
+/* The synchronous reader and writer have no persistent native handles.
+ * Charge input, root, parent and child separately as they become live. */
+JSValue install_archive_walk(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
+  qaplet_runtime *r = JS_GetContextOpaque(c);
+  if (argc!=4 || !JS_IsString(argv[0]) || (!JS_IsNull(argv[1]) && !JS_IsString(argv[1])) ||
+      !JS_IsBool(argv[2]) || !JS_IsFunction(c,argv[3])) return JS_ThrowTypeError(c,"Invalid archive request");
+  char *input = install_local_path(c,argv[0],0,0);
+  if (!input) return JS_EXCEPTION;
+  int extract = !JS_IsNull(argv[1]);
+  char *dest = extract ? install_local_path(c,argv[1],0,0) : NULL;
+  if (extract && !dest) { js_free(c,input); return JS_EXCEPTION; }
+  int room = !r->archive_busy && install_memory_enter(r) == 0;
+  if (room) r->archive_busy = 1;
+  JSValue result=JS_EXCEPTION;
+  if (!room) JS_ThrowInternalError(c,"Archive reader busy");
+  else {
+    char hash[65];
+    output_handle root=-1;
+    reader *s = js_mallocz(c,sizeof(*s));
+    struct archive *a = archive_read_new();
+    const char *error = "Cannot open archive";
+    if (s) {
+      s->runtime=r;
+      s->input=-1;
+      if (a && !prepare(s,a,input) && (!extract || (temporary_file_reserve(r) &&
+          (root=opened(r,open_root(dest),1))!=-1)))
+        error = walk(s,a,root,JS_ToBool(c,argv[2]),argv[3],hash);
+    }
+    if (a && archive_read_free(a) != ARCHIVE_OK) error="Archive close failed";
+    if (install_memory_leave()) error="Archive memory limit or allocation failure";
+    if (root!=-1 && close_output(r, root)) error="Directory close failed";
+    if (s) {
+      if (s->input!=-1) {
+        int err = close(s->input) ? (errno ? errno : EIO) : 0;
+        temporary_file_close_complete(r, err, QAPLET_ERROR_DOMAIN_ERRNO);
+        if (err) error="Input close failed";
+      }
+      if (s->decoder) install_decoder_close(s->decoder);
+      qaplet_sha256_clear(&s->digest);
+      js_free(c,s);
+    }
+    r->archive_busy=0;
+    if (!error) result=JS_NewString(c,hash);
+    else if (!JS_HasException(c)) JS_ThrowInternalError(c,"%s",error);
+  }
+  js_free(c,input);
+  if (dest) js_free(c,dest);
+  return result;
+}

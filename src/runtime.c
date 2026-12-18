@@ -1,10 +1,16 @@
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
+#ifdef QAPLET_INSTALLER
+#include "installer.h"
+#endif
 #include "node_abort.h"
 #include "node_timers.h"
 #include "cjs.h"
 #include "node_resources.h"
 #include "node_buffer.h"
+#ifdef QAPLET_NODE_CRYPTO
+#include "node_crypto.h"
+#endif
 #include "node_files.h"
 #include "node_stream.h"
 #include "node_readline.h"
@@ -296,7 +302,14 @@ static qaplet_code create_m3(const qaplet_m3_config *c,const qaplet_node_resourc
   return create_internal_m3(&c->base,&c->native,c,&normalized,out,d,detail,cli_stdio);
 }
 qaplet_code qaplet_create_m3(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_diagnostic *d){return create_m3(c,NULL,out,d,NULL,0);}
-qaplet_code qaplet_create_m3_cli(const qaplet_m3_config *c,unsigned leased,qaplet_runtime **out,qaplet_diagnostic *d){return create_m3(c,NULL,out,d,NULL,QAPLET_NODE_CLI_STDIO|leased);}
+qaplet_code qaplet_create_m3_cli(const qaplet_m3_config *c,unsigned leased,qaplet_runtime **out,qaplet_diagnostic *d){
+  qaplet_node_resource_limits limits = QAPLET_NODE_RESOURCE_LIMITS_INIT;
+#ifdef QAPLET_INSTALLER
+  /* One private slot and its payload root in addition to the archive tree. */
+  limits.recursive_items = INSTALL_TREE_LIMIT + 2;
+#endif
+  return create_m3(c,&limits,out,d,NULL,QAPLET_NODE_CLI_STDIO|leased);
+}
 qaplet_code qaplet_create_m3_with_diagnostic(const qaplet_m3_config *c,qaplet_runtime **out,qaplet_m2_diagnostic *detail,qaplet_diagnostic *d){
   if(out)*out=NULL;qaplet_code code=qaplet_check_diagnostic(d);if(code)return code;
   if(!detail)return qaplet_report(d,QAPLET_INVALID_ARGUMENT);
@@ -557,6 +570,9 @@ static qaplet_code create_internal_m3(const qaplet_config *config, const qaplet_
   if (!code && node) code = qaplet_node_abort_init(runtime);
   if (!code && node) code = qaplet_node_timers_init(runtime);
   if (!code && node) code = qaplet_node_buffer_init(runtime);
+#ifdef QAPLET_NODE_CRYPTO
+  if (!code && node) code = qaplet_node_crypto_init(runtime);
+#endif
   if (!code && node) code = qaplet_node_stream_init(runtime);
   if (!code && node) code = qaplet_node_readline_init(runtime);
   if (!code && node) code = qaplet_node_child_process_init(runtime);
@@ -564,6 +580,9 @@ static qaplet_code create_internal_m3(const qaplet_config *config, const qaplet_
   if (!code && node) code = qaplet_node_path_url_init(runtime);
   if (!code && node) code = qaplet_node_module_store_init(runtime);
   if (!code && node) code = qaplet_node_files_init(runtime);
+#ifdef QAPLET_INSTALLER
+  if (!code && node) code = installer_init(runtime);
+#endif
   runtime->node_factory = NULL;
   if (!code) code = qaplet_execution_check(runtime);
   if (code) {
@@ -601,6 +620,9 @@ static qaplet_code create_internal_m3(const qaplet_config *config, const qaplet_
     qaplet_cjs_release(runtime);
     JS_FreeValue(runtime->context,runtime->node_module_value);
     runtime->node_module_value=JS_UNDEFINED;
+#ifdef QAPLET_NODE_CRYPTO
+    builtin_release(runtime->context, &runtime->node_crypto);
+#endif
     qaplet_runtime_snapshot_dispose(runtime);
     qaplet_node_dispose(runtime);
     discard_unpublished_engine(runtime);
@@ -698,6 +720,9 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
   if (code) return qaplet_report(diagnostic, code);
   qaplet_driver_set(runtime, 1);
   if (qaplet_get_lifecycle(runtime) != QAPLET_CLOSED) {
+#ifdef QAPLET_INSTALLER
+    installer_release(runtime);
+#endif
     qaplet_node_files_release(runtime);
     qaplet_node_timers_release(runtime);
     qaplet_work_close(runtime);
@@ -709,6 +734,9 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
     qaplet_cjs_release(runtime);
     JS_FreeValue(runtime->context,runtime->node_module_value);
     runtime->node_module_value=JS_UNDEFINED;
+#ifdef QAPLET_NODE_CRYPTO
+    builtin_release(runtime->context, &runtime->node_crypto);
+#endif
     qaplet_modules_dispose(runtime);
     qaplet_values_dispose(runtime);
     qaplet_node_readline_release(runtime);

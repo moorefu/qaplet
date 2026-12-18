@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #define _COSMO_SOURCE 1
 #include "runtime_internal.h"
+#ifdef QAPLET_INSTALLER
+#include "installer.h"
+#endif
 #include "node_checkpoints.h"
 #include "cjs.h"
 #include "node_module_store.h"
@@ -498,6 +501,9 @@ static qaplet_module *resolve(qaplet_runtime *runtime, const char *base, const c
   }
   /* Registered host and declared builtin names are not file URLs. */
   if (!root && (!strncmp(name, "host:", 5) || !strcmp(name, "qaplet:events") || !strcmp(name, "qaplet:runtime") ||
+#ifdef QAPLET_INSTALLER
+      (runtime->node_enabled && installer_index(name) >= 0) ||
+#endif
       (runtime->m2_enabled && (!strcmp(name, "qaplet:timers") || !strcmp(name, "qaplet:work") || !strcmp(name,"qaplet:process") || !strcmp(name,"qaplet:stdio"))))) {
     qaplet_module *entry = find_module(runtime, name);
     if (entry) {
@@ -732,7 +738,11 @@ static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
   if (!JS_IsUndefined(entry->compiled)) return 0;
   if (!strncmp(entry->url, "host:", 5) || (!strncmp(entry->url, "qaplet:", 7) &&
       strncmp(entry->url, "qaplet://", 9)) || (runtime->node_enabled && !strncmp(entry->url,"node:",5))) {
-    JSModuleDef *module = !strncmp(entry->url,"node:",5) ? qaplet_node_builtin_load(runtime,entry->url) : !strcmp(entry->url, "qaplet:events") ?
+    JSModuleDef *module =
+#ifdef QAPLET_INSTALLER
+        runtime->node_enabled && installer_index(entry->url) >= 0 ? installer_load(runtime, entry->url) :
+#endif
+        !strncmp(entry->url,"node:",5) ? qaplet_node_builtin_load(runtime,entry->url) : !strcmp(entry->url, "qaplet:events") ?
         qaplet_events_load(runtime) : !strcmp(entry->url, "qaplet:runtime") ?
         qaplet_runtime_load(runtime) : !strcmp(entry->url, "qaplet:timers") ?
         qaplet_timers_load(runtime) : !strcmp(entry->url, "qaplet:work") ?
@@ -1129,7 +1139,37 @@ qaplet_code qaplet_modules_init(qaplet_runtime *runtime, const qaplet_config *co
   if (!code && runtime->m2_enabled) code=qaplet_modules_register_host(runtime,"qaplet:stdio");
   if(!code && runtime->m2_enabled)code=qaplet_modules_register_host(runtime,"qaplet:process");
   if(!code && runtime->node_enabled)code=qaplet_node_register_builtins(runtime);
+#ifdef QAPLET_INSTALLER
+  if (!code && runtime->node_enabled) code = installer_register(runtime);
+#endif
   return code;
+}
+
+/* Copy one ABI 1 snapshot before allocating the result in the JS heap.
+ * These are runtime counters, not process RSS or virtual memory. */
+static JSValue resource_usage(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
+  (void)self; (void)argc; (void)argv;
+  qaplet_snapshot snapshot = QAPLET_SNAPSHOT_INIT;
+  if (qaplet_get_snapshot(JS_GetContextOpaque(c), &snapshot, NULL))
+    return JS_ThrowInternalError(c, "Runtime snapshot unavailable");
+  const struct { const char *key; uint64_t value; } fields[] = {
+    {"engineBytes", snapshot.engine_current_bytes}, {"enginePeakBytes", snapshot.engine_peak_bytes},
+    {"nativeBytes", snapshot.native_current_bytes}, {"nativePeakBytes", snapshot.native_peak_bytes},
+    {"modules", snapshot.module_count}, {"sourceCacheBytes", snapshot.source_cache_bytes},
+    {"queueDepth", snapshot.queue_depth}, {"queuePeak", snapshot.queue_peak}
+  };
+  JSValue result = JS_NewObjectProto(c, JS_NULL);
+  if (JS_IsException(result)) return result;
+  for (size_t i = 0; i < sizeof(fields) / sizeof(*fields); ++i) {
+    JSValue count = JS_NewBigUint64(c, fields[i].value);
+    if (JS_IsException(count) ||
+        JS_DefinePropertyValueStr(c, result, fields[i].key, count, JS_PROP_ENUMERABLE) < 0)
+      goto failed;
+  }
+  if (JS_PreventExtensions(c, result) >= 0) return result;
+failed:
+  JS_FreeValue(c, result);
+  return JS_EXCEPTION;
 }
 
 static int initialize_runtime(JSContext *context, JSModuleDef *module) {
@@ -1145,12 +1185,15 @@ static int initialize_runtime(JSContext *context, JSModuleDef *module) {
   if (JS_DefinePropertyValueStr(context, argv, "length", JS_NewUint32(context, runtime->initial_argc), 0) < 0 ||
       JS_PreventExtensions(context, argv) < 0) { JS_FreeValue(context, argv); return -1; }
   if (JS_SetModuleExport(context, module, "argv", argv) < 0) return -1;
+  JSValue usage = JS_NewCFunction(context, resource_usage, "resourceUsage", 0);
+  if (JS_IsException(usage) || JS_SetModuleExport(context, module, "resourceUsage", usage) < 0) return -1;
   return JS_SetModuleExport(context, module, "cwd", JS_NewString(context, runtime->initial_cwd));
 }
 
 JSModuleDef *qaplet_runtime_load(qaplet_runtime *runtime) {
   JSModuleDef *module = JS_NewCModule(runtime->context, "qaplet:runtime", initialize_runtime);
   if (module && (JS_AddModuleExport(runtime->context, module, "argv") < 0 ||
+                 JS_AddModuleExport(runtime->context, module, "resourceUsage") < 0 ||
                  JS_AddModuleExport(runtime->context, module, "cwd") < 0)) return NULL;
   return module;
 }

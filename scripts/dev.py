@@ -64,6 +64,10 @@ def preflight(repo, receipt=None, *, controlled_probe=False):
         result['embedded_path_url_source_consistency'] = 'pass'
         from node_url_inputs import check as url_inputs
         result['url_input_closure']=url_inputs(repo)
+    if (repo / "src/builtins.json").is_file() or (repo / "src/node_crypto.js").is_file():
+        from embed_builtins import generate as embedded_sources
+        embedded_sources(check=True, root=repo)
+        result["embedded_factory_consistency"] = "pass"
     if (repo / "src/node_files.js").is_file():
         from embed_node_files import generate as files_source
         files_source(check=True,root=repo)

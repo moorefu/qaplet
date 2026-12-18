@@ -410,7 +410,6 @@ class PreviewCLI(unittest.TestCase):
     def test_preview_joins_pinned_supply_build_and_physical_files(self):
         from types import SimpleNamespace
 
-        from functools import partial
         import capabilities
         import release_version
         if __package__:
@@ -418,8 +417,7 @@ class PreviewCLI(unittest.TestCase):
         else:
             from runtime_preview_fixture import MATRIX_SHA256, runtime_preview_tree
         checkout = self.root / "runtime-preview"
-        runtime_preview_tree(checkout)
-        check_headers = partial(capabilities.generate, root=checkout)
+        check_headers = runtime_preview_tree(checkout)
 
         # Synthetic identities exercise the real receipt readers without claiming a native run.
         locked = InputLock()

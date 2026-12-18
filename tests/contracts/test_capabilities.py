@@ -1,4 +1,5 @@
 """Public capability source generation/check command rejects declaration drift."""
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -12,6 +13,55 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class CapabilitySourceContract(unittest.TestCase):
+    def test_installer_preview_capabilities_match_factories_and_embedded_matrix(self):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        self.addCleanup(sys.path.pop, 0)
+        import capabilities
+        import qjb_preview
+
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            qjb_preview.crypto_headers(work)
+            crypto = json.loads((work / 'matrix.json').read_bytes())
+            header = (work / 'capabilities_generated.h').read_text(encoding='ascii')
+            qjb_preview.crypto_headers(work, installer=True)
+            raw = (work / 'matrix.json').read_bytes()
+            matrix = json.loads(raw)
+            installed = (work / 'capabilities_generated.h').read_text(encoding='ascii')
+
+        # Host ESM modules have their own registration path outside node:module.
+        prefix, table = installed.split('typedef struct', 1)
+        self.assertEqual(table, header.split('typedef struct', 1)[1])
+        embedded = json.loads(''.join(json.loads(line.strip().rstrip(';'))
+                                      for line in prefix.splitlines() if line.startswith('  "')))
+        self.assertEqual(embedded, dict(matrix, matrix_sha256=hashlib.sha256(raw).hexdigest()))
+        factories = json.loads((ROOT / 'src/builtins.json').read_bytes())['installer']
+        modules = {spec['id'] for spec in factories}
+        self.assertEqual(modules, {'qaplet:fs', 'qaplet:compression', 'qaplet:archive'})
+        for key, field in [('builtins', 'id'), ('entries', 'module')]:
+            self.assertEqual([row for row in matrix[key] if row[field] not in modules], crypto[key])
+        for spec in factories:
+            module = spec['id']
+            self.assertIn(dict(id=module, bare=False, registered=True, provider='installer'), matrix['builtins'])
+            rows = [e for e in matrix['entries'] if e['module'] == module]
+            self.assertTrue(any(e['dimension'] == 'module' for e in rows))
+            self.assertTrue(all(e['modes'] == ['node'] and e['execution'] == 'not_run'
+                                and not e['evidence'] for e in rows))
+            exports = {e['path']: e['shape'] for e in rows if e['dimension'] == 'export'}
+            self.assertEqual(exports, dict.fromkeys(spec['namedExports'], 'function') | {'default': 'object'})
+        windows = {(e['module'], e['path']): e for e in matrix['entries']
+                   if e['dimension'] == 'platform' and e['platforms'] == ['win-x64']}
+        sync = windows['qaplet:fs', 'syncDirectorySync']
+        self.assertEqual(sync['status'], 'unsupported')
+        self.assertIn('ENOTSUP', sync['difference'])
+        self.assertIn('EPERM', windows['qaplet:fs', 'symlinkSync']['difference'])
+        self.assertEqual(windows['qaplet:archive', 'extractSync.allowSymlinks']['status'], 'unsupported')
+        with self.assertRaises(ValueError):
+            capabilities.validate(matrix, node_crypto=True)
+        matrix['builtins'][-1]['bare'] = True
+        with self.assertRaises(ValueError):
+            capabilities.validate(matrix, node_crypto=True, installer=True)
+
     def test_create_require_types_keep_commonjs_globals_in_the_commonjs_entry(self):
         types = ROOT / 'types'
 

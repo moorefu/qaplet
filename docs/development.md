@@ -48,3 +48,9 @@ M3.2 已完成[开发基线 C 的验收](reviews/qaplet-m32-full-validation.md)�
 ## BOOT-09 · 完整 Core evidence consumer
 
 完整manifest、路径映射、只读消费与scope边界见[Core evidence合同](development/evidence.md#boot-09--完整-core-evidence-consumer)。
+
+## 内嵌标准库开发
+
+Minimal Native Core · JavaScript First · Composable Primitives · Single File by Default
+
+遵守 [根规范](../AGENTS.md) 与 [ADR 0014](adr/0014-embedded-builtins.md)。先用现有 JS 和私有原语描述最小行为。单独提交生成、加载和行为变更。优先验证真实 QuickJS、单文件脱离源码运行及独立 SDK 消费。默认配置和可选配置分别查询能力，保持 ABI 1。

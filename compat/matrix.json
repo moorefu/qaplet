@@ -2724,6 +2724,26 @@
       "id": "40-error-stack-legacy",
       "source": "tests/fixtures/node-commander/stack-legacy.mjs",
       "seam": "Public legacy CLI absence of the opt-in Node intrinsic"
+    },
+    {
+      "id": "crypto-stream",
+      "source": "tests/fixtures/node-crypto/hash.mjs",
+      "seam": "Portable opt-in only. Reusable file buffer and offset views"
+    },
+    {
+      "id": "crypto-vectors",
+      "source": "tests/fixtures/node-crypto/vectors.mjs",
+      "seam": "Portable opt-in only. Mixed imports, SHA-256 boundaries and fixed Oracle differences"
+    },
+    {
+      "id": "crypto-subset",
+      "source": "tests/fixtures/node-crypto/subset.cjs",
+      "seam": "Portable opt-in only. Private bindings, detached views and unsupported options"
+    },
+    {
+      "id": "fsync",
+      "source": "tests/fixtures/node-fsync/main.mjs",
+      "seam": "Private logical fd and FileHandle sync, with read-only QJB resource rejection"
     }
   ],
   "entries": [
@@ -18840,6 +18860,81 @@
         "40-error-stack-legacy"
       ],
       "difference": "For extensible targets, QuickJS-formatted frames are captured eagerly as an own writable non-enumerable string; Node exposes an accessor. V8 formatting, stackTraceLimit and prepareStackTrace are outside the supported subset.",
+      "evidence": []
+    },
+    {
+      "id": "sync-fsyncSync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "fsyncSync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(fd: number) => void",
+      "cases": [
+        "fsync"
+      ],
+      "difference": "Runtime-owned descriptors only. Synchronous operations reject pending work with EBUSY first. Otherwise QJB resources reject sync with EROFS. Host durability depends on the filesystem and OS.",
+      "evidence": []
+    },
+    {
+      "id": "sync-fsync",
+      "module": "node:fs",
+      "dimension": "export",
+      "path": "fsync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(fd: number, callback: (error: Error | null) => void) => void",
+      "cases": [
+        "fsync"
+      ],
+      "difference": "Runtime-owned descriptors only. Synchronous operations reject pending work with EBUSY first. Otherwise QJB resources reject sync with EROFS. Host durability depends on the filesystem and OS.",
+      "evidence": []
+    },
+    {
+      "id": "sync-FileHandle.prototype.sync",
+      "module": "node:fs/promises",
+      "dimension": "method",
+      "path": "FileHandle.prototype.sync",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "() => Promise<void>",
+      "cases": [
+        "fsync"
+      ],
+      "difference": "Runtime-owned descriptors only. Synchronous operations reject pending work with EBUSY first. Otherwise QJB resources reject sync with EROFS. Host durability depends on the filesystem and OS.",
       "evidence": []
     }
   ],
