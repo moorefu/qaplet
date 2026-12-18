@@ -813,7 +813,8 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report, *
     write_json(selection, {'schema': 'qaplet-m3-native-selection.v1', 'handoff': identity(supply / LINEAGE),
                            'oracle_acquisition': identity(args.oracle_receipt),
                            'native': {args.target: {'oracle': identity(index)}}})
-    argv = oracle_evaluation(output, supply, lineage, acquired, args.oracle_receipt, args.oracle_cache,
+    argv = oracle_evaluation(output, supply, lineage, acquired, args.oracle_receipt,
+                             args.oracle_cache if feedback_suites is not None else None,
                              targeted=feedback_suites is not None)
     status = invoke(argv, report)
     result = read_json(verified)
