@@ -145,7 +145,9 @@ class ReleaseTrial(unittest.TestCase):
                     warnings.filterwarnings("ignore", message="Duplicate name")
                     self.zip = kit(others + extras)
                     self.manifest["archive"] = record(self.zip)
-                    with tempfile.TemporaryDirectory() as temp, chdir(temp):
+                    with tempfile.TemporaryDirectory() as temp, ExitStack() as cleanup:
+                        cleanup.callback(os.chdir, Path.cwd())
+                        os.chdir(temp)
                         self.path.parent.mkdir(parents=True)
                         with self.assertRaisesRegex(ValueError, name):
                             self.dispatch()
