@@ -47,7 +47,8 @@
         "native_matrix": "${{ steps.plan.outputs.native_matrix }}",
         "cache_key": "${{ steps.plan.outputs.cache_key }}",
         "run_fast": "${{ steps.plan.outputs.run_fast }}",
-        "workflow_scope": "${{ steps.plan.outputs.workflow_scope }}"
+        "workflow_scope": "${{ steps.plan.outputs.workflow_scope }}",
+        "m3_mode": "${{ steps.plan.outputs.m3_mode }}"
       },
       "steps": [
         {
@@ -254,8 +255,8 @@
       "needs": "tier-plan",
       "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}",
       "concurrency": {
-        "group": "m0-build-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
+        "group": "m0-build-${{ (github.event_name == 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
+        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && needs.tier-plan.outputs.run_full != 'true' }}"
       }
     },
     "native-startup": {
@@ -439,8 +440,8 @@
       ],
       "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}",
       "concurrency": {
-        "group": "m0-native-startup-${{ matrix.runner }}-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
+        "group": "m0-native-startup-${{ matrix.runner }}-${{ (github.event_name == 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
+        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && needs.tier-plan.outputs.run_full != 'true' }}"
       }
     },
     "page-plan": {
@@ -495,8 +496,8 @@
         }
       ],
       "concurrency": {
-        "group": "m0-page-plan-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
+        "group": "m0-page-plan-${{ (github.event_name == 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
+        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && needs.tier-plan.outputs.run_full != 'true' }}"
       }
     },
     "arm64-page-gaps": {
@@ -708,8 +709,8 @@
         }
       ],
       "concurrency": {
-        "group": "m0-arm64-page-gaps-${{ matrix.page_size }}-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
+        "group": "m0-arm64-page-gaps-${{ matrix.page_size }}-${{ (github.event_name == 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
+        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && needs.tier-plan.outputs.run_full != 'true' }}"
       }
     },
     "startup-matrix": {
@@ -816,8 +817,8 @@
         }
       ],
       "concurrency": {
-        "group": "m0-startup-matrix-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
+        "group": "m0-startup-matrix-${{ (github.event_name == 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
+        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && needs.tier-plan.outputs.run_full != 'true' }}"
       }
     },
     "full-core": {
@@ -877,8 +878,8 @@
         }
       ],
       "concurrency": {
-        "group": "m0-full-core-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
+        "group": "m0-full-core-${{ (github.event_name == 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
+        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && needs.tier-plan.outputs.run_full != 'true' }}"
       }
     },
     "fast": {
@@ -968,8 +969,8 @@
         }
       ],
       "concurrency": {
-        "group": "m0-fast-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
+        "group": "m0-fast-${{ (github.event_name == 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
+        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && needs.tier-plan.outputs.run_full != 'true' }}"
       }
     },
     "offline-rebuild": {
@@ -1050,13 +1051,13 @@
         }
       ],
       "concurrency": {
-        "group": "m0-offline-rebuild-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
+        "group": "m0-offline-rebuild-${{ (github.event_name == 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
+        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && needs.tier-plan.outputs.run_full != 'true' }}"
       }
     },
     "m3": {
       "needs": "tier-plan",
-      "if": "${{ !needs.tier-plan.outputs.feedback_run }}",
+      "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.m3_mode != 'none' }}",
       "uses": "./.github/workflows/m3-acceptance.yml"
     },
     "build": {
@@ -1076,15 +1077,15 @@
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 5,
       "concurrency": {
-        "group": "m0-required-build-${{ (github.event_name == 'workflow_dispatch' || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
-        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && needs.tier-plan.outputs.run_full != 'true' }}"
+        "group": "m0-required-build-${{ (github.event_name == 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref }}",
+        "cancel-in-progress": "${{ github.event_name != 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && needs.tier-plan.outputs.run_full != 'true' }}"
       },
       "steps": [
         {
           "uses": "actions/checkout@v7",
           "with": {
-              "persist-credentials": false,
-              "fetch-depth": 0
+            "persist-credentials": false,
+            "fetch-depth": 0
           }
         },
         {

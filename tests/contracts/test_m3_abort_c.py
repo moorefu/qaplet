@@ -226,7 +226,8 @@ class AbortCReplayContract(unittest.TestCase):
                 upload = next(step for step in steps if step.get("id") == "upload-supply")
                 self.assertLess(steps.index(seal), steps.index(build))
                 self.assertLess(steps.index(build), steps.index(upload))
-                self.assertEqual(build["if"], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+                self.assertEqual(build["if"], ("${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted') }}" if lane == "abort-c" else
+                                      "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'engine')) }}"))
                 self.assertEqual(build["run"], f"python scripts/m3_ci.py build-{lane} "
                                  "--supply out/m3-ci/supply --commit ${{ github.sha }}")
                 run, = [step for step in jobs["native"]["steps"] if f" --lane {lane} " in step.get("run", "")]

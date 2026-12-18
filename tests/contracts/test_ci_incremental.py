@@ -72,13 +72,13 @@ class Incremental(unittest.TestCase):
                 "page-plan", "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild")}
         outputs = {key: ci.output_value(plan[key]) for key in ci.TIER_OUTPUTS}
         jobs["tier-plan"] = {"result": "success", "outputs": outputs}
-        jobs["m3"] = {"result": "success", "outputs": {"plan_id": plan["plan_id"]}}
+        jobs["m3"] = {"result": "skipped"}
         os.environ["CI_JOB_RESULTS"] = json.dumps(jobs)
         gate = ci.required_gate(self.args)
         self.assertEqual(gate["product_scope"], "not_applicable")
         self.assertFalse(gate["evidence_verified"])
         for name, outcome in (("fast", "success"), ("fast", "failure"), ("tier-plan", "failure"),
-                              ("m3", "cancelled")):
+                              ("m3", "cancelled"), ("m3", "success")):
             os.environ["CI_JOB_RESULTS"] = json.dumps(dict(jobs, **{name: dict(jobs[name], result=outcome)}))
             with self.assertRaises(ValueError):
                 ci.required_gate(self.args)
@@ -210,51 +210,16 @@ class Incremental(unittest.TestCase):
         self.head = self.commit()
         self.assertTrue(self.select()["run_full"])
 
-    def test_only_the_reviewed_scheduling_delta_can_skip_product_builds(self):
-        planner, workflow = "scripts/ci_tiers.py", ".github/workflows/m3-acceptance.yml"
-        test = "tests/contracts/test_ci_profile.py"
-        original = json.loads((ROOT / workflow).read_text(encoding="utf-8"))
-        marker = 'POLICY_DELTA = "' + "0"*64 + '"\n'
-        self.save(planner, "def decision(): return 1\n")
-        self.save(workflow, json.dumps(original))
-        self.save(test, "test_old_mode()")
-        self.save("scripts/ci_m3_replay.py", "reader()")
-        self.base = self.commit()
-        self.git("update-ref", "refs/remotes/origin/main", self.base)
-        reviewed = marker + "def decision(): return 2\n"
-        self.save(planner, reviewed)
-        self.save(test, "test_new_mode()")
-        self.head = snapshot = self.commit()
-        self.assertTrue(self.select()["run_full"])
-        digest = ci.policy_digest(ci.raw_changes(self.base, snapshot))
-        self.assertIsNotNone(digest)
-        self.scoped(patch.object(ci, "POLICY_DELTA", digest))
-        self.save(planner, reviewed.replace("0"*64, digest))
-        self.head = snapshot = self.commit()
-        for event in ("push", "pull_request"):
-            plan = self.select(event)
-            self.assertEqual(plan["execution_profile"], "CI Policy")
-            self.assertEqual({key for key, enabled in plan["workflow_scope"].items() if enabled},
-                             {"foundation", "workflow_tools"})
-            self.assertEqual(plan["m3_mode"], "none")
-            self.assertFalse(plan["run_cross"] or plan["run_fast"])
-        for path, value in ((workflow, json.dumps(dict(original, permissions={"contents": "write"}))),
-                            (workflow, json.dumps(original).replace("python scripts/", "other scripts/")),
-                            (planner, reviewed + "def required_gate(): return True\n"),
-                            (planner, reviewed + "def m3_gate(): return True\n"),
-                            (planner, reviewed + marker),
-                            (test, "test_unrelated()"),
-                            ("scripts/ci_m3_replay.py", "changed()"),
-                            ("src/values.c", "changed"),
-                            (ci.ROADMAP, POLICY.replace("contracts", "changed"))):
-            self.save(path, value)
+    def test_planner_and_gate_edits_cannot_exempt_themselves(self):
+        for path in ("scripts/ci_tiers.py", ".github/workflows/m3-acceptance.yml", "scripts/m3_ci.py"):
+            self.save(path, "old")
+            self.base = self.commit()
+            self.save(path, "new")
             self.head = self.commit()
             self.assertTrue(self.select()["run_full"], path)
-            self.git("restore", "--source", snapshot, "--", path)
-            self.git("add", path)
-        self.save("unknown", "new")
-        self.head = self.commit()
-        self.assertTrue(self.select()["run_full"])
+        for raw in (b"header\0path", b"header\0path\0header\0"):
+            with patch.object(ci, "git_read", return_value=raw), self.assertRaises(ValueError):
+                ci.raw_changes(self.base, self.head)
 
     def test_push_delegation_requires_current_pr_and_gate_recheck(self):
         self.save("src/values.c", "code")

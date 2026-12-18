@@ -32,7 +32,7 @@ class BufferCWorkflow(unittest.TestCase):
         upload = next(step for step in steps if step.get('id') == 'upload-supply')
         self.assertLess(steps.index(seal), steps.index(build))
         self.assertLess(steps.index(build), steps.index(upload))
-        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' }}")
+        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'buffer-stream')) }}")
         self.assertEqual({row['target'] for row in native['strategy']['matrix']['include']}, set(TARGETS))
         run, = (step for step in native['steps'] if ' --lane buffer-c ' in step.get('run', ''))
         self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")

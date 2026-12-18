@@ -4,11 +4,13 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 import zipfile
 
@@ -447,6 +449,36 @@ def windows_console(args, output, supply, lineage, report):
     report['status'] = 'pass'
 
 
+def crypto_preview(supply, loader, output, report):
+    from qjb_preview import compile_app
+
+    manifest = supply / 'crypto.sha256'
+    require(identity(manifest)['sha256'] == os.environ.get('QAPLET_CRYPTO_SHA256'),
+            'Wrong crypto supply digest')
+    abc = hashlib.sha256(b'abc').hexdigest()
+    apps = {'hash.mjs.com': abc, 'aliases.cjs.com': abc,
+            'vectors.mjs.com': 'sha256 TypeError TypeError', 'subset.cjs.com': 'sha256 subset'}
+    rows = manifest.read_text(encoding='ascii').splitlines()
+    host = supply / 'app-host.com'
+    checks = report['crypto_preview'] = {host.name: identity(host)}
+    require(rows[:1] == [checks[host.name]['sha256'] + '  ' + host.name], 'Wrong crypto Host')
+    # The supplied Host and QJBs are immutable. Only logs and identities travel back.
+    with tempfile.TemporaryDirectory(prefix='qaplet-crypto-') as directory:
+        for name in apps:
+            app = Path(directory) / name
+            compile_app(host, supply / app.with_suffix('.qjb').name, app)
+            checks[name] = identity(app)
+        require(rows == [checks[name]['sha256'] + '  ' + name for name in checks],
+                'Missing, duplicate or changed crypto application')
+        for name in apps:
+            app = Path(directory) / name
+            app.chmod(app.stat().st_mode | 0o111)
+            result, stdout, stderr = command([*loader, app], output, name, cwd=output)
+            checks[name]['command'] = result
+            require(not result['timed_out'] and result['exit_code'] == 0 and not stderr and
+                    stdout.splitlines() == [apps[name]], 'Crypto fixture failed: ' + name)
+
+
 def run(args, *, group=None):
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
@@ -556,6 +588,10 @@ def run(args, *, group=None):
                         require(all(receipt['loader'][key] == report['loader'][key] for key in ('path', 'sha256', 'size_bytes')),
                                 'Underlying route used a different native loader')
                 require(report['exit_code'] == 0, 'The child route did not complete successfully')
+                if (args.lane == 'startup' and args.target in m3_groups.TARGETS
+                        and (os.environ.get('QAPLET_CRYPTO_REQUIRED') == 'true'
+                             or (supply / 'crypto.sha256').exists())):
+                    crypto_preview(supply, loader, output, report)
                 report['status'] = 'pass'
         else:
             modes = {'lifecycle': (1000, True, 1200), 'mixed': (100, True, 1200),

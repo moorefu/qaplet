@@ -35,7 +35,6 @@ class Profile(unittest.TestCase):
             ("src/node_stream.js", {"buffer-stream", "process"}, ["linux-x64"]),
             ("src/node_readline.c", {"terminal", "applications", "endurance"}, ["linux-x64"]),
             ("src/node_package_resolver.c", {"modules", "files"}, ["linux-x64", "win-x64"]),
-            ("src/modules.c", {"modules", "files", "applications", "sdk", "endurance"}, ["linux-x64", "win-x64"]),
             ("src/host_module.c", {"modules", "process"}, ["linux-x64", "win-x64"]),
         ):
             with self.subTest(path=path):
@@ -67,7 +66,7 @@ class Profile(unittest.TestCase):
         self.assertTrue(mixed["run_fast"] and not mixed["m3_matrix"]["include"])
 
     def test_development_cannot_grant_qualification(self):
-        for path in (".scratch/qaplet-m2/issues/27-strict-m2-evidence-gate.md", ".scratch/demo/issues/01-demo.md",
+        for path in ("src/modules.c", ".scratch/qaplet-m2/issues/27-strict-m2-evidence-gate.md", ".scratch/demo/issues/01-demo.md",
                      "include/qaplet.h", "scripts/ci_tiers.py", "scripts/sdk.py", "src/loop.c", "src/process.c",
                      "src/work.c", "src/new.c", "toolchains/qaplet.lock.json", "third_party/quickjs/source.lock.json",
                      "docs/development/node-files.md", "docs/plans/qaplet-release-roadmap.md",
@@ -199,13 +198,72 @@ class Profile(unittest.TestCase):
             run = name in selected or bool(selected) and name in ("supply", "oracle-inputs")
             jobs[name] = {"result": "success" if run else "skipped"}
         jobs["pr-replay"]["outputs"] = {"plan_id": selection["plan_id"], "mode": selection["m3_mode"]}
-        for name, prefixes, start in (("supply", ("", "sdk-", "c-"), 1), ("oracle-inputs", ("", "npm-", "typescript-"), 4)):
+        for name, prefixes, start in (("supply", ("", "sdk-", "c-", "npm-"), 1), ("oracle-inputs", ("", "typescript-"), 5)):
             jobs[name]["outputs"] = {key + "artifact-id": str(index) for index, key in enumerate(prefixes, start)}
         return jobs
 
     def gate(self, jobs):
         self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
         return ci_tiers.m3_gate(self.args)
+
+    def test_preview_and_shared_ownership_have_distinct_requirements(self):
+        for path in ci_tiers.CRYPTO_INPUTS:
+            push = self.select(path, "push", "refs/heads/main")
+            self.assertTrue(push["run_fast"])
+            self.assertFalse(push["run_crypto"])
+            plan = self.select(path, "pull_request")
+            self.assertEqual(plan["m3_groups"], "buffer-stream,engine,modules")
+            self.assertTrue(plan["run_crypto"])
+            self.assertEqual(plan["qualification"], "deferred")
+            self.assertEqual([k for k, v in plan["workflow_scope"].items() if v], ["m0"])
+            self.assertEqual([r["target"] for r in plan["m3_matrix"]["include"]], ["linux-x64", "win-x64"])
+        for path in ("tests/native/builtin_factory.c", "tests/oracle/crypto-factory.mjs", "src/node_crypto.c",
+                     "src/builtin_factory.h"):
+            plan = self.select(path, "pull_request")
+            self.assertTrue(plan["run_crypto"] and plan["run_full"], path)
+        for path in (*ci_tiers.CRYPTO_NATIVE, "src/node_resources.c", "src/runtime.c", "src/new_builtin.js",
+                     "scripts/embed_builtins_other.py", ".github/workflows/m3-acceptance.yml"):
+            plan = self.select(path, "pull_request")
+            self.assertTrue(plan["run_full"], path)
+            self.args.changed_paths.write_text(json.dumps(["src/node_crypto.js", path]), encoding="utf-8")
+            mixed = ci_tiers.plan(self.args)
+            self.assertTrue(mixed["run_full"] and mixed["run_crypto"])
+        for path in ("src/runtime.c", "src/modules.c", "src/cli.c", "src/node_files.c", "scripts/qjb_preview.py"):
+            self.assertFalse(self.select(path, "pull_request")["run_crypto"], path)
+        self.assertTrue(self.replay_plan("src/node_crypto.js")["run_crypto"])
+
+    def test_targeted_gate_checks_required_inputs_platforms_and_duplicate_results(self):
+        for path, required in (("src/node_crypto.js", set()), ("src/values.c", {"typescript-artifact-id"}),
+                               ("src/node_readline.c", {"npm-artifact-id"})):
+            plan = self.select(path, "pull_request")
+            jobs = self.jobs(plan)
+            inputs = jobs["oracle-inputs"]["outputs"]
+            def provider(key):
+                return jobs["supply"]["outputs"] if key == "npm-artifact-id" else inputs
+            for key in {"npm-artifact-id", "typescript-artifact-id"} - required:
+                del provider(key)[key]
+            if plan["run_crypto"]:
+                with self.assertRaisesRegex(ValueError, "crypto supply"):
+                    self.gate(jobs)
+                jobs["supply"]["outputs"]["crypto-sha256"] = "c" * 64
+            self.assertEqual(self.gate(jobs)["m3_mode"], "targeted")
+            for key in required | {"artifact-id"}:
+                value = provider(key).pop(key)
+                with self.assertRaisesRegex(ValueError, "artifact"):
+                    self.gate(jobs)
+                provider(key)[key] = value
+            inputs["artifact-id"] = jobs["supply"]["outputs"]["artifact-id"]
+            with self.assertRaisesRegex(ValueError, "repeated"):
+                self.gate(jobs)
+            inputs["artifact-id"] = "4"
+            plan["m3_matrix"]["include"].pop()
+            jobs["m3-plan"]["outputs"]["m3_matrix"] = ci_tiers.output_value(plan["m3_matrix"])
+            with self.assertRaisesRegex(ValueError, "m3_matrix"):
+                self.gate(jobs)
+        for data in ('{"targeted":{},"targeted":{}}', '{"targeted":'):
+            self.args.needs_json.write_text(data, encoding="utf-8")
+            with self.assertRaises(ValueError):
+                ci_tiers.job_results(self.args)
 
     def test_gate_requires_exact_jobs_artifacts_and_plan(self):
         for name, path, mode, inputs in (

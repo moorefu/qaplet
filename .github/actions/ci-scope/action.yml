@@ -40,7 +40,7 @@
           "CI_REF": "${{ github.ref }}",
           "CI_SCOPE_REPORT": "${{ inputs.report }}"
         },
-        "run": "python scripts/ci_tiers.py plan --event-name \"$CI_EVENT_NAME\" --event-json \"$GITHUB_EVENT_PATH\" --ref \"$CI_REF\" --github-output \"$GITHUB_OUTPUT\" --report \"$CI_SCOPE_REPORT\""
+        "run": "python3 scripts/ci_tiers.py plan --event-name \"$CI_EVENT_NAME\" --event-json \"$GITHUB_EVENT_PATH\" --ref \"$CI_REF\" --github-output \"$GITHUB_OUTPUT\" --report \"$CI_SCOPE_REPORT\""
       }
     ]
   }

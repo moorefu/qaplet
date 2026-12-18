@@ -98,16 +98,20 @@ class EfficiencyContract(unittest.TestCase):
         workflow = json.loads((ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8"))
         # Execute the actual limited Actions boolean/ternary expressions, rather
         # than inferring cancellation from a second policy implementation.
-        def evaluate(expression, event, full, run):
+        def evaluate(expression, event, full, run, ref="refs/heads/topic"):
             expression = expression.split("${{", 1)[1].split("}}", 1)[0]
             for key, value in (("github.event_name", event), ("needs.tier-plan.outputs.run_full", str(full).lower()),
-                               ("github.run_id", run), ("github.ref", "refs/heads/topic")):
+                               ("github.run_id", run), ("format('refs/heads/{0}', github.event.repository.default_branch)", "refs/heads/main"),
+                               ("github.ref", ref)):
                 expression = expression.replace(key, repr(value))
             return eval(expression.replace("&&", " and ").replace("||", " or "), {"__builtins__": {}})
         for name, job in workflow["jobs"].items():
             if name == "ci-efficiency" or "concurrency" not in job:
                 continue
             concurrency = job["concurrency"]
+            self.assertFalse(evaluate(concurrency["cancel-in-progress"], "push", False, "123", "refs/heads/main"))
+            self.assertEqual(evaluate("${{" + concurrency["group"].rsplit("${{", 1)[-1], "push", False, "123",
+                                      "refs/heads/main"), "123")
             for event, full, cancel in (("workflow_dispatch", False, False), ("workflow_dispatch", True, False),
                                         ("push", False, True), ("pull_request", False, True), ("push", True, False)):
                 with self.subTest(job=name, event=event, full=full):
@@ -203,6 +207,8 @@ class RequiredGateContract(unittest.TestCase):
                                    capture_output=True, check=True, timeout=20)
                     outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
                     results["m3"] = {"result": "success", "outputs": {"plan_id": outputs["plan_id"]}}
+                    if outputs["m3_mode"] == "none":
+                        results["m3"] = {"result": "skipped"}
                     results["tier-plan"] = {"result": "success", "outputs": outputs}
                     results["fast"]["result"] = "success"
                     if mode == "fast-fail": results["fast"]["result"] = "failure"
