@@ -92,7 +92,7 @@
         verifyOwner(canonical);
         dest = canonical;
       }
-      const actual = walk(input, dest, allowSymlinks, accept);
+      const actual = walk(input, dest, allowSymlinks, accept, sha256);
       if (sha256 !== undefined && actual !== sha256) throw new Error('Archive SHA-256 mismatch');
       for (let i = 0; i < links.length; ++i) {
         let link = links[i];

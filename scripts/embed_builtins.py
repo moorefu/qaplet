@@ -154,7 +154,7 @@ INSTALLER = {
     "fs": ("fs", {"lock": 1, "unlock": 1, "syncDirectory": 1, "replace": 2,
                   "chmod": 2, "symlink": 2, "readlink": 1, "mkdtemp": 1}),
     "compression": ("codec", {"create": 2, "process": 4, "close": 1}),
-    "archive": ("archive", {"walk": 4}),
+    "archive": ("archive", {"walk": 5}),
 }
 
 

@@ -140,7 +140,35 @@ static int zip_directory(reader *s) {
   return cursor == limit && pos == u32(end+16) ? 0 : -1;
 }
 
-static int prepare(reader *s, struct archive *a, const char *input) {
+static const char *finish_digest(reader *s, char hash[65]) {
+  unsigned char bytes[32];
+  if (qaplet_sha256_finish(&s->digest,bytes)) return "Digest failed";
+  const char *alphabet="0123456789abcdef";
+  for (int i=0;i<32;i++) {
+    hash[i*2]=alphabet[bytes[i]>>4];
+    hash[i*2+1]=alphabet[bytes[i]&15];
+  }
+  hash[64]=0;
+  return NULL;
+}
+
+/* Check the pinned input on the same descriptor before invoking a decoder or
+ * application callback. Keep hashing the consumed stream to detect changes. */
+static int check_input(reader *s, const char *expected) {
+  char actual[65];
+  if (qaplet_sha256_init(&s->digest)) return -1;
+  for (size_t pos=0; pos<s->expected;) {
+    if (qaplet_execution_check(s->runtime)) return -1;
+    size_t n = s->expected - pos;
+    ssize_t got = pread(s->input,s->raw,n < BLOCK ? n : BLOCK,pos);
+    if (got <= 0 || qaplet_sha256_update(&s->digest,s->raw,got)) return -1;
+    pos += got;
+  }
+  if (finish_digest(s,actual)) return -1;
+  return strcmp(actual,expected) ? -2 : 0;
+}
+
+static int prepare(reader *s, struct archive *a, const char *input, const char *expected) {
   struct stat st;
   if (lstat(input,&st) || !S_ISREG(st.st_mode)) return -1;
   if (!temporary_file_reserve(s->runtime)) return -1;
@@ -149,6 +177,10 @@ static int prepare(reader *s, struct archive *a, const char *input) {
   if (s->input < 0 || fstat(s->input,&st) || !S_ISREG(st.st_mode) ||
       st.st_size < 6 || st.st_size > INPUT_LIMIT) return -1;
   s->expected = st.st_size;
+  if (expected) {
+    int status = check_input(s,expected);
+    if (status) return status;
+  }
   if (qaplet_sha256_init(&s->digest) || refill(s) || s->length < 6) return -1;
   s->zip = !memcmp(s->raw, "PK\003\004", 4);
   if (s->zip) {
@@ -229,22 +261,14 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
   while ((status=pump(a,s,&rest)) > 0) {}
   if (status || s->read != s->expected || (!s->zip && (s->expanded % 512 || s->zero_tail < 1024)))
     return "Incomplete archive or codec trailer";
-  unsigned char bytes[32];
-  if (qaplet_sha256_finish(&s->digest,bytes)) return "Digest failed";
-  const char *alphabet="0123456789abcdef";
-  for (int i=0;i<32;i++) {
-    hash[i*2]=alphabet[bytes[i]>>4];
-    hash[i*2+1]=alphabet[bytes[i]&15];
-  }
-  hash[64]=0;
-  return NULL;
+  return finish_digest(s,hash);
 }
 
 /* The synchronous reader and writer have no persistent native handles.
  * Charge input, root, parent and child separately as they become live. */
 JSValue install_archive_walk(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
   qaplet_runtime *r = JS_GetContextOpaque(c);
-  if (argc!=4 || !JS_IsString(argv[0]) || (!JS_IsNull(argv[1]) && !JS_IsString(argv[1])) ||
+  if (argc!=5 || (!JS_IsUndefined(argv[4]) && !JS_IsString(argv[4])) || !JS_IsString(argv[0]) || (!JS_IsNull(argv[1]) && !JS_IsString(argv[1])) ||
       !JS_IsBool(argv[2]) || !JS_IsFunction(c,argv[3])) return JS_ThrowTypeError(c,"Invalid archive request");
   char *input = install_local_path(c,argv[0],0,0);
   if (!input) return JS_EXCEPTION;
@@ -264,7 +288,12 @@ JSValue install_archive_walk(JSContext *c, JSValueConst self, int argc, JSValueC
     if (s) {
       s->runtime=r;
       s->input=-1;
-      if (a && !prepare(s,a,input) && (!extract || (temporary_file_reserve(r) &&
+      int pinned = !JS_IsUndefined(argv[4]);
+      const char *expected = pinned ? JS_ToCString(c,argv[4]) : NULL;
+      int status = a && (!pinned || expected) ? prepare(s,a,input,expected) : -1;
+      if (expected) JS_FreeCString(c,expected);
+      if (status == -2) error = "Archive SHA-256 mismatch";
+      if (!status && (!extract || (temporary_file_reserve(r) &&
           (root=opened(r,open_root(dest),1))!=-1)))
         error = walk(s,a,root,JS_ToBool(c,argv[2]),argv[3],hash);
     }

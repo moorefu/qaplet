@@ -43,8 +43,10 @@ or `bash ./qaplet.com` to select the Linux host.
   `rollback ROOT` selects the previous one. A second rollback reverses it.
   Both check the selected files again and need no archive.
 - `status ROOT` reports the selection. `health ROOT` also checks its files.
-  `recover ROOT` explicitly clears an interrupted activation. Opening the
-  journal for any command does this automatically.
+  Both leave pending intent and legacy ownership markers untouched.
+  `recover ROOT` and other mutations check the last committed layout before
+  clearing an interrupted activation. If it fails the check, the command
+  reports `MANUAL_REPAIR_REQUIRED` and preserves the pending intent.
 
 ROOT is one new directory name, such as `box`. ARCHIVE is a relative file
 path using forward slashes. Components start with an ASCII letter or digit,
@@ -55,7 +57,8 @@ such as `box/config/minion` in the initially empty `config` directory.
 The bootstrap never reads or rewrites that configuration.
 
 Success emits one JSON line with `action`, `current`, `previous`, `path`,
-`installed` and `recovered`. The path is relative to the working directory.
+`installed`, `pending`, `recovered` and `durability`. The last field reports
+platform directory sync support, including `DIRECTORY_SYNC_ENOTSUP` on Windows. The path is relative to the working directory.
 Missing selections are null. Installed records include the archive SHA-256,
 entry count, uncompressed bytes and directory name. Errors go to stderr
 with a nonzero exit. After any ambiguous I/O error, run `status` and `health`

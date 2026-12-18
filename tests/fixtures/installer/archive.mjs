@@ -24,6 +24,11 @@ for (const file of ['ok.zip', 'ok.tar', 'ok.tar.gz', 'ok.tar.xz']) {
   rmSync('installed', {recursive:true});
   for (const limits of [{maxEntries:1}, {maxBytes:2}, {maxFileBytes:1}, {sha256:'0'.repeat(64)}])
     refuse(() => extractSync(file, 'partial', {...options, ...limits}));
+  let visits = 0;
+  const mismatch = refuse(() => extractSync(file, 'partial', {
+    sha256:'0'.repeat(64), onEntry() { visits++; }
+  }));
+  check(visits === 0 && /SHA-256 mismatch/.test(mismatch.message), 'Reject before visiting entries');
   const signal = {aborted:false};
   const e = refuse(() => extractSync(file, 'partial', {...options, signal,
     onEntry({name}) { if (name === 'sub/f') signal.aborted = true; }}));

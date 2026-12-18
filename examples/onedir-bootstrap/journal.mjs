@@ -81,9 +81,10 @@ export function publish(root, state) {
   }
 }
 
-export function withJournal(root, create, profile, operation) {
+export function withJournal(root, action, profile, operation) {
+  const readOnly = action === 'status' || action === 'health';
   const info = lstatSync(root, { throwIfNoEntry: false });
-  if (!info && create) initialize(root, profile);
+  if (!info && action === 'install') initialize(root, profile);
   else if (!info?.isDirectory()) throw new Error('Expected a private bootstrap root');
   const lock = root + '/lock';
   const identity = root + '/owner';
@@ -97,7 +98,7 @@ export function withJournal(root, create, profile, operation) {
   const handle = lockSync(lock);
   try {
     const state = read(root, profile);
-    if (!separate && !lstatSync(identity, {throwIfNoEntry:false})) {
+    if (!readOnly && !separate && !lstatSync(identity, {throwIfNoEntry:false})) {
       const temp = mkdtempSync(root + '/write-');
       try {
         writeNew(temp + '/owner', owner);
@@ -107,14 +108,7 @@ export function withJournal(root, create, profile, operation) {
         rmSync(temp, { recursive:true });
       }
     }
-    // Only committed history is authoritative. Recovery never walks or
-    // deletes a directory inferred from persisted data or a filename pattern.
-    const recovered = state.pending !== null;
-    if (recovered) {
-      state.pending = null;
-      publish(root, state);
-    }
-    return operation(state, recovered);
+    return operation(state, readOnly);
   } finally {
     handle.close();
   }

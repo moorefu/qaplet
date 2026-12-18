@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import process from 'node:process';
 import { lstatSync, rmSync } from 'node:fs';
 import { mkdtempSync } from 'qaplet:fs';
 import { extractSync } from 'qaplet:archive';
@@ -85,7 +86,22 @@ export function run(profile, request) {
     }
     checkArchive(archive);
   }
-  return withJournal(root, action === 'install', profile, (state, recovered) => {
+  return withJournal(root, action, profile, (state, readOnly) => {
+    const recovered = !readOnly && state.pending !== null;
+    if (recovered) {
+      // Check the committed selection under the same lock before clearing intent.
+      const committed = state.history[0];
+      if (committed) {
+        try {
+          const release = profile.releases.find(r => r.version === committed.version);
+          profile.health(profile.path(payload(root, committed)), release);
+        } catch {
+          throw new Error('MANUAL_REPAIR_REQUIRED: committed version failed health check');
+        }
+      }
+      state.pending = null;
+      publish(root, state);
+    }
     if (['install', 'upgrade', 'switch', 'rollback'].includes(action)) {
       activate(profile, state, request);
     }
@@ -96,7 +112,9 @@ export function run(profile, request) {
       profile.health(path, profile.releases.find(r => r.version === current.version));
     }
     return {
-      action, recovered, current: current?.version ?? null, previous: previous?.version ?? null,
+      action, recovered, pending: state.pending,
+      durability: process.platform === 'win32' ? 'DIRECTORY_SYNC_ENOTSUP' : 'DIRECTORY_SYNC_SUPPORTED',
+      current: current?.version ?? null, previous: previous?.version ?? null,
       path, installed: state.history
     };
   });

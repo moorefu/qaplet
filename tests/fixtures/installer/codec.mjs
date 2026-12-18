@@ -109,6 +109,22 @@ if (process.argv[2]) {
     const signal = {get aborted() { return ++polls === 3; }};
     const cancellation = rejects(() => codecFileSync('gunzip', target, result, {signal}));
     check(cancellation.code === 'ABORT_ERR' && !fs.existsSync(result), 'Cancelled file removed');
+    const cwd = process.cwd(), sub = prefix + '.cwd';
+    fs.mkdirSync(sub);
+    try {
+      let checks = 0;
+      const move = {get aborted() {
+        if (++checks !== 3) return false;
+        process.chdir(sub);
+        return true;
+      }};
+      const abort = rejects(() => codecFileSync('gunzip', target, result, {signal: move}));
+      check(abort.code === 'ABORT_ERR', 'Cancellation after chdir');
+    } finally {
+      process.chdir(cwd);
+      fs.rmSync(sub, {recursive:true});
+    }
+    check(!fs.existsSync(result), 'Original partial output removed after chdir');
     const count = codecFileSync('gunzip', target, result);
     files.push(result);
     check(count === plain.length && fs.readFileSync(result).equals(plain), 'File round trip');

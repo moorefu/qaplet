@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 ((create, process, close, fs, Buffer) => {
-  const {openSync, closeSync, readSync, writeSync, unlinkSync} = fs;
+  const {openSync, closeSync, readSync, writeSync, unlinkSync, lstatSync, realpathSync} = fs;
   const {alloc, from} = Buffer;
   const {Error, TypeError, RangeError, Uint8Array} = globalThis;
   const {isSafeInteger} = Number;
@@ -102,17 +102,26 @@
     if (typeof source !== 'string' || typeof destination !== 'string')
       throw new TypeError('Expected source and destination paths');
     const codec = createCodec(mode, options);
-    let created = false;
+    let created = false, owner;
     try {
       const input = openSync(source, 'r');
       try {
         const output = openSync(destination, 'wx', 0o600);
         created = true;
-        try { return transfer(codec, input, output); }
+        try {
+          // Keep cleanup bound to the opened file across user signal getters.
+          owner = lstatSync(destination);
+          destination = realpathSync(destination);
+          return transfer(codec, input, output);
+        }
         finally { closeSync(output); }
       } finally { closeSync(input); }
     } catch (error) {
-      if (created) unlinkSync(destination);
+      if (created) {
+        const current = lstatSync(destination, {throwIfNoEntry: false});
+        if (current && (!owner || (owner.dev === current.dev && owner.ino === current.ino)))
+          unlinkSync(destination);
+      }
       throw error;
     } finally { codec.close(); }
   }

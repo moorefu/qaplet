@@ -173,11 +173,11 @@ static const builtin_factory install_fs_factory = {
   "qaplet:fs", "<qaplet:fs>", install_fs_source, sizeof install_fs_source - 1,
   install_fs_args, 9, install_fs_exports, 9
 };
-/* src/install_codec.js | 4273 bytes | d6fe7523fef70e89a0dc255fbd324a331db3652218c11c65ad31bfce2a1d6e10 */
+/* src/install_codec.js | 4681 bytes | cf1a1c5b4aead71e8910f117edec97bffc01f02668b3a114ab912a7d8303cb95 */
 static const char install_codec_source[] =
   "// SPDX-License-Identifier: MIT\012"
   "((create, process, close, fs, Buffer) => {\012"
-  "  const {openSync, closeSync, readSync, writeSync, unlinkSync} = fs;\012"
+  "  const {openSync, closeSync, readSync, writeSync, unlinkSync, lstatSync, realpathSync} = fs;\012"
   "  const {alloc, from} = Buffer;\012"
   "  const {Error, TypeError, RangeError, Uint8Array} = globalThis;\012"
   "  const {isSafeInteger} = Number;\012"
@@ -279,17 +279,26 @@ static const char install_codec_source[] =
   "    if (typeof source !== 'string' || typeof destination !== 'string')\012"
   "      throw new TypeError('Expected source and destination paths');\012"
   "    const codec = createCodec(mode, options);\012"
-  "    let created = false;\012"
+  "    let created = false, owner;\012"
   "    try {\012"
   "      const input = openSync(source, 'r');\012"
   "      try {\012"
   "        const output = openSync(destination, 'wx', 0o600);\012"
   "        created = true;\012"
-  "        try { return transfer(codec, input, output); }\012"
+  "        try {\012"
+  "          // Keep cleanup bound to the opened file across user signal getters.\012"
+  "          owner = lstatSync(destination);\012"
+  "          destination = realpathSync(destination);\012"
+  "          return transfer(codec, input, output);\012"
+  "        }\012"
   "        finally { closeSync(output); }\012"
   "      } finally { closeSync(input); }\012"
   "    } catch (error) {\012"
-  "      if (created) unlinkSync(destination);\012"
+  "      if (created) {\012"
+  "        const current = lstatSync(destination, {throwIfNoEntry: false});\012"
+  "        if (current && (!owner || (owner.dev === current.dev && owner.ino === current.ino)))\012"
+  "          unlinkSync(destination);\012"
+  "      }\012"
   "      throw error;\012"
   "    } finally { codec.close(); }\012"
   "  }\012"
@@ -310,7 +319,7 @@ static const builtin_factory install_codec_factory = {
   "qaplet:compression", "<qaplet:compression>", install_codec_source, sizeof install_codec_source - 1,
   install_codec_args, 5, install_codec_exports, 2
 };
-/* src/install_archive.js | 5392 bytes | 1c5300fb6e3005b6cf4eb80c6b5dbf16fa95fb1f19311fa078108624acf2bf06 */
+/* src/install_archive.js | 5400 bytes | d314e5bf8615cd9f95d9c5d9c59fcb08788a82d76b63bb44bea95aa45e46e568 */
 static const char install_archive_source[] =
   "// SPDX-License-Identifier: MIT\012"
   "((walk, fs) => {\012"
@@ -406,7 +415,7 @@ static const char install_archive_source[] =
   "        verifyOwner(canonical);\012"
   "        dest = canonical;\012"
   "      }\012"
-  "      const actual = walk(input, dest, allowSymlinks, accept);\012"
+  "      const actual = walk(input, dest, allowSymlinks, accept, sha256);\012"
   "      if (sha256 !== undefined && actual !== sha256) throw new Error('Archive SHA-256 mismatch');\012"
   "      for (let i = 0; i < links.length; ++i) {\012"
   "        let link = links[i];\012"
@@ -439,7 +448,7 @@ static const char install_archive_source[] =
   "})\012";
 extern JSValue install_archive_walk(JSContext *, JSValueConst, int, JSValueConst *);
 static const builtin_argument install_archive_args[] = {
-  {"walk", install_archive_walk, 4},
+  {"walk", install_archive_walk, 5},
   {"fs", NULL, -1},
 };
 static const char *const install_archive_exports[] = {"inspectSync", "extractSync"};
