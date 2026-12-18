@@ -12,6 +12,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 
+import ci_targeted
 import m3_ci
 import m3_groups
 import m3_native_matrix as matrix
@@ -90,6 +91,121 @@ class GroupContracts(unittest.TestCase):
                         self.assertEqual(self.cli('run', '--lane', lane, *inputs, target=target), 0)
                     if 'oracle' in lanes:
                         self.assertLess(set(m3_groups.oracle_suites(group, target)), applicable)
+
+    def test_targeted_public_replay_requires_the_original_command_and_stdout(self):
+        reader = m3_ci.m3_buffer_c
+        build = self.supply / reader.SCOPE
+        binary = build / 'artifacts' / (reader.HOST + '.com')
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b'host')
+        fixtures = {f'{reader.FIXTURES}/{name}': build / 'inputs' / reader.FIXTURES / name
+                    for name in reader.REVIEWED_FIXTURES}
+        entry = fixtures[reader.ENTRY]
+        entry.parent.mkdir(parents=True)
+        entry.write_bytes(b'fixture')
+        sealed = dict(source='source', recipe='recipe', sdk='sdk', supplier={'path': '/ubuntu/supply/sdk/build.json'})
+        write_json(self.supply / 'lineage.json', sealed)
+        write_json(build / 'build.json', {})
+        lane = dict(sealed, schema='qaplet-m3-ci-lane.v1', target='win-x64', scope=reader.SCOPE, formal_m3=False,
+                    ci=None, commands=[], host=dict(os='Windows', cpu='x86_64', execution_arch='x86_64',
+                    execution_mode='native', kernel='10', page_size=4096), workspace=str(ROOT),
+                    loader={'status': 'not_applicable', 'route': 'Windows PE CreateProcess'},
+                    lineage=identity(self.supply / 'lineage.json'))
+
+        def capture(directory, name, kind, artifact, fixture, argv, expected):
+            cwd = directory / name
+            cwd.mkdir()
+            raw = {}
+            for key, filename in reader.STREAMS.items():
+                path = cwd / filename
+                path.write_bytes(expected.encode() if key == 'stdout' else b'')
+                raw[key] = identity(path)
+            command = dict(argv=list(map(str, argv)), cwd=str(cwd), exit_code=0, timed_out=False, timeout_seconds=30,
+                           stdio='actual regular files', started_at='2026-01-01T00:00:00Z', finished_at='2026-01-01T00:00:01Z',
+                           stdin=raw['stdin'], stdout_log=raw['stdout']['path'], stderr_log=raw['stderr']['path'])
+            return dict(kind=kind, artifact=identity(artifact), fixture=identity(fixture), command=command, raw=raw)
+
+        self.output.mkdir()
+        with patch.object(reader, 'verify_build', return_value=({'ci': None}, {reader.HOST: binary}, fixtures)), \
+                patch.object(reader.public_c, 'capture_case', side_effect=capture):
+            reader.run(self.output, self.supply, [], lane, sealed, matrix.Originals([]))
+            self.assertEqual(lane['status'], 'pass')
+
+            def check():
+                ci_targeted.LaneReplay(self.supply, sealed, {}).check(lane, self.output)
+
+            check()
+            row = lane['cases'][reader.EXECUTION]
+            for change in (dict(argv=[]), dict(timed_out=True), dict(exit_code=1)):
+                with patch.dict(row['command'], change), self.assertRaises(ValueError):
+                    check()
+            with patch.dict(lane, cases={}), self.assertRaises(ValueError):
+                check()
+            stdout = Path(row['command']['stdout_log'])
+            stdout.write_bytes(b'x' * len(reader.SUCCESS))
+            row['raw']['stdout'] = identity(stdout)
+            with self.assertRaises(ValueError):
+                check()
+
+    def test_targeted_oracle_rechecks_selected_suites_and_case_observations(self):
+        target = 'win-x64'
+        suites = m3_groups.oracle_suites('engine', target)
+        cases = {suite: {} for suite in suites}
+        passed = []
+        for name, contract in matrix.catalog()['cases'].items():
+            route = contract['route']
+            if target in contract['applicable'] and route and route['suite'] in suites:
+                cases[route['suite']].update(dict.fromkeys(route['cases'], 'pass'))
+                if not contract.get('c_route') and not contract.get('native_route'):
+                    passed.append(name)
+        cli = self.supply / 'qaplet.com'
+        cli.parent.mkdir()
+        cli.write_bytes(b'cli')
+        sealed = dict(schema=matrix.CI_SUPPLY, primary_artifacts=[identity(cli)], status='pass')
+        write_json(self.supply / 'lineage.json', sealed)
+        handoff = identity(self.supply / 'lineage.json')
+        write_json(self.root / 'signed.json', {})
+        acquired = identity(self.root / 'signed.json')
+        index = self.output / 'oracle/index.json'
+        selection, result = self.output / 'selection.json', self.output / 'matrix.json'
+        statuses = dict.fromkeys(suites, 'pass')
+        host = dict(os='Windows', cpu='x86_64', execution_arch='x86_64', execution_mode='native', kernel='10', page_size=4096)
+        write_json(index, dict(target=target, host=host, cli=identity(cli), loader=None, acquisition=acquired,
+                               handoff=handoff, suites=dict.fromkeys(suites), suite_statuses=statuses))
+        write_json(selection, dict(schema='qaplet-m3-native-selection.v1', handoff=handoff,
+                                   oracle_acquisition=acquired, native={target: {'oracle': identity(index)}}))
+        driver = [sys.executable, str(ROOT / 'scripts/m3_native_matrix.py')]
+        collect = [*driver, 'oracle', '--target', target, '--output-dir', str(index.parent), '--handoff', handoff['path']]
+        for suite in suites:
+            collect.extend(('--suite', suite))
+        evaluate = [*driver, 'evaluate', '--selection', str(selection), '--report', str(result)]
+        lane = dict(target=target, feedback_group='engine', result=identity(index), lineage=handoff, exit_code=0,
+                    invocations=[dict(argv=collect, exit_code=0), dict(argv=evaluate, exit_code=1)],
+                    oracle_suites=statuses, verified_cases=passed)
+        row = dict(target=target, oracle=dict(errors={}, replayed_suites=cases), cases={'pass': passed, 'nonpassing': {}})
+
+        def check():
+            write_json(result, dict(scope='ci-partial', status='incomplete', native=[row], selection=identity(selection)))
+            lane['raw_replay'] = identity(result)
+            ci_targeted.check_oracle(lane, self.output, matrix.Originals([]), sealed, acquired)
+
+        def observations(originals, reference, suite, *args, **kwargs):
+            return {name: dict(status=status) for name, status in cases[suite].items()}
+
+        with patch.object(matrix, 'oracle_suite', side_effect=observations):
+            check()
+            with patch.dict(lane, verified_cases=passed[:-1]), self.assertRaises(ValueError):
+                check()
+            with patch.dict(lane['invocations'][1], exit_code=0), self.assertRaises(ValueError):
+                check()
+            with patch.dict(lane, oracle_suites={}), self.assertRaises(ValueError):
+                check()
+            observed = cases[suites[0]]
+            with patch.dict(observed, {next(iter(observed)): 'not_run'}), self.assertRaises(ValueError):
+                check()
+            observed.pop(next(iter(observed)))
+            with self.assertRaises((KeyError, ValueError)):
+                check()
 
     def test_missing_supply_and_missing_inputs_fail_and_keep_all_results(self):
         command = [sys.executable, '-B', str(ROOT / 'scripts/m3_ci.py'), 'groups', '--groups', 'files,applications',
@@ -296,7 +412,7 @@ class GroupContracts(unittest.TestCase):
             return 1
 
         def public(output, supply, loader, report, lineage, originals):
-            report.update(status='pass', cases={'fixture': {}})
+            report.update(status='pass', cases={'fixture': {}}, replay={'ordinary': {'fixture': {'status': 'pass'}}})
 
         public_cases = {lane: SimpleNamespace(run=public) for lane in m3_groups.LANES['files'] if lane != 'oracle'}
         with patch.object(m3_ci, 'native_supply', self.native_supply), patch.dict(m3_ci.NATIVE_PUBLIC_CASES, public_cases), \

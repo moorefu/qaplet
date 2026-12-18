@@ -11,7 +11,7 @@ from m3_native_matrix import (BOOTSTRAP, CHECKPOINTS_ORACLE, CHILD_PROCESS, CURR
 import m3_stream_oracle
 import m3_sync_files
 from startup import ci_facts
-from workflow_support import identity, now, read_json, write_json
+from workflow_support import identity, now, parse_evidence_json, write_json
 
 
 TARGETS = ('linux-x64', 'win-x64')
@@ -132,9 +132,23 @@ def check_console(records):
         raise ValueError('Missing, duplicate or failing Windows console CLI observation')
 
 
+def check_public_replay(scope, target, replay):
+    # These readers return flat case maps. Other consumers group observations
+    # by contract type, including controlled and ordinary cases.
+    if scope == 'format-c':
+        from m3_format_c import applicable_cases
+        outcomes = [replay[name] for name in applicable_cases(target)]
+    elif scope == 'typed-capabilities':
+        outcomes = [replay['compiler']]
+    else:
+        outcomes = [item for cases in replay.values() for item in cases.values()]
+    if not outcomes or any(item.get('status') != 'pass' for item in outcomes):
+        raise ValueError(f'Incomplete or failed {scope} replay')
+
+
 def record_lane(args, group, result, summary):
     path = args.output / 'lane.json'
-    lane = read_json(path)
+    lane = parse_evidence_json(path.read_bytes())
     result['receipt'] = identity(path)
     if (lane['schema'] != 'qaplet-m3-ci-lane.v1' or lane['scope'] != args.lane
             or lane['target'] != args.target or lane['formal_m3'] is not False or lane['feedback_group'] != group):
@@ -150,15 +164,20 @@ def record_lane(args, group, result, summary):
         result.update(status='not_run' if lane['status'] == 'not_run' else 'fail',
                       reason=lane.get('reason', f'Lane status {lane["status"]}, exit {result["exit_code"]}'))
         return
+    if any(lane.get(key) for key in ('missing_suites', 'missing_cases', 'missing_file')):
+        raise ValueError('Passing lane reports missing evidence')
     if args.target == 'win-x64' and args.lane == 'stdio-c':
         check_console(lane['console_cli'])
     if group == 'endurance':
         development_workload(args.development_profile, args.lane, lane['workload'])
+    elif args.lane not in ('startup', 'oracle', 'commander', 'clack'):
+        check_public_replay(args.lane, args.target, lane['replay'])
     for key in ('source', 'recipe', 'sdk', 'lineage'):
         if not lane[key] or summary.setdefault(key, lane[key]) != lane[key]:
             raise ValueError(f'Inconsistent lane {key}')
     summary.setdefault('host', lane['host'])
     result['status'] = 'pass'
+    return lane
 
 
 def run(args, run_lane):

@@ -1,13 +1,18 @@
 # SPDX-License-Identifier: MIT
 """Bind targeted M3 lane receipts to the uploaded originals without replaying products."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
+import sys
+from types import SimpleNamespace
 
 from ci_full import require
 import ci_profiles
-from m3_groups import development_workload, target_lanes
+import m3_groups
+from m3_groups import target_lanes
+import m3_native_matrix as matrix
 from node_oracle import TARGETS
 from startup import ci_facts
 from workflow_support import identity, parse_evidence_json, write_json
@@ -80,7 +85,7 @@ def check_crypto(receipt, output, expected, supply, sealed):
         prefix = [observed["path"]]
     checks = receipt.get("crypto_preview", {})
     names = ("app-host.com", *CRYPTO_APPS)
-    require(set(checks) == set(names), "Incomplete Crypto executions")
+    require(CRYPTO_APPS and set(checks) == set(names), "Incomplete Crypto executions")
     manifest = "".join(digest(checks[n]["sha256"]) + "  " + n + "\n" for n in names)
     require(hashlib.sha256(manifest.encode("ascii")).hexdigest() == expected, "Wrong Crypto execution manifest")
     for name, value in CRYPTO_APPS.items():
@@ -96,7 +101,229 @@ def check_crypto(receipt, output, expected, supply, sealed):
                 and not stderr.stat().st_size, "Failed Crypto execution " + name)
 
 
+def child_result(receipt, key, path):
+    require(receipt.get(key) == identity(path), "Wrong targeted original " + str(path))
+    return parse_evidence_json(path.read_bytes())
+
+
+def check_invocations(receipt, script, steps):
+    require(type(receipt.get("exit_code")) is int and receipt["exit_code"] == 0,
+            "Unsuccessful targeted driver")
+    for command, (operation, code, flags) in zip(receipt["invocations"], steps, strict=True):
+        argv = command["argv"]
+        require(type(command["exit_code"]) is int and command["exit_code"] == code
+                and argv[:3] == [sys.executable, str(matrix.ROOT / "scripts" / script), operation],
+                "Wrong targeted command or exit")
+        for flag, value in flags.items():
+            require(argv.count(flag) == 1 and argv[argv.index(flag) + 1] == str(value),
+                    "Wrong targeted command argument " + flag)
+
+
+def check_startup(receipt, output, supply, sealed):
+    import startup
+    from foundation import decode
+    from m3_ci import BOOTSTRAP, require_identity
+
+    build = supply / BOOTSTRAP
+    path = output / "startup.json"
+    check_invocations(receipt, "startup.py", [("run", 0, {"--build-report": build, "--report": path,
+                                                        "--artifact-dir": supply / "startup/artifacts"})])
+    item = child_result(receipt, "result", path)
+    require(item["status"] == "pass" and item["controlled_probe"] is False
+            and item["ci"] == receipt["ci"] and item["host"] == receipt["host"]
+            and item["producer_report"] == require_identity(build, sealed["bootstrap"]),
+            "Wrong targeted startup source")
+    artifacts = {entry["name"]: entry for entry in parse_evidence_json(build.read_bytes())["artifacts"]}
+    try:
+        startup.validate_startup(item, artifacts)
+    except startup.BuildError as error:
+        raise ValueError(str(error)) from error
+    prefix = []
+    if receipt["target"] != "win-x64":
+        loader = receipt["loader"]
+        if receipt["target"] == "linux-arm64" and receipt["host"]["page_size"] != 65536:
+            selected = require_identity(supply / "official-arm64/ape-aarch64.elf", sealed["official_arm_loader"])
+        else:
+            manifest = supply / "loaders/helpers.json"
+            require_identity(manifest, sealed["loaders"])
+            entry, = [h for h in parse_evidence_json(manifest.read_bytes())["helpers"]
+                      if (h["os"], h["arch"]) == TARGETS[receipt["target"]]]
+            selected = require_identity(manifest.parent / entry["file"], entry)
+        require(selected.items() <= loader.items() and selected.items() <= item["loader"].items()
+                and item["loader"]["sha256_after"] == loader["sha256"], "Wrong startup loader")
+        prefix.append(loader["path"])
+    directory = Path(item["evidence_directory"])
+    require(directory.parent == output / "evidence", "Wrong startup capture directory")
+    for case, (case_id, name, arguments, _) in zip(item["cases"], startup.CASES, strict=True):
+        command, = case["commands"]
+        binary = require_identity(supply / "startup/artifacts" / (name + ".com"), artifacts[name])
+        require(case["case_id"] == case_id and binary.items() <= case["artifact"].items()
+                and command["argv"] == [*prefix, binary["path"], *arguments]
+                and type(command["exit_code"]) is int and command["timed_out"] is False
+                and case["actual"]["timed_out"] is False, "Wrong startup command " + case_id)
+        for stream in ("stdout", "stderr"):
+            log = directory / f"{case_id}.{stream}.log"
+            require(command[stream + "_log"] == str(log) and decode(log.read_bytes()) == case["actual"][stream],
+                    "Wrong startup output " + case_id)
+
+
+def check_workload(receipt, output, supply_map):
+    import sdk_node_endurance as endurance
+
+    run = output / "run/report.json"
+    verified = output / "verified.json"
+    profile, mode = receipt["validation_profile"], receipt["scope"]
+    role = {"--development-profile": profile}
+    check_invocations(receipt, "sdk_node_endurance.py", [
+        ("run", 0, {**role, "--mode": mode, "--count": receipt["workload"]["count"], "--output-dir": run.parent}),
+        ("verify-run", 0, {**role, "--run": run, "--report": verified, "--expect-source": receipt["source"],
+                           "--expect-handoff": receipt["lineage"]["sha256"]})])
+    result = child_result(receipt, "result", verified)
+    actual = endurance.inspect_run(run, endurance.path_resolver([supply_map]), expected_source=receipt["source"],
+                                   expected_handoff=receipt["lineage"]["sha256"], development_profile=profile)
+    require(result == actual and all(actual[key] == receipt[key] for key in ("source", "sdk", "recipe"))
+            and all(actual["host"][key] == receipt["host"][key] for key in ("os", "execution_arch", "page_size"))
+            and m3_groups.development_workload(profile, mode, actual) == receipt["workload"],
+            "Wrong targeted workload replay")
+
+
+def check_oracle(receipt, output, originals, sealed, acquisition):
+    target = receipt["target"]
+    suites = m3_groups.oracle_suites(receipt["feedback_group"], target)
+    statuses = dict.fromkeys(suites, "pass")
+    selection = output / "selection.json"
+    check_invocations(receipt, "m3_native_matrix.py", [
+        ("oracle", 0, {"--target": target, "--output-dir": output / "oracle",
+                       "--handoff": receipt["lineage"]["path"]}),
+        # The matrix is deliberately partial for a single selected group.
+        ("evaluate", 1, {"--selection": selection, "--report": output / "matrix.json"})])
+    argv = receipt["invocations"][0]["argv"]
+    index = child_result(receipt, "result", output / "oracle/index.json")
+    require([argv[i + 1] for i, arg in enumerate(argv) if arg == "--suite"] == suites
+            and receipt["oracle_suites"] == index["suite_statuses"] == statuses
+            and index["suites"].keys() == statuses.keys() and index.get("scope") is None
+            and index["handoff"] == receipt["lineage"] and index["acquisition"] == acquisition,
+            "Wrong targeted Oracle suite selection")
+    replay = child_result(receipt, "raw_replay", output / "matrix.json")
+    require(replay["scope"] == "ci-partial" and replay["status"] == "incomplete" and "error" not in replay
+            and replay["selection"] == identity(selection)
+            and parse_evidence_json(selection.read_bytes()) == dict(schema="qaplet-m3-native-selection.v1",
+                handoff=receipt["lineage"], oracle_acquisition=acquisition, native={target: {"oracle": receipt["result"]}}),
+            "Wrong targeted Oracle replay")
+    row, = [r for r in replay["native"] if r["target"] == target]
+    inventory = matrix.catalog()
+    slot, = [r for r in inventory["native"] if r["target"] == target]
+    actual = {"cases": {"not_run": list(slot["case_ids"]), "pass": [], "nonpassing": {}}}
+    matrix.replay_target_oracle(originals, receipt["result"], target, receipt["lineage"], sealed,
+                                inventory, actual, acquisition)
+    m3_groups.check_observations(target, inventory, suites, actual, {})
+    observed = actual["oracle"]
+    require(not row.get("oracle_error") and not observed["errors"] and not actual["cases"]["nonpassing"]
+            and row["oracle"]["replayed_suites"] == observed["replayed_suites"]
+            and row["cases"]["pass"] == receipt["verified_cases"] == actual["cases"]["pass"]
+            and receipt["verified_cases"] and not row["oracle"]["errors"] and not row["cases"]["nonpassing"]
+            and observed["replayed_suites"].keys() == statuses.keys()
+            and all(cases and set(cases.values()) == {"pass"} for cases in observed["replayed_suites"].values()),
+            "Incomplete targeted Oracle executions")
+
+
+def check_console(records, output, cli):
+    from sdk_cli import digest as stream_digest
+
+    commands = []
+    for case in records["cases"]:
+        name = case["case_id"]
+        if name.startswith("qaplet-cli."):
+            command, = case["commands"]
+            commands.append(command)
+            require(command["argv"][0] == str(cli) and command["timed_out"] is False
+                    and type(command["exit_code"]) is int and command["exit_code"] == case["expected"]["exit_code"],
+                    "Wrong Windows CLI execution")
+            for stream in ("stdout", "stderr"):
+                log = Path(command[stream + "_log"])
+                require(log.resolve().is_relative_to(output) and stream_digest(log.read_bytes()) ==
+                        case["actual"][stream] == case["expected"][stream], "Wrong Windows CLI output")
+            continue
+        cwd = output / name
+        trace = case["trace"]
+        require(case["cwd"] == str(cwd) and case["artifact"] == identity(cli), "Wrong console CLI")
+        if name.startswith("windows-console-"):
+            require(trace == parse_evidence_json((cwd / "console.json").read_bytes())
+                    and not trace["supervisor_killed"] and trace["terminal_restored"] and trace["borrower_usable"]
+                    and b"windows-cli-pass" in (cwd / "screen.bin").read_bytes(), "Failed private console")
+        else:
+            raw = (cwd / "conpty.stdout.log").read_bytes()
+            title = b"\x1b]0;" + sys.executable.encode("utf-8")
+            raw = raw.replace(title + b"\x07", b"").replace(title + b"\x1b\\", b"")
+            raw = raw.replace(b"\x1b[?25h", b"").replace(b"\x1b[?25l", b"")
+            require(trace["exit_code"] == 0 and trace["timed_out"] is False and not trace["error"]
+                    and all(trace["cleanup"].values()) and str(cli) in trace["argv"]
+                    and b"windows-cli-pass" in raw and b"tty:borrower" in raw, "Failed ConPTY CLI")
+    require(commands == records["commands"], "Wrong console commands")
+
+
+class LaneReplay:
+    """Read each selected operation's originals on the host that ran it."""
+
+    def __init__(self, supply, sealed, provided):
+        self.supply = supply
+        self.sealed = sealed
+        self.inputs = {key: Path(value) for key, value in provided.items()}
+        source = matrix.recorded_path(sealed["supplier"]["path"]).parent.parent
+        self.supply_map = f"{source}={supply.as_posix()}"
+        self.originals = matrix.Originals([self.supply_map])
+        self.acquisition = None
+
+    def signed_inputs(self):
+        if not self.acquisition:
+            from m3_signals_cli import map_signed_originals
+            source = self.inputs["oracle_receipt"]
+            self.acquisition = identity(source)
+            map_signed_originals(self.originals, source, self.inputs["oracle_cache"])
+            lock = self.originals.read(self.acquisition)["lock"]["path"]
+            roots = {self.sealed["workspace"], str(matrix.recorded_path(lock).parent.parent)}
+            self.originals.maps.extend((root, matrix.ROOT.as_posix()) for root in sorted(roots))
+            self.originals.maps.sort(key=lambda pair: len(pair[0]), reverse=True)
+        return self.acquisition
+
+    def check(self, receipt, output):
+        import m3_ci
+        import m3_application_evidence as applications
+
+        lane, target = receipt["scope"], receipt["target"]
+        if lane == "startup":
+            return check_startup(receipt, output, self.supply, self.sealed)
+        if lane in m3_groups.LANES["endurance"]:
+            return check_workload(receipt, output, self.supply_map)
+        if lane == "oracle":
+            return check_oracle(receipt, output, self.originals, self.sealed, self.signed_inputs())
+        if lane in applications.LANES:
+            selection = dict(handoff=receipt["lineage"], oracle_acquisition=self.signed_inputs(),
+                             npm_acquisition=identity(self.inputs["npm_receipt"]))
+            producer = self.originals.read(self.sealed["supplier"])
+            inputs = applications.read_inputs(self.originals, selection, self.sealed, producer)
+            replay = applications.replay(self.originals, identity(output / "lane.json"), lane, target,
+                                         selection, self.sealed, producer, inputs)
+            require(replay["status"] == "pass" and replay["verified_cases"], "Missing application executions")
+            return
+        readers = {**m3_ci.NATIVE_PUBLIC_CASES, "signals-cli": m3_ci.m3_signals_cli,
+                   "numeric-nan-profile": m3_ci.m3_numeric_nan_profile, "typed-capabilities": m3_ci.m3_typed_capabilities}
+        require(receipt.get("evidence_directory") == str(output) and receipt.get("workspace") == str(matrix.ROOT),
+                "Wrong targeted public evidence directory")
+        kwargs = {}
+        if lane in ("numeric-nan-profile", "package-cache-files", "typed-capabilities"):
+            kwargs["acquisition"] = self.signed_inputs()
+        if lane == "typed-capabilities":
+            kwargs.update(typescript_acquisition=identity(self.inputs["typescript_receipt"]),
+                          typescript_archive=identity(self.inputs["typescript_archive"]))
+        replay = readers[lane].replay(self.originals, receipt, receipt["lineage"], self.sealed, target, **kwargs)
+        require(json.loads(json.dumps(replay)) == receipt["replay"], "Targeted raw replay differs for " + lane)
+        if lane == "stdio-c" and target == "win-x64":
+            check_console(receipt["console_cli"], output, self.supply / m3_ci.CLI)
+
+
 def summarize(root, jobs, target, runner, archive_id, archive_digest):
+    root = root.resolve()
     ci = ci_facts()
     require(ci and ci["runner_os"] == ("macOS" if target.startswith("darwin-") else TARGETS[target][0])
             and ci["runner_arch"] == ("ARM64" if target.endswith("-arm64") else "X64"),
@@ -122,20 +349,28 @@ def summarize(root, jobs, target, runner, archive_id, archive_digest):
             "Incomplete or mismatched targeted groups")
     if summary["crypto"]:
         require("engine/startup" in expected, "Missing Crypto startup lane")
+    replay = LaneReplay(root / "supply", sealed, report["provided_inputs"])
     receipts = {}
     for name, (group, lane) in expected.items():
         lane_path = results / name / "lane.json"
         row = report["lanes"][name]
-        receipt = parse_evidence_json(lane_path.read_bytes())
-        require(row["group"] == group and row["lane"] == lane and row["status"] == "pass"
-                and type(row["exit_code"]) is int and row["exit_code"] == 0 and row["receipt"] == identity(lane_path)
-                and receipt["formal_m3"] is False and receipt.items() >= dict(
-                    **common, schema="qaplet-m3-ci-lane.v1", scope=lane, feedback_group=group).items(),
-                "Incomplete or mismatched targeted lane " + name)
-        if summary["crypto"] and name == "engine/startup":
-            check_crypto(receipt, lane_path.parent, summary["crypto"], root / "supply", sealed)
-        if group == "endurance":
-            development_workload(summary["validation_profile"], lane, receipt["workload"])
+        args = SimpleNamespace(output=lane_path.parent, lane=lane, target=target,
+                               development_profile=summary["validation_profile"], policy_version=ci_profiles.VERSION,
+                               plan_scope=summary["plan_scope"], plan_id=summary["plan_id"])
+        observed = dict(group=group, lane=lane, exit_code=0)
+        try:
+            receipt = m3_groups.record_lane(args, group, observed, common.copy())
+            require(receipt and common.items() <= receipt.items() and type(row["exit_code"]) is int
+                    and observed.items() <= row.items(), "Incomplete or mismatched targeted lane " + name)
+            host = receipt["host"]
+            require((host["os"], host["execution_arch"]) == TARGETS[target] and host["runner_label"] == runner
+                    and host["execution_mode"] == "native" and host["cpu"] == host["execution_arch"],
+                    "Wrong targeted execution host")
+            if summary["crypto"] and name == "engine/startup":
+                check_crypto(receipt, lane_path.parent, summary["crypto"], root / "supply", sealed)
+            replay.check(receipt, lane_path.parent)
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as error:
+            raise ValueError(f"Invalid targeted evidence for {name}: {error}") from error
         receipts[name] = row["receipt"]["sha256"]
     require(re.fullmatch("[1-9][0-9]*", archive_id), "Missing targeted result archive")
     return dict(summary, lanes=receipts, report=identity(path)["sha256"], archive_id=archive_id,
