@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Strict replay of public observations from the Node workload Host."""
+import io
 import json
 from pathlib import Path
 import stat
@@ -7,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import sdk_node_endurance as endurance
 from input_lock import InputLock
 from node_oracle import DARWIN_PS
 from sdk_node_endurance import (FIXTURE, HOST, PERSISTENT, QUIET, ROOT, SOURCE, Barriers, check_open_identity,
@@ -19,6 +22,15 @@ from workflow_support import identity
 
 
 class EnduranceLaunch(unittest.TestCase):
+    def test_immutable_supply_refuses_to_repair_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            host = Path(directory) / 'host'
+            host.touch()
+            with patch('os.access', return_value=False), patch.object(Path, 'chmod') as chmod:
+                with self.assertRaisesRegex(ValueError, 'immutable supply'):
+                    endurance.prepare_executable(host, immutable_supply=True)
+                chmod.assert_not_called()
+
     def test_controlled_workflow_requires_matching_producer_archive_and_commit(self):
         supplier = dict(path='/out/sdk-build.json')
         archive = dict(sha256='b' * 64, size_bytes=123)
@@ -101,6 +113,165 @@ class EnduranceLaunch(unittest.TestCase):
                                       capture_output=True, text=True, timeout=30)
             self.assertEqual(repeated.returncode, 0, repeated.stdout + repeated.stderr)
             self.assertEqual(host.stat().st_ctime_ns, status_change)
+
+
+class DevelopmentProfiles(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.raw, self.progress, self.stdout = (self.root / name for name in ('barriers', 'progress', 'stdout'))
+
+    def cycles(self, mode, count):
+        process = dict(process_id=42, owner_thread_id=43)
+        ready = dict(process, type='ready', phase=mode, completed=0, requested=count,
+                     application_id=0, at_ms=100, elapsed_ms=0)
+        final = dict(ready, type='final', phase='complete', completed=count,
+                     at_ms=100 + (count + 3) * 5, elapsed_ms=(count + 3) * 5)
+        self.progress.write_text(json.dumps(ready) + '\n' + json.dumps(final) + '\n', encoding='utf-8')
+        mixed = mode == 'mixed'
+        self.stdout.write_bytes(b'stdio\n' * (count + 3) if mixed else b'')
+        quiet = dict.fromkeys(QUIET + PERSISTENT + ('tokens', 'engine', 'stream_objects', 'backing_bytes'), 0)
+        rows = []
+        for i in range(count + 3):
+            if i == 3:
+                rows.append(dict(type='os-baseline', source='GetProcessHandleCount+Toolhelp32Threads',
+                                 handles=5, threads=1))
+            app = dict(process, application_id=i + 1)
+            start = 100 + i * 5
+            outcome = i % 3 if mixed else 3
+            if mixed:
+                if outcome == 1:
+                    rows.append(dict(app, type='retained', phase='cancel', batch=1, at_ms=start,
+                                     work_code=28, physical_pending=1, pending_handoff=1,
+                                     charged_operations=1, charged_bytes=65537, competing_code=24))
+                rows.append(dict(quiet, **app, type='batch', phase=('load', 'cancel', 'error')[outcome],
+                                 batch=1, at_ms=start + 1, elapsed_ms=1, previous_events=0, accepted=8, consumed=8,
+                                 rejected=3, marks=31, bounded_queue=8, reliable_handoff=1, child_retired=1,
+                                 lifecycle=0, application=1, application_reason=0, root_settled=0, started=1,
+                                 ledger=1, active_ms=120000, dispatch_limit=500000, total_timeout_ms=0, dispatches=1))
+            state = dict(quiet, **app, application=2, application_reason=6, exit_code=0, started=1,
+                         ledger=0, accepted=9 if mixed else 1, consumed=9 if mixed else 1)
+            rows.extend([
+                dict(state, type='finished', lifecycle=0, root_settled=1, hooks=['beforeExit', 'exit'], at_ms=start + 2),
+                dict(state, type='quiescent', lifecycle=4, native_state=2, at_ms=start + 3),
+                dict(app, type='cycle', phase='warmup' if i < 3 else 'measured', index=i + 1 if i < 3 else i - 2,
+                     outcome=outcome, handles=5, threads=1, elapsed_ms=5),
+            ])
+        return rows
+
+    def replay(self, rows, mode, count):
+        self.raw.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+        return verify_logs(self.raw, self.progress, self.stdout, mode, count, 0, 'Windows')
+
+    def test_actual_counts_timings_and_mixed_branches_exclude_warmup(self):
+        for profile, lifecycle, mixed in [('fast', 3, 3), ('integration', 5, 6), ('full', 10, 12)]:
+            for mode, count in [('lifecycle', lifecycle), ('mixed', mixed)]:
+                with self.subTest(profile=profile, mode=mode):
+                    endurance.check_workload('development', mode, count, 0, profile)
+                    result = self.replay(self.cycles(mode, count), mode, count)
+                    self.assertEqual((result['warmup_count'], result['warmup_ms']), (3, 15))
+                    self.assertEqual((result['count'], result['measured_ms']), (count, count * 5))
+                    for phase in ('load', 'cancel', 'error'):
+                        self.assertEqual(result['measured_workloads'][phase], count // 3 if mode == 'mixed' else 0)
+                        self.assertEqual(result['workloads'][phase], count // 3 + 1 if mode == 'mixed' else 0)
+                    for wrong in [count - 1, count + 1]:
+                        with self.assertRaises(ValueError):
+                            endurance.check_workload('development', mode, wrong, 0, profile)
+
+    def test_mixed_requires_the_actual_measured_path_and_continuous_process(self):
+        rows = self.cycles('mixed', 3)
+        for kind, change in [('batch', dict(phase='load')), ('retained', dict(physical_pending=0)),
+                             ('cycle', dict(phase='warmup')), ('cycle', dict(process_id=43)),
+                             ('cycle', dict(elapsed_ms=99)), ('cycle', dict(handles=6)),
+                             ('quiescent', dict(tokens=1))]:
+            broken = [dict(row) for row in rows]
+            next(row for row in reversed(broken) if row['type'] == kind).update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.replay(broken, 'mixed', 3)
+        for broken in [rows[:-1], rows + rows, rows[4:]]:
+            with self.assertRaises(ValueError):
+                self.replay(broken, 'mixed', 3)
+
+    def test_profile_is_selected_independently_of_the_receipt(self):
+        path = self.root / 'report.json'
+        receipt = dict(schema='qaplet-node-endurance-run.v1', status='observed', scope='development',
+                       policy_version=3, validation_profile='full', mode='lifecycle', requested=10, phase_ms=0)
+        path.write_text(json.dumps(receipt), encoding='utf-8')
+        for options in [{}, dict(allow_short=True), dict(development_profile='fast'),
+                        dict(development_profile='full', allow_short=True)]:
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, 'profile differs'):
+                inspect_run(path, Path, **options)
+        for change in [dict(scope='sensitivity'), dict(scope='platform'), dict(requested=1000),
+                       dict(policy_version=2), dict(mode='soak')]:
+            path.write_text(json.dumps(dict(receipt, **change)), encoding='utf-8')
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                inspect_run(path, Path, development_profile='full')
+        for mode, count in [('lifecycle', 10), ('lifecycle', 999), ('mixed', 99)]:
+            with self.assertRaises(ValueError):
+                endurance.check_workload('platform', mode, count, 0, None)
+
+    def test_development_cli_replays_the_selected_host_and_rejects_failed_cleanup(self):
+        def supply_file(name, data):
+            path = self.root / name
+            path.write_bytes(data)
+            return identity(path)
+
+        def record(name, **fields):
+            return supply_file(name, json.dumps(fields).encode())
+
+        lock = InputLock().identity()
+        product = dict(source='a' * 40, recipe='b' * 64, sdk='c' * 64)
+        supplier = record('supplier', input_lock=lock, sdk_recipe=dict(git_commit=product['source'],
+                                                                      sha256=product['recipe']))
+        archive = supply_file('sdk.zip', b'supply fixture')
+        handoff = record('handoff', **product, supplier=supplier, archive=archive, status='pass')
+        host = supply_file(HOST + '.com', b'launch fixture')
+        producer = record('producer', **product, schema='qaplet-node-endurance-build.v1', status='pass',
+                          input_lock=lock, host=dict(os='Linux'), host_artifact=dict(host, audit=dict(status='pass')),
+                          host_source=supply_file(SOURCE.name, SOURCE.read_bytes()),
+                          fixture=supply_file(FIXTURE.name, FIXTURE.read_bytes()), cli=supply_file('cli', b'cli'),
+                          supplier=supplier, handoff=handoff, archive=archive)
+        system = dict(os='Windows', execution_arch='x86_64', execution_mode='native', kernel='NT', page_size=4096)
+        work = self.root / 'run'
+        run = ['sdk_node_endurance.py', 'run', '--producer', producer['path'], '--output-dir', str(work),
+               '--mode', 'mixed', '--count', '3', '--development-profile', 'fast']
+        report = work / 'report.json'
+        verified = self.root / 'verified.json'
+        replay = ['sdk_node_endurance.py', 'verify-run', '--run', str(report), '--report', str(verified),
+                  '--development-profile', 'fast', '--expect-source', product['source'],
+                  '--expect-handoff', handoff['sha256']]
+        for argv in [run + ['--platform'], run + ['--short'], replay + ['--allow-short']]:
+            with patch.object(sys, 'argv', argv), patch.object(sys, 'stderr', io.StringIO()), self.assertRaises(SystemExit):
+                endurance.main()
+
+        def launch(argv, *args, cwd, stdio):
+            self.assertEqual(argv[-3:], ['mixed', '3', '0'])
+            self.assertEqual(stdio, 'regular-files')
+            rows = self.cycles('mixed', 3)
+            (cwd / 'barriers.ndjson').write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+            (cwd / 'progress.ndjson').write_bytes(self.progress.read_bytes())
+            (cwd / 'output.bin').touch()
+            cleanup = dict(scope='owned non-breakaway Job', created_suspended=True, assigned_before_resume=True,
+                           active_processes=0, complete=True, retained_processes_before_cleanup=0)
+            return dict(argv=argv, cwd=str(cwd), exit_code=0, timed_out=False, supervisor_reason=None, pid=42,
+                        supervisor_cleanup=cleanup, parent_fstat_regular=[True] * 3, capture=dict(truncated=False),
+                        stdout_log=str(self.stdout), stderr_log=supply_file('stderr', b'')['path'])
+
+        with patch.object(sys, 'argv', run), patch.object(endurance, 'measured_host', return_value=system), \
+                patch.object(endurance, 'supervised', launch), patch.object(endurance, 'time') as clock:
+            clock.monotonic.side_effect = [1, 1.1]
+            self.assertEqual(endurance.main(), 0)
+        with patch.object(sys, 'argv', replay):
+            self.assertEqual(endurance.main(), 0)
+        result = json.loads(verified.read_bytes())
+        self.assertEqual((result['scope'], result['validation_profile'], result['count']), ('development', 'fast', 3))
+        self.assertIs(result['release_ready'], False)
+        receipt = json.loads(report.read_bytes())
+        receipt['command']['supervisor_cleanup']['retained_processes_before_cleanup'] = 1
+        report.write_text(json.dumps(receipt), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'supervisor'):
+            inspect_run(report, Path, development_profile='fast')
 
 
 class EnduranceTiming(unittest.TestCase):
