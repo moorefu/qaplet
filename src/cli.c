@@ -3,6 +3,10 @@
 #include "qaplet.h"
 #ifdef QAPLET_PORTABLE
 #include "qjb_app.h"
+#ifdef QAPLET_BUILDER
+#include "qjb_build.h"
+#include "qjb_template.h"
+#endif
 #endif
 #include "version_generated.h"
 /* Product-private drive boundary; this is not an Embed SDK API. It uses run's
@@ -850,7 +854,77 @@ static qaplet_code output_result(const qaplet_result *result) {
 }
 static void report_error(const char *message) {write_output(2,message,strlen(message));}
 
+#ifdef QAPLET_PORTABLE
+static int print_package(const char *text) {
+  return write_output(1, text, strlen(text)) != QAPLET_OK;
+}
+
+static int describe_package(int argc, char **argv) {
+  int inspect = !strcmp(argv[1], "inspect");
+  if (!install_interrupts()) { report_error("qaplet: interrupt setup failed\n"); return finish(1); }
+  if ((argc != 3 && argc != 4) || !*argv[2] || argv[2][0] == '-' ||
+      (argc == 4 && strcmp(argv[3], inspect ? "--json" : "--portable"))) return invalid_arguments();
+  qjb_app *app;
+  const char *reason;
+  qaplet_code status = qjb_app_open(argv[2], 0, &app, &reason);
+  if (status) {
+    const char *category = status == QAPLET_IO_ERROR ? "ERR_QJB_IO" :
+                           status == QAPLET_MODULE_LOAD && !strcmp(reason, "Invalid or unsupported QJB index") ? "ERR_QJB_FORMAT" :
+                           status == QAPLET_MODULE_LOAD ? "ERR_QJB_INTEGRITY" :
+                           status == QAPLET_UNSUPPORTED ? "ERR_QJB_MANIFEST" : "ERR_QJB_LIMIT";
+    report_error(category); report_error(": "); report_error(reason); report_error("\n");
+    return finish(1);
+  }
+  int error = qjb_app_describe(app, inspect, inspect && argc == 4, print_package);
+  qjb_app_close(app);
+  if (error) report_error("ERR_QJB_IO: cannot read or write package description\n");
+  return finish(error ? 1 : 0);
+}
+#endif
+
+#ifdef QAPLET_BUILDER
+static int build_application(int argc, char **argv) {
+  if (!install_interrupts()) { report_error("qaplet: interrupt setup failed\n"); return finish(1); }
+  int pack = !strcmp(argv[1], "pack");
+  if ((argc < 5 || argc > 13 || !(argc & 1)) || !*argv[2] || argv[2][0] == '-') return invalid_arguments();
+  qjb_options opts = {0};
+  const char *output = NULL;
+  for (int i = 3; i < argc; i += 2) {
+    if (!*argv[i+1] || argv[i+1][0] == '-') return invalid_arguments();
+    if (!strcmp(argv[i], "--entry") && !opts.entry) opts.entry = argv[i+1];
+    else if (!strcmp(argv[i], "--npm") && !opts.npm) opts.npm = argv[i+1];
+    else if (!strcmp(argv[i], "--npm-cache") && !opts.cache) opts.cache = argv[i+1];
+    else if (!strcmp(argv[i], "--tgz") && !opts.tgz) opts.tgz = argv[i+1];
+    else if (!strcmp(argv[i], "-o") && !output) output = argv[i+1];
+    else return invalid_arguments();
+  }
+  if (!output || (!!opts.npm != !!(opts.cache || opts.tgz))) return invalid_arguments();
+  const char *exe = GetProgramExecutableName();
+  char *path = exe ? realpath(exe, NULL) : NULL;
+  char *base = path ? strrchr(path, '/') : NULL;
+  char *host = NULL;
+  if (base) {
+    *base = 0;
+    if (asprintf(&host, "%s/app-host.com", path) < 0) host = NULL;
+  }
+  free(path);
+  const char *error = pack ? qjb_build(argv[2], output, &opts, NULL, NULL) :
+                      host ? qjb_build(argv[2], output, &opts, host, &app_template) :
+                             "Cannot locate application host";
+  free(host);
+  if (error) { report_error("qaplet: "); report_error(error); report_error("\n"); }
+  return finish(error ? 1 : 0);
+}
+#endif
+
 static int run_cli(int argc, char **argv, int embedded) {
+#ifdef QAPLET_BUILDER
+  if (!embedded && argc > 1 && (!strcmp(argv[1], "compile") || !strcmp(argv[1], "pack"))) return build_application(argc, argv);
+#endif
+#ifdef QAPLET_PORTABLE
+  if (!embedded && argc > 1 && (!strcmp(argv[1], "inspect") || !strcmp(argv[1], "verify")))
+    return describe_package(argc, argv);
+#endif
   /* Static supply is usable without a Runtime or an inherited stdin route. */
   if(argc>1 && !strcmp(argv[1],"capabilities")){
     if(!install_interrupts()){report_error("qaplet: interrupt setup failed\n");return finish(1);}
@@ -887,6 +961,16 @@ static int run_cli(int argc, char **argv, int embedded) {
   if (argc-position==1 && !strcmp(argv[position],"--help")) {
     const char *text="Usage: qaplet [--timeout-ms N] [--max-dispatches N] run [--compat=node] <file> [-- args...]\n"
           "       qaplet [--timeout-ms N] [--max-dispatches N] eval --source <text>\n"
+#ifdef QAPLET_PORTABLE
+#ifdef QAPLET_BUILDER
+          "       qaplet pack <directory> [--entry file] -o <file.qjb>\n"
+          "       qaplet compile <directory|file.qjb> [--entry file] -o <app.com>\n"
+          "       For directories: [--npm name --npm-cache dir] [--tgz locked-archive]\n"
+#endif
+          "       qaplet inspect <file.qjb> [--json]\n"
+          "       qaplet verify <file.qjb> [--portable]\n"
+          "       qaplet run <file.qjb> [-- args...]\n"
+#endif
           "       qaplet capabilities --json\n"
           "       qaplet --help | --version\n"
           "run uses ESM; argv contains only args after --. eval uses Script.\n"

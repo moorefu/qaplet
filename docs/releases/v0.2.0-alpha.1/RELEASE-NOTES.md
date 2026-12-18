@@ -1,6 +1,6 @@
 # Qaplet v0.2.0-alpha.1 · Portable Application Preview
 
-This local candidate turns a JavaScript directory and a pinned Commander dependency into a standalone APE. Windows x64 (native) and Linux x64 (full-system QEMU) use 4 KiB pages and consume the same bytes. Windows uses the PE entry point. Linux uses Bash and the embedded APE loader. Forced network isolation on Windows is pending. Embed SDK ABI 1 is unchanged. This kit supplies the CLI and a dedicated application host. It does not ship a new static SDK.
+This pre-release turns a JavaScript directory and a pinned Commander dependency into a standalone APE. Windows x64 (native) and Linux x64 (full-system QEMU) use 4 KiB pages and consume the same bytes. Windows uses the PE entry point. Linux uses Bash and the embedded APE loader. [Windows deployment passed](https://github.com/moorefu/qaplet/actions/runs/50077763945/job/154390754021) with external IPv4 and IPv6 blocked for each tested image. The runner stayed online with an empty PATH for the application. Linux guests had only loopback. Embed SDK ABI 1 is unchanged. This kit supplies the CLI and a dedicated application host. It does not ship a new static SDK.
 
 ## Try the application
 

@@ -28,7 +28,8 @@ enum file_operation {FILE_OPEN=0,FILE_READ=1,FILE_WRITE=2,FILE_CLOSE=3,
   FILE_WHOLE_READ=13,FILE_WHOLE_WRITE=14,FILE_CANCEL=15,
   FILE_STAT=16,FILE_LSTAT=17,FILE_MKDIR=18,FILE_RENAME=19,FILE_UNLINK=20,FILE_ACCESS=21,FILE_EXISTS=22,
   FILE_READDIR=23,FILE_MKDIR_RECURSIVE=24,FILE_RM=25,FILE_REALPATH=26,FILE_METADATA_ASYNC=27,
-  FILE_STREAM_READ=28,FILE_STREAM_WRITE=29,FILE_STREAM_CLOSE=30};
+  FILE_STREAM_READ=28,FILE_STREAM_WRITE=29,FILE_STREAM_CLOSE=30,
+  FILE_IS_RESOURCE=31,FILE_RESOURCE_READ=32,FILE_RESOURCE_LIST=33,FILE_RESOURCE_STAT=34,FILE_RESOURCE_EXISTS=35,FILE_RESOURCE_OPEN=36};
 typedef struct {
   uint32_t windows_error;
   int32_t ntstatus;
@@ -49,6 +50,7 @@ typedef struct file_record {
   uint32_t windows_flags;int held_handles,reserved_handles,directory,view_uncertain,section_uncertain,handle_uncertain;
   int64_t handle,section,cursor,size;
   void *view;size_t view_bytes;
+  const void *resource;  /* immutable, borrowed from the bound provider */
   JSValue stream_close_callback;
   int close_error;
   file_error_origin close_origin;
@@ -187,6 +189,7 @@ static void retire_file_request(qaplet_runtime *r,file_record *file){
 typedef struct {
   file_record *file;
   int flags,numeric,failed,error;
+  int resource;
   file_error_origin origin;
   unsigned mode;
 } file_open_request;
@@ -202,9 +205,9 @@ static qaplet_code reserve_file(qaplet_runtime *r,file_open_request *request,uin
   /* Cosmo 5.1.0 open-nt.c can restrict ReadData on an existing file that
    * appears between its attribute check and OPEN_EXISTING. Use the same
    * non-inheritable native reader for sync, worker and whole-file reads. */
-  if(IsWindows() && !windows_flags && (request->flags&~O_SYNC)==O_RDONLY)
+  if(!request->resource && IsWindows() && !windows_flags && (request->flags&~O_SYNC)==O_RDONLY)
     windows_flags=NODE_EXISTING_READ;
-  unsigned handles=(windows_flags&(NODE_TEMPORARY|NODE_FILEMAP))==(NODE_TEMPORARY|NODE_FILEMAP) ? 2 : 1;
+  unsigned handles=request->resource ? 0 : (windows_flags&(NODE_TEMPORARY|NODE_FILEMAP))==(NODE_TEMPORARY|NODE_FILEMAP) ? 2 : 1;
   pthread_mutex_lock(&r->mutex);
   qaplet_code code=QAPLET_OK;
   if(r->node_files_current>=r->node_resource_limits.file_descriptors || !qaplet_native_handles_room_locked(r,handles) ||
@@ -343,6 +346,25 @@ static void transfer(qaplet_runtime *r,qaplet_work_context *work,file_io_request
   file_error_origin origin=FILE_ERROR_NATIVE;
   int64_t position=request->position;
   size_t length=request->length,done=0;
+  if (f->resource) {
+    /* Async operations share the existing per-record work key. Synchronous
+     * operations have already excluded pending users of the same cursor. */
+    if (writing) { request->error = EROFS; request->origin = FILE_ERROR_ADAPTER; return; }
+    uint64_t at = position < 0 ? f->cursor : position;
+    const qaplet_module_provider *p = r->module_provider;
+    while (done < length && at < (uint64_t)f->size && continue_io(r, work)) {
+      size_t count = length - done;
+      if (count > r->m2_limits.io_block_bytes) count = r->m2_limits.io_block_bytes;
+      if (count > (uint64_t)f->size - at) count = (uint64_t)f->size - at;
+      int error = p->resource_range(p->data, f->resource, at, data + done, count);
+      if (error) { request->error = error; request->origin = FILE_ERROR_ADAPTER; return; }
+      at += count;
+      done += count;
+    }
+    if (position < 0) f->cursor = at;
+    request->transferred = done;
+    return;
+  }
   if(!f->windows_flags && writing && position< -1 && IsWindows()){
     position=lseek(f->fd,0,SEEK_CUR);if(position<0)position=-1;
   }
@@ -387,6 +409,7 @@ static void file_io_worker(qaplet_work_context *work,qaplet_runtime *r,void *pay
     struct stat *st=(void *)(request+1);
     request->origin=FILE_ERROR_NATIVE;
     if(f->uncertain){request->error=EBADF;request->origin=FILE_ERROR_ADAPTER;}
+    else if(f->resource)*st=(struct stat){.st_mode=S_IFREG|0444,.st_nlink=1,.st_size=f->size};
     else if(f->windows_flags){if(windows_stat(f,st,&request->origin))request->error=errno;}
     else if(fstat(f->fd,st)){request->error=errno;request->origin=windows_error_source(request->error,request->origin);}
   }else transfer(r,work,request,(unsigned char *)(request+1));
@@ -523,7 +546,8 @@ static void read_whole(qaplet_work_context *work,qaplet_runtime *r,whole_file_re
   size_t maximum=r->node_resource_limits.whole_file_bytes,block=r->m2_limits.io_block_bytes;
   if(file->uncertain){request->error=EBADF;return;}
   int64_t size=0,cursor=-1;
-  if(file->windows_flags==NODE_EXISTING_READ && !file->directory){
+  if(file->resource){size=file->size;cursor=file->cursor;}
+  else if(file->windows_flags==NODE_EXISTING_READ && !file->directory){
     if(windows_extent(file,&size,&request->origin)){
       request->error=errno;request->syscall="fstat";return;
     }
@@ -569,6 +593,7 @@ static void read_whole(qaplet_work_context *work,qaplet_runtime *r,whole_file_re
 
 static void write_whole(qaplet_work_context *work,qaplet_runtime *r,whole_file_request *request,unsigned char *input){
   file_record *file=request->open.file;
+  if(file->resource){request->error=EROFS;request->origin=FILE_ERROR_ADAPTER;return;}
   size_t remaining=request->input_length;
   while(remaining && !qaplet_work_cancelled(work)){
     file_io_request io={.file=file,.operation=FILE_WRITE,.position=-1,.length=remaining};
@@ -692,9 +717,126 @@ invalid:
   JS_FreeValue(c,backing);
   return JS_EXCEPTION;
 }
+/* Package reads keep the mount borrowed on the runtime thread. No native
+ * handle, background request or mutable view of the archive escapes. */
+typedef struct {
+  qaplet_runtime *runtime;
+  JSValue array;
+  uint32_t count;
+  uint64_t bytes;
+} resource_listing;
+
+static int resource_child(void *opaque, const char *name, size_t length, int directory) {
+  resource_listing *list = opaque;
+  qaplet_runtime *r = list->runtime;
+  JSContext *c = r->context;
+  if (list->count >= r->node_resource_limits.directory_items ||
+      length > r->node_resource_limits.directory_name_bytes - list->bytes)
+    return EFBIG;
+  JSValue entry = JS_NewArray(c);
+  if (JS_IsException(entry)) return -1;
+  JSValue bytes = JS_NewArrayBufferCopy(c, (const uint8_t *)name, length);
+  if (JS_IsException(bytes) ||
+      JS_DefinePropertyValueUint32(c, entry, 0, bytes, JS_PROP_C_W_E) < 0 ||
+      JS_DefinePropertyValueUint32(c, entry, 1, JS_NewUint32(c, directory ? S_IFDIR : S_IFREG), JS_PROP_C_W_E) < 0 ||
+      JS_DefinePropertyValueUint32(c, entry, 2, JS_UNDEFINED, JS_PROP_C_W_E) < 0) {
+    JS_FreeValue(c, entry);
+    return -1;
+  }
+  if (JS_DefinePropertyValueUint32(c, list->array, list->count, entry, JS_PROP_C_W_E) < 0)
+    return -1;
+  ++list->count;
+  list->bytes += length;
+  return 0;
+}
+
+static int mount_url(const char *s) {
+  return !strncasecmp(s, "qjb:", 4) || !strncasecmp(s, "qaplet:", 7);
+}
+
+static int check_path_units(qaplet_runtime *r, JSValueConst path) {
+  JSContext *c = r->context;
+  JSValue units = JS_GetPropertyStr(c, path, "length");
+  uint32_t count;
+  int failed = JS_IsException(units) || JS_ToUint32(c, &count, units);
+  JS_FreeValue(c, units);
+  if (failed) return -1;
+  if (count <= r->node.limits.path_bytes) return 0;
+  qaplet_node_limit_error(c);
+  return -1;
+}
+
+static JSValue resource_operation(qaplet_runtime *r, JSValueConst url, int op, int optional, int link_stat) {
+  JSContext *c = r->context;
+  const qaplet_module_provider *p = r->module_provider;
+  if (!p) return JS_FALSE;
+  if (!active(r)) return JS_EXCEPTION;
+  if (check_path_units(r, url)) return JS_EXCEPTION;
+  size_t n;
+  const char *s = JS_ToCStringLen(c, &n, url);
+  if (!s) return JS_EXCEPTION;
+  if (n > r->node.limits.path_bytes) {
+    JS_FreeCString(c, s);
+    return qaplet_node_limit_error(c);
+  }
+  if (op == FILE_IS_RESOURCE) {
+    int yes = mount_url(s);
+    JS_FreeCString(c, s);
+    return JS_NewBool(c, yes);
+  }
+  char path[QAPLET_RESOURCE_PATH_CAPACITY];
+  struct stat st;
+  int error = memchr(s, 0, n) || !qaplet_utf8_valid(s, n) ? EINVAL :
+              p->resource_stat(p->data, s, n, path, &st);
+  JS_FreeCString(c, s);
+  if (op == FILE_RESOURCE_EXISTS) return JS_NewBool(c, !error);
+  if (op == FILE_RESOURCE_STAT && optional && error == ENOENT) return JS_UNDEFINED;
+  const char *call = op == FILE_RESOURCE_LIST ? "scandir" :
+                     op == FILE_RESOURCE_STAT ? (link_stat ? "lstat" : "stat") : "open";
+  if (error) return os_error(c, error, call, url, FILE_ERROR_ADAPTER);
+  if (op == FILE_RESOURCE_STAT) return file_stat_fields(c, &st);
+  if (op == FILE_RESOURCE_LIST) {
+    if (!S_ISDIR(st.st_mode)) return os_error(c, ENOTDIR, call, url, FILE_ERROR_ADAPTER);
+    resource_listing list = {.runtime = r, .array = JS_NewArray(c)};
+    if (JS_IsException(list.array)) return JS_EXCEPTION;
+    error = p->resource_each(p->data, path, resource_child, &list);
+    if (!error) return list.array;
+    JS_FreeValue(c, list.array);
+    if (error < 0) return JS_EXCEPTION;
+    if (error == EFBIG) return qaplet_node_limit_error(c);
+    return os_error(c, error, call, url, FILE_ERROR_ADAPTER);
+  }
+  if (S_ISDIR(st.st_mode)) return os_error(c, EISDIR, "read", url, FILE_ERROR_ADAPTER);
+  if (op == FILE_RESOURCE_OPEN) {
+    const void *member = p->resource_file(p->data, path);
+    if (!member) return os_error(c, EIO, "open", url, FILE_ERROR_ADAPTER);
+    file_open_request req = {.resource = 1};
+    qaplet_code code = reserve_file(r, &req, 0, 0, 0);
+    if (code) return code == QAPLET_RESOURCE_LIMIT ? qaplet_node_limit_error(c) : JS_ThrowOutOfMemory(c);
+    req.file->resource = member;
+    req.file->size = st.st_size;
+    pthread_mutex_lock(&r->mutex);
+    qaplet_operation_retire_locked(r, 0);
+    pthread_mutex_unlock(&r->mutex);
+    return JS_NewInt32(c, req.file->token);
+  }
+  size_t length = st.st_size;
+  if (length > r->node_resource_limits.whole_file_bytes ||
+      length > r->node_resource_limits.buffer_bytes) return qaplet_node_limit_error(c);
+  uint8_t *bytes = js_malloc(c, length ? length : 1);
+  if (!bytes) return JS_EXCEPTION;
+  error = p->read(p->data, path, (char *)bytes, length);
+  JSValue result = error ? os_error(c, error, "read", url, FILE_ERROR_ADAPTER)
+                         : JS_NewArrayBufferCopy(c, bytes, length);
+  js_free(c, bytes);
+  return result;
+}
+
 static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *argv){
   (void)self;(void)argc;qaplet_runtime *r=JS_GetContextOpaque(c);node_files *s=r->node_files_state;int32_t op;
   if(JS_ToInt32(c,&op,argv[0]))return JS_EXCEPTION;
+  if(op>=FILE_IS_RESOURCE && op<=FILE_RESOURCE_OPEN)
+    return resource_operation(r,argv[1],op,argc>2 && JS_ToBool(c,argv[2]),argc>3 && JS_ToBool(c,argv[3]));
   if(op==FILE_STAT || op==FILE_LSTAT)return file_stat(c,r,op,argv[1],argv[2],argv[3]);
   if(op>=FILE_MKDIR && op<=FILE_EXISTS)return file_mutation(c,r,op,argv);
   if(op==FILE_READDIR){uint32_t flags;if(JS_ToUint32(c,&flags,argv[3]))return JS_EXCEPTION;return file_readdir(c,r,argv[1],argv[2],flags);}
@@ -720,18 +862,15 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
   }
   if(op==FILE_VALIDATE_PATH){
     if(!active(r))return JS_EXCEPTION;
-    JSValue units=JS_GetPropertyStr(c,argv[1],"length");uint32_t count;
-    if(JS_IsException(units)||JS_ToUint32(c,&count,units)){JS_FreeValue(c,units);return JS_EXCEPTION;}JS_FreeValue(c,units);
-    if(count>r->node.limits.path_bytes)return qaplet_node_limit_error(c);
+    if (check_path_units(r, argv[1])) return JS_EXCEPTION;
     size_t bytes;const char *text=JS_ToCStringLen(c,&bytes,argv[1]);if(!text)return JS_EXCEPTION;
-    /* A mount URL string must never turn into a relative host filename.
-     * This preview exposes package reads through the module store only. */
-    if(r->module_provider && (!strncasecmp(text,"qjb:",4) || !strncasecmp(text,"qaplet://",9))){
+    if(bytes>r->node.limits.path_bytes){JS_FreeCString(c,text);return qaplet_node_limit_error(c);}
+    /* All unhandled operations on mounted URLs stay read-only. */
+    if(r->module_provider && mount_url(text)){
       JS_FreeCString(c,text);
       return os_error(c,EROFS,"open",argv[1],FILE_ERROR_ADAPTER);
     }
     int valid=qaplet_utf8_valid(text,bytes)&&!memchr(text,0,bytes);JS_FreeCString(c,text);
-    if(bytes>r->node.limits.path_bytes)return qaplet_node_limit_error(c);
     return valid?JS_UNDEFINED:bad(c,"ERR_INVALID_ARG_VALUE",0);
   }
   if(op==FILE_VALIDATE_FLAGS){int result;if(flags(c,argv[1],&result))return JS_EXCEPTION;return JS_UNDEFINED;}
@@ -796,6 +935,7 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     }
     return code ? work_error(r,code) : JS_UNDEFINED;
   }
+  if(op==FILE_REMAINING && f->resource)return JS_NewInt64(c,f->size-f->cursor);
   if(op==FILE_REMAINING){
     pthread_mutex_lock(&r->mutex);qaplet_code code=qaplet_operation_reserve_locked(r,0);pthread_mutex_unlock(&r->mutex);
     if(code)return qaplet_node_limit_error(c);

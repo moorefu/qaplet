@@ -227,7 +227,7 @@ int qjb_index_directory(const qjb_index *idx, const char *path) {
   return 0;
 }
 
-static uint32_t update_crc(uint32_t crc, const unsigned char *p, size_t n) {
+uint32_t qjb_crc_update(uint32_t crc, const unsigned char *p, size_t n) {
   /* ZIP CRC-32, reflected polynomial 0xedb88320. Each entry advances
    * its four-bit index by four reflected shifts. No runtime setup. */
   static const uint32_t step[16] = {
@@ -256,7 +256,7 @@ int qjb_index_stream(const qjb_index *idx, const qjb_member *m, void *buffer, si
     size_t n = m->length - pos;
     if (n > capacity) n = capacity;
     if (read_at(idx->fd, m->offset + pos, buffer, n)) goto fail;
-    crc = update_crc(crc, buffer, n);
+    crc = qjb_crc_update(crc, buffer, n);
     if (consume && consume(context, buffer, n)) goto fail;
     pos += n;
   }
@@ -264,6 +264,15 @@ int qjb_index_stream(const qjb_index *idx, const qjb_member *m, void *buffer, si
 fail:
   memset(buffer, 0, m->length < capacity ? m->length : capacity);
   return -1;
+}
+
+int qjb_index_fragment(const qjb_index *idx, const qjb_member *m, size_t pos,
+                       void *dst, size_t length) {
+  if (!idx || !m || !dst) return -1;
+  uintptr_t delta = (uintptr_t)m - (uintptr_t)idx->members;
+  if (delta % sizeof(*m) || delta / sizeof(*m) >= idx->count ||
+      pos > m->length || length > m->length - pos) return -1;
+  return read_at(idx->fd, m->offset + pos, dst, length);
 }
 
 int qjb_index_read(const qjb_index *idx, const qjb_member *m, void *dst, size_t capacity) {

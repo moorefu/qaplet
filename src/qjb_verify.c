@@ -4,9 +4,9 @@
 #include <string.h>
 #include "crypto_sha256.h"
 
-enum { APP = 0, BUILD = 1, RESOURCES = 2, BLOCK = 8192 };
+enum { APP = 0, BUILD = 1, RESOURCES = 2, BLOCK = QJB_FRAGMENT };
 
-static const char build_info[] =
+const char qjb_build_info[] =
     "{\"compiler\":null,\"nodeOracle\":null,\"schema\":\"qaplet.build-info.v1\","
     "\"timestamp\":\"1980-01-01T00:00:00Z\",\"tool\":\"qjb.py\"}\n";
 
@@ -15,14 +15,18 @@ static const char app_prefix[] =
 
 /* The index excludes quotes, backslashes and non-printable bytes. Neither
  * the exact entry nor any resource path needs JSON escaping in this subset. */
-static int matches_app(const unsigned char *data, size_t size, const char *name, const char *kind) {
-  char canonical[QJB_MAX_PATH + 384];
-  int n = snprintf(canonical, sizeof(canonical),
+int qjb_format_manifest(char *canonical, size_t capacity, const char *name, const char *kind) {
+  return snprintf(canonical, capacity,
                    "%s%s\",\"integrity\":{\"digestAlgorithm\":\"sha256\",\"manifestVersion\":1},"
                    "\"moduleType\":\"%s\",\"name\":\"app\",\"nodeCompatibility\":\"node24-subset\","
                    "\"requirements\":{\"capabilities\":[],\"platforms\":[]},"
                    "\"schema\":\"qaplet.app.v1\",\"version\":\"0.0.0\"}\n",
                    app_prefix, name, kind);
+}
+
+static int matches_app(const unsigned char *data, size_t size, const char *name, const char *kind) {
+  char canonical[QJB_MAX_PATH + 384];
+  int n = qjb_format_manifest(canonical, sizeof(canonical), name, kind);
   return n >= 0 && (size_t)n < sizeof(canonical) && (size_t)n == size &&
          !memcmp(data, canonical, size);
 }
@@ -75,17 +79,24 @@ static const char *purpose(const char *path) {
   return "asset";
 }
 
+struct member_hash {
+  qaplet_sha256 hash;
+  qjb_digest *next;
+};
+
 static int update_hash(void *context, const unsigned char *data, size_t size) {
-  return qaplet_sha256_update(context, data, size);
+  struct member_hash *h = context;
+  if (h->next && qjb_hash_bytes(data, size, h->next++)) return -1;
+  return qaplet_sha256_update(&h->hash, data, size);
 }
 
 static int hash_member(const qjb_index *idx, const qjb_member *member,
-                       unsigned char buffer[BLOCK], unsigned char digest[32]) {
-  qaplet_sha256 hash;
-  int failed = qaplet_sha256_init(&hash) ||
-               qjb_index_stream(idx, member, buffer, BLOCK, update_hash, &hash) ||
-               qaplet_sha256_finish(&hash, digest);
-  qaplet_sha256_clear(&hash);
+                       unsigned char buffer[BLOCK], unsigned char digest[32], qjb_digest *blocks) {
+  struct member_hash h = {.next = blocks};
+  int failed = qaplet_sha256_init(&h.hash) ||
+               qjb_index_stream(idx, member, buffer, BLOCK, update_hash, &h) ||
+               qaplet_sha256_finish(&h.hash, digest);
+  qaplet_sha256_clear(&h.hash);
   return failed;
 }
 
@@ -100,19 +111,25 @@ static int emit(struct resources *out, const char *text, size_t length) {
   return qaplet_sha256_update(&out->hash, text, length);
 }
 
-static int emit_member(struct resources *out, const qjb_member *member,
-                       const unsigned char digest[32], int first) {
+int qjb_format_row(char *row, size_t capacity, const qjb_member *member,
+                   const unsigned char digest[32], int first) {
   static const char hex[] = "0123456789abcdef";
-  char sha[65], row[QJB_MAX_PATH + 192];
+  char sha[65];
   for (size_t i = 0; i < 32; ++i) {
     sha[2 * i] = hex[digest[i] >> 4];
     sha[2 * i + 1] = hex[digest[i] & 15];
   }
   sha[64] = 0;
-  int n = snprintf(row, sizeof(row),
+  return snprintf(row, capacity,
                    "%s{\"compression\":\"STORE\",\"path\":\"%s\",\"purpose\":\"%s\","
                    "\"sha256\":\"%s\",\"size\":%u}",
                    first ? "" : ",", member->name, purpose(member->name), sha, (unsigned)member->length);
+}
+
+static int emit_member(struct resources *out, const qjb_member *member,
+                       const unsigned char digest[32], int first) {
+  char row[QJB_MAX_PATH + 192];
+  int n = qjb_format_row(row, sizeof(row), member, digest, first);
   if (n < 0 || (size_t)n >= sizeof(row)) return -1;
   return emit(out, row, n);
 }
@@ -121,48 +138,56 @@ const qjb_member *qjb_verify(const qjb_index *idx) {
   return qjb_verify_record(idx, NULL, 0);
 }
 
-int qjb_digest_matches(const qjb_digest *expected, const void *data, size_t size) {
+int qjb_hash_bytes(const void *data, size_t size, qjb_digest *out) {
   qaplet_sha256 hash;
-  unsigned char bytes[32];
-  if (qaplet_sha256_init(&hash)) return 0;
-  int match = !qaplet_sha256_update(&hash, data, size) &&
-              !qaplet_sha256_finish(&hash, bytes) &&
-              !memcmp(bytes, expected->bytes, sizeof(bytes));
+  if (qaplet_sha256_init(&hash)) return -1;
+  int failed = qaplet_sha256_update(&hash, data, size) || qaplet_sha256_finish(&hash, out->bytes);
   qaplet_sha256_clear(&hash);
-  return match;
+  return failed ? -1 : 0;
 }
 
+int qjb_digest_matches(const qjb_digest *expected, const void *data, size_t size) {
+  qjb_digest digest;
+  return !qjb_hash_bytes(data, size, &digest) && !memcmp(digest.bytes, expected->bytes, 32);
+}
+
+const char qjb_resources_prefix[] = "{\"members\":[";
+const char qjb_resources_suffix[] = "],\"schema\":\"qaplet.resources.v1\"}\n";
+
 const qjb_member *qjb_verify_record(const qjb_index *idx, qjb_digest *table, size_t count) {
-  static const char prefix[] = "{\"members\":[";
-  static const char suffix[] = "],\"schema\":\"qaplet.resources.v1\"}\n";
-  if (!idx || (table && count != qjb_index_count(idx))) return NULL;
+  return qjb_verify_blocks(idx, table, count, NULL);
+}
+
+const qjb_member *qjb_verify_blocks(const qjb_index *idx, qjb_digest *table, size_t count,
+                                    qjb_digest **blocks) {
+  if (!idx || ((table || blocks) && count != qjb_index_count(idx))) return NULL;
   const qjb_member *app = qjb_index_at(idx, APP);
   const qjb_member *build = qjb_index_at(idx, BUILD);
   const qjb_member *resources = qjb_index_at(idx, RESOURCES);
   /* Every supported app and build fits in one chunk. Compare that chunk
    * before the next member reuses the buffer. */
   unsigned char buffer[BLOCK], digest[32], expected[32];
-  if (app->length > sizeof(buffer) || build->length != sizeof(build_info) - 1) return NULL;
+  if (app->length > sizeof(buffer) || build->length != sizeof(qjb_build_info) - 1) return NULL;
 
   const qjb_member *entry = NULL, *result = NULL;
   struct resources out;
   out.remaining = resources->length;
-  if (qaplet_sha256_init(&out.hash) || emit(&out, prefix, sizeof(prefix) - 1)) goto done;
+  if (qaplet_sha256_init(&out.hash) || emit(&out, qjb_resources_prefix, sizeof(qjb_resources_prefix) - 1)) goto done;
   for (size_t i = 0; i < qjb_index_count(idx); ++i) {
     const qjb_member *member = qjb_index_at(idx, i);
     if (member == resources) continue;
-    if (hash_member(idx, member, buffer, digest)) goto done;
+    if (hash_member(idx, member, buffer, digest, blocks ? blocks[i] : NULL)) goto done;
     if (table) memcpy(table[i].bytes, digest, sizeof(digest));
     if (member == app) {
       entry = app_entry(idx, buffer, member->length);
       if (!entry) goto done;
     }
-    if (member == build && memcmp(buffer, build_info, member->length)) goto done;
+    if (member == build && memcmp(buffer, qjb_build_info, member->length)) goto done;
     if (emit_member(&out, member, digest, i == 0)) goto done;
   }
-  if (emit(&out, suffix, sizeof(suffix) - 1) || out.remaining ||
+  if (emit(&out, qjb_resources_suffix, sizeof(qjb_resources_suffix) - 1) || out.remaining ||
       qaplet_sha256_finish(&out.hash, expected) ||
-      hash_member(idx, resources, buffer, digest) || memcmp(digest, expected, sizeof(digest))) goto done;
+      hash_member(idx, resources, buffer, digest, NULL) || memcmp(digest, expected, sizeof(digest))) goto done;
   if (table) memcpy(table[RESOURCES].bytes, digest, sizeof(digest));
   result = entry;
 done:

@@ -7,20 +7,20 @@
 | 文档属性 | 内容 |
 | --- | --- |
 | 文档路径 | `docs/plans/qaplet-release-roadmap.md` |
-| 文档版本 | v1.5（Runtime Preview 发布后更新，2026-12-17） |
+| 文档版本 | v1.6（Portable Application Preview 发布后更新，2026-12-18） |
 | CI 进度 | [P0 实测](../reviews/qaplet-ci-p0-hosted.md)完成，C 与 P0 已通过 #12 合入 main。 |
 | 编制日期 | 2026-12-15 |
-| 发行基线 | [v0.1.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.1.0-alpha.1) · `f2b9896f3e3cde7f19ecba5392b320e6e784e74a` |
+| 发行基线 | [v0.2.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.1) · `1c9cf91be762e4ca880ab2ee9327e5acdfd8fd07` |
 | 适用范围 | Qaplet M3 后续实施、v0.1.0 至 v1.0.0 发行规划 |
 | 上位文档 | [Qaplet v1.5 总体实施计划](qaplet-v1-implementation-plan-v1.5.md) |
 | 配套文档 | [联合实施提示词](qaplet-ci-and-release-pstack-agent-prompt.md)、[CI 执行分级 v2](qaplet-ci-execution-profile-v2.md)、[v1.5 执行优化](qaplet-v1.5-execution-optimization.md)、[npm 兼容路线](qaplet-npm-compatibility-roadmap.md) |
-| 状态 | Runtime Preview 已发布，`preview_ready=true`，`release_ready=false`。下一预览目标为 `v0.2.0-alpha.1`。 |
+| 状态 | Portable Application Preview 已发布，`preview_ready=true`，`release_ready=false`。下一预览目标为 `v0.2.0-alpha.2`。 |
 
 ## 0. 执行摘要
 
 2026 年 12 月 17 日发布了首个公开预览版 [v0.1.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.1.0-alpha.1)。用户可以运行文件脚本、试用 Commander 和 Clack，或通过 ABI 1 将 JavaScript 嵌入 C 应用。见[安装指南](../../README.zh-CN.md)和[更新日志](../../CHANGELOG.md)。
 
-**下一预览目标为 `v0.2.0-alpha.1`**。先把 Commander 及依赖打包为 QJB，再生成同一份可在 Linux 和 Windows 离线运行的独立 APE。同时推进 `v0.1.0` 稳定版收尾，完成 M2 历史验收、反馈修复和独立发布判定。两条线分别验收。
+2026 年 12 月 18 日发布了 `v0.2.0-alpha.1`。Commander 可在 Windows 和 Linux x64 从外部 QJB 或独立 APE 离线运行。`v0.2.0-alpha.2` 优先交付只读资源、原生开发者命令和跨平台生成。`v0.1.0` 稳定版的 M2 历史验收、反馈修复和正式判定继续独立推进。
 
 本路线采用两套相互关联但不等价的编号：
 
@@ -39,7 +39,8 @@
 | --- | --- | --- | --- |
 | `v0.1.0-alpha.1` | Runtime Preview | 文件 CLI、Embed SDK ABI 1、Commander 和 Clack | 2026-12-17 已发布 |
 | `v0.1.0` | 0.1 系列稳定版 | M2 历史验收、反馈修复与发布判定 | 并行收尾 |
-| `v0.2.0-alpha.1` | Portable Application Preview | Commander → QJB → 独立 APE | 下一预览目标 |
+| `v0.2.0-alpha.1` | Portable Application Preview | Commander → QJB → 独立 APE | 已发布 |
+| `v0.2.0-alpha.2` | Developer Experience Preview | 资源 VFS、统一 CLI、跨平台确定性生成、Clack 独立应用 | 开发中 |
 | `v0.2.0` | Portable Application | M5/M6 已声明产品合同 | 3–5 周 |
 | `v0.3.0` | Connected Application | M4 已声明网络能力 + v0.2 能力 | 4–6 周 |
 | `v0.4.0` | Large Asset Application | M7 已声明大资源能力 | 5–7 周 |
@@ -573,7 +574,7 @@ CI01–CI04 已完成独立验收。P1 依据测量逐项选择，产品开发�
 | 版本交付 | 基准累计窗口 | 主要关键路径 |
 | --- | --- | --- |
 | v0.1.0-alpha.1 | 2026-12-17 已发布 | P0 → R1-03 必要补验、R1-04 供件和预览判定 |
-| v0.2.0-alpha.1 | 2–3 周 | 最小 QJB → Commander 独立 APE |
+| v0.2.0-alpha.1 | 已发布 | 最小 QJB → Commander 独立 APE |
 | v0.2.0 | 3–5 周 | M5/M6 完整声明合同 |
 | v0.3.0 | 4–6 周 | 网络 Transport/TLS/HTTP + 累积发行能力 |
 | v0.4.0 | 5–7 周 | M7 大资源 + 前序合同 |
@@ -754,7 +755,7 @@ approval: pending
 
 Qaplet 接下来的优先目标应是：
 
-- **下一预览版 `v0.2.0-alpha.1`** 优先验证 Commander 从 QJB 到独立 APE 的离线交付，目标端无需另装 Node、npm 或 Qaplet。
+- **下一预览版 `v0.2.0-alpha.2`** 使用已发布的应用供件对照验证。通用解压式 Install Bootstrap 作为第三个应用场景，记录解压、路径、权限、回滚和错误处理缺口。Windows Legacy 与 Native ELF 单独预研。
 - **并行收尾 `v0.1.0` 稳定版**，完成 M2 #24–27、反馈修复和单独的稳定版发布判定。
 - **网络与应用发行并行推进**：v0.3 提供经安全验证的网络通信和相应应用交付。
 - **补齐大资源与正式质量**：v0.4 扩展大资源场景，M8 完成实际发布证据，M9 进行 v1.0 独立判定。

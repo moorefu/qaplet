@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
-"""Build the local Portable Application Preview or embed a trusted QJB on Ubuntu."""
+"""Build hosts on Ubuntu or embed a trusted QJB on Windows or Linux."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -10,6 +11,75 @@ import build_ape as ape
 import qjb
 import qjb_embed
 from foundation import ROOT
+
+
+def npm_header(cache, dest):
+    """Turn the verified M3 originals into a bounded offline lookup table."""
+    import gzip
+    import io
+    import json
+    import tarfile
+    import npm_inputs
+    from qjb_zip import validate_path
+
+    def digest(raw):
+        return "{{" + ",".join(map(str, bytes.fromhex(raw))) + "}}"
+
+    lock = npm_inputs.read_lock(npm_inputs.LOCK)
+    packages = lock["packages"]
+    names = sorted(packages)
+    rows = []
+    groups = []
+    for name in names:
+        package = packages[name]
+        archive = package["archive"]
+        files, _ = npm_inputs.verify_package(name, package, cache, lock["limits"])
+        raw = npm_inputs.original(cache / archive["file"], lock["limits"]["archive_bytes"])
+        if hashlib.sha256(raw).hexdigest() != archive["sha256"]:
+            raise ValueError("Changed npm input")
+        with gzip.open(io.BytesIO(raw)) as stream:
+            data = stream.read(lock["limits"]["expanded_bytes"] + 1)
+        if len(data) > lock["limits"]["expanded_bytes"]:
+            raise ValueError("Oversized npm tar")
+        start = len(rows)
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
+            for item in tar:
+                if item.isdir():
+                    continue
+                relative = item.name.removeprefix("package/")
+                member = "app/node_modules/" + name + "/" + relative
+                validate_path(member)
+                if (not item.isfile() or not item.name.startswith("package/") or not member.isascii()
+                        or files[relative] != data[item.offset_data:item.offset_data + item.size]):
+                    raise ValueError("Invalid pinned tar member")
+                rows.append(f"{{{json.dumps(member)}, {item.offset_data}, {item.size}, "
+                            f"{digest(hashlib.sha256(files[relative]).hexdigest())}}}")
+        if len(rows) - start != len(files):
+            raise ValueError("Missing npm member")
+        mask = sum(1 << names.index(dep) for dep in package["dependencies"])
+        pending, closure, dirs = {name}, set(), set()
+        while pending:
+            selected = pending.pop()
+            closure.add(selected)
+            pending.update(set(packages[selected]["dependencies"]) - closure)
+            for path in packages[selected]["files"]:
+                dirs.update((Path("node_modules") / selected / path).parents)
+        groups.append(f'{{"{name}", "{package["version"]}", "{archive["file"]}", '
+                      f'{len(raw)}, {len(data)}, {start}, {len(rows)-start}, {mask}, {len(dirs)-1}, {digest(archive["sha256"])}}}')
+    dest.write_text("static const pinned_file files[] = {\n" + ",\n".join(rows) +
+                    "\n};\nstatic const pinned_package packages[] = {\n" + ",\n".join(groups) +
+                    "\n};\n", encoding="ascii")
+
+
+def template_header(host, dest):
+    """Bind the command to the exact verified host produced by this build."""
+    from qjb_offsets import _host_directory
+    data = host.read_bytes()
+    with host.open("rb") as source:
+        offset, count = _host_directory(source, len(data))
+    digest = ",".join(map(str, hashlib.sha256(data).digest()))
+    dest.write_text(f"static const qjb_template app_template = "
+                    f"{{{len(data)}, {offset}, {count}, {{{{{digest}}}}}}};\n", encoding="ascii")
 
 
 def build(output):
@@ -32,6 +102,7 @@ def build(output):
     engine = Path(report["source"]["path"])
     with tempfile.TemporaryDirectory() as scratch:
         work = args.build_dir = Path(scratch)
+        npm_header(cache / "npm-m3-02", work / "qjb_npm.h")
         helpers = ape.prepare_portable_helpers(args, report, logs, tree)
         env = dict(os.environ, TMPDIR=scratch, LC_ALL="C", TZ="UTC", SOURCE_DATE_EPOCH="0")
         flags = ["-Os", "-fwrapv", "-D_GNU_SOURCE",
@@ -44,13 +115,13 @@ def build(output):
                    if p.startswith("src/") and p.endswith(".c") and p != "src/cli.c"]
         sources.extend(engine / name for name in ape.SOURCES)
         sources.extend(ROOT / "src" / name for name in
-                       ("qjb_index.c", "qjb_mount.c", "qjb_app.c", "qjb_verify.c", "crypto_sha256.c"))
+                       ("qjb_build.c", "qjb_pack.c", "qjb_npm.c", "qjb_dependencies.c", "qjb_index.c", "qjb_mount.c", "qjb_app.c", "qjb_verify.c", "crypto_sha256.c"))
         vendor = crypto_sha256.VENDOR
         sources.extend(vendor / name for name in ("sha256.c", "zeroize.c", "notice.c"))
         objects = []
         for path in sources:
             obj = work / (path.stem + ".o")
-            extra = []
+            extra = ["-D_COSMO_SOURCE", "-I" + str(work)] if path.name == "qjb_npm.c" else []
             if path.parent == vendor or path.name in ("crypto_sha256.c", "qjb_verify.c"):
                 extra = ["-D_COSMO_SOURCE", "-include", "stdbool.h"]
             ape.run(report, logs, "compile-" + path.stem,
@@ -58,7 +129,10 @@ def build(output):
             objects.append(obj)
         archive = work / "runtime.a"
         ape.run(report, logs, "archive", [tree / "bin/cosmoar", "rcsD", archive, *objects], 120, work, env)
-        for name, options in (("qaplet", []), ("app-host", ["-DQAPLET_PORTABLE_APP"])):
+        for name, options in (("app-host", ["-DQAPLET_PORTABLE_APP"]), ("qaplet", ["-DQAPLET_BUILDER"])):
+            if name == "qaplet":
+                template_header(output / "app-host.com", work / "qjb_template.h")
+                options.append("-I" + str(work))
             obj = work / (name + ".o")
             binary = work / (name + ".com")
             ape.run(report, logs, "cli-" + name,
@@ -78,6 +152,7 @@ def build(output):
                 shutil.copyfile(maps[0], logs / f"{name}.{arch}.map")
             shutil.copy(binary, output / binary.name)
             print(ape.sha256(binary), binary.name)
+        qjb_embed.embed_tool(output / "qaplet.com", output / "app-host.com", output / "qaplet-one.com")
 
 
 def compile_app(host, package, output):
