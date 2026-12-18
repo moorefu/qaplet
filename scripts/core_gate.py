@@ -16,6 +16,7 @@ import zipfile
 from build_ape import BuildError, FORBIDDEN, headers, identity
 from arm64_guest import (LONG_LIFECYCLE_CASE, LONG_LIFECYCLE_TIMEOUT, SDK_64K_CJS_ARGV, SDK_64K_CJS_CASE,
                          SDK_64K_CJS_TIMEOUT, SDK_64K_RUN_TIMEOUT, SDK_64K_WATCHDOG,
+                         SDK_DEVELOPMENT_TIMEOUT, SDK_DEVELOPMENT_WATCHDOG,
                          elapsed_guest_centiseconds, protocol_stream)
 from ci_identity import validate_ci_identity
 from input_lock import component, attach, consume_identity, check_loader_bundle, check_portable_helper
@@ -244,9 +245,10 @@ def verify_sdk_64k_qemu_clock(evidence, item, command, reference, *, suite_timeo
 
 
 def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None, long_lifecycle=False, sdk_64k=False,
-                           product_source=ROOT):
+                           sdk_development=False, product_source=ROOT):
     """Replay the locked system, raw serial, payload hashes and cleanup contract."""
     require(not (long_lifecycle and sdk_64k), "Guest watchdog profiles are mutually exclusive")
+    require(not sdk_development or sdk_64k, "SDK development requires the timed SDK transport")
     lock_bytes = (product_source / "guests/arm64.lock.json").read_bytes()
     lock_digest = digest(lock_bytes)
     require(item["guest_lock"]["sha256"] == lock_digest, "Guest lock identity mismatch")
@@ -323,7 +325,11 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
             "-device", "virtio-serial-device", "-device", "virtserialport,chardev=qaplet-evidence,name=org.qaplet.evidence"]
     if sdk_64k:
         suite_timeout, cjs_timeout = (1800, 1200) if previous_sdk_64k else (SDK_64K_RUN_TIMEOUT, SDK_64K_CJS_TIMEOUT)
-        require(page == 65536 and item.get('watchdog_scope') == SDK_64K_WATCHDOG and
+        if sdk_development:
+            require(timed_sdk_64k, "Development SDK requires the current timed runner")
+            suite_timeout = SDK_DEVELOPMENT_TIMEOUT
+        watchdog = SDK_DEVELOPMENT_WATCHDOG if sdk_development else SDK_64K_WATCHDOG
+        require(page == 65536 and item.get('watchdog_scope') == watchdog and
                 type(command['timeout_seconds']) is int and command['timeout_seconds'] == suite_timeout,
                 '64 KiB SDK guest must execute with the exact suite watchdog')
         verify_sdk_64k_qemu_clock(evidence, item, command, qemu.get("clock"), suite_timeout=suite_timeout)
@@ -377,7 +383,9 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
     if long_lifecycle:
         require(item.get('watchdog_scope') == LONG_LIFECYCLE_CASE and set(cases) == {LONG_LIFECYCLE_CASE} and
                 LONG_LIFECYCLE_TIMEOUT < command['timeout_seconds'] <= 3600, 'Extended watchdog must apply to one M3 lifecycle command')
-    if sdk_64k:
+    if sdk_development:
+        require(SDK_64K_CJS_CASE not in cases, "Development SDK cannot execute qualification CJS loops")
+    elif sdk_64k:
         cjs = cases.get(SDK_64K_CJS_CASE)
         require(cjs is not None and cjs["argv"] == SDK_64K_CJS_ARGV and
                 type(cjs["timeout_seconds"]) is int and cjs["timeout_seconds"] == cjs_timeout,

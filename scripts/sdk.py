@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import sys
 import struct
@@ -320,6 +321,50 @@ HOST_TIMEOUTS = {
     "qaplet-host.m2-process-js-cycles": 300,
     "qaplet-host.m3-cjs": 180,
 }
+
+# These supplied Host entry points have fixed loop counts. A short run cannot
+# be made by passing a smaller number or by relabelling their output.
+QUALIFICATION_LOOPS = {"lifetime", "m2-process-js-cycles", "m3-cjs"}
+
+
+def validation_options(parser, profiles):
+    parser.add_argument("--validation-profile", choices=profiles, help="CI v3 profile, requires --plan-id")
+    parser.add_argument("--plan-id", help="SHA-256 from the trusted tier plan")
+
+
+def validation_identity(args):
+    profile = getattr(args, "validation_profile", None)
+    plan_id = getattr(args, "plan_id", None)
+    if profile is None and plan_id is None:
+        return {}  # Legacy callers always require the complete catalog.
+    if not profile or not re.fullmatch(r"[0-9a-f]{64}", plan_id or ""):
+        raise BuildError("SDK validation requires both a profile and an exact plan ID")
+    from ci_profiles import describe
+    policy = describe(profile, False)
+    return {"validation_profile": profile, "policy_version": policy["policy_version"], "plan_id": plan_id,
+            "validation_scope": policy["scope"]}
+
+
+def check_validation(incoming, validation):
+    if validation:
+        if any(incoming.get(key) != value for key, value in validation.items()):
+            raise BuildError("SDK evidence differs from the required profile or plan")
+    elif incoming.get("validation_profile", "qualification") != "qualification":
+        raise BuildError("Development SDK evidence cannot satisfy the complete SDK contract")
+
+
+def check_sdk_execution(producer, consumer, validation):
+    check_ci_commit(producer, consumer)
+    if validation and producer.get("ci"):
+        if (any(producer["ci"][key] != consumer["ci"][key] for key in ("workflow", "run_id", "run_attempt"))
+                or producer["sdk_recipe"]["git_commit"] != producer["ci"]["commit"]):
+            raise BuildError("SDK evidence differs from the selected CI run, attempt or source commit")
+
+
+def native_host_cases(development):
+    if not development:
+        return HOST_CASES
+    return tuple(row for row in HOST_CASES if row[0] not in QUALIFICATION_LOOPS)
 
 
 def explicit_native_timeout(case_id, host):
@@ -645,7 +690,7 @@ def package_consume(args, report, directory):
     if not producer.get("package"):
         raise BuildError("A sealed SDK package containing the complete public C application is required")
     consume_identity(producer, report, consumption_purpose("build", args.controlled_probe))
-    check_ci_commit(producer, report)
+    check_sdk_execution(producer, report, validation_identity(args))
     if producer.get("status") != "pass" or producer.get("report_kind") != "qaplet-sdk" or producer.get("scope") != "build":
         raise BuildError("Successful SDK producer required")
     supplied = args.artifact.resolve().parent
@@ -812,7 +857,8 @@ def package_consume(args, report, directory):
         artifact = output / "qaplet-process-host.com"
         cases = [(suffix, [value.replace("{self}", str(artifact)).replace("{cli}", str(supplied / "qaplet.com")).replace("{launcher}", str(loader[0]) if loader else "-") for value in arguments], expected,
                   ["POSIX"] if suffix == "m3-execfile-held" else ["Windows", "POSIX"])
-                 for suffix, arguments, expected in HOST_CASES if suffix.startswith(("m2-process-", "m3-execfile-")) and
+                 for suffix, arguments, expected in native_host_cases(report.get("validation_scope") == "development")
+                 if suffix.startswith(("m2-process-", "m3-execfile-")) and
                  (suffix != "m3-execfile-held" or os.name != "nt")]
     for suffix, arguments, expected, platforms in cases:
         executed, stdout, stderr = run(report, directory, artifact.stem + "." + suffix,
@@ -1455,7 +1501,7 @@ def consume(args, report, directory):
         raise BuildError("Supplied Ubuntu producer report and Host artifact are required", "blocked")
     producer = read_json(args.build_report)
     consume_identity(producer, report, consumption_purpose("build", args.controlled_probe))
-    check_ci_commit(producer, report)
+    check_sdk_execution(producer, report, validation_identity(args))
     if producer.get("report_kind") != "qaplet-sdk" or producer.get("scope") != "build" or producer.get("status") != "pass":
         raise BuildError("Successful qaplet-sdk producer required")
     selected = producer["artifacts"]
@@ -1523,7 +1569,8 @@ def consume(args, report, directory):
         args.artifact.chmod(args.artifact.stat().st_mode | 0o111)
         cli_path.chmod(cli_path.stat().st_mode | 0o111)
         m2_example_path.chmod(m2_example_path.stat().st_mode | 0o111)
-    for suffix, arguments, expected in HOST_CASES:
+    development = report.get("validation_scope") == "development"
+    for suffix, arguments, expected in native_host_cases(development):
         if suffix == "m3-execfile-held" and os.name == "nt":
             continue
         case_id = "qaplet-host." + suffix
@@ -1617,13 +1664,16 @@ def consume(args, report, directory):
     check_package(producer, args.artifact.resolve().parent)
     report["required_cases"] = [item["case_id"] for item in report["cases"] if item["required"]]
     report["unavailable_cases"] = [item["case_id"] for item in report["cases"] if item["status"] == "blocked"]
-    lifetime = next(item for item in report["cases"] if item["case_id"] == "qaplet-host.lifetime")
-    minimum = 1000 if (report["host"]["os"], report["host"]["execution_arch"]) == ("Linux", "x86_64") else 100
-    report["lifecycle"] = {"case_id": lifetime["case_id"], "minimum_cycles": minimum,
-        "completed_cycles": 1000 if lifetime["status"] == "pass" else 0,
-        "status": lifetime["status"], "measurement": "Actual public Host create/close/destroy loop; exact raw output checked"}
+    if development:
+        report["lifecycle"] = {"status": "not_selected", "reason": "Fixed SDK loops require qualification"}
+    else:
+        lifetime = next(item for item in report["cases"] if item["case_id"] == "qaplet-host.lifetime")
+        minimum = 1000 if (report["host"]["os"], report["host"]["execution_arch"]) == ("Linux", "x86_64") else 100
+        report["lifecycle"] = {"case_id": lifetime["case_id"], "minimum_cycles": minimum,
+            "completed_cycles": 1000 if lifetime["status"] == "pass" else 0,
+            "status": lifetime["status"], "measurement": "Actual public Host create/close/destroy loop; exact raw output checked"}
     report.update(status="pass" if all(item["status"] == "pass" or not item["required"] and item["status"] == "blocked" for item in report["cases"]) else "fail",
-                  reason="Supplied SDK/CLI/Host application contracts and lifecycle loop checked; native matrix and Full remain separate")
+                  reason="Selected supplied SDK/CLI/Host application contracts checked; native matrix remains separate")
 
 
 def main():
@@ -1631,6 +1681,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("build", "run", *CONSUMERS, "matrix"))
     parser.add_argument("--profile", choices=("fast", "cross"), default="cross")
+    validation_options(parser, ("fast", "integration", "full", "qualification"))
     parser.add_argument("--target-plan", type=Path, help="Explicit CI native target plan; never narrows Full")
     parser.add_argument("--input-report", type=Path, action="append", default=[])
     parser.add_argument("--input-dir", type=Path, action="append", default=[])
@@ -1654,13 +1705,15 @@ def main():
     parser.add_argument("--controlled-probe", action="store_true",
                         help="explicit candidate producer/consumer; ordinary SDK use requires pinned inputs")
     args = parser.parse_args()
+    if (args.validation_profile or args.plan_id) and args.operation not in ("run", "package-consume", "matrix"):
+        parser.error("SDK validation profiles apply to run, package-consume and matrix only")
     if not 1 <= args.timeout <= 300 or not 1 <= args.compile_timeout <= 900:
         parser.error("Invalid execution/compile timeout")
     directory = args.report.resolve().parent / "evidence" / str(uuid.uuid4())
     if args.operation != "build":
         try:
             guard_evidence_outputs([args.report, directory, *([args.output_dir] if CONSUMERS.get(args.operation, (None, (), False))[2] else [])],
-                [args.build_report, args.loader_manifest, *args.input_report],
+                [args.build_report, args.loader_manifest, args.target_plan, *args.input_report],
                 [*([args.artifact.resolve().parent] if args.artifact else []),
                  *([args.loader_dir] if args.loader_dir else []), *args.input_dir],
                 [args.artifact, args.cli_artifact])
@@ -1673,6 +1726,9 @@ def main():
               "build": None, "native_toolchain": None, "evidence_directory": str(directory),
               "controlled_probe": args.controlled_probe}
     try:
+        validation = validation_identity(args)
+        if validation:
+            report.update(validation, release_ready=False)
         runtime_identity()
         if args.operation == "matrix":
             from sdk_matrix import matrix

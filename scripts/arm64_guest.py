@@ -153,6 +153,9 @@ LONG_LIFECYCLE_CASE = 'm3-lifecycle-1000'
 LONG_LIFECYCLE_TIMEOUT = 3400
 SDK_64K_WATCHDOG = 'sdk-64k'
 SDK_64K_RUN_TIMEOUT = 2400
+SDK_DEVELOPMENT_WATCHDOG = 'sdk-64k-development'
+SDK_DEVELOPMENT_TIMEOUT = 600
+SDK_DEVELOPMENT_COMMAND_TIMEOUT = 30
 SDK_64K_CJS_CASE = 'qaplet-host.m3-cjs'
 SDK_64K_CJS_TIMEOUT = 1800
 SDK_64K_CJS_ARGV = ['/payload/ape-aarch64.elf', '/payload/qaplet-host.com', '--m3-cjs',
@@ -215,6 +218,13 @@ def manifest(args, path=None):
                 raise BuildError("Optional output assertions must be strings")
     if sdk_64k and SDK_64K_CJS_CASE not in cases:
         raise BuildError('64 KiB SDK watchdog requires the CJS Host command')
+    if "sdk_development_plan_id" in data:
+        if (sdk_64k or long_lifecycle or args.operation != "run" or args.page_size != 65536
+                or args.timeout != SDK_DEVELOPMENT_TIMEOUT or args.command_timeout != SDK_DEVELOPMENT_COMMAND_TIMEOUT
+                or not re.fullmatch(r"[0-9a-f]{64}", data["sdk_development_plan_id"] or "")
+                or any("timeout_seconds" in command for command in data["commands"])
+                or SDK_64K_CJS_CASE in cases):
+            raise BuildError("Development SDK requires the short 64 KiB watchdog and a tier plan")
     return data
 
 
@@ -299,6 +309,9 @@ def init_script(data, token, timeout, *, long_lifecycle=False, sdk_64k=False):
     def emit(kind, expression):
         lines.append("qaplet_record " + shlex.quote(token + " " + kind + " ") + expression)
     if sdk_64k:
+        if "sdk_development_plan_id" in data:
+            # The booted /init digest in the sealed journal also binds the plan.
+            lines.append("# SDK development plan " + data["sdk_development_plan_id"])
         lines += ["qaplet_read_uptime() {",
                   '  read -r uptime idle </proc/uptime || { /bin/busybox poweroff -f; exit 1; }',
                   "}"]
@@ -386,6 +399,9 @@ def execute(args, report, directory):
         report['watchdog_scope'] = LONG_LIFECYCLE_CASE
     if sdk_64k:
         report['watchdog_scope'] = SDK_64K_WATCHDOG
+    if "sdk_development_plan_id" in data:
+        sdk_64k = True  # Keep SDK clock, sealed /init and per-command uptime evidence.
+        report.update(watchdog_scope=SDK_DEVELOPMENT_WATCHDOG, plan_id=data["sdk_development_plan_id"])
     report["manifest"] = identity(args.manifest)
     report["files"] = data["files"]
     lock, profile, selected = verify(args, report, directory)
@@ -436,7 +452,7 @@ def execute(args, report, directory):
     finally:
         report['resource_observation'] = sampler.summary()
         if long_lifecycle or sdk_64k:
-            report['resource_observation']['scope_limit_seconds'] = 900
+            report['resource_observation']['scope_limit_seconds'] = min(args.timeout, 900)
         report['kernel_observation'] = kernel_observation((directory / 'qemu-serial.stdout.log', directory / 'qemu-evidence.log'))
     report["cleanup"] = {"qemu_exited": executed["exit_code"] is not None, "timed_out": executed["timed_out"],
                          "process_group_cleanup": "foundation.command terminates the QEMU process group on timeout",
