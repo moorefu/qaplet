@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import zipfile
 
 from build_ape import BuildError
+import ci_preview
 import ci_profiles
 import clack_acceptance
 import commander_acceptance
@@ -450,22 +451,21 @@ def windows_console(args, output, supply, lineage, report):
     report['status'] = 'pass'
 
 
-ABC = hashlib.sha256(b'abc').hexdigest()
-CRYPTO_APPS = {'hash.mjs.com': ABC, 'aliases.cjs.com': ABC,
-               'vectors.mjs.com': 'sha256 TypeError TypeError', 'subset.cjs.com': 'sha256 subset'}
+CRYPTO_APPS = ci_preview.APPS
 
 
 def package_crypto(args):
     from qjb import pack
     from qjb_preview import compile_app
 
+    require(CRYPTO_APPS and ci_preview.DIRECTORY, 'No M3 preview registered')
     preview, supply = args.preview, args.supply
     host = preview / 'app-host.com'
     shutil.copyfile(host, supply / host.name)
     for name in CRYPTO_APPS:
         entry = Path(name).stem
         bundle = supply / (entry + '.qjb')
-        pack(ROOT / 'tests/fixtures/node-crypto', bundle, entry)
+        pack(ROOT / ci_preview.DIRECTORY, bundle, entry)
         compile_app(host, bundle, preview / name)
     manifest = supply / 'crypto.sha256'
     manifest.write_bytes(''.join(identity(preview / n)['sha256'] + '  ' + n + '\n'
@@ -476,29 +476,30 @@ def package_crypto(args):
 def crypto_preview(supply, loader, output, report):
     from qjb_preview import compile_app
 
+    require(CRYPTO_APPS, 'No M3 preview registered')
     manifest = supply / 'crypto.sha256'
     require(identity(manifest)['sha256'] == os.environ.get('QAPLET_CRYPTO_SHA256'),
-            'Wrong crypto supply digest')
+            'Wrong preview supply digest')
     apps = CRYPTO_APPS
     rows = manifest.read_text(encoding='ascii').splitlines()
     host = supply / 'app-host.com'
     checks = report['crypto_preview'] = {host.name: identity(host)}
-    require(rows[:1] == [checks[host.name]['sha256'] + '  ' + host.name], 'Wrong crypto Host')
+    require(rows[:1] == [checks[host.name]['sha256'] + '  ' + host.name], 'Wrong preview Host')
     # The supplied Host and QJBs are immutable. Only logs and identities travel back.
-    with tempfile.TemporaryDirectory(prefix='qaplet-crypto-') as directory:
+    with tempfile.TemporaryDirectory(prefix='qaplet-preview-') as directory:
         for name in apps:
             app = Path(directory) / name
             compile_app(host, supply / app.with_suffix('.qjb').name, app)
             checks[name] = identity(app)
         require(rows == [checks[name]['sha256'] + '  ' + name for name in checks],
-                'Missing, duplicate or changed crypto application')
+                'Missing, duplicate or changed preview application')
         for name in apps:
             app = Path(directory) / name
             app.chmod(app.stat().st_mode | 0o111)
             result, stdout, stderr = command([*loader, app], output, name, cwd=output)
             checks[name]['command'] = result
             require(not result['timed_out'] and result['exit_code'] == 0 and not stderr and
-                    stdout.splitlines() == [apps[name]], 'Crypto fixture failed: ' + name)
+                    stdout.splitlines() == [apps[name]], 'Preview fixture failed: ' + name)
 
 
 def run(args, *, group=None):

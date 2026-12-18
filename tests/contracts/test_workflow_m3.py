@@ -594,10 +594,12 @@ class M3WorkflowContract(unittest.TestCase):
         supplier = jobs['supply']
         step, = (s for s in supplier['steps'] if s.get('id') == 'crypto')
         self.assertEqual(step['if'], "${{ needs.m3-plan.outputs.run_crypto == 'true' }}")
-        self.assertEqual(step['run'].count('qjb_preview.py build --node-crypto --check-builtins'), 1)
-        self.assertIn('m3_ci.py package-crypto --preview out/m3-ci/preview --supply out/m3-ci/supply', step['run'])
-        self.assertEqual(set(m3_ci.CRYPTO_APPS), {'hash.mjs.com', 'aliases.cjs.com', 'vectors.mjs.com', 'subset.cjs.com'})
-        self.assertNotIn('builtin-factory.com', step['run'])
+        self.assertEqual(step['run'].splitlines(), [
+            'set -eu',
+            'python scripts/ci_preview.py --mode "${{ needs.m3-plan.outputs.m3_mode }}" --output out/m3-ci/preview',
+            'python scripts/m3_ci.py package-crypto --preview out/m3-ci/preview --supply out/m3-ci/supply >> "$GITHUB_OUTPUT"',
+        ])
+        self.assertNotIn('continue-on-error', step)
         failure, = (s for s in supplier['steps'] if s.get('if') == '${{ failure() }}')
         self.assertEqual(failure['with']['path'].splitlines(), ['out/m3-ci/', '!out/m3-ci/preview/**/*.com',
                                                              '!out/m3-ci/supply/app-host.com'])
@@ -607,42 +609,67 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertEqual(run['env']['QAPLET_CRYPTO_REQUIRED'], '${{ needs.m3-plan.outputs.run_crypto }}')
             self.assertEqual(run['env']['QAPLET_CRYPTO_SHA256'], '${{ needs.supply.outputs.crypto-sha256 }}')
 
-    def test_crypto_rejects_missing_modified_duplicate_and_failed_apps(self):
-        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ), patch.object(m3_ci, 'command') as command:
+    @patch.dict(m3_ci.CRYPTO_APPS, clear=True)
+    def test_unregistered_preview_cannot_produce_or_consume_a_host_only_supply(self):
+        self.assertIs(m3_ci.CRYPTO_APPS, m3_ci.ci_preview.APPS)
+        with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            embedding = patch('qjb_preview.compile_app', side_effect=lambda host, package, app:
-                              app.write_bytes((root / app.name).read_bytes()))
-            embedding.start()
-            self.addCleanup(embedding.stop)
-            apps = [root / name for name in ('hash.mjs.com', 'aliases.cjs.com', 'vectors.mjs.com', 'subset.cjs.com')]
-            manifest = root / 'crypto.sha256'
-            host = root / 'app-host.com'
-            for path in [host, *apps]:
-                path.write_bytes(b'abc')
-            digest = m3_ci.identity(apps[0])['sha256']
-            def stage(names):
-                manifest.write_bytes(''.join(digest + '  ' + p.name + '\n' for p in [host, *names]).encode())
+            with self.assertRaisesRegex(ValueError, 'No M3 preview registered'):
+                m3_ci.package_crypto(SimpleNamespace(preview=root, supply=root))
+            with self.assertRaisesRegex(ValueError, 'No M3 preview registered'):
+                m3_ci.crypto_preview(root, [], root, {})
+
+    @patch.dict(m3_ci.CRYPTO_APPS, {'sample.mjs.com': 'ready'}, clear=True)
+    @patch.object(m3_ci.ci_preview, 'DIRECTORY', 'fixtures')
+    def test_preview_packages_and_checks_the_registered_app(self):
+        def embed(host, package, app):
+            app.write_bytes(host.read_bytes() + package.read_bytes())
+
+        with (tempfile.TemporaryDirectory() as temp, patch.dict(os.environ),
+              patch.object(m3_ci, 'ROOT', Path(temp)), patch('qjb_preview.compile_app', side_effect=embed),
+              patch.object(m3_ci, 'command') as command):
+            root = Path(temp)
+            preview, supply, fixtures = root / 'preview', root / 'supply', root / 'fixtures'
+            for directory in (preview, supply, fixtures):
+                directory.mkdir()
+            (fixtures / 'sample.mjs').write_bytes(b'console.log("ready");\n')
+            (preview / 'app-host.com').write_bytes(b'host')
+            with patch('builtins.print') as emit:
+                m3_ci.package_crypto(SimpleNamespace(preview=preview, supply=supply))
+            manifest = supply / 'crypto.sha256'
+            digest = m3_ci.identity(manifest)['sha256']
+            emit.assert_called_once_with('sha256=' + digest)
+            os.environ['QAPLET_CRYPTO_SHA256'] = digest
+            good = dict(exit_code=0, timed_out=False)
+            command.return_value = (good, 'ready\n', '')
+            report = {}
+            m3_ci.crypto_preview(supply, [], root, report)
+            self.assertEqual(set(report['crypto_preview']), {'app-host.com', 'sample.mjs.com'})
+            command.assert_called_once()
+            for result in ((dict(good, exit_code=1), 'ready', ''), (dict(good, timed_out=True), 'ready', ''),
+                           (good, 'wrong', ''), (good, 'ready', 'unexpected')):
+                command.return_value = result
+                with self.assertRaisesRegex(ValueError, 'sample.mjs.com'):
+                    m3_ci.crypto_preview(supply, [], root, report)
+
+            command.reset_mock()
+            host, app = manifest.read_bytes().splitlines(keepends=True)
+            for rows in (host, host + app * 2):
+                manifest.write_bytes(rows)
                 os.environ['QAPLET_CRYPTO_SHA256'] = m3_ci.identity(manifest)['sha256']
-            stage(apps)
-            good = (dict(exit_code=0, timed_out=False), digest + '\n', '')
-            command.side_effect = [good, good, (good[0], 'sha256 TypeError TypeError', ''),
-                                   (good[0], 'sha256 subset', '')]
-            m3_ci.crypto_preview(root, [], root, {})
-            self.assertEqual(command.call_count, 4)
-            command.side_effect = [good, (dict(exit_code=1, timed_out=False), digest, '')]
-            with self.assertRaisesRegex(ValueError, 'aliases.cjs'):
-                m3_ci.crypto_preview(root, [], root, {})
-            for names in (apps[:1], apps[:1] * 2):
-                stage(names)
-                with self.assertRaises(ValueError):
-                    m3_ci.crypto_preview(root, [], root, {})
-            stage(apps)
-            apps[0].write_bytes(b'changed')
-            with self.assertRaises(ValueError):
-                m3_ci.crypto_preview(root, [], root, {})
-            manifest.write_bytes(b'corrupt')
+                with self.assertRaisesRegex(ValueError, 'Missing, duplicate or changed'):
+                    m3_ci.crypto_preview(supply, [], root, report)
+            manifest.write_bytes(host + app)
             with self.assertRaisesRegex(ValueError, 'digest'):
-                m3_ci.crypto_preview(root, [], root, {})
+                m3_ci.crypto_preview(supply, [], root, report)
+            os.environ['QAPLET_CRYPTO_SHA256'] = digest
+            (supply / 'sample.mjs.qjb').write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'Missing, duplicate or changed'):
+                m3_ci.crypto_preview(supply, [], root, report)
+            (supply / 'app-host.com').write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'Wrong preview Host'):
+                m3_ci.crypto_preview(supply, [], root, report)
+            command.assert_not_called()
 
     def test_consumers_require_three_disjoint_ubuntu_supply_artifacts(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']

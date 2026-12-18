@@ -348,11 +348,6 @@
           "run": "python scripts/m3_ci.py build-relocated --supply out/m3-ci/supply --commit ${{ github.sha }}"
         },
         {
-          "name": "Exercise embedded factory generation for targeted preview",
-          "if": "${{ needs.m3-plan.outputs.run_crypto == 'true' && needs.m3-plan.outputs.m3_mode == 'targeted' }}",
-          "run": "python -B -m unittest discover -s tests/contracts -p test_embed_builtins.py"
-        },
-        {
           "name": "Acquire and verify the seven original npm packages and metadata",
           "id": "fetch-npm",
           "if": "${{ !cancelled() && (needs.m3-plan.outputs.run_crypto == 'true' || needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'applications')) }}",
@@ -371,11 +366,11 @@
           }
         },
         {
-          "name": "Package the opt-in crypto fixtures once on Ubuntu",
+          "name": "Package the opt-in preview once on Ubuntu",
           "id": "crypto",
           "shell": "bash",
           "if": "${{ needs.m3-plan.outputs.run_crypto == 'true' }}",
-          "run": "set -eu\npython scripts/qjb_preview.py build --node-crypto --check-builtins -o out/m3-ci/preview\npython scripts/m3_ci.py package-crypto --preview out/m3-ci/preview --supply out/m3-ci/supply >> \"$GITHUB_OUTPUT\""
+          "run": "set -eu\npython scripts/ci_preview.py --mode \"${{ needs.m3-plan.outputs.m3_mode }}\" --output out/m3-ci/preview\npython scripts/m3_ci.py package-crypto --preview out/m3-ci/preview --supply out/m3-ci/supply >> \"$GITHUB_OUTPUT\""
         },
         {
           "id": "upload-supply",
