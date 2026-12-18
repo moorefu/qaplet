@@ -40,6 +40,10 @@ class Policy(unittest.TestCase):
                              {"push", "pull_request"} if path.stem == "m0" else set(), path)
             if path.stem == "m0":
                 tiers.check_tier_transport(workflow)
+                guest, = [step for step in workflow["jobs"]["startup-matrix"]["steps"]
+                          if step.get("with", {}).get("pattern", "").startswith("m0-page-gap-")]
+                with patch.dict(guest, {"if": "${{ always() }}"}), self.assertRaisesRegex(ValueError, "native-only"):
+                    tiers.check_tier_transport(workflow)
                 del workflow["jobs"]["svc-scm"]
                 with self.assertRaises(ValueError):
                     tiers.check_tier_transport(workflow)

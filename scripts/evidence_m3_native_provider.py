@@ -433,6 +433,9 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
             require_run_attempt(row, provider["attempt"], "push")
         elif dispatch:
             require_run_attempt(row, provider["attempt"], "workflow_dispatch")
+        else:
+            # A legacy branch manifest cannot attest a dispatch or another attempt.
+            require_run_attempt(row, provider["attempt"], "push")
         endpoint = f"https://api.github.com/repos/{provider['repository']}/actions/artifacts/{number}"
         require(row["expired"] is False and row["url"] == endpoint and row["archive_download_url"] == endpoint + "/zip",
                 "Expired provider original or wrong provider artifact path: " + name)

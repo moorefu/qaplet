@@ -293,15 +293,22 @@ def check_console(records, output, cli):
             gate = ["--input-gate"] if mode in ("menu", "destroy") else []
             bridge = [sys.executable, str((matrix.ROOT / BRIDGE).resolve()), *gate, *argv]
             state = parse_evidence_json((cwd / CONSOLE_MODES).read_bytes())
-            before, _, after = state["before_raw_after"]
+            before, active, after = state["before_raw_after"]
+            restored = before == after == [503, 15, 15, 437, 1252] and all(
+                type(x) is int for values in (before, after) for x in values)
+            raw_observed = active is None and not gate or (
+                isinstance(active, list) and len(active) == 5 and
+                all(type(x) is int and 0 <= x <= 0xffffffff for x in active) and not active[0] & 7)
+            cleanup = trace["cleanup"]
             stdout_log, stderr_log = (cwd / filename for filename in CONSOLE_LOGS)
             raw = stdout_log.read_bytes()
             title = b"\x1b]0;" + sys.executable.encode("utf-8")
             raw = raw.replace(title + b"\x07", b"").replace(title + b"\x1b\\", b"")
             raw = raw.replace(b"\x1b[?25h", b"").replace(b"\x1b[?25l", b"")
-            require(completed(trace, bridge, 0) and completed(state, argv, 0) and before == after
+            require(completed(trace, bridge, 0) and completed(state, argv, 0) and restored and raw_observed
                     and trace["cwd"] == str(cwd) and trace["timeout_seconds"] == 18 and not trace["error"]
-                    and all(trace["cleanup"].values()) and trace["stdout_log"] == str(stdout_log)
+                    and cleanup.keys() == {"process_reaped", "pseudoconsole_closed", "handles_closed", "reader_finished"}
+                    and all(value is True for value in cleanup.values()) and trace["stdout_log"] == str(stdout_log)
                     and trace["stderr_log"] == str(stderr_log) and not stderr_log.read_bytes()
                     and b"windows-cli-pass" in raw and b"tty:borrower" in raw, "Failed ConPTY CLI " + name)
     require(commands == records["commands"], "Wrong console commands")
@@ -422,12 +429,15 @@ def summarize(root, jobs, target, runner, archive_id, archive_digest):
                 archive_sha256=digest(archive_digest.removeprefix("sha256:")))
 
 
-def expected_provider(selection):
+def expected_provider(selection, offline):
     context = selection.get("run_context", {})
     run, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
+    if not offline:
+        require(context.get("GITHUB_REPOSITORY") == os.environ["GITHUB_REPOSITORY"]
+                and str(context.get("repository_id")) == os.environ["GITHUB_REPOSITORY_ID"],
+                "Wrong live repository")
     require(context.get("GITHUB_RUN_ID") == run and context.get("GITHUB_RUN_ATTEMPT") == attempt
-            and context.get("GITHUB_REPOSITORY") == os.environ["GITHUB_REPOSITORY"]
-            and str(context.get("repository_id")) == os.environ["GITHUB_REPOSITORY_ID"]
+            and context.get("GITHUB_REPOSITORY")
             and all(type(context.get(k)) is int and context[k] > 0 for k in ("repository_id", "head_repository_id"))
             and context.get("head_branch"), "Mismatched targeted provider identity or attempt")
     head = selection["event_inputs"].get("pull_request", {}).get("head", {}).get("sha", selection["commit"])
@@ -438,7 +448,7 @@ def expected_provider(selection):
 def verify(jobs, selection, replay):
     import evidence_m3_native_provider as provider
 
-    expected_run = expected_provider(selection)
+    expected_run = expected_provider(selection, replay is not None)
     root = replay.parent if replay else Path("out")
     folders = list((root / "m3-summaries").iterdir())
     commit = selection["commit"]

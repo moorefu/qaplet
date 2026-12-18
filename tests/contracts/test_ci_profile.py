@@ -307,6 +307,10 @@ class Profile(unittest.TestCase):
         root = self.targeted_evidence(plan, jobs)
         summaries = root / "m3-summaries"
         self.assertEqual(set(self.gate(jobs)["targeted_summaries"]), {"linux-x64", "win-x64"})
+        with patch.dict(os.environ):
+            os.environ.pop("GITHUB_REPOSITORY", None)
+            os.environ.pop("GITHUB_REPOSITORY_ID", None)
+            self.assertEqual(set(self.gate(jobs)["targeted_summaries"]), {"linux-x64", "win-x64"})
         folder, = summaries.glob("m3-summary-win-*")
         path = folder / "summary.json"
         original = path.read_bytes()

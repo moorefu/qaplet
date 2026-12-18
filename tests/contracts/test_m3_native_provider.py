@@ -255,6 +255,14 @@ class NativeProviderSelection(unittest.TestCase):
         with patch.dict(self.rows[-1], name=self.rows[0]["name"]):
             self.rejects("Duplicate or invalid provider catalogue identity")
 
+    def test_branch_cannot_hide_another_attempt_or_missing_dispatch_event(self):
+        self.fixture()
+        row = self.rows[0]
+        for source in (row, row["workflow_run"]):
+            for update in ({"event": "workflow_dispatch"}, {"attempt": 1}, {"run_attempt": 3}):
+                with self.subTest(update=update), patch.dict(source, update):
+                    self.rejects("Provider run/ref/source mismatch")
+
     def test_qualification_dispatch_relaxes_only_unselected_names_on_same_branch(self):
         self.fixture(typescript=True)
         event_path = self.root / "dispatch-event.json"

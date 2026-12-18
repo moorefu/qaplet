@@ -43,11 +43,12 @@ class ConsoleReplay(unittest.TestCase):
             cwd = Path(conpty["cwd"])
             bridge = ci_targeted.matrix.ROOT / "scripts/m3_tty_console_bridge.py"
             gate = ["--input-gate"] if mode in ("menu", "destroy") else []
-            state = dict(child, before_raw_after=[[503, 15, 15, 437, 1252], None, [503, 15, 15, 437, 1252]])
+            state = dict(child, before_raw_after=[[503, 15, 15, 437, 1252], [504, 7, 7, 65001, 65001] if gate else None, [503, 15, 15, 437, 1252]])
             (cwd / "console-modes.json").write_bytes(json.dumps(state).encode())
             conpty["trace"] = dict(argv=[sys.executable, str(bridge.resolve()), *gate, *argv], cwd=str(cwd),
                                    exit_code=0, timed_out=False, timeout_seconds=18, error=None,
-                                   cleanup={"process_reaped": True}, stdout_log=str(cwd / "conpty.stdout.log"),
+                                   cleanup=dict(process_reaped=True, pseudoconsole_closed=True,
+                                                handles_closed=True, reader_finished=True), stdout_log=str(cwd / "conpty.stdout.log"),
                                    stderr_log=str(cwd / "conpty.stderr.log"))
             (cwd / "conpty.stdout.log").write_bytes(b"windows-cli-pass\ntty:borrower\n")
             (cwd / "conpty.stderr.log").write_bytes(b"")
@@ -136,6 +137,19 @@ class ConsoleReplay(unittest.TestCase):
                 path.write_bytes(json.dumps(case["trace"]).encode())
                 with self.assertRaisesRegex(ValueError, "Failed private console"):
                     self.replay()
+
+    def test_conpty_requires_actual_cleanup_and_mode_observations(self):
+        case = self.cases["windows-cli-menu"]
+        for cleanup in ({}, {"process_reaped": True}, dict(case["trace"]["cleanup"], handles_closed=1)):
+            with patch.dict(case["trace"], cleanup=cleanup), self.assertRaisesRegex(ValueError, "Failed ConPTY"):
+                self.replay()
+        path = Path(case["cwd"]) / "console-modes.json"
+        state = json.loads(path.read_bytes())
+        for before in (None, []):
+            state["before_raw_after"] = [before, None, before]
+            path.write_bytes(json.dumps(state).encode())
+            with self.assertRaisesRegex(ValueError, "Failed ConPTY"):
+                self.replay()
 
     def test_conpty_checks_bridge_child_and_stderr(self):
         case = self.cases["windows-cli-destroy"]

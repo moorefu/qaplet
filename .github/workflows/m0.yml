@@ -768,7 +768,8 @@
           "with": {
             "pattern": "m0-page-gap-*-${{ github.sha }}",
             "path": "out/startup-results"
-          }
+          },
+          "if": "${{ needs.tier-plan.outputs.run_full == 'true' }}"
         },
         {
           "name": "Require all six measured targets on the new producer identities",
