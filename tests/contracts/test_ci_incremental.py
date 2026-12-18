@@ -44,6 +44,7 @@ class Incremental(unittest.TestCase):
         self.git("init", "-q")
         self.save("toolchains/qaplet.lock.json", "{}")
         self.save("src/values.c", "original")
+        self.save("src/cli.c", "original")
         for path in set(DOCS) - {"README.zh-CN.md"}:
             self.save(path, "old" + (POLICY if path == ci.ROADMAP else ""))
         self.base = self.commit()
@@ -88,7 +89,8 @@ class Incremental(unittest.TestCase):
     def test_docs_gate_requires_planner_and_unexecuted_product_jobs(self):
         self.select("push")
         os.environ.update(GITHUB_EVENT_NAME="push", GITHUB_ACTIONS="true", GITHUB_SHA=self.head,
-                          GITHUB_REF=self.args.ref, GITHUB_EVENT_PATH=str(self.args.event_json))
+                          GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
+                          GITHUB_REF=self.args.ref, GITHUB_EVENT_PATH=str(self.args.event_json), GITHUB_REPOSITORY="owner/project")
         plan = self.select("push")
         jobs = {name: {"result": "skipped"} for name in ("fast", "portable-build", "native-startup",
                 "page-plan", "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild")}
@@ -150,7 +152,7 @@ class Incremental(unittest.TestCase):
     def test_mixed_policy_rename_delete_and_unknown(self):
         self.save("src/values.c", "code")
         self.head = self.commit()
-        self.assertEqual(self.select()["execution_profile"], "Integration")
+        self.assertEqual(self.select()["execution_profile"], "Qualification")
         for item in ("contracts", "Identity", "Acceptance"):
             self.save(ci.ROADMAP, "updated" + POLICY.replace(item, "changed"))
             self.head = self.commit()
@@ -218,7 +220,8 @@ class Incremental(unittest.TestCase):
         self.save("src/values.c", "mixed")
         self.head = self.commit()
         mixed = self.select()
-        self.assertEqual(set(mixed["m3_groups"].split(",")), {"engine", "sdk", "terminal", "process", "endurance"})
+        self.assertEqual(set(mixed["m3_groups"].split(",")), set(ci.M3_GROUPS))
+        self.assertTrue(mixed["run_full"])
         self.save("scripts/sdk.py", "ignore_sdk_identity()")
         self.head = self.commit()
         self.assertTrue(self.select()["run_full"])
@@ -244,9 +247,10 @@ class Incremental(unittest.TestCase):
                 ci.raw_changes(self.base, self.head)
 
     def test_push_delegation_requires_current_pr_and_gate_recheck(self):
-        self.save("src/values.c", "code")
+        self.save("src/cli.c", "code")
         self.head = self.commit()
         os.environ.update(GITHUB_EVENT_NAME="push", GITHUB_ACTIONS="true", GITHUB_SHA=self.head,
+                          GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
                           GITHUB_REF=self.args.ref, GITHUB_EVENT_PATH=str(self.args.event_json),
                           GITHUB_REPOSITORY="owner/project")
         plan = self.select("push")

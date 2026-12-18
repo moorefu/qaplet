@@ -45,17 +45,19 @@ class Profile(unittest.TestCase):
                 self.assertTrue(value["run_fast"])
                 self.assertEqual(value["m3_matrix"]["include"], [])
                 self.assertEqual(value["extended_targets"], [])
-                self.assertEqual(value["pending_required"], ["integration"])
+                native = path.endswith((".c", ".inc"))
+                self.assertEqual(value["pending_required"], ["development-full" if native else "integration"])
                 self.assertEqual(value["planned_groups"], ["network", "packaging", "large-assets"])
                 self.assertEqual(value["execution_status"], "not_run")
                 integration = self.select(path, "pull_request")
-                self.assertEqual((integration["tier"], integration["m3_mode"]), ("integration", "targeted"))
+                self.assertEqual((integration["tier"], integration["m3_mode"]), ("cross" if native else "integration", "targeted"))
                 actual = [row["target"] for row in integration["m3_matrix"]["include"]]
-                self.assertEqual(actual, ["linux-x64", "win-x64"])
+                self.assertEqual(actual, list(ci_tiers.M3_TARGETS) if native else ["linux-x64", "win-x64"])
                 self.assertTrue(set(targets) <= set(actual))
                 self.assertTrue(groups <= set(integration["m3_groups"].split(",")))
                 self.assertEqual(integration["qualification"], "deferred")
-                self.assertFalse(integration["run_cross"] or integration["run_fast"])
+                self.assertEqual(integration["run_cross"], native)
+                self.assertFalse(integration["run_fast"] or integration["run_full"])
         for name in ("push", "pull_request"):
             for path in ("README.md", "docs/guides/intro.md", ".scratch/demo/README.md"):
                 docs = self.select(path, name)
@@ -171,7 +173,8 @@ class Profile(unittest.TestCase):
         self.args.changed_paths = self.args.needs_json = self.args.commit = None
         self.args.event_name, self.args.ref = "workflow_dispatch", "refs/heads/main"
         runner_event.write_text('{"inputs":{"tier":"full"}}', encoding="utf-8")
-        runner = dict(os.environ, GITHUB_ACTIONS="true", GITHUB_SHA=tested, GITHUB_REF=self.args.ref,
+        runner = dict(os.environ, GITHUB_ACTIONS="true", GITHUB_SHA=tested, GITHUB_RUN_ID="123",
+                      GITHUB_RUN_ATTEMPT="1", GITHUB_REPOSITORY="owner/project", GITHUB_REF=self.args.ref,
                       GITHUB_EVENT_NAME=self.args.event_name, GITHUB_EVENT_PATH=str(runner_event))
         with patch.object(os, "environ", runner), \
                 patch.object(ci_tiers, "git_read", return_value=tested.encode()):
@@ -196,9 +199,12 @@ class Profile(unittest.TestCase):
                     "extended": ["native", "extended-endurance"]}[selection["m3_mode"]]
         if selection["independent_replay"] == "selected":
             selected.append("pr-replay")
-        for name in ("supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"):
+        if selection["validation_profile"] == "full" or selection["m3_mode"] == "functional":
+            selected.extend(("early-guest", "pr-replay"))
+        for name in ("early-guest", "supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"):
             run = name in selected or bool(selected) and name in ("supply", "oracle-inputs")
             jobs[name] = {"result": "success" if run else "skipped"}
+        jobs["early-guest"]["outputs"] = {"plan_id": selection["plan_id"], "mode": selection["m3_mode"]}
         jobs["pr-replay"]["outputs"] = {"plan_id": selection["plan_id"], "mode": selection["m3_mode"]}
         for name, prefixes, start in (("supply", ("", "sdk-", "c-", "npm-"), 1), ("oracle-inputs", ("", "typescript-"), 5)):
             jobs[name]["outputs"] = {key + "artifact-id": str(index) for index, key in enumerate(prefixes, start)}
@@ -214,7 +220,11 @@ class Profile(unittest.TestCase):
             self.assertTrue(push["run_fast"])
             self.assertFalse(push["run_crypto"])
             plan = self.select(path, "pull_request")
-            self.assertEqual(plan["m3_groups"], "buffer-stream,engine,modules")
+            if path in ("src/builtins.json", "scripts/embed_builtins.py"):
+                self.assertEqual(plan["validation_profile"], "full" if path.endswith(".json") else "qualification")
+                self.assertTrue(plan["run_crypto"])
+                continue
+            self.assertEqual(plan["m3_groups"], "buffer-stream,endurance,engine,modules")
             self.assertTrue(plan["run_crypto"])
             self.assertEqual(plan["qualification"], "deferred")
             self.assertEqual([k for k, v in plan["workflow_scope"].items() if v], ["m0"])
@@ -264,13 +274,17 @@ class Profile(unittest.TestCase):
             sealed = {key: identity(manifest)[key] for key in ("sha256", "size_bytes")}
             write_json(lineage, dict(common, schema="qaplet-m3-ci-supply.v1", loaders=sealed))
             jobs["supply"]["outputs"]["lineage-sha256"] = identity(lineage)["sha256"]
-            groups = plan["m3_groups"].split(",")
+            selected = ci_targeted.target_lanes(plan["validation_profile"], target, plan["m3_groups"].split(","))
+            groups = list(selected)
             with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_SHA=plan["commit"],
-                            RUNNER_OS="Windows" if target == "win-x64" else "Linux", RUNNER_ARCH="X64"):
+                            RUNNER_OS="macOS" if target.startswith("darwin") else ci_targeted.TARGETS[target][0],
+                            RUNNER_ARCH="ARM64" if target.endswith("arm64") else "X64"):
+                common.update(validation_profile=plan["validation_profile"], policy_version=3,
+                              plan_scope=plan["scope"], plan_id=plan["plan_id"])
                 common.update(lineage=identity(lineage), target=target, ci=ci_targeted.ci_facts(), formal_m3=False)
                 lanes = {}
                 for group in groups:
-                    for lane in ci_targeted.LANES[group]:
+                    for lane in selected[group]:
                         name = f"{group}/{lane}"
                         path = root / "results" / name / "lane.json"
                         record = dict(common, schema="qaplet-m3-ci-lane.v1", scope=lane, feedback_group=group)
@@ -295,6 +309,12 @@ class Profile(unittest.TestCase):
                             manifest = root / "supply/crypto.sha256"
                             manifest.write_bytes("".join(f"{v['sha256']}  {k}\n" for k, v in files.items()).encode())
                             jobs["supply"]["outputs"]["crypto-sha256"] = identity(manifest)["sha256"]
+                        if group == "endurance":
+                            mixed = lane == "mixed"
+                            record["workload"] = dict(scope="development", mode=lane, count=plan["samples"][lane],
+                                validation_profile=plan["validation_profile"], warmup_count=3,
+                                measured_workloads=dict.fromkeys(("load", "cancel", "error"),
+                                                                 plan["samples"][lane] // 3 if mixed else 0))
                         write_json(path, record)
                         lanes[name] = dict(group=group, lane=lane, status="pass", exit_code=0, receipt=identity(path))
                 write_json(root / "results/groups.json", dict(common, schema="qaplet-m3-ci-groups.v1",
@@ -461,8 +481,8 @@ class Profile(unittest.TestCase):
 
     def test_targeted_gate_checks_required_inputs_platforms_and_duplicate_results(self):
         self.args.commit = "a" * 40
-        for path, required in (("src/node_crypto.js", set()), ("src/values.c", {"typescript-artifact-id"}),
-                               ("src/node_readline.c", {"npm-artifact-id"})):
+        for path, required in (("src/node_crypto.js", set()), ("src/node_files_windows.inc", {"typescript-artifact-id", "npm-artifact-id"}),
+                               ("src/node_readline.js", {"npm-artifact-id"})):
             plan = self.select(path, "pull_request")
             jobs = self.jobs(plan)
             inputs = jobs["oracle-inputs"]["outputs"]

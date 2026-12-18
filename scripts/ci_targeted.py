@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 
 from ci_full import require
-from m3_groups import LANES
+import ci_profiles
+from m3_groups import development_workload, target_lanes
 from node_oracle import TARGETS
 from startup import ci_facts
 from workflow_support import identity, parse_evidence_json, write_json
@@ -38,15 +39,21 @@ def binding(jobs, commit, target, runner):
     run, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
     require(all(re.fullmatch("[1-9][0-9]*", i) for i in (run, attempt)) and commit
             and plan["m3_mode"] == "targeted", "Missing targeted run identity")
-    return dict(schema="qaplet-m3-targeted.v1", source=commit, target=target, runner=runner,
+    profile = plan["validation_profile"]
+    require(plan["scope"] == "development" and plan["policy_version"] == str(ci_profiles.VERSION),
+            "Wrong targeted policy or scope")
+    selected = target_lanes(profile, target, plan["m3_groups"].split(","))
+    return dict(schema="qaplet-m3-targeted.v3", validation_profile=profile, plan_scope="development",
+                policy_version=ci_profiles.VERSION, source=commit, target=target, runner=runner,
                 run_id=run, run_attempt=attempt, plan_id=digest(plan["plan_id"]), inputs=inputs(jobs),
                 lineage=digest(supply["lineage-sha256"]),
-                crypto=digest(supply["crypto-sha256"]) if plan["run_crypto"] == "true" else None,
-                groups={group: "pass" for group in plan["m3_groups"].split(",")})
+                crypto=digest(supply["crypto-sha256"]) if plan["run_crypto"] == "true" and target in ("linux-x64", "win-x64") else None,
+                groups=dict.fromkeys(selected, "pass"))
 
 
-def lanes(groups):
-    return {f"{group}/{lane}": (group, lane) for group in groups for lane in LANES[group]}
+def lanes(binding):
+    selected = target_lanes(binding["validation_profile"], binding["target"], binding["groups"])
+    return {f"{group}/{lane}": (group, lane) for group, names in selected.items() for lane in names}
 
 
 def check_crypto(receipt, output, expected, supply, sealed):
@@ -91,7 +98,8 @@ def check_crypto(receipt, output, expected, supply, sealed):
 
 def summarize(root, jobs, target, runner, archive_id, archive_digest):
     ci = ci_facts()
-    require(ci and ci["runner_os"] == TARGETS[target][0] and ci["runner_arch"] == "X64",
+    require(ci and ci["runner_os"] == ("macOS" if target.startswith("darwin-") else TARGETS[target][0])
+            and ci["runner_arch"] == ("ARM64" if target.endswith("-arm64") else "X64"),
             "Wrong targeted runner")
     summary = binding(jobs, ci["commit"], target, runner)
     lineage = root / "supply/lineage.json"
@@ -101,11 +109,12 @@ def summarize(root, jobs, target, runner, archive_id, archive_digest):
             and sealed["status"] == "pass" and sealed["schema"] == "qaplet-m3-ci-supply.v1",
             "Wrong targeted supply")
     common = dict(source=sealed["source"], sdk=digest(sealed["sdk"]), recipe=digest(sealed["recipe"]),
-                  lineage=lineage_id, ci=ci, target=target, status="pass")
+                  lineage=lineage_id, ci=ci, target=target, status="pass",
+                  **{key: summary[key] for key in ("plan_id", "validation_profile", "policy_version", "plan_scope")})
     results = root / "results"
     path = results / "groups.json"
     report = parse_evidence_json(path.read_bytes())
-    expected = lanes(summary["groups"])
+    expected = lanes(summary)
     require(report.items() >= dict(**common, schema="qaplet-m3-ci-groups.v1", scope="targeted-feedback",
                                    runner=runner, selected_groups=list(summary["groups"]),
                                    group_statuses=summary["groups"], failed_lanes=[], missing_lanes=[]).items()
@@ -125,6 +134,8 @@ def summarize(root, jobs, target, runner, archive_id, archive_digest):
                 "Incomplete or mismatched targeted lane " + name)
         if summary["crypto"] and name == "engine/startup":
             check_crypto(receipt, lane_path.parent, summary["crypto"], root / "supply", sealed)
+        if group == "endurance":
+            development_workload(summary["validation_profile"], lane, receipt["workload"])
         receipts[name] = row["receipt"]["sha256"]
     require(re.fullmatch("[1-9][0-9]*", archive_id), "Missing targeted result archive")
     return dict(summary, lanes=receipts, report=identity(path)["sha256"], archive_id=archive_id,
@@ -179,7 +190,7 @@ def verify(jobs, selection, replay):
                 "Wrong targeted summary digest")
         original = archives[f"m3-targeted-{target}{suffix}"]
         receipts = summary["lanes"]
-        require(receipts.keys() == lanes(expected[target]["groups"]).keys()
+        require(receipts.keys() == lanes(expected[target]).keys()
                 and len({digest(value) for value in receipts.values()}) == len(receipts)
                 and summary == dict(expected[target], lanes=receipts, report=digest(summary["report"]),
                                     archive_id=str(original["id"]), archive_sha256=original["digest"][7:]),
