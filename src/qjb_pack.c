@@ -8,20 +8,13 @@
 #include <strings.h>
 #include <sys/stat.h>
 
-enum { MAX_ITEMS = 8192 };
-struct source {
-  qjb_input files[MAX_ITEMS];
-  size_t count, directories, remaining;
-  struct stat stage;
-};
-
 static int by_path(const void *a, const void *b) {
   return strcmp(((const qjb_input *)a)->member.name, ((const qjb_input *)b)->member.name);
 }
 
 /* The app is an offline directory, with its dependency closure already in
  * node_modules. Do not resolve from parents, download or run install hooks. */
-static const char *scan(struct source *s, const char *folder, const char *prefix) {
+static const char *scan(qjb_source *s, const char *folder, const char *prefix) {
   if (strcmp(prefix, "app") && ++s->directories > MAX_ITEMS) return "ERR_QJB_LIMIT: too many directories";
   DIR *dir = opendir(folder);
   if (!dir) return "ERR_QJB_IO: cannot open source directory";
@@ -31,6 +24,10 @@ static const char *scan(struct source *s, const char *folder, const char *prefix
     struct dirent *e = readdir(dir);
     if (!e) {
       if (errno) error = "ERR_QJB_IO: cannot list source";
+      break;
+    }
+    if (s->locked && !strcasecmp(e->d_name, "node_modules")) {
+      error = "ERR_QJB_PATH: use a clean source with --npm";
       break;
     }
     if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
@@ -49,6 +46,8 @@ static const char *scan(struct source *s, const char *folder, const char *prefix
     }
     struct stat st;
     if (lstat(path, &st)) error = "ERR_QJB_IO: cannot stat source";
+    else if (s->locked && st.st_dev == s->cache_dev && st.st_ino == s->cache_ino)
+      error = "ERR_QJB_PATH: cache inside source";
     else if (S_ISDIR(st.st_mode)) error = scan(s, path, name);
     else if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || !strcmp(name, "app/assets"))
       error = "ERR_QJB_PATH: expected a regular single-link file";
@@ -76,7 +75,7 @@ static const char *scan(struct source *s, const char *folder, const char *prefix
   return error;
 }
 
-static const char *entry_name(const struct source *s, const char *entry) {
+static const char *entry_name(const qjb_source *s, const char *entry) {
   const char *only = NULL, *main = NULL;
   if (entry && !strncmp(entry, "app/", 4)) return NULL;
   int choices = 0;
@@ -104,7 +103,7 @@ static void meta(qjb_input *item, const char *name, unsigned char *bytes, size_t
   item->bytes = bytes;
 }
 
-static const char *encode(struct source *s, int fd, const char *entry) {
+static const char *encode(qjb_source *s, int fd, const char *entry) {
   qsort(s->files + 3, s->count - 3, sizeof(qjb_input), by_path);
   const char *name = entry_name(s, entry);
   if (!name) return "ERR_QJB_MANIFEST: specify one source-relative .mjs or .cjs with --entry";
@@ -144,13 +143,24 @@ done:
   return error;
 }
 
-const char *qjb_pack_directory(int fd, const char *path, const char *entry) {
-  struct source *s = calloc(1, sizeof(*s));
+const char *qjb_pack_directory(int fd, const char *path, qjb_options *opts) {
+  qjb_source *s = calloc(1, sizeof(*s));
   if (!s) return "ERR_QJB_LIMIT: index allocation";
+  struct stat cache, root;
+  if (opts->npm && !stat(opts->cache, &cache)) {
+    if (stat(path, &root) || (root.st_dev == cache.st_dev && root.st_ino == cache.st_ino)) {
+      free(s);
+      return "ERR_QJB_PATH: source equals cache";
+    }
+    s->cache_dev = cache.st_dev;
+    s->cache_ino = cache.st_ino;
+  }
+  s->locked = opts->npm != NULL;
   s->remaining = QJB_LIMIT;
   s->count = 3;
   const char *error = fstat(fd, &s->stage) ? "ERR_QJB_IO: cannot stat staging file" : scan(s, path, "app");
-  if (!error) error = encode(s, fd, entry);
+  if (!error && opts->npm) error = qjb_collect(s, opts);
+  if (!error) error = encode(s, fd, opts->entry);
   for (size_t i = 3; i < s->count; ++i) free(s->files[i].bytes);
   free(s);
   return error;

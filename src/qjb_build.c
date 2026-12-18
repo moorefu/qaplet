@@ -161,13 +161,13 @@ done:
   return error;
 }
 
-const char *qjb_build(const char *source, const char *output, const char *entry,
+const char *qjb_build(const char *source, const char *output, qjb_options *opts,
                       const char *template_path, const qjb_template *t) {
   struct stat st;
   if (!qjb_plain_path(source)) return "ERR_QJB_PATH: invalid source component";
   if (lstat(source, &st)) return "ERR_QJB_IO: cannot open input";
   int directory = S_ISDIR(st.st_mode);
-  if (!directory && (!t || entry || !S_ISREG(st.st_mode))) return "ERR_QJB_PATH: expected source directory";
+  if (!directory && (!t || opts->entry || opts->npm || !S_ISREG(st.st_mode))) return "ERR_QJB_PATH: expected source directory";
   size_t n = 0, size = 0;
   unsigned char *data = NULL, *host = NULL;
   char *copy = NULL, *image = NULL;
@@ -175,7 +175,7 @@ const char *qjb_build(const char *source, const char *output, const char *entry,
   int fd = stage(output, &copy);
   if (fd < 0) goto done;
   if (directory) {
-    error = qjb_pack_directory(fd, source, entry);
+    error = qjb_pack_directory(fd, source, opts);
   } else {
     data = qjb_snapshot(source, QJB_LIMIT, &n);
     if (!data) error = "Expected a regular QJB up to 16 MiB";

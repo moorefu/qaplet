@@ -886,15 +886,20 @@ static int describe_package(int argc, char **argv) {
 static int build_application(int argc, char **argv) {
   if (!install_interrupts()) { report_error("qaplet: interrupt setup failed\n"); return finish(1); }
   int pack = !strcmp(argv[1], "pack");
-  if ((argc != 5 && argc != 7) || !*argv[2] || argv[2][0] == '-') return invalid_arguments();
-  const char *entry = NULL, *output = NULL;
+  if ((argc < 5 || argc > 13 || !(argc & 1)) || !*argv[2] || argv[2][0] == '-') return invalid_arguments();
+  qjb_options opts = {0};
+  const char *output = NULL;
   for (int i = 3; i < argc; i += 2) {
     if (!*argv[i+1] || argv[i+1][0] == '-') return invalid_arguments();
-    if (!strcmp(argv[i], "--entry") && !entry) entry = argv[i+1];
+    if (!strcmp(argv[i], "--entry") && !opts.entry) opts.entry = argv[i+1];
+    else if (!strcmp(argv[i], "--npm") && !opts.npm) opts.npm = argv[i+1];
+    else if (!strcmp(argv[i], "--npm-cache") && !opts.cache) opts.cache = argv[i+1];
+    else if (!strcmp(argv[i], "--tgz") && !opts.tgz) opts.tgz = argv[i+1];
     else if (!strcmp(argv[i], "-o") && !output) output = argv[i+1];
     else return invalid_arguments();
   }
-  if (!output) return invalid_arguments();
+  if (!output || (!!opts.npm != !!(opts.cache || opts.tgz))) return invalid_arguments();
+  if (!opts.cache) opts.cache = ".";
   const char *exe = GetProgramExecutableName();
   char *path = exe ? realpath(exe, NULL) : NULL;
   char *base = path ? strrchr(path, '/') : NULL;
@@ -904,8 +909,8 @@ static int build_application(int argc, char **argv) {
     if (asprintf(&host, "%s/app-host.com", path) < 0) host = NULL;
   }
   free(path);
-  const char *error = pack ? qjb_build(argv[2], output, entry, NULL, NULL) :
-                      host ? qjb_build(argv[2], output, entry, host, &app_template) :
+  const char *error = pack ? qjb_build(argv[2], output, &opts, NULL, NULL) :
+                      host ? qjb_build(argv[2], output, &opts, host, &app_template) :
                              "Cannot locate application host";
   free(host);
   if (error) { report_error("qaplet: "); report_error(error); report_error("\n"); }
@@ -961,6 +966,7 @@ static int run_cli(int argc, char **argv, int embedded) {
 #ifdef QAPLET_BUILDER
           "       qaplet pack <directory> [--entry file] -o <file.qjb>\n"
           "       qaplet compile <directory|file.qjb> [--entry file] -o <app.com>\n"
+          "       For directories: [--npm name --npm-cache dir] [--tgz locked-archive]\n"
 #endif
           "       qaplet inspect <file.qjb> [--json]\n"
           "       qaplet verify <file.qjb> [--portable]\n"
