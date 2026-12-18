@@ -1,0 +1,20 @@
+# 0015. Match verification cost to impact and delivery stage
+
+Status — Accepted for development. Supersedes the development execution mapping in CI v2. No release decision is implied.
+
+## Context
+
+[PR #22](https://github.com/moorefu/qaplet/actions/runs/50212645205) spent about 137 minutes on the critical path. The slowest native host ran for about 55 minutes. Guest work began only after the native matrix finished. Two gaps of 32:44 and 17:08 in Replay include other preparation and readback steps. They cannot establish the cost of any individual function.
+
+## Decision
+
+Verification cost should be proportional to change impact and delivery stage. Development checks must disclose their scope. Qualification requires independently verified evidence for all required contracts. Short runs cannot substitute for endurance evidence.
+
+- Keep one required `build` and recompute the event plan at the gate. Include run, attempt, tested tree, input identities, versioned scope and selected platform matrix. A changed verifier, shared resource owner, unknown impact, ABI or lock requires Qualification. Missing identity blocks admission.
+- Use the existing Ubuntu supply for M3. Start the 64 KiB guest from the six verified supply artifacts while native consumers run. Check the guest transfer against the same plan and archive identities. Retain independent native readback, measured M0 page coverage and the separate offline build. Preserve separate Windows offline trial identity.
+- The two primary hosts exercise general behavior. Additional hosts cover ISA, loader, ABI and OS differences during development. Continuous 1000 lifecycle and mixed 100 remain mandatory on applicable qualification targets. Never join short processes to claim continuous coverage.
+- Manual performance and stability measurements are observations unless independently accepted by the applicable release contract. Cached inputs cannot supply a verdict.
+
+## Consequences
+
+Development Full cannot grant complete qualification. A missing selected result, cancelled job, unexpected origin or inconsistent summary fails its gate. Benchmark and extended endurance remain explicit. See [the execution matrix and fallback](../development/ci.md). A release always needs a separate authorization.

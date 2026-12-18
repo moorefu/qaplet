@@ -1,13 +1,33 @@
 # CI 编排与证据收集
 
-## 快速迭代期的四级验证
+## CI v3 验证范围与准入
 
-- Development 在普通 Push 和 main 合入后执行 Linux Fast，文档继续按 Docs 分流。精确同头且覆盖全部变更的 PR 可接管开发反馈。
-- Integration 由 Ubuntu 生产一次 M3 供件，Linux x64 和 Windows x64 复用。按实际影响选择既有组，engine 提供启动覆盖。涉及控制台时保留两种终端、NUL 正反例、子进程双通道、背压和短生命周期。每端核对源提交、输入锁、配方、SDK 和 CLI 摘要并回读实际 lane 结果。必需作业或原件缺失、失败、取消均阻断。统一 build 只确认本级准入，完整资格记为 deferred。
-- Qualification 为重大 ABI、工具链、公共资源所有权等变更保留完整矩阵与实际 64 KiB 检查。普通 PR 不准备 Guest。暂停每日自动 Full，手动选择 m0 的 full 可运行完整功能合同。高风险 Full 仍需既有回读作业执行四组 M3 Guest 补验。普通 PR 需要主动提升时，由维护者在下一次 PR 触发前显式添加 `ci:full-replay` 标签。只加标签不会自动触发，也不能用旧事件的重跑改变原计划。该选择同时提升为完整功能矩阵。
-- Release 仍须固定正式发行身份、适用完整资格及独立回读。Extended Endurance、万轮、Soak 和性能基准继续单独手动选择，不在本地自动补跑。
+[ADR 0015](../adr/0015-ci-verification-scope.md) 规定成本和风险的关系。下表优先于后文保留的历史命令。Docs 仅做文档分流，Release 负责最终发行编排。
 
-历史 #19 还修改了共享 I/O 与 SDK 评估器，按原始九文件差异仍需 Qualification。普通 CLI 与终端夹具改动可走 Integration。对照试验在已合入 #19 的同一产品源码上重新执行对应合同，无按提交号、分支名或 PR 号降级的规则。历史调度演练的补丁摘要分支已撤下。计划器、门禁和工作流本身的修改按现有风险进入 Full。
+| 档位 | 触发及适用范围 | 生命周期 / Mixed | 结果边界 |
+| --- | --- | --- | --- |
+| Fast | 普通推送和 main 增量执行 Linux SDK 快速集。手动 `fast` 可选 Linux M3 | 选中负载时 3/3 | 同头 PR 仅在重算后覆盖全部差异时可接管非主线推送 |
+| Integration | 普通 CLI、单模块 JS 和应用 PR，或手动 `integration` | 5/6 | Ubuntu 生产，Linux 和 Windows x64 实际消费。完整资格延期 |
+| Full | 跨模块 JS、局部原生、平台适配及注册清单，或手动 `development-full` | 10/12 | 主要平台通用回归，其他平台相关差异和真实 64 KiB 代表用例。资格仍延期 |
+| Qualification | 重大原生、资源、工具链、依赖锁、ABI、工作流、判定器、未知影响及 `ci:full-replay`，或手动 `qualification` | 单进程 1000/100 | 五原生、M0、独立离线重建、完整 Guest 和原件核验，失败不得降档 |
+| Endurance | 手动 `standard`、`extended`、`soak` | 1000/100、10000 或 3600 秒 | 仅所测负载。24 小时保留 `soak-24h` |
+| Benchmark | 手动 `benchmark` | 首次启动与后续重复样本 | 固定供件和环境，不能授予资格 |
+
+所有手动工作流都须在 Actions 明确选择受验分支。选择 M0 的 `qualification` 可从同仓分支启动完整独立回读。旧 `full` 和 `functional-full` 保留原完整功能路径，旧 `cross` 仍供跨平台诊断，不能据此跳过发行的独立回读。旧事件重跑使用原提交。标签只对携带该标签的新事件有效。每日 Full 保持暂停。
+
+### 执行图和覆盖
+
+- 统一计划绑定实际 Git 变更、双亲、受验树、工作流字节、锁、run 和 attempt。新增敏感路径、删除、改名和类型变化保守升级。缺失身份直接阻断。计划本身的 execution_status 是 not_run。
+- Linux 和 Windows x64 使用 `m3_groups.LANES` 的实际选组。开发 Full 分别执行 40 条，Darwin 两端各 16 条，Linux ARM64 8 条。后者保留启动、原生 C、Buffer 与对齐样本。Darwin 保留文件、进程、终端、信号及原生消费者。各组精确清单和排除项见 `target_lanes` 和 `groups.json`。资格保留完整原生矩阵。没有合格向量时执行签名 Node 现场对照。
+- M0 原生启动与 M3 并行。M0 按 ARM64 原生页大小补缺，开发 SDK 64 KiB 运行 25 条，资格保留 241 条和独立超时约束。开发原生 SDK 排除 lifetime、m2-process-js-cycles、m3-cjs 三个固定长循环，短样不能满足旧矩阵。M3 Guest 单独核验 65536 页、生命周期、混合、公用 API、checkpoint、mixed-c、参考端、终端及产品差异。
+- M3 的 supply 和 oracle-inputs 完成后，early-guest 与原生消费者并行。pr-replay 重新取得原件，核对 Guest 绑定和结果，Qualification 继续独立复核五端。按实际目标分别记录时间。默认单进程严格回读，独立比较可在 `evidence_m3_native.py` 使用 `--replay-workers 2`，每次指定新输出目录。没有足够实测收益不扩大并发。
+- 只读缓存、开发输出、资格原件和发行结论分开。必要项缺失、取消、失配或拒绝均阻断。开发通过不能消除资格欠项，任何档位都保持 `release_ready=false`。Windows Offline Trial 保留自己的候选身份和网络限制。
+
+### 手动专项与回退
+
+独立固定供件使用 `python scripts/quality_harness.py run --profile standard --supply SUPPLY --source-commit SHA --producer-sha256 DIGEST --directory NEW`。Linux 增加 `--loader LOADER`。生产者摘要来自独立选定的 endurance/report.json。把 run 改为 verify，追加 `--receipt-sha256 DIGEST` 回读。standard 按生命周期和 Mixed 顺序提供两个逗号分隔的摘要。单个子结果可用 `ci_evidence.py verify-harness` 只读核验，profile 使用 standard-lifecycle、standard-mixed、mixed-10000、soak-1h 或 startup。该入口不能签发准入。
+
+若发现缺测、误准入或原件污染，暂停受影响准入。保留诊断，恢复受信旧版本的工作流、计划器、SDK 和读取器整组，在新测试合并树上使用原完整资格路径。可先用旧分支固定的 `full` 或原命令 `ci_m3_replay.py --mode functional --run-actual-64k` 做独立对照。不能把不同事件的结果移作新提交证据。已落地的后续产品规则须单独检查兼容性。
 
 ## 按实际分组准备供件
 
@@ -17,7 +37,7 @@ Foundation、SVC Job、SVC SCM、workflow-tools 保留各自的检查名称、�
 
 | 修改既有文件 | PR 合同 |
 | --- | --- |
-| `src/node_crypto.js`、`src/node_crypto_source.h`、`src/builtins.json`、`scripts/embed_builtins.py`、`tests/contracts/test_embed_builtins.py` 或登记的 Crypto 夹具 | 双端 engine、modules、buffer-stream，另验启用 Crypto 的应用。当前生成器只服务一个工厂，扩展时须同步更新依赖和用例 |
+| `src/node_crypto.js`、`src/node_crypto_source.h`、`tests/contracts/test_embed_builtins.py` 或登记的 Crypto 夹具 | 双端 engine、modules、buffer-stream，另验启用 Crypto 的应用。登记表改动至少开发 Full，生成器改动要求 Qualification |
 | `src/node_crypto.c`、对应头文件、私有 `src/builtin_factory.h`、`tests/native/builtin_factory.c`、`tests/oracle/crypto-factory.mjs`、`src/modules.c` 或共享资源生命周期 | Full 和独立回读。涉及登记的 Crypto 输入时另验应用 |
 | 新增敏感输入、删除、改名、类型改变或未知差异 | 仍为 Full。缺失提交或截断的 Git 记录拒绝签发计划 |
 
@@ -104,7 +124,7 @@ SDK (`qaplet-sdk`)、M1 gate (`qaplet-m1-evidence`) 和严格回归也支持小�
 
 collection 必须使用新报告路径，保存全部失败尝试。成功报告中的 `artifacts` / `local_manifest` 仅含已验本地 archive.path，可直接复用普通离线 verify；原 catalog 保留安全的 API 地址，签名下载 URL 和 token 不写入输出。测试允许显式 literal loopback HTTP API，始终不携带 token；生产 API 固定为 `https://api.github.com`。
 
-## Fast / Cross / Full
+## Fast / Cross / Full（旧参数与完整功能路径）
 
 CLI 相关 Cross 和所有 Full 设置 run_cli：Ubuntu portable producer 执行现有
 `sdk.py cli-consume`（完整 Linux CLI 与受控正负回归），Windows 使用同包中的 CLI
@@ -137,7 +157,7 @@ python scripts/m3_ci.py groups --groups files --supply out/m3-ci/supply --commit
 
 命令按平台分别执行。事件文件取保留原件；`--changed-paths FILE` 是本地 string[] 诊断，不向实际门禁供证。组名可用逗号组合：engine、modules、files、buffer-stream、process、terminal、sdk、applications、endurance。由 Ubuntu 按 M3 supply 步骤封存 SDK、启动器、所选 C 消费者及适用长测 Host；签名 Node 和适用的 TypeScript 来自 oracle-inputs，npm 随供件作业获取。SDK 组另传 TypeScript、应用组传 npm，参数见 `groups --help`。使用新输出目录；`groups.json` 索引到各 `lane.json` 及原件。短测/部分矩阵永不作为正式资格。
 
-定向 endurance 在 Linux 运行 10 次生命周期和 9 次混合。Windows 分别运行 100 和 30 次，给独立进程采样器留出观测时间。Windows 和 Linux 都采用相应原生作业的默认 shell，从环境读取计划选组。签名 Node 仍须实测权限拒绝与恢复，采样器失败仍阻断。五原生每端 1000/100 和扩展 10000/1h 的合同保持原样。
+开发短测保留 3 次预热，Mixed 三种实际结果各命中 1、2、4 次。原生资格与独立长测保留原断言。
 
 - Fast 的独立 Ubuntu job 只构建当前 SDK 并运行相关 Runtime/ESM/Promise/生命周期与最小公开 C 合同，不构建历史 M0/四类 OS probes或执行 offline pair。Cross/Full portable producer 一次供应，同字节给选中真实 native；测试宿主不重编译。
 - Full offline pair/refusal/seal 位于独立 `offline-rebuild`，和 native consumer 并行，Core仍等待其原件。不同运行独立保留，Fast、Targeted、Full、RC 和手工作业均不自动取消前一次验证。
