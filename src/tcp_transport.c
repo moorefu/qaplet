@@ -231,6 +231,37 @@ struct pollfd qaplet_tcp_watch(const qaplet_tcp *s, short wanted) {
   return (struct pollfd){events ? s->fd : -1, events, 0};
 }
 
+#ifdef __COSMOPOLITAN__
+/* Windows send can wait even on O_NONBLOCK. Only the owner retires a socket.
+ * Never hold the M2 mutex across poll or use a hangup as write permission. */
+static qaplet_code writable(qaplet_tcp *s) {
+  struct pollfd p = {s->fd, POLLOUT, 0};
+#ifdef QAPLET_TCP_M2
+  qaplet_runtime *r = s->owner->room == room_locked ? s->owner->context : NULL;
+  if (r) pthread_mutex_unlock(&r->mutex);
+#endif
+  int ready = poll(&p, 1, 0);
+  int error = errno;
+#ifdef QAPLET_TCP_M2
+  if (r) {
+    pthread_mutex_lock(&r->mutex);
+    if (r->snapshot.lifecycle != QAPLET_OPEN || r->loop_closed ||
+        s->fd != p.fd || s->state != QAPLET_TCP_CONNECTED || s->write_shutdown)
+      return QAPLET_BAD_STATE;
+  }
+#endif
+  if (ready < 0) {
+    errno = error;
+    return defer_io(error) ? QAPLET_BUSY : fail(s, error);
+  }
+  if (p.revents & POLLNVAL) return fail(s, EBADF);
+  if (p.revents & POLLERR) return fail(s, EIO);
+  if (ready && (p.revents & POLLOUT)) return QAPLET_OK;
+  errno = EAGAIN;
+  return QAPLET_BUSY;
+}
+#endif
+
 static qaplet_code transfer(qaplet_tcp *s, void *input, const void *output, size_t length,
                             uint64_t *remaining, size_t *done) {
   if (!done) return QAPLET_INVALID_ARGUMENT;
@@ -243,17 +274,9 @@ static qaplet_code transfer(qaplet_tcp *s, void *input, const void *output, size
   if (length > s->owner->block_bytes) length = s->owner->block_bytes;
   if (length > INT_MAX) length = INT_MAX;
 #ifdef __COSMOPOLITAN__
-  /* On Windows the Cosmo send path can wait on a saturated socket even
-   * with O_NONBLOCK. A stale writable event must not stall the Loop. */
   if (output && IsWindows()) {
-    struct pollfd p = {s->fd, POLLOUT, 0};
-    int ready = poll(&p, 1, 0);
-    if (ready < 0) return defer_io(errno) ? QAPLET_BUSY : fail(s, errno);
-    if (!ready) {
-      errno = EAGAIN;
-      return QAPLET_BUSY;
-    }
-    if (p.revents & POLLNVAL) return fail(s, EBADF);
+    qaplet_code code = writable(s);
+    if (code) return code;
   }
 #endif
   ssize_t n = output ? send(s->fd, output, length, MSG_NOSIGNAL)

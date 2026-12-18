@@ -203,9 +203,18 @@ static void cancelled(void) {
   CHECK(qaplet_tcp_close(&replacement) == QAPLET_OK && !handles);
 }
 
-static void backpressure(void) {
+static void backpressure(int half_closed) {
   qaplet_tcp client = {0}, peer = {0};
   pair(&client, &peer);
+  if (half_closed) {
+    char byte;
+    size_t received;
+    uint64_t left = 1;
+    CHECK(!qaplet_tcp_shutdown_write(&peer));
+    CHECK(ready(&client, POLLIN) & (POLLIN | POLLHUP));
+    CHECK(!qaplet_tcp_read(&client, &byte, 1, &left, &received));
+    CHECK(client.read_eof && !received && left == 1);
+  }
   int small = 4096;
   CHECK(!setsockopt(client.fd, SOL_SOCKET, SO_SNDBUF, &small, sizeof(small)));
   CHECK(!setsockopt(peer.fd, SOL_SOCKET, SO_RCVBUF, &small, sizeof(small)));
@@ -564,7 +573,8 @@ int main(void) {
   half_close();
   refused();
   cancelled();
-  backpressure();
+  backpressure(0);
+  backpressure(1);
   CHECK(!retirement_error);
 #ifdef QAPLET_TCP_FAULTS
   failed_start(EAGAIN);
