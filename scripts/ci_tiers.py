@@ -481,6 +481,14 @@ def plan(args, *, allow_replay=False):
             require(parents == [event["pull_request"][k]["sha"] for k in ("base", "head")], "Unexpected PR parents")
         if name == "push" and event.get("after"):
             require(commit == event["after"], "Wrong push checkout")
+        if result["m3_mode"] == "targeted":
+            repo_id = source["repository"]["id"]
+            head = source.get("pull_request", {}).get("head")
+            require(str(repo_id) == os.environ["GITHUB_REPOSITORY_ID"]
+                    and source["repository"]["full_name"] == context["GITHUB_REPOSITORY"],
+                    "Targeted event repository differs from runner")
+            context.update(repository_id=repo_id, head_repository_id=head["repo"]["id"] if head else repo_id,
+                           head_branch=head["ref"] if head else re.sub("^refs/(heads|tags)/", "", ref))
         result["run_context"] = dict(context, tree=git_read(ROOT, "rev-parse", "HEAD^{tree}").decode().strip())
     elif retained and "run_context" in source:
         context = source["run_context"]

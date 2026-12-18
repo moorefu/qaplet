@@ -218,7 +218,15 @@ class Profile(unittest.TestCase):
 
     def gate(self, jobs):
         self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
-        return ci_tiers.m3_gate(self.args)
+        # Path-only fixtures have no hosted run. Supply its independently fixed
+        # context at the provider boundary after the ordinary plan checks.
+        verify = ci_targeted.verify
+
+        def with_context(results, selection, replay):
+            return verify(results, dict(selection, run_context=self.run_context), replay)
+
+        with patch.object(ci_targeted, "verify", with_context):
+            return ci_tiers.m3_gate(self.args)
 
     @patch.object(ci_tiers, "CRYPTO_INPUTS", set())
     @patch.object(ci_tiers, "CRYPTO_NATIVE", set())
@@ -258,7 +266,10 @@ class Profile(unittest.TestCase):
     def targeted_evidence(self, plan, jobs):
         directory = self.args.event_json.parent / plan["plan_id"][:12]
         self.args.needs_json = directory / "jobs.json"
-        environment = patch.dict(os.environ, GITHUB_RUN_ID="10", GITHUB_RUN_ATTEMPT="2")
+        self.run_context = dict(GITHUB_RUN_ID="10", GITHUB_RUN_ATTEMPT="2", GITHUB_REPOSITORY="owner/repo",
+                                repository_id=91, head_repository_id=91, head_branch="topic")
+        environment = patch.dict(os.environ, GITHUB_RUN_ID="10", GITHUB_RUN_ATTEMPT="2",
+                                 GITHUB_REPOSITORY="owner/repo", GITHUB_REPOSITORY_ID="91")
         environment.start()
         self.addCleanup(environment.stop)
         suffix = "-" + plan["commit"] + "-2"
@@ -266,7 +277,8 @@ class Profile(unittest.TestCase):
 
         def archive(name, number):
             rows.append(dict(name=name, id=int(number), expired=False, size_in_bytes=123,
-                             digest="sha256:" + "f" * 64, workflow_run={"id": 10, "head_sha": plan["commit"]}))
+                             digest="sha256:" + "f" * 64, workflow_run=dict(id=10, head_sha=plan["commit"],
+                             repository_id=91, head_repository_id=91, head_branch="topic")))
 
         for name, number in ci_targeted.inputs(jobs).items():
             archive(name + suffix, number)
@@ -306,6 +318,14 @@ class Profile(unittest.TestCase):
             with self.subTest(fault=label), self.assertRaises((ValueError, OSError)):
                 self.gate(jobs)
 
+        for field, wrong in (("GITHUB_RUN_ATTEMPT", "1"), ("GITHUB_RUN_ID", "9")):
+            with patch.dict(self.run_context, {field: wrong}):
+                reject(field)
+        for field, wrong in (("repository_id", 1), ("head_repository_id", 92), ("head_branch", "wrong")):
+            with patch.dict(rows[0]["workflow_run"], {field: wrong}):
+                write_json(catalog, dict(total_count=len(rows), artifacts=rows))
+                reject(field)
+        write_json(catalog, dict(total_count=len(rows), artifacts=rows))
         folder.rename(root / "missing")
         reject("missing Windows result")
         (root / "missing").rename(folder)
@@ -364,7 +384,7 @@ class Profile(unittest.TestCase):
         with patch.dict(os.environ, GITHUB_REPOSITORY="owner/repo", GITHUB_TOKEN="fixture"), \
                 patch.object(ci_targeted, "Path", return_value=root), \
                 patch("ci_m3_replay.api_bytes", return_value=json.dumps(catalog).encode()) as request:
-            self.assertEqual(set(ci_targeted.verify(jobs, plan, None)), {"linux-x64", "win-x64"})
+            self.assertEqual(set(ci_targeted.verify(jobs, dict(plan, run_context=self.run_context), None)), {"linux-x64", "win-x64"})
             self.assertEqual(request.call_count, 1)
             self.assertTrue(request.call_args.args[0].endswith("/actions/runs/10/artifacts?per_page=100&page=1"))
 

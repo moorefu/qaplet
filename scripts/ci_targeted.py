@@ -227,38 +227,83 @@ def check_oracle(receipt, output, originals, sealed, acquisition):
             "Incomplete targeted Oracle executions")
 
 
+def windows_cli_contracts(output, cli):
+    """Collect the SDK's Windows cases without launching a process or changing module globals."""
+    import sdk_cli
+
+    cases = {}
+
+    def collect(args, report, directory, name, argv, code, expected, stderr=b"", **options):
+        cases["qaplet-cli." + name] = (list(map(str, argv)), code, expected, stderr, options.get("null_stdin"))
+        report["cases"].append({})  # check_child_channels annotates the controlled case.
+
+    options = SimpleNamespace(timeout=30)
+    sdk_cli.check_child_channels(options, {"cases": []}, output, [], cli, cli.parent / "qaplet-host.com",
+                                 emit=collect, windows=True)
+    sdk_cli.check_windows_null_stdin(options, {"cases": []}, output, cli, cli.parent / "sdk/modules", emit=collect)
+    return cases
+
+
 def check_console(records, output, cli):
+    from m3_tty import BRIDGE, CONSOLE_LOGS, CONSOLE_MODES
     from sdk_cli import digest as stream_digest
 
+    def completed(command, argv, code):
+        return (command.get("argv") == argv and command.get("timed_out") is False
+                and type(command.get("exit_code")) is int and command["exit_code"] == code)
+
+    m3_groups.check_console(records)
+    contracts = windows_cli_contracts(output, cli)
+    fixture = cli.parent / "sdk/node-stdio/windows-cli.mjs"
     commands = []
     for case in records["cases"]:
         name = case["case_id"]
         if name.startswith("qaplet-cli."):
+            argv, code, stdout, stderr, access = contracts[name]
+            cwd = output / name.removeprefix("qaplet-cli.")
             command, = case["commands"]
             commands.append(command)
-            require(command["argv"][0] == str(cli) and command["timed_out"] is False
-                    and type(command["exit_code"]) is int and command["exit_code"] == case["expected"]["exit_code"],
-                    "Wrong Windows CLI execution")
-            for stream in ("stdout", "stderr"):
-                log = Path(command[stream + "_log"])
-                require(log.resolve().is_relative_to(output) and stream_digest(log.read_bytes()) ==
-                        case["actual"][stream] == case["expected"][stream], "Wrong Windows CLI output")
+            require(completed(command, argv, code) and command["cwd"] == str(cwd)
+                    and command["timeout_seconds"] == 30 and type(case["expected"]["exit_code"]) is int
+                    and case["expected"]["exit_code"] == code and case["expected"]["stderr_contains"] is False,
+                    "Wrong Windows CLI execution " + name)
+            if access:
+                require(case["stdin"] is None and case["native"]["stdin"] == "Windows NUL"
+                        and case["native"]["access"] == access, "Wrong Windows CLI NUL access " + name)
+            for stream, expected in (("stdout", stdout), ("stderr", stderr)):
+                log = cwd / (stream + ".log")
+                require(command[stream + "_log"] == str(log) and log.resolve().is_relative_to(output)
+                        and log.read_bytes() == expected and stream_digest(expected) ==
+                        case["actual"][stream] == case["expected"][stream], "Wrong Windows CLI output " + name)
             continue
         cwd = output / name
         trace = case["trace"]
-        require(case["cwd"] == str(cwd) and case["artifact"] == identity(cli), "Wrong console CLI")
+        mode = name.rsplit("-", 1)[1]
+        argv = [str(cli.resolve()), "run", "--compat=node", str(fixture.resolve()), "--", mode]
+        require(case["cwd"] == str(cwd) and case["artifact"] == identity(cli)
+                and case["fixtures"] == [identity(fixture)], "Wrong console CLI")
         if name.startswith("windows-console-"):
-            require(trace == parse_evidence_json((cwd / "console.json").read_bytes())
-                    and not trace["supervisor_killed"] and trace["terminal_restored"] and trace["borrower_usable"]
-                    and b"windows-cli-pass" in (cwd / "screen.bin").read_bytes(), "Failed private console")
+            original = parse_evidence_json((cwd / "console.json").read_bytes())
+            screen = (cwd / "screen.bin").read_bytes()
+            require(trace == original and completed(original, argv, 0) and completed(trace, argv, 0)
+                    and original["supervisor_killed"] is False and original["terminal_restored"] is True
+                    and original["borrower_usable"] is True and b"CLACK-BORROWER" in screen
+                    and b"windows-cli-pass" in screen, "Failed private console " + name)
         else:
-            raw = (cwd / "conpty.stdout.log").read_bytes()
+            gate = ["--input-gate"] if mode in ("menu", "destroy") else []
+            bridge = [sys.executable, str((matrix.ROOT / BRIDGE).resolve()), *gate, *argv]
+            state = parse_evidence_json((cwd / CONSOLE_MODES).read_bytes())
+            before, _, after = state["before_raw_after"]
+            stdout_log, stderr_log = (cwd / filename for filename in CONSOLE_LOGS)
+            raw = stdout_log.read_bytes()
             title = b"\x1b]0;" + sys.executable.encode("utf-8")
             raw = raw.replace(title + b"\x07", b"").replace(title + b"\x1b\\", b"")
             raw = raw.replace(b"\x1b[?25h", b"").replace(b"\x1b[?25l", b"")
-            require(trace["exit_code"] == 0 and trace["timed_out"] is False and not trace["error"]
-                    and all(trace["cleanup"].values()) and str(cli) in trace["argv"]
-                    and b"windows-cli-pass" in raw and b"tty:borrower" in raw, "Failed ConPTY CLI")
+            require(completed(trace, bridge, 0) and completed(state, argv, 0) and before == after
+                    and trace["cwd"] == str(cwd) and trace["timeout_seconds"] == 18 and not trace["error"]
+                    and all(trace["cleanup"].values()) and trace["stdout_log"] == str(stdout_log)
+                    and trace["stderr_log"] == str(stderr_log) and not stderr_log.read_bytes()
+                    and b"windows-cli-pass" in raw and b"tty:borrower" in raw, "Failed ConPTY CLI " + name)
     require(commands == records["commands"], "Wrong console commands")
 
 
@@ -377,9 +422,23 @@ def summarize(root, jobs, target, runner, archive_id, archive_digest):
                 archive_sha256=digest(archive_digest.removeprefix("sha256:")))
 
 
+def expected_provider(selection):
+    context = selection.get("run_context", {})
+    run, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
+    require(context.get("GITHUB_RUN_ID") == run and context.get("GITHUB_RUN_ATTEMPT") == attempt
+            and context.get("GITHUB_REPOSITORY") == os.environ["GITHUB_REPOSITORY"]
+            and str(context.get("repository_id")) == os.environ["GITHUB_REPOSITORY_ID"]
+            and all(type(context.get(k)) is int and context[k] > 0 for k in ("repository_id", "head_repository_id"))
+            and context.get("head_branch"), "Mismatched targeted provider identity or attempt")
+    head = selection["event_inputs"].get("pull_request", {}).get("head", {}).get("sha", selection["commit"])
+    return dict(id=int(run), repository_id=context["repository_id"], head_repository_id=context["head_repository_id"],
+                head_branch=context["head_branch"], head_sha=head)
+
+
 def verify(jobs, selection, replay):
     import evidence_m3_native_provider as provider
 
+    expected_run = expected_provider(selection)
     root = replay.parent if replay else Path("out")
     folders = list((root / "m3-summaries").iterdir())
     commit = selection["commit"]
@@ -401,14 +460,14 @@ def verify(jobs, selection, replay):
 
     # For PRs the provider records the head, while the checkout and receipts
     # identify the tested merge. Both are bound by the recomputed plan.
-    head = selection["event_inputs"].get("pull_request", {}).get("head", {}).get("sha", commit)
     archives = {row["name"]: row for row in rows.values()}
     claimed = {name for name in archives if name.startswith("m3-summary-") and suffix + "-" in name}
     require(claimed == {p.name for p in folders}, "Missing or duplicate targeted summary")
     for name in names:
         row = archives.get(name)
         require(row and row["expired"] is False and provider.positive(row["size_in_bytes"])
-                and row["workflow_run"]["id"] == run and row["workflow_run"]["head_sha"] == head
+                and all(type(row["workflow_run"].get(k)) is type(v) and row["workflow_run"][k] == v
+                        for k, v in expected_run.items())
                 and re.fullmatch("sha256:[a-f0-9]{64}", row["digest"])
                 and (name not in required or str(row["id"]) == required[name]),
                 "Missing or mismatched M3 archive " + name)

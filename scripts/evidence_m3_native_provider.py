@@ -406,7 +406,7 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
         require(selected_names == names, "Native provider selection differs from the complete reviewed workflow artifact set")
 
     catalogue, catalog_identity = catalogue_rows(selected["provider_catalog"], manifest.parent,
-                                                unique_names=selected_names if pull_ref or dispatch else None)
+                                                unique_names=selected_names if pull_ref or tag_ref or dispatch else None)
     run_id = provider["run_id"]
     repository_id = provider["repository_id"]
     expected_run = {"id": run_id, "repository_id": repository_id, "head_repository_id": repository_id,
