@@ -33,6 +33,7 @@ typedef struct {
   const char *entry, *npm, *cache, *tgz;
   char error[256];
 } qjb_options;
+const char *qjb_dependencies(const qjb_source *, qjb_options *);
 const char *qjb_collect(qjb_source *, qjb_options *);
 int qjb_in_cache(const char *, const struct stat *);
 int qjb_plain_path(const char *);

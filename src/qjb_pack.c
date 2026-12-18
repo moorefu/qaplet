@@ -105,7 +105,6 @@ static void meta(qjb_input *item, const char *name, unsigned char *bytes, size_t
 }
 
 static const char *encode(qjb_source *s, int fd, const char *entry) {
-  qsort(s->files + 3, s->count - 3, sizeof(qjb_input), by_path);
   const char *name = entry_name(s, entry);
   if (!name) return "ERR_QJB_MANIFEST: specify one source-relative .mjs or .cjs with --entry";
   const char *kind = !strcmp(strrchr(name, '.'), ".cjs") ? "commonjs" : "module";
@@ -162,6 +161,10 @@ const char *qjb_pack_directory(int fd, const char *path, qjb_options *opts) {
   s->count = 3;
   const char *error = fstat(fd, &s->stage) ? "ERR_QJB_IO: cannot stat staging file" : scan(s, path, "app");
   if (!error && opts->npm) error = qjb_collect(s, opts);
+  if (!error) {
+    qsort(s->files + 3, s->count - 3, sizeof(qjb_input), by_path);
+    error = qjb_dependencies(s, opts);
+  }
   if (!error) error = encode(s, fd, opts->entry);
   for (size_t i = 3; i < s->count; ++i) free(s->files[i].bytes);
   free(s);

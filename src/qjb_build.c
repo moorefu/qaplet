@@ -164,7 +164,18 @@ done:
 }
 
 int qjb_in_cache(const char *path, const struct stat *cache) {
-  char *full = realpath(path, NULL);
+  /* realpath needs Cosmopolitan's /C/... form for Windows drive roots. */
+  char *physical = strdup(path);
+  if (!physical) return 1;
+  if (IsWindows()) {
+    for (char *p = physical; *p; ++p) if (*p == '\\') *p = '/';
+    if (physical[0] && physical[1] == ':' && physical[2] == '/') {
+      physical[1] = physical[0];
+      physical[0] = '/';
+    }
+  }
+  char *full = realpath(physical, NULL);
+  free(physical);
   if (!full) return 1;
   int inside = 1;
   for (;;) {
