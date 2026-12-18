@@ -12,5 +12,14 @@ typedef struct {
 
 /* Private portable CLI. Stable trusted inputs and a private output directory.
  * A non-NULL return is a diagnostic. Never replace an existing target. */
-const char *qjb_compile(const char *, const char *, const char *, const qjb_template *);
+enum { QJB_LIMIT = 16 << 20 };
+typedef struct {
+  qjb_member member;
+  unsigned char *bytes;
+} qjb_input;
+
+unsigned char *qjb_snapshot(const char *, size_t, size_t *);
+const char *qjb_pack_directory(int, const char *, const char *);
+const char *qjb_write_store(int, qjb_input *, size_t);
+const char *qjb_build(const char *, const char *, const char *, const char *, const qjb_template *);
 #endif

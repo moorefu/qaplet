@@ -56,7 +56,7 @@ def build(output):
                    if p.startswith("src/") and p.endswith(".c") and p != "src/cli.c"]
         sources.extend(engine / name for name in ape.SOURCES)
         sources.extend(ROOT / "src" / name for name in
-                       ("qjb_build.c", "qjb_index.c", "qjb_mount.c", "qjb_app.c", "qjb_verify.c", "crypto_sha256.c"))
+                       ("qjb_build.c", "qjb_pack.c", "qjb_index.c", "qjb_mount.c", "qjb_app.c", "qjb_verify.c", "crypto_sha256.c"))
         vendor = crypto_sha256.VENDOR
         sources.extend(vendor / name for name in ("sha256.c", "zeroize.c", "notice.c"))
         objects = []

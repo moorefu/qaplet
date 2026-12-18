@@ -9,7 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-enum { LIMIT = 16 << 20, LOCAL = 30, CENTRAL = 46, END = 22 };
+enum { LOCAL = 30, CENTRAL = 46, END = 22 };
 
 static void put16(unsigned char *p, uint32_t n) {
   p[0] = n;
@@ -60,7 +60,7 @@ static int transfer(int fd, void *data, size_t n, int writing) {
   return 0;
 }
 
-static unsigned char *snapshot(const char *path, size_t limit, size_t *length) {
+unsigned char *qjb_snapshot(const char *path, size_t limit, size_t *length) {
   struct stat st;
   if (lstat(path, &st) || !S_ISREG(st.st_mode)) return NULL;
   int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
@@ -110,27 +110,75 @@ static int append_app(int fd, const qjb_template *t, unsigned char *host,
          transfer(fd, m.name, length, 1) || transfer(fd, end, END, 1);
 }
 
-const char *qjb_compile(const char *source, const char *output, const char *template_path,
-                        const qjb_template *t) {
+const char *qjb_write_store(int fd, qjb_input *files, size_t count) {
+  size_t local_size = 0, central_size = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const qjb_member *m = &files[i].member;
+    local_size += LOCAL + strlen(m->name) + m->length;
+    central_size += CENTRAL + strlen(m->name);
+  }
+  if (local_size + central_size + END > QJB_LIMIT) return "ERR_QJB_LIMIT: QJB exceeds 16 MiB";
+  unsigned char *directory = calloc(1, central_size + END);
+  if (!directory) return "ERR_QJB_LIMIT: ZIP directory allocation";
+  const char *error = "ERR_QJB_IO: cannot write package";
+  uint32_t pos = 0, offset = 0;
+  for (size_t i = 0; i < count; ++i) {
+    qjb_member *m = &files[i].member;
+    m->crc = ~qjb_crc_update(UINT32_MAX, files[i].bytes, m->length);
+    unsigned char local[LOCAL] = {0};
+    headers(local, directory + pos, m, offset, 0);
+    size_t n = strlen(m->name);
+    memcpy(directory + pos + CENTRAL, m->name, n);
+    if (transfer(fd, local, LOCAL, 1) || transfer(fd, m->name, n, 1) ||
+        transfer(fd, files[i].bytes, m->length, 1)) goto done;
+    offset += LOCAL + n + m->length;
+    pos += CENTRAL + n;
+  }
+  footer(directory + pos, count, pos, offset);
+  if (!transfer(fd, directory, pos + END, 1)) error = NULL;
+done:
+  free(directory);
+  return error;
+}
+
+const char *qjb_build(const char *source, const char *output, const char *entry,
+                      const char *template_path, const qjb_template *t) {
+  struct stat st;
+  if (lstat(source, &st)) return "ERR_QJB_IO: cannot open input";
+  int directory = S_ISDIR(st.st_mode);
+  if (!directory && (!t || entry || !S_ISREG(st.st_mode))) return "ERR_QJB_PATH: expected source directory";
   size_t n = 0, size = 0;
-  unsigned char *data = snapshot(source, LIMIT, &n);
-  if (!data) return "Expected a regular QJB up to 16 MiB";
+  unsigned char *data = NULL, *host = NULL;
   char *copy = NULL, *image = NULL;
-  unsigned char *host = NULL;
   const char *error = "Cannot stage package beside output";
   int fd = stage(output, &copy);
   if (fd < 0) goto done;
-  int failed = transfer(fd, data, n, 1);
-  if (close(fd) || failed) goto done;
+  if (directory) {
+    error = qjb_pack_directory(fd, source, entry);
+  } else {
+    data = qjb_snapshot(source, QJB_LIMIT, &n);
+    if (!data) error = "Expected a regular QJB up to 16 MiB";
+    else if (!transfer(fd, data, n, 1)) error = NULL;
+  }
+  if (close(fd) && !error) error = "Cannot close package";
+  if (error) goto done;
   error = verify_copy(copy);
   if (error) goto done;
+  if (!t) {
+    if (link(copy, output)) error = "Cannot publish QJB (use a new name on a hard-link capable filesystem)";
+    goto done;
+  }
+  if (directory) {
+    data = qjb_snapshot(copy, QJB_LIMIT, &n);
+    if (!data) { error = "Cannot read staged package"; goto done; }
+  }
   error = "Missing or mismatched app-host.com";
-  host = snapshot(template_path, t->size, &size);
+  host = qjb_snapshot(template_path, t->size, &size);
   if (!host || size != t->size || !qjb_digest_matches(&t->digest, host, size)) goto done;
   error = "Cannot write application";
   fd = stage(output, &image);
   if (fd < 0) goto done;
-  failed = append_app(fd, t, host, data, n);
+  int failed = append_app(fd, t, host, data, n);
   if (close(fd) || failed || chmod(image, 0755)) goto done;
   error = "Cannot publish application (use a new output name on a hard-link capable filesystem)";
   if (!link(image, output)) error = NULL;
