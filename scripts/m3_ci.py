@@ -471,6 +471,10 @@ def package_crypto(args):
     manifest.write_bytes(''.join(identity(preview / n)['sha256'] + '  ' + n + '\n'
                                  for n in (host.name, *CRYPTO_APPS)).encode('ascii'))
     print('sha256=' + identity(manifest)['sha256'])
+    if os.environ.get('QAPLET_INSTALLER_REQUIRED') == 'true':
+        tool = supply / 'installer.com'
+        shutil.copyfile(preview / 'qaplet-one.com', tool)
+        print('installer-sha256=' + identity(tool)['sha256'])
 
 
 def crypto_preview(supply, loader, output, report):
@@ -500,6 +504,9 @@ def crypto_preview(supply, loader, output, report):
             checks[name]['command'] = result
             require(not result['timed_out'] and result['exit_code'] == 0 and not stderr and
                     stdout.splitlines() == [apps[name]], 'Preview fixture failed: ' + name)
+    if os.environ.get('QAPLET_INSTALLER_REQUIRED') == 'true':
+        import installer_smoke
+        report['installer'] = installer_smoke.consume(supply, os.environ['QAPLET_INSTALLER_SHA256'])
 
 
 def run(args, *, group=None):
@@ -614,6 +621,7 @@ def run(args, *, group=None):
                 require(report['exit_code'] == 0, 'The child route did not complete successfully')
                 if (args.lane == 'startup' and args.target in m3_groups.TARGETS
                         and (os.environ.get('QAPLET_CRYPTO_REQUIRED') == 'true'
+                             or os.environ.get('QAPLET_INSTALLER_REQUIRED') == 'true'
                              or (supply / 'crypto.sha256').exists())):
                     crypto_preview(supply, loader, output, report)
                 report['status'] = 'pass'

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Build and test the opt-in Node crypto preview on the Ubuntu supplier."""
+"""Build and test the opt-in Crypto and Installer previews on the Ubuntu supplier."""
 import argparse
 import hashlib
+import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -22,6 +24,38 @@ APPS = {'hash.mjs.com': ABC, 'aliases.cjs.com': ABC,
         'vectors.mjs.com': 'sha256 TypeError TypeError', 'subset.cjs.com': 'sha256 subset'}
 
 
+def installer_input(path):
+    return path.startswith(("src/install_", "src/installer", "examples/onedir-bootstrap/",
+                            "tests/fixtures/installer/", "tests/fixtures/node-fsync/")) or path in {
+        "scripts/installer_smoke.py", "scripts/installer_deps.py", "scripts/ci_preview.py",
+        "toolchains/installer-deps.lock.json", "tests/fixtures/modules/runtime-usage.mjs",
+        "tests/contracts/test_installer_preview.py",
+    }
+
+
+def prepare_sources(cache):
+    """Explicit acquisition in the CI supplier only. The builder stays offline."""
+    from installer_deps import LOCK
+    lock = json.loads(LOCK.read_bytes())
+    for name, project in (("xz", "tukaani-project/xz"), ("libarchive", "libarchive/libarchive")):
+        spec = lock[name]
+        version = spec["version"]
+        stem = f"{name}-{version}"
+        filename = stem + ".tar.gz"
+        target = cache / "sources" / stem / filename
+        url = f"https://github.com/{project}/releases/download/v{version}/{filename}"
+        if spec["url"] != url or not version.replace(".", "").isdigit():
+            raise ValueError("Unexpected Installer source: " + name)
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["curl", "--proto", "=https", "--proto-redir", "=https", "-fsSL",
+                            "--retry", "2", "--max-filesize", str(spec["size_bytes"]),
+                            "-o", target, url], check=True, timeout=180)
+        if (target.stat().st_size != spec["size_bytes"] or
+                hashlib.sha256(target.read_bytes()).hexdigest() != spec["sha256"]):
+            raise ValueError("Installer source mismatch: " + name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", required=True, choices=("targeted", "functional", "native", "extended"))
@@ -36,7 +70,12 @@ def main():
         suite = unittest.defaultTestLoader.discover(str(ROOT / "tests/contracts"), pattern="test_embed_builtins.py")
         if not suite.countTestCases() or not unittest.TextTestRunner().run(suite).wasSuccessful():
             parser.error("Embedded factory contracts failed or missing")
-    subprocess.run([sys.executable, "scripts/qjb_preview.py", "build", "--node-crypto", "--check-builtins",
+    installer = os.environ.get("QAPLET_INSTALLER_REQUIRED") == "true"
+    if installer:
+        from workflow_support import workspace
+        prepare_sources(Path(workspace(ROOT)["cache_root"]))
+    profile = "--installer" if installer else "--node-crypto"
+    subprocess.run([sys.executable, "scripts/qjb_preview.py", "build", profile, "--check-builtins",
                     "-o", args.output], cwd=ROOT, check=True)
 
 

@@ -40,6 +40,7 @@
         "m3_groups": "${{ steps.plan.outputs.m3_groups }}",
         "m3_matrix": "${{ steps.plan.outputs.m3_matrix }}",
         "plan_id": "${{ steps.plan.outputs.plan_id }}",
+        "run_installer": "${{ steps.plan.outputs.run_installer }}",
         "run_crypto": "${{ steps.plan.outputs.run_crypto }}",
         "validation_profile": "${{ steps.plan.outputs.validation_profile }}",
         "scope": "${{ steps.plan.outputs.scope }}",
@@ -96,6 +97,7 @@
         "artifact-id": "${{ steps.upload-supply.outputs.artifact-id }}",
         "sdk-artifact-id": "${{ steps.upload-sdk.outputs.artifact-id }}",
         "c-artifact-id": "${{ steps.upload-c-supply.outputs.artifact-id }}",
+        "installer-sha256": "${{ steps.crypto.outputs.installer-sha256 }}",
         "crypto-sha256": "${{ steps.crypto.outputs.sha256 }}",
         "npm-artifact-id": "${{ steps.upload-npm.outputs.artifact-id }}",
         "lineage-sha256": "${{ steps.seal.outputs.lineage-sha256 }}"
@@ -368,6 +370,9 @@
         {
           "name": "Package the opt-in preview once on Ubuntu",
           "id": "crypto",
+          "env": {
+            "QAPLET_INSTALLER_REQUIRED": "${{ needs.m3-plan.outputs.run_installer }}"
+          },
           "shell": "bash",
           "if": "${{ needs.m3-plan.outputs.run_crypto == 'true' }}",
           "run": "set -eu\npython scripts/ci_preview.py --mode \"${{ needs.m3-plan.outputs.m3_mode }}\" --output out/m3-ci/preview\npython scripts/m3_ci.py package-crypto --preview out/m3-ci/preview --supply out/m3-ci/supply >> \"$GITHUB_OUTPUT\""
@@ -571,6 +576,8 @@
           "name": "Run selected M3 groups",
           "env": {
             "M3_GROUPS": "${{ needs.m3-plan.outputs.m3_groups }}",
+            "QAPLET_INSTALLER_REQUIRED": "${{ needs.m3-plan.outputs.run_installer }}",
+            "QAPLET_INSTALLER_SHA256": "${{ needs.supply.outputs.installer-sha256 }}",
             "QAPLET_CRYPTO_REQUIRED": "${{ needs.m3-plan.outputs.run_crypto }}",
             "QAPLET_CRYPTO_SHA256": "${{ needs.supply.outputs.crypto-sha256 }}"
           },
@@ -689,6 +696,8 @@
           "if": "${{ !cancelled() && steps.download-supply.outcome == 'success' }}",
           "run": "python scripts/m3_ci.py run --lane startup --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/startup",
           "env": {
+            "QAPLET_INSTALLER_REQUIRED": "${{ needs.m3-plan.outputs.run_installer }}",
+            "QAPLET_INSTALLER_SHA256": "${{ needs.supply.outputs.installer-sha256 }}",
             "QAPLET_CRYPTO_REQUIRED": "${{ needs.m3-plan.outputs.run_crypto }}",
             "QAPLET_CRYPTO_SHA256": "${{ needs.supply.outputs.crypto-sha256 }}"
           }
