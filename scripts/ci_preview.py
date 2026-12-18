@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +28,7 @@ APPS = {'hash.mjs.com': ABC, 'aliases.cjs.com': ABC,
 def installer_input(path):
     return path.startswith(("src/install_", "src/installer", "examples/onedir-bootstrap/",
                             "tests/fixtures/installer/", "tests/fixtures/node-fsync/")) or path in {
+        "scripts/qjb_preview.py", "scripts/capabilities.py",
         "scripts/installer_smoke.py", "scripts/installer_deps.py", "scripts/ci_preview.py",
         "toolchains/installer-deps.lock.json", "tests/fixtures/modules/runtime-usage.mjs",
         "tests/contracts/test_installer_preview.py",
@@ -46,14 +48,22 @@ def prepare_sources(cache):
         url = f"https://github.com/{project}/releases/download/v{version}/{filename}"
         if spec["url"] != url or not version.replace(".", "").isdigit():
             raise ValueError("Unexpected Installer source: " + name)
-        if not target.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
+        def verify(archive):
+            if (archive.stat().st_size != spec["size_bytes"] or
+                    hashlib.sha256(archive.read_bytes()).hexdigest() != spec["sha256"]):
+                raise ValueError("Installer source mismatch: " + name)
+
+        if target.exists():
+            verify(target)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            candidate = Path(tmp) / filename
             subprocess.run(["curl", "--proto", "=https", "--proto-redir", "=https", "-fsSL",
                             "--retry", "2", "--max-filesize", str(spec["size_bytes"]),
-                            "-o", target, url], check=True, timeout=180)
-        if (target.stat().st_size != spec["size_bytes"] or
-                hashlib.sha256(target.read_bytes()).hexdigest() != spec["sha256"]):
-            raise ValueError("Installer source mismatch: " + name)
+                            "-o", candidate, url], check=True, timeout=180)
+            verify(candidate)
+            candidate.replace(target)
 
 
 def main():

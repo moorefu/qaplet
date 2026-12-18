@@ -18,7 +18,7 @@ Cosmopolitan supplies zlib through its prebuilt `libcosmo.a`. Its header reports
 
 ## Checking a build
 
-The reference build used Qaplet `0631527e8eb01321352a5233e4a043748638828c`. Both `app-host.com` and `qaplet.com` selected 19 libarchive and 20 liblzma members on each of x86_64 and AArch64. Linkers may discard sections within these members. The builder embeds the host in `qaplet-one.com`.
+The reference build used Qaplet `493ac1e32bb09e05812bfec1859b9390f4985c3a`. Both `app-host.com` and `qaplet.com` selected 19 libarchive and 20 liblzma members on each of x86_64 and AArch64. Linkers may discard sections within these members. The builder embeds the host in `qaplet-one.com`.
 
 Notice hashes use the UTF-8 files with LF line endings as stored in Git. Use those bytes when copying the notices into a distribution.
 

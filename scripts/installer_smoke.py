@@ -46,6 +46,7 @@ def vectors(root):
                 entry.type = tarfile.SYMTYPE
                 entry.linkname = dict(link='a', outside='../escape', cycle='link')[suffix]
                 t.addfile(entry)
+                t.addfile(tarfile.TarInfo("end"))
         if not link:
             (root / ('bad-short.' + suffix)).write_bytes(file.read_bytes()[:-1])
     # The second archive starts within read-ahead and extends beyond it.

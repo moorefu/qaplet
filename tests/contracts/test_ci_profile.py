@@ -259,12 +259,13 @@ class Profile(unittest.TestCase):
             self.args.changed_paths.write_text(json.dumps([PREVIEW, path]), encoding="utf-8")
             mixed = ci_tiers.plan(self.args)
             self.assertTrue(mixed["run_full"] and mixed["run_crypto"])
-        for path in ("src/runtime.c", "src/modules.c", "src/cli.c", "src/node_files.c", "scripts/qjb_preview.py"):
+        for path in ("src/runtime.c", "src/modules.c", "src/cli.c", "src/node_files.c"):
             self.assertFalse(self.select(path, "pull_request")["run_crypto"], path)
         self.assertTrue(self.replay_plan(PREVIEW)["run_crypto"])
 
     def test_installer_requires_both_consumers_and_verified_supply(self):
-        for path in ("src/install_archive.c", "scripts/installer_smoke.py", "tests/fixtures/node-fsync/data.txt",
+        for path in ("src/install_archive.c", "scripts/qjb_preview.py", "scripts/capabilities.py",
+                     "scripts/installer_smoke.py", "tests/fixtures/node-fsync/data.txt",
                      "examples/onedir-bootstrap/main.mjs", "toolchains/installer-deps.lock.json"):
             plan = self.select(path, "pull_request")
             self.assertTrue(plan["run_crypto"] and plan["run_installer"], path)

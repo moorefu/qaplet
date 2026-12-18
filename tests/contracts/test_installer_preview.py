@@ -28,6 +28,17 @@ class InstallerPreview(unittest.TestCase):
                 ci_preview.prepare_sources(cache)
             acquire.assert_not_called()
 
+    def test_partial_fetch_does_not_poison_the_cache(self):
+        def partial(command, **kwargs):
+            Path(command[-2]).write_bytes(b"partial")
+            raise TimeoutError()
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ci_preview.subprocess, "run", partial):
+            cache = Path(tmp)
+            with self.assertRaises(TimeoutError):
+                ci_preview.prepare_sources(cache)
+            self.assertFalse(any(p.is_file() for p in cache.rglob("*")))
+
     def test_wrong_or_missing_tool_cannot_reach_execution(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(installer_smoke, "run") as execute:
             supply = Path(tmp)
