@@ -23,7 +23,7 @@ enum { MAX_ITEMS = 8192 };
 typedef struct {
   qjb_input files[MAX_ITEMS];
   size_t count, directories, remaining;
-  struct stat stage;
+  struct stat stage, archive;
   dev_t cache_dev;
   ino_t cache_ino;
   int locked;
@@ -34,6 +34,7 @@ typedef struct {
   char error[256];
 } qjb_options;
 const char *qjb_collect(qjb_source *, qjb_options *);
+int qjb_in_cache(const char *, const struct stat *);
 int qjb_plain_path(const char *);
 unsigned char *qjb_snapshot(const char *, size_t, size_t *);
 const char *qjb_pack_directory(int, const char *, qjb_options *);

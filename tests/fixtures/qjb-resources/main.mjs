@@ -44,7 +44,7 @@ try {
   check((await handle.stat()).size === 16384, 'handle size');
   const read = await handle.read(view, 0, 10, 8190);
   check(read.bytesRead === 10 && view[1] === 255 && view[2] === 0, 'handle range');
-  check((await handle.readFile()).length === 16384, 'handle whole read');
+  check((await readFile(handle)).length === 16384, 'handle whole read');
 } finally { await handle.close(); }
 await new Promise((resolve, reject) => {
   const stream = createReadStream(many, { start: 8189, end: 8196, highWaterMark: 3 });

@@ -899,7 +899,6 @@ static int build_application(int argc, char **argv) {
     else return invalid_arguments();
   }
   if (!output || (!!opts.npm != !!(opts.cache || opts.tgz))) return invalid_arguments();
-  if (!opts.cache) opts.cache = ".";
   const char *exe = GetProgramExecutableName();
   char *path = exe ? realpath(exe, NULL) : NULL;
   char *base = path ? strrchr(path, '/') : NULL;

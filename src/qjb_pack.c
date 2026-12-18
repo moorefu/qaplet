@@ -46,7 +46,8 @@ static const char *scan(qjb_source *s, const char *folder, const char *prefix) {
     }
     struct stat st;
     if (lstat(path, &st)) error = "ERR_QJB_IO: cannot stat source";
-    else if (s->locked && st.st_dev == s->cache_dev && st.st_ino == s->cache_ino)
+    else if (s->locked && ((st.st_dev == s->cache_dev && st.st_ino == s->cache_ino) ||
+             (s->archive.st_mode && st.st_dev == s->archive.st_dev && st.st_ino == s->archive.st_ino)))
       error = "ERR_QJB_PATH: cache inside source";
     else if (S_ISDIR(st.st_mode)) error = scan(s, path, name);
     else if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || !strcmp(name, "app/assets"))
@@ -146,11 +147,12 @@ done:
 const char *qjb_pack_directory(int fd, const char *path, qjb_options *opts) {
   qjb_source *s = calloc(1, sizeof(*s));
   if (!s) return "ERR_QJB_LIMIT: index allocation";
-  struct stat cache, root;
-  if (opts->npm && !stat(opts->cache, &cache)) {
-    if (stat(path, &root) || (root.st_dev == cache.st_dev && root.st_ino == cache.st_ino)) {
+  struct stat cache;
+  if (opts->tgz) lstat(opts->tgz, &s->archive);
+  if (opts->cache && !stat(opts->cache, &cache)) {
+    if (qjb_in_cache(path, &cache)) {
       free(s);
-      return "ERR_QJB_PATH: source equals cache";
+      return "ERR_QJB_PATH: source inside cache";
     }
     s->cache_dev = cache.st_dev;
     s->cache_ino = cache.st_ino;

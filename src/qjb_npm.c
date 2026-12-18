@@ -13,7 +13,7 @@ typedef struct {
 typedef struct {
   const char *name, *version, *archive;
   size_t length, expanded, first, count;
-  unsigned dependencies;
+  unsigned dependencies, directories;
   qjb_digest hash;
 } pinned_package;
 #include "qjb_npm.h"
@@ -22,7 +22,10 @@ typedef struct {
  * recorded its member boundaries; no runtime tar path becomes a host path. */
 static const char *materialize(const pinned_package *pkg, const char *path, qjb_source *s) {
   size_t n;
-  unsigned char *bytes = qjb_plain_path(path) ? qjb_snapshot(path, pkg->length, &n) : NULL;
+  struct stat st;
+  if (!qjb_plain_path(path) || lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1)
+    return "missing or non-regular single-link archive";
+  unsigned char *bytes = qjb_snapshot(path, pkg->length, &n);
   if (!bytes) return "missing, oversized or unreadable offline archive";
   const char *error = "archive size or SHA-256 mismatch";
   unsigned char *tar = NULL;
@@ -68,13 +71,18 @@ const char *qjb_collect(qjb_source *s, qjb_options *opts) {
   size_t root = 0;
   while (root < count && strcmp(packages[root].name, opts->npm)) ++root;
   if (root == count) return "ERR_QJB_DEPENDENCY: unknown package (not in the M3 input lock)";
+  if (packages[root].directories > MAX_ITEMS - s->directories)
+    return "ERR_QJB_LIMIT: too many source and dependency directories";
   unsigned pending = 1u << root, seen = 0;
   while (pending) {
     unsigned i = __builtin_ctz(pending);
     const pinned_package *p = &packages[i];
     char *file = NULL;
     if (i == root && opts->tgz) file = strdup(opts->tgz);
-    else if (asprintf(&file, "%s/%s", opts->cache, p->archive) < 0) file = NULL;
+    else if (!opts->cache) {
+      snprintf(opts->error, sizeof(opts->error), "ERR_QJB_DEPENDENCY: %s@%s requires --npm-cache", p->name, p->version);
+      return opts->error;
+    } else if (asprintf(&file, "%s/%s", opts->cache, p->archive) < 0) file = NULL;
     if (!file) return "ERR_QJB_LIMIT: path allocation";
     const char *error = materialize(p, file, s);
     free(file);

@@ -57,8 +57,15 @@ def npm_header(cache, dest):
         if len(rows) - start != len(files):
             raise ValueError("Missing npm member")
         mask = sum(1 << names.index(dep) for dep in package["dependencies"])
+        pending, closure, dirs = {name}, set(), set()
+        while pending:
+            selected = pending.pop()
+            closure.add(selected)
+            pending.update(set(packages[selected]["dependencies"]) - closure)
+            for path in packages[selected]["files"]:
+                dirs.update((Path("node_modules") / selected / path).parents)
         groups.append(f'{{"{name}", "{package["version"]}", "{archive["file"]}", '
-                      f'{len(raw)}, {len(data)}, {start}, {len(rows)-start}, {mask}, {digest(archive["sha256"])}}}')
+                      f'{len(raw)}, {len(data)}, {start}, {len(rows)-start}, {mask}, {len(dirs)-1}, {digest(archive["sha256"])}}}')
     dest.write_text("static const pinned_file files[] = {\n" + ",\n".join(rows) +
                     "\n};\nstatic const pinned_package packages[] = {\n" + ",\n".join(groups) +
                     "\n};\n", encoding="ascii")
@@ -144,8 +151,8 @@ def build(output):
                     raise ape.BuildError(f"Expected one {arch} link map, got {list(link_tmp.iterdir())}")
                 shutil.copyfile(maps[0], logs / f"{name}.{arch}.map")
             shutil.copy(binary, output / binary.name)
-        qjb_embed.embed_tool(output / "qaplet.com", output / "app-host.com", output / "qaplet-one.com")
             print(ape.sha256(binary), binary.name)
+        qjb_embed.embed_tool(output / "qaplet.com", output / "app-host.com", output / "qaplet-one.com")
 
 
 def compile_app(host, package, output):

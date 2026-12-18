@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: MIT */
+#define _COSMO_SOURCE 1
+#include "libc/dce.h"
 #include "qjb_build.h"
 #include "qjb_app.h"
 #include <errno.h>
@@ -87,8 +89,8 @@ int qjb_plain_path(const char *path) {
   if (!copy) return 0;
   int ok = 1;
   for (char *p = copy; *p; ++p) {
-    if (*p != '/' && *p != '\\') continue;
-    if (p == copy || (p == copy + 2 && copy[1] == ':')) continue;
+    if (*p != '/' && !(IsWindows() && *p == '\\')) continue;
+    if (p == copy || (IsWindows() && p - copy == 2 && copy[1] == ':')) continue;
     char saved = *p;
     *p = 0;
     struct stat st;
@@ -161,6 +163,21 @@ done:
   return error;
 }
 
+int qjb_in_cache(const char *path, const struct stat *cache) {
+  char *full = realpath(path, NULL);
+  if (!full) return 1;
+  int inside = 1;
+  for (;;) {
+    struct stat st;
+    if (stat(full, &st) || (st.st_dev == cache->st_dev && st.st_ino == cache->st_ino)) break;
+    char *slash = strrchr(full, '/');
+    if (!slash || slash == full) { inside = 0; break; }
+    *slash = 0;
+  }
+  free(full);
+  return inside;
+}
+
 const char *qjb_build(const char *source, const char *output, qjb_options *opts,
                       const char *template_path, const qjb_template *t) {
   struct stat st;
@@ -174,7 +191,9 @@ const char *qjb_build(const char *source, const char *output, qjb_options *opts,
   const char *error = "Cannot stage package beside output";
   int fd = stage(output, &copy);
   if (fd < 0) goto done;
-  if (directory) {
+  if (opts->cache && !stat(opts->cache, &st) && qjb_in_cache(copy, &st)) {
+    error = "ERR_QJB_PATH: output inside cache";
+  } else if (directory) {
     error = qjb_pack_directory(fd, source, opts);
   } else {
     data = qjb_snapshot(source, QJB_LIMIT, &n);
