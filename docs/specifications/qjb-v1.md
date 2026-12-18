@@ -35,16 +35,36 @@ printf 'Hello Qaplet!\n' > input.txt
 
 ## Alpha.2 开发版
 
-从已构建的宿主生成应用可在 Windows x64、Debian x64 和 Ubuntu x64 上使用相同的 Python 命令。仅从源码构建宿主仍需要锁定的 Ubuntu 工具链。使用当前开发脚本，勿混用旧发行脚本。以下操作使用开发版 CLI。查看与校验针对可运行的外部包子集，不执行应用。校验同时检查可移植限制，未签名。查看内嵌包和更细的拒绝分类仍用 Python。
+在 Windows x64、Debian x64 和 Ubuntu x64 上均可离线生成应用。使用单文件版 `qaplet-one.com`（可改名为 `qaplet.com`），或把分离版 CLI 与同次构建的 `app-host.com` 放在一起。两者按相同摘要核对模板。单文件版从 ZipOS 读取压缩宿主，无需解压到用户目录。从源码构建开发工具仍在 Ubuntu 使用锁定的工具链与 `.cache/npm-m3-02` 中的七份已核定 npm 输入。以下命令使用开发版 CLI。查看与校验针对可运行的外部包子集，不执行应用。校验同时检查可移植限制，未签名。查看内嵌包和更细的拒绝分类仍用 Python。
 
 ```sh
 ./qaplet.com inspect commander.qjb --json
 ./qaplet.com verify commander.qjb
-python3 scripts/qjb.py pack examples/install-bootstrap -o install.qjb
+./qaplet.com pack examples/install-bootstrap -o install.qjb
 ./qaplet.com run install.qjb -- demo-one
-python3 scripts/qjb_preview.py compile install.qjb --host app-host.com -o install.com
+./qaplet.com compile install.qjb -o install.com
 ./install.com demo-two
+./qaplet.com compile examples/install-bootstrap -o second.com
 ```
+
+使用专用的应用目录。工具收集目录下的普通文件，包括隐藏文件与已准备的 `node_modules`，不会读取父目录来补依赖。不要在目录中存放密钥、配置凭据或无关资料。拒绝链接、控制目录 `.git`、`.qaplet` 及原生插件。输出必须是源树和依赖缓存以外的新路径，使用支持硬链接的本地文件系统。默认选择根 `main.mjs`，其次 `main.cjs` 或唯一的根入口。也可用 `--entry cli.mjs` 指定源相对路径。自定义清单留给 Python。
+
+### 离线 npm
+
+开发包中的 `example/` 和 `wizard/` 是干净源码，`inputs/` 为固定输入。下面的构建不安装 Node、npm、Python 或编译器。
+
+```sh
+./qaplet.com pack example --npm commander --npm-cache inputs -o freshly-packed.qjb
+./qaplet.com compile example --npm commander --tgz inputs/commander-15.0.0.tgz -o convert.com
+./qaplet.com compile wizard --entry cli.mjs --npm '@clack/prompts' --npm-cache inputs -o configure.com
+```
+
+1. 发现依赖时检查根 `package.json` 的直接 dependencies 是否有对应的离线包清单。不会静态推断所有动态导入，也不对手工准备的依赖树承诺版本范围解析。
+2. 显式 `--npm` 使用现有锁中的固定版本和传递闭包，与本地 `node_modules` 互斥。每次接受一个锁定根。未支持通用 npm registry 解析。
+3. 获取独立于构建。维护者可显式使用已有 `scripts/npm_inputs.py fetch`，本机开发 CLI 不联网，不执行生命周期脚本。
+4. 工具生产时复用原始输入验证器核对归档、Registry 记录、SRI 和许可。原生端只接受与锁定长度和 SHA-256 一致的本地 tgz，逐文件复核路径、范围和摘要。若根包有传递依赖，使用 `--tgz` 时还须提供 `--npm-cache`。
+5. 按生产时核定的 tar 成员边界在有界内存中展开，依赖不写入工作目录。任意第三方 tgz 与 tar 扩展不在此子集内。
+6. 统一按包内路径排序，生成规范清单及 CRC32、SHA-256，回读通过才提交目标。Python 差异检查入口为 `python3 scripts/qjb_native_test.py out/preview --npm-cache "$cache/npm-m3-02"`。
 
 在私有、可写、无并发修改的工作目录中运行示例。安装应用递归复制包内 `assets/` 至全新的单层目录名。仅接受字母或数字开头、最长 63 字符的 ASCII 名称，后续还允许点、短横线及下划线，拒绝设备名及尾点。目标已存在即退出 1。参数数量错误退出 2。中途写入失败会尝试清理本次创建的目录，不保证崩溃原子性。仅用于可信内容，不解压不可信外部压缩包，不运行安装脚本。
 
@@ -56,7 +76,9 @@ console.log(await readdir(assets));
 console.log(await readFile(new URL('welcome.txt', assets), 'utf8'));
 ```
 
-使用模块相对 URL 或其规范 href，保留大小写及百分号编码。普通字符串相对路径仍指向宿主工作目录。包内支持 `readFile`、`stat`、`lstat`、单层 `readdir`（包括 Dirent）的同步、回调与 Promise 形式，另有 `existsSync`。目录由文件前缀推导，时间等宿主元数据无实际含义。异步读取在运行时线程排队，仍受整文件、目录和内存限额约束。包内写操作拒绝，未提供包内文件描述符、流或递归 readdir。应用读写宿主的能力保持不变。
+使用模块相对 URL 或其规范 href，保留大小写及百分号编码。普通字符串相对路径仍指向宿主工作目录。包内支持 `readFile`、`stat`、`lstat`、单层 `readdir`（包括 Dirent）的同步、回调与 Promise 形式，另有 `existsSync`。目录由文件前缀推导，时间等宿主元数据无实际含义。异步读取在运行时线程排队，仍受整文件、目录和内存限额约束。只读 `openSync`、`open`、FileHandle 与 `createReadStream` 使用已有描述符预算和关闭流程。可以指定读取位置及流范围。拒绝写入和递归 readdir。
+
+16 MiB 限制作用于 QJB 文件，独立于虚拟地址空间和进程物理驻留量。启动仍完整读取成员以验证 CRC32 和 SHA-256。大于 8 KiB 的应用文件在这次遍历中额外生成每 8 KiB 一条 32 字节摘要。分段读取按触及的块复核，无需在打开描述符时复制整个文件。小于或等于一块的文件复用整文件摘要。反复小读同一块仍会重复校验。该机制不提供 ZIP64、文件映射或延迟首次完整性验证。应用读写宿主的能力保持不变。
 
 ## 单文件中的 QJB
 
