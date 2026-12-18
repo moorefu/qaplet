@@ -512,6 +512,8 @@ def plan(args, *, allow_replay=False):
         if name == "pull_request":
             parents = git_read(ROOT, "show", "-s", "--format=%P", commit).decode().split()
             require(parents == [event["pull_request"][k]["sha"] for k in ("base", "head")], "Unexpected PR parents")
+        if name == "push" and event.get("after"):
+            require(commit == event["after"], "Wrong push checkout")
         result["run_context"] = dict(context, tree=git_read(ROOT, "rev-parse", "HEAD^{tree}").decode().strip())
     elif retained and "run_context" in source:
         result["run_context"] = source["run_context"]
@@ -630,7 +632,11 @@ def decision(args, event, commit, retained_base=None):
     profile = ("Docs" if docs else "Scoped" if not scopes["m0"] else "Full" if dev_full else
                "Qualification" if all_native else "Integration" if tier == "integration" else "Fast")
     policy = ci_profiles.describe(profile.lower(), mode != "none" and "endurance" in groups)
-    result = {**policy, "schema_version": 1, "report_kind": "ci-tier-plan", "status": "pass",
+    workflows = [".github/workflows/m0.yml", ".github/workflows/m3-acceptance.yml"]
+    lock_digest = identity(ROOT / "toolchains/qaplet.lock.json")["sha256"]
+    result = {**policy,
+            "inputs_sha256": {"toolchains/qaplet.lock.json": lock_digest,
+                              **{path: identity(ROOT / path)["sha256"] for path in workflows if (ROOT / path).is_file()}}, "schema_version": 1, "report_kind": "ci-tier-plan", "status": "pass",
             "run_crypto": name == "pull_request" and bool((CRYPTO_INPUTS | CRYPTO_NATIVE).intersection(paths)),
             "diff_base": base, "imported_paths": imported, "execution_profile": profile,
             "validation_level": ("Release" if tag or mode == "extended" else "Qualification" if all_native
@@ -641,6 +647,10 @@ def decision(args, event, commit, retained_base=None):
             "long_tests": {"mixed-10000": "selected" if mode == "extended" else "deferred",
                            "soak-1h": "selected" if mode == "extended" else "deferred",
                            "soak-24h": "deferred", "benchmark": "deferred"},
+            "scheduled_workloads": {"standard": "required" if all_native else "not_run",
+                                    "mixed-10000": "required" if mode == "extended" else "not_run",
+                                    "soak-1h": "required" if mode == "extended" else "not_run",
+                                    "benchmark": "not_run"},
             "skip_reasons": {"qualification": "Development Full uses representative platform and 64 KiB samples.",
                              "endurance": "Only development samples selected."} if dev_full else
                 {"product": reason, "endurance": reason} if docs else
@@ -663,7 +673,7 @@ def decision(args, event, commit, retained_base=None):
             "workflow_scope": scopes, "risk_reasons": risks,
             "native_matrix": {"include": matrix}, "contracts": contracts,
             "release_ready": False, "execution_status": "not_run",
-            "cache_key": "locked-inputs-v1-" + identity(ROOT / "toolchains/qaplet.lock.json")["sha256"]}
+            "cache_key": "locked-inputs-v1-" + lock_digest}
     return result
 
 
@@ -950,10 +960,10 @@ def check_tier_transport(workflow):
             sealing[0]["run"] == "python scripts/ci_tiers.py seal-offline --offline-report out/full-offline/offline/offline-integrity.json --report out/full-offline/offline/transport-receipt.json", "Full must retain actual offline helper bytes and recipe receipt")
     sdk_fast = [
         "python scripts/sdk.py build --output-dir out/sdk/artifacts --report out/sdk/build.json",
-        "python scripts/sdk.py run --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --expected-os Linux --expected-arch x86_64 --runner-label ubuntu-24.04 --report out/sdk/fast/run.json",
-        "python scripts/sdk.py package-consume --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --output-dir out/sdk/external --loader-dir out/m0/loaders --report out/sdk/package-consume.json",
+        "python scripts/sdk.py run --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --expected-os Linux --expected-arch x86_64 --runner-label ubuntu-24.04 --report out/sdk/fast/run.json" + SDK_PLAN_ARGS,
+        "python scripts/sdk.py package-consume --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --output-dir out/sdk/external --loader-dir out/m0/loaders --report out/sdk/package-consume.json" + SDK_PLAN_ARGS,
         "python scripts/sdk.py fault-consume --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --output-dir out/sdk/fault-artifacts --loader-dir out/m0/loaders --report out/sdk/fault-consume.json",
-        "python scripts/sdk.py matrix --profile fast --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --input-report out/sdk/fast/run.json --report out/sdk/fast-matrix.json",
+        "python scripts/sdk.py matrix --profile fast --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --input-report out/sdk/fast/run.json --report out/sdk/fast-matrix.json" + SDK_PLAN_ARGS,
         "python scripts/sdk.py cli-consume --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --output-dir out/sdk/cli/artifacts --report out/sdk/cli/consumer.json",
     ]
     require([step["run"] for step in build if "scripts/sdk.py" in step.get("run", "")] == sdk_fast,
@@ -1216,7 +1226,8 @@ def required_gate(args):
             "qualification": selection["qualification"], "validation_level": selection["validation_level"],
             "stage": selection["stage"], "plan_id": selection["plan_id"], "m3_mode": selection["m3_mode"],
             "admission_tier": selection["admission_tier"], "long_tests": selection["long_tests"], "pending_required": selection["pending_required"],
-            "admission_status": "integration_passed" if selection["tier"] == "integration" else
+            "admission_status": "development_full_passed" if selection["validation_profile"] == "full" else
+                                "integration_passed" if selection["tier"] == "integration" else
                                 "pending_required" if selection["pending_required"] else "not_assessed",
             "job_results": results, "product_scope": "selected" if selected or selection["tier"] == "integration" else "not_applicable",
             "evidence_verified": False, "release_ready": False,
