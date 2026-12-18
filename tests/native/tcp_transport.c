@@ -128,7 +128,9 @@ static void half_close(void) {
   /* A FIN can arrive with unread bytes. Consume small prefixes before EOF. */
   read_bytewise(&peer, "ab\0d", 4);
   budget = 5;
-  CHECK(ready(&peer, POLLIN) & POLLIN);
+  /* Windows can signal the FIN with POLLHUP alone. Confirm it by reading
+   * EOF below and still require the entire reverse-direction response. */
+  CHECK(ready(&peer, POLLIN) & (POLLIN | POLLHUP));
   CHECK(qaplet_tcp_read(&peer, buf, sizeof(buf), &budget, &n) == QAPLET_OK);
   CHECK(!n && budget == 5 && peer.read_eof);
   CHECK(qaplet_tcp_watch(&peer, POLLIN | POLLOUT).events == POLLOUT);
@@ -170,7 +172,10 @@ static void refused(void) {
   if (!code) {
     CHECK(client.state == QAPLET_TCP_CONNECTING && handles == 1);
     int fd = client.fd;
-    code = qaplet_tcp_finish(&client, ready(&client, POLLOUT));
+    /* Only refusal waits for the Windows retransmission interval. */
+    struct pollfd p = watch(&client, POLLOUT);
+    CHECK(poll(&p, 1, 5000) == 1);
+    code = qaplet_tcp_finish(&client, p.revents);
     closed(&client, fd);
   }
   CHECK(code == QAPLET_IO_ERROR && client.state == QAPLET_TCP_FAILED);

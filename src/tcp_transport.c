@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#define _COSMO_SOURCE 1
 #include "tcp_transport.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -8,6 +9,10 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#ifdef __COSMOPOLITAN__
+#include "libc/dce.h"
+#include "libc/nt/errors.h"
+#endif
 
 #ifdef QAPLET_TCP_M2
 #include "runtime_internal.h"
@@ -204,6 +209,11 @@ qaplet_code qaplet_tcp_finish(qaplet_tcp *s, short revents) {
   if (getsockopt(s->fd, SOL_SOCKET, SO_ERROR, &error, &size))
     return errno == EINTR ? QAPLET_BUSY : fail(s, errno);
   if (size != sizeof(error)) return fail(s, EIO);
+#ifdef __COSMOPOLITAN__
+  /* Cosmo 5.1 returns the raw Winsock value in a successful SO_ERROR
+   * query. Keep the asynchronous refusal consistent with connect errno. */
+  if (IsWindows() && error == WSAECONNREFUSED) error = ECONNREFUSED;
+#endif
   if (error) return fail(s, error);
   if (!(revents & POLLOUT) || (revents & (POLLERR | POLLHUP))) return fail(s, ECONNABORTED);
   s->state = QAPLET_TCP_CONNECTED;
@@ -232,6 +242,20 @@ static qaplet_code transfer(qaplet_tcp *s, void *input, const void *output, size
   if (length > *remaining) length = *remaining;
   if (length > s->owner->block_bytes) length = s->owner->block_bytes;
   if (length > INT_MAX) length = INT_MAX;
+#ifdef __COSMOPOLITAN__
+  /* On Windows the Cosmo send path can wait on a saturated socket even
+   * with O_NONBLOCK. A stale writable event must not stall the Loop. */
+  if (output && IsWindows()) {
+    struct pollfd p = {s->fd, POLLOUT, 0};
+    int ready = poll(&p, 1, 0);
+    if (ready < 0) return defer_io(errno) ? QAPLET_BUSY : fail(s, errno);
+    if (!ready) {
+      errno = EAGAIN;
+      return QAPLET_BUSY;
+    }
+    if (p.revents & POLLNVAL) return fail(s, EBADF);
+  }
+#endif
   ssize_t n = output ? send(s->fd, output, length, MSG_NOSIGNAL)
                      : recv(s->fd, input, length, 0);
   if (n < 0) return defer_io(errno) ? QAPLET_BUSY : fail(s, errno);

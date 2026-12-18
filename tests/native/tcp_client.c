@@ -67,12 +67,16 @@ static qaplet_code lookup(qaplet_tcp_client *client, const char *host, int famil
   return start;
 }
 
-static short ready(qaplet_tcp *socket, short events) {
+static short wait_for(qaplet_tcp *socket, short events, int timeout_ms) {
   struct pollfd pollfd = qaplet_tcp_watch(socket, events);
   pthread_mutex_unlock(&runtime->mutex);
-  CHECK(poll(&pollfd, 1, 2000) == 1);
+  CHECK(poll(&pollfd, 1, timeout_ms) == 1);
   pthread_mutex_lock(&runtime->mutex);
   return pollfd.revents;
+}
+
+static short ready(qaplet_tcp *socket, short events) {
+  return wait_for(socket, events, 2000);
 }
 
 static void open_runtime(unsigned watches) {
@@ -160,7 +164,8 @@ static void refusal_and_budget(void) {
   qaplet_tcp_client client = {0};
   qaplet_code code = lookup(&client, "127.0.0.1", 4, 0);
   pthread_mutex_lock(&runtime->mutex);
-  if (!code) code = qaplet_tcp_finish(&client.socket, ready(&client.socket, POLLOUT));
+  /* A refused loopback connect can take just over two seconds on Windows. */
+  if (!code) code = qaplet_tcp_finish(&client.socket, wait_for(&client.socket, POLLOUT, 5000));
   CHECK(code == QAPLET_IO_ERROR && client.socket.state == QAPLET_TCP_FAILED);
   CHECK(client.socket.error == ECONNREFUSED && !qaplet_tcp_close(&client.socket));
   pthread_mutex_unlock(&runtime->mutex);
