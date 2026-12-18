@@ -29,7 +29,7 @@ def _match(source, actual, size):
         size -= n
 
 
-def _restore_host_directory(host, temp, original, size):
+def _restore_host_directory(host, temp, original, size, resource=RESOURCE):
     # Newer zipfile writers clear the UTF-8 flag on ASCII names when
     # reserializing the central directory. The original local records stay
     # unchanged, so retain the matching original directory bytes as well.
@@ -38,7 +38,7 @@ def _restore_host_directory(host, temp, original, size):
     temp.flush()
     start, count = _host_directory(temp, os.fstat(temp.fileno()).st_size)
     length = size - END.size - original[0]
-    appended = CENTRAL.size + len(RESOURCE.encode('ascii'))
+    appended = CENTRAL.size + len(resource.encode('ascii'))
     qjb.require(count == original[1] + 1 and
                 start + length + appended + END.size == os.fstat(temp.fileno()).st_size,
                 'FORMAT', 'unexpected appended directory layout')
@@ -50,6 +50,15 @@ def _restore_host_directory(host, temp, original, size):
 
 def embed(ape, package, output):
     """Preserve both input files. Publish only after checking the staged image."""
+    _attach(ape, package, output, RESOURCE, zipfile.ZIP_STORED)
+
+
+def embed_tool(cli, host, output):
+    """Build the optional self-contained tool using the same ZIP layout checks."""
+    _attach(cli, host, output, "qaplet/app-host.com", zipfile.ZIP_DEFLATED)
+
+
+def _attach(ape, package, output, resource, method):
     if platform.system() not in ('Windows', 'Linux'):
         raise RuntimeError('QJB embedding requires Windows or Linux')
     from qjb_offsets import _host_directory, verify_embedded
@@ -59,7 +68,8 @@ def embed(ape, package, output):
     before = _stamp(ape), _stamp(package)
     if output.exists():
         qjb.require(not any(output.samefile(p) for p in (ape, package)), 'PATH', 'output aliases input')
-    qjb.verify(package)
+    if resource == RESOURCE:
+        qjb.verify(package)
     # Close both inputs before atomic_output commits the replacement.
     with (qjb.atomic_output(output) as (temp, check),
           ape.open('rb') as host, package.open('rb') as payload):
@@ -80,8 +90,8 @@ def embed(ape, package, output):
                             for cpu in slices for seg in cpu['load_segments']),
                         'FORMAT', 'ZIP directory overlaps executable')
         check()
-        entry = zipfile.ZipInfo(RESOURCE, (1980, 1, 1, 0, 0, 0))
-        entry.compress_type = zipfile.ZIP_STORED
+        entry = zipfile.ZipInfo(resource, (1980, 1, 1, 0, 0, 0))
+        entry.compress_type = method
         # Encode the same POSIX attributes even when the producer runs on Windows.
         entry.create_system = 3
         entry.external_attr = 0o100444 << 16
@@ -90,18 +100,20 @@ def embed(ape, package, output):
             with archive.open(entry, 'w') as member:
                 shutil.copyfileobj(payload, member, qjb.CHUNK)
         check()
-        _restore_host_directory(host, temp, original, before[0][2])
+        _restore_host_directory(host, temp, original, before[0][2], resource)
         temp.seek(0)
         _match(host, temp, prefix)
         with zipfile.ZipFile(temp, 'r') as archive:
-            info = archive.getinfo(RESOURCE)
-            qjb.require(archive.namelist() == [*names, RESOURCE] and
-                        info.compress_type == zipfile.ZIP_STORED and
-                        info.file_size == info.compress_size == os.fstat(payload.fileno()).st_size,
+            info = archive.getinfo(resource)
+            qjb.require(archive.namelist() == [*names, resource] and
+                        info.compress_type == method and
+                        (method != zipfile.ZIP_STORED or info.file_size == info.compress_size) and
+                        info.file_size == os.fstat(payload.fileno()).st_size,
                         'INTEGRITY', 'invalid embedded QJB')
             with archive.open(info) as member:
                 _match(payload, member, info.file_size)
-        verify_embedded(Path(temp.name))
+        if resource == RESOURCE:
+            verify_embedded(Path(temp.name))
         qjb.require(before == (_stamp(ape), _stamp(package)), 'INTEGRITY', 'input changed')
         if os.name != 'nt':
             os.fchmod(temp.fileno(), 0o755)

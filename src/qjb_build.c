@@ -194,6 +194,10 @@ const char *qjb_build(const char *source, const char *output, qjb_options *opts,
     if (!data) { error = "Cannot read staged package"; goto done; }
   }
   error = "Missing or mismatched app-host.com";
+  /* The optional one-file tool supplies the very same template via ZipOS.
+   * No host lookup through PATH, environment or the working directory. */
+  const char *builtin = "/zip/qaplet/app-host.com";
+  if (!lstat(builtin, &st)) template_path = builtin;
   host = qjb_snapshot(template_path, t->size, &size);
   if (!host || size != t->size || !qjb_digest_matches(&t->digest, host, size)) goto done;
   error = "Cannot write application";

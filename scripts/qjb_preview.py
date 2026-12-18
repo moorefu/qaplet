@@ -144,6 +144,7 @@ def build(output):
                     raise ape.BuildError(f"Expected one {arch} link map, got {list(link_tmp.iterdir())}")
                 shutil.copyfile(maps[0], logs / f"{name}.{arch}.map")
             shutil.copy(binary, output / binary.name)
+        qjb_embed.embed_tool(output / "qaplet.com", output / "app-host.com", output / "qaplet-one.com")
             print(ape.sha256(binary), binary.name)
 
 
