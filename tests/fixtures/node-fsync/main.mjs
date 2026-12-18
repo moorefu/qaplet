@@ -10,7 +10,8 @@ async function fails(code, fn) {
   try { await fn(); } catch (e) { check(e.code === code); return; }
   throw Error('Expected ' + code);
 }
-const path = process.argv[2];
+// The native Oracle runs in a fresh directory with no arguments.
+const path = process.argv[2] ?? 'qaplet-fsync.tmp';
 const fd = openSync(path, 'wx+');
 try {
   writeSync(fd, 'a');
@@ -44,4 +45,4 @@ if (import.meta.url.startsWith('qjb:')) {
   const file = await open(url, 'r');
   try { await fails('EROFS', () => file.sync()); } finally { await file.close(); }
 }
-console.log('fsync ok');
+if (process.argv[2] !== undefined) console.log('fsync ok');
