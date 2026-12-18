@@ -30,7 +30,7 @@ static const char *check_declarations(JSContext *c, const qjb_source *s,
                                       const qjb_input *file, qjb_options *opts) {
   const char *error = "ERR_QJB_MANIFEST: invalid package.json dependencies";
   size_t size = file->member.length;
-  if (size > 65536) return "ERR_QJB_LIMIT: package.json exceeds 64 KiB";
+  /* Already bounded by the package reader. Only app.json has a 64 KiB cap. */
   char *json = malloc(size + 1);
   if (!json) return "ERR_QJB_LIMIT: package.json allocation";
   memcpy(json, file->bytes, size);
@@ -45,7 +45,7 @@ static const char *check_declarations(JSContext *c, const qjb_source *s,
   if (JS_IsUndefined(deps)) error = NULL;
   else if (JS_IsObject(deps) && !JS_IsArray(c, deps) &&
            !JS_GetOwnPropertyNames(c, &keys, &count, deps, JS_GPN_STRING_MASK | JS_GPN_ENUM_ONLY) &&
-           count <= 1024) {
+           count <= MAX_ITEMS) {
     error = NULL;
     for (uint32_t i = 0; i < count && !error; ++i) {
       JSValue key = JS_AtomToString(c, keys[i].atom);
