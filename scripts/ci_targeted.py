@@ -49,8 +49,8 @@ def lanes(groups):
     return {f"{group}/{lane}": (group, lane) for group in groups for lane in LANES[group]}
 
 
-def check_crypto(receipt, output, expected):
-    from m3_ci import CRYPTO_APPS
+def check_crypto(receipt, output, expected, supply, sealed):
+    from m3_ci import CRYPTO_APPS, LOADER_MANIFEST, require_identity
 
     output = output.resolve()
     loader = receipt.get("loader", {})
@@ -61,9 +61,16 @@ def check_crypto(receipt, output, expected):
     else:
         require(receipt["target"] == "linux-x64" and loader.get("os") == "Linux"
                 and loader.get("arch") == "x86_64" and loader.get("path"), "Missing Crypto Linux loader")
-        observed = identity(loader["path"])
+        manifest = supply / LOADER_MANIFEST
+        require_identity(manifest, sealed["loaders"])
+        helpers = parse_evidence_json(manifest.read_bytes())
+        matches = [h for h in helpers["helpers"] if (h["os"], h["arch"]) == ("Linux", "x86_64")]
+        require(helpers.get("schema_version") == 1 and helpers.get("report_kind") == "ape-loaders"
+                and helpers.get("status") == "pass" and len(matches) == 1
+                and matches[0]["file"] == "ape-x86_64.elf", "Wrong Crypto loader manifest")
+        observed = require_identity(manifest.parent / matches[0]["file"], matches[0])
         require(observed.items() <= loader.items(), "Wrong Crypto loader identity")
-        prefix = [loader["path"]]
+        prefix = [observed["path"]]
     checks = receipt.get("crypto_preview", {})
     names = ("app-host.com", *CRYPTO_APPS)
     require(set(checks) == set(names), "Incomplete Crypto executions")
@@ -117,7 +124,7 @@ def summarize(root, jobs, target, runner, archive_id, archive_digest):
                     **common, schema="qaplet-m3-ci-lane.v1", scope=lane, feedback_group=group).items(),
                 "Incomplete or mismatched targeted lane " + name)
         if summary["crypto"] and name == "engine/startup":
-            check_crypto(receipt, lane_path.parent, summary["crypto"])
+            check_crypto(receipt, lane_path.parent, summary["crypto"], root / "supply", sealed)
         receipts[name] = row["receipt"]["sha256"]
     require(re.fullmatch("[1-9][0-9]*", archive_id), "Missing targeted result archive")
     return dict(summary, lanes=receipts, report=identity(path)["sha256"], archive_id=archive_id,

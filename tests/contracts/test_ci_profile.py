@@ -254,7 +254,15 @@ class Profile(unittest.TestCase):
             root = directory / target
             lineage = root / "supply/lineage.json"
             common = dict(status="pass", source=plan["commit"], sdk="b" * 64, recipe="d" * 64)
-            write_json(lineage, dict(common, schema="qaplet-m3-ci-supply.v1"))
+            loader = root / "supply/loaders/ape-x86_64.elf"
+            loader.parent.mkdir(parents=True)
+            loader.write_bytes(b"fixture")
+            manifest = loader.parent / "helpers.json"
+            helper = dict(os="Linux", arch="x86_64", file=loader.name, size_bytes=loader.stat().st_size,
+                          sha256=identity(loader)["sha256"])
+            write_json(manifest, dict(schema_version=1, report_kind="ape-loaders", status="pass", helpers=[helper]))
+            sealed = {key: identity(manifest)[key] for key in ("sha256", "size_bytes")}
+            write_json(lineage, dict(common, schema="qaplet-m3-ci-supply.v1", loaders=sealed))
             jobs["supply"]["outputs"]["lineage-sha256"] = identity(lineage)["sha256"]
             groups = plan["m3_groups"].split(",")
             with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_SHA=plan["commit"],
@@ -274,8 +282,6 @@ class Profile(unittest.TestCase):
                             if target == "win-x64":
                                 record["loader"] = dict(status="not_applicable", route="Windows PE CreateProcess")
                             else:
-                                loader = root / "supply/ape-x86_64.elf"
-                                loader.write_bytes(b"fixture")
                                 record["loader"] = dict(identity(loader), os="Linux", arch="x86_64")
                                 prefix = [str(loader.resolve())]
                             cwd = path.parent.resolve()
@@ -441,6 +447,17 @@ class Profile(unittest.TestCase):
                 write_json(groups, report)
                 with self.assertRaisesRegex(ValueError, "Crypto"):
                     ci_targeted.summarize(root, jobs, "linux-x64", "ubuntu-24.04", "7", "f" * 64)
+            replacement = root / "other-program"
+            replacement.write_bytes(b"fixture")
+            receipt["loader"].update(identity(replacement))
+            for item in checks.values():
+                if "command" in item:
+                    item["command"]["argv"][0] = str(replacement.resolve())
+            write_json(lane, receipt)
+            report["lanes"]["engine/startup"]["receipt"] = identity(lane)
+            write_json(groups, report)
+            with self.assertRaisesRegex(ValueError, "Crypto loader identity"):
+                ci_targeted.summarize(root, jobs, "linux-x64", "ubuntu-24.04", "7", "f" * 64)
 
     def test_targeted_gate_checks_required_inputs_platforms_and_duplicate_results(self):
         self.args.commit = "a" * 40
