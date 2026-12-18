@@ -1,0 +1,24 @@
+{
+  "status": "candidate",
+  "archive": "mbedtls-4.1.2.tar.bz2",
+  "url": "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-4.1.2/mbedtls-4.1.2.tar.bz2",
+  "size_bytes": 6552353,
+  "sha256": "392215e5e4846df04e2f4c4516079303bd73edde837d8f3e68fb4d4d7ddf0126",
+  "license_expression": "Apache-2.0 OR GPL-2.0-or-later",
+  "components": [
+    {
+      "path": ".",
+      "version": "4.1.2",
+      "header": "include/mbedtls/build_info.h",
+      "macro": "MBEDTLS_VERSION_STRING",
+      "license_sha256": "9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b"
+    },
+    {
+      "path": "tf-psa-crypto",
+      "version": "1.1.2",
+      "header": "include/tf-psa-crypto/build_info.h",
+      "macro": "TF_PSA_CRYPTO_VERSION_STRING",
+      "license_sha256": "da8c58f05f135a9d15e9ffad4ecf854cfcc1f014c8abfd75ba05f62630ccc118"
+    }
+  ]
+}
