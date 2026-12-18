@@ -1,8 +1,14 @@
 {
-  "name": "Foundation bootstrap (not the M0 product gate)",
+  "name": "Repository contracts",
   "on": {
-    "push": {},
-    "pull_request": {},
+    "workflow_call": {
+      "inputs": {
+        "portable": {
+          "type": "boolean",
+          "required": true
+        }
+      }
+    },
     "workflow_dispatch": {}
   },
   "permissions": {
@@ -10,27 +16,9 @@
   },
   "jobs": {
     "bootstrap": {
-      "name": "Bootstrap / ${{ matrix.os }}",
-      "runs-on": "${{ matrix.os }}",
+      "name": "Ubuntu ARM64 host contracts",
+      "runs-on": "ubuntu-24.04-arm",
       "timeout-minutes": 15,
-      "strategy": {
-        "fail-fast": false,
-        "matrix": {
-          "include": [
-            {
-              "os": "ubuntu-24.04",
-              "cc": "cc"
-            },
-            {
-              "os": "ubuntu-24.04-arm",
-              "cc": "cc"
-            }
-          ]
-        }
-      },
-      "env": {
-        "CC": "${{ matrix.cc }}"
-      },
       "steps": [
         {
           "uses": "actions/checkout@v7",
@@ -40,125 +28,73 @@
           }
         },
         {
-          "name": "Select affected contracts (plan only)",
-          "id": "scope",
-          "uses": "./.github/actions/ci-scope",
-          "with": {
-            "report": "out/scope/scope.json"
-          }
-        },
-        {
           "uses": "actions/setup-python@v7",
           "with": {
             "python-version": "3.13"
-          },
-          "if": "${{ steps.scope.outputs.foundation == 'true' }}"
+          }
         },
         {
           "name": "Static workflow check",
-          "run": "python scripts/foundation.py check-ci",
-          "if": "${{ steps.scope.outputs.foundation == 'true' }}"
+          "run": "python scripts/foundation.py check-ci"
         },
         {
           "name": "Inventory actual host (M0 prerequisites may be blocked)",
           "run": "python scripts/foundation.py doctor",
-          "continue-on-error": true,
-          "if": "${{ steps.scope.outputs.foundation == 'true' }}"
+          "continue-on-error": true
         },
         {
           "name": "Compile and execute bootstrap C",
-          "run": "python scripts/foundation.py test-foundation --profile bootstrap",
-          "if": "${{ steps.scope.outputs.foundation == 'true' }}"
+          "run": "python scripts/foundation.py test-foundation --profile bootstrap"
         },
         {
-          "name": "Contract regression tests",
-          "run": "python -m unittest discover -s tests/contracts -v",
-          "if": "${{ steps.scope.outputs.foundation == 'true' }}"
+          "name": "Native compiler, platform and host contracts",
+          "run": "PYTHONPATH=tests/contracts python -m unittest -v test_foundation test_m3_builtin_capabilities test_m3_cjs_root_metadata test_m3_readline_c test_m3_relocated test_pipe_write test_release_alpha test_sdk_temp"
         },
         {
           "name": "Preserve reports and raw logs even on failure",
           "if": "${{ always() }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
-            "name": "bootstrap-${{ matrix.os }}",
+            "name": "bootstrap-ubuntu-24.04-arm",
             "path": "out/",
             "if-no-files-found": "error"
           }
         }
       ],
-      "outputs": {
-        "selected": "${{ steps.scope.outputs.foundation }}"
+      "env": {
+        "CC": "cc"
       }
     },
-    "m0-build-distribute": {
-      "name": "RESERVED / locked build and same-artifact distribution (task 05)",
-      "if": "${{ false }}",
+    "contracts": {
+      "if": "${{ !inputs.portable }}",
       "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 15,
       "steps": [
         {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false,
+            "fetch-depth": 0
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "name": "Run repository contracts outside portable builds",
+          "run": "make check OUT=out/check"
+        },
+        {
+          "name": "Preserve reports and raw logs even on failure",
+          "if": "${{ always() }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
-            "name": "m0-core-artifacts",
-            "path": "out/m0-core-artifacts/",
+            "name": "bootstrap-ubuntu-24.04",
+            "path": "out/",
             "if-no-files-found": "error"
-          }
-        }
-      ]
-    },
-    "m0-native-pages": {
-      "name": "RESERVED / measure native ARM64 architecture, kernel and page size (task 06)",
-      "if": "${{ false }}",
-      "needs": "m0-build-distribute",
-      "runs-on": "ubuntu-24.04-arm",
-      "steps": [
-        {
-          "uses": "actions/download-artifact@v8",
-          "with": {
-            "name": "m0-core-artifacts",
-            "path": "out/m0-core-artifacts/"
-          }
-        }
-      ]
-    },
-    "m0-qemu-page-gaps": {
-      "name": "RESERVED / full-system TCG guest for missing 4K or 64K coverage (tasks 06/07)",
-      "if": "${{ false }}",
-      "needs": "m0-native-pages",
-      "runs-on": "ubuntu-24.04",
-      "steps": [
-        {
-          "uses": "actions/download-artifact@v8",
-          "with": {
-            "name": "m0-core-artifacts",
-            "path": "out/m0-core-artifacts/"
-          }
-        }
-      ]
-    },
-    "svc-scm": {
-      "name": "RESERVED / application private SCM ABI (task 11)",
-      "if": "${{ false }}",
-      "runs-on": "windows-2022",
-      "steps": [
-        {
-          "uses": "actions/download-artifact@v8",
-          "with": {
-            "name": "m0-svc-artifacts",
-            "path": "out/m0-svc-artifacts/"
-          }
-        }
-      ]
-    },
-    "svc-job": {
-      "name": "RESERVED / application private Job Object (task 12)",
-      "if": "${{ false }}",
-      "runs-on": "windows-2022",
-      "steps": [
-        {
-          "uses": "actions/download-artifact@v8",
-          "with": {
-            "name": "m0-svc-artifacts",
-            "path": "out/m0-svc-artifacts/"
           }
         }
       ]

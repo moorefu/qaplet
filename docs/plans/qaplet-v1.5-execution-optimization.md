@@ -41,7 +41,7 @@ L0 争取 30–90 秒、L1 争取 2–4 分钟是测量目标。首次物化当�
 | 共享构建/输入锁/原件辅助依赖 | Full，并传递选择依赖它的服务应用 | 不仅看文件名是否包含服务名 |
 | 新未知位置、验证合同或 CI 关键脚本 | Full；未知路径选所有工作流 | 默认保持保守，后续用证据细化规则 |
 
-所有五个现有 workflow 身份和既有检查 job 名保留。复用单一 `.github/actions/ci-scope` 调用相同选择器；不使用 workflow 级 paths 来隐藏检查。无关范围上传 `scope.json`，表示没有选中产品执行，不伪装测试通过。SCM/Job 的 Windows consumer 只在对应 producer 真正被选中时运行。保护设置细项不可读，未改仓库设置。
+此阶段的五入口方案已由 [CI v3 工作流迁移](../development/ci-workflows.md) 取代，统一 build 检查继续保留。
 
 M0 原 `build` 检查保留为始终运行的最终门禁，portable producer 移到 `portable-build`。门禁读取实际 `needs`，Fast失败、被选Cross缺报告/作业失败、Full offline/Core失败或计划失败均阻断；不能仅把旧build跳过、让新的Fast失败漏出旧保护规则。Full实际页补缺可因原生覆盖而skip，完整Core仍必须成功。GitHub对条件跳过的job与路径过滤整个workflow的处理不同，且失败依赖可能跳过后继；因此显式用always门禁传播结果。[官方说明](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)。
 

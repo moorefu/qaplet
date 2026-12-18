@@ -127,6 +127,8 @@ class AlphaInvocation(unittest.TestCase):
     def test_direct_sdk_layouts(self):
         # The same caller dispatches both portable-build and the reusable M3 workflow.
         for target, workflow in (("out/sdk", None), ("out/sdk", self.caller),
+                                 ("out/sdk", "Qaplet CI"), (self.m3, "Qaplet CI"),
+                                 (self.m3, "Runtime verification and manual endurance"),
                                  (self.m3, self.caller), (self.m3, "M3 acceptance evidence")):
             with self.subTest(target=target, workflow=workflow):
                 producer = self.producer(target)

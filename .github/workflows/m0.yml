@@ -1,5 +1,5 @@
 {
-  "name": "M0 Fast / Cross / Full (locked inputs)",
+  "name": "Qaplet CI",
   "on": {
     "push": {
       "branches": [
@@ -80,6 +80,11 @@
             "CI_REF": "${{ github.ref }}"
           },
           "run": "python scripts/ci_tiers.py plan --event-name \"$CI_EVENT_NAME\" --event-json \"$GITHUB_EVENT_PATH\" --ref \"$CI_REF\" --github-output \"$GITHUB_OUTPUT\" --report out/tier/plan.json"
+        },
+        {
+          "name": "Validate repository inputs and generators",
+          "if": "${{ !steps.plan.outputs.feedback_run && (steps.plan.outputs.foundation == 'true' || steps.plan.outputs.workflow_tools == 'true' || steps.plan.outputs.run_cross == 'true') }}",
+          "run": "python scripts/dev.py preflight --report out/tier/preflight.json"
         },
         {
           "if": "${{ always() }}",
@@ -1054,7 +1059,10 @@
         "arm64-page-gaps",
         "startup-matrix",
         "full-core",
-        "offline-rebuild"
+        "offline-rebuild",
+        "foundation",
+        "svc-job",
+        "svc-scm"
       ],
       "if": "${{ always() }}",
       "runs-on": "ubuntu-24.04",
@@ -1147,6 +1155,24 @@
         }
       ],
       "continue-on-error": true
+    },
+    "foundation": {
+      "uses": "./.github/workflows/foundation.yml",
+      "needs": "tier-plan",
+      "if": "${{ !needs.tier-plan.outputs.feedback_run && (fromJSON(needs.tier-plan.outputs.workflow_scope).foundation || (fromJSON(needs.tier-plan.outputs.workflow_scope).workflow_tools && needs.tier-plan.outputs.run_cross != 'true')) }}",
+      "with": {
+        "portable": "${{ needs.tier-plan.outputs.run_cross == 'true' }}"
+      }
+    },
+    "svc-job": {
+      "uses": "./.github/workflows/svc-job.yml",
+      "needs": "tier-plan",
+      "if": "${{ !needs.tier-plan.outputs.feedback_run && fromJSON(needs.tier-plan.outputs.workflow_scope).svc_job }}"
+    },
+    "svc-scm": {
+      "uses": "./.github/workflows/svc-scm.yml",
+      "needs": "tier-plan",
+      "if": "${{ !needs.tier-plan.outputs.feedback_run && fromJSON(needs.tier-plan.outputs.workflow_scope).svc_scm }}"
     }
   }
 }

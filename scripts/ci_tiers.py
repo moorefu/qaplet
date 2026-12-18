@@ -170,39 +170,15 @@ def native_targets(path):
     return [(row["os"], row["arch"]) for row in rows]
 
 
-def check_scoped_job(workflow, name, scope):
-    job = workflow["jobs"][name]
-    steps = job["steps"]
-    planner = [step for step in steps if step.get("id") == "scope"]
-    directory = {"foundation": "scope", "workflow_tools": "workflow", "svc_scm": "svc-scm", "svc_job": "svc-job"}[scope]
-    require(len(planner) == 1 and planner[0].get("uses") == "./.github/actions/ci-scope" and "if" not in planner[0] and
-            planner[0].get("with") == {"report": "out/" + directory + "/scope.json"},
-            "Scope selector must always execute the shared fail-closed policy")
-    require("if" not in job, "Existing required-check producer must remain created for every scope")
-    require(any(step.get("uses", "").startswith("actions/checkout@") and
-                step.get("with", {}).get("fetch-depth") == 0 for step in steps), "Changed paths require complete Git history")
-    runs = [step for step in steps if "run" in step and step.get("id") != "scope" and
-            step.get("name") != "Record unrelated scope without claiming execution"]
-    require(all(step.get("if") == "${{ steps.scope.outputs." + scope + " == 'true' }}" for step in runs),
-            "Only affected contracts may execute after the scope selector")
-    setup, = [step for step in steps if step.get("uses", "").startswith("actions/setup-python@")]
-    require(steps.index(planner[0]) < steps.index(setup) < steps.index(runs[0]) and
-            setup.get("if") == runs[0]["if"], "Only selected contracts need the pinned Python")
-    require("concurrency" not in workflow and all("concurrency" not in job for job in workflow["jobs"].values()),
-            "Independent incremental scopes must not supersede earlier runs")
-    return [step["run"] for step in runs]
+SUPPORT_JOBS = ("foundation", "svc-job", "svc-scm")
 
 
-def check_scopes(root):
-    action = read_json(root / ".github/actions/ci-scope/action.yml")
-    steps = action.get("runs", {}).get("steps", [])
-    require(action.get("runs", {}).get("using") == "composite" and len(steps) == 1 and steps[0].get("id") == "plan" and
-            steps[0].get("run") == 'python3 scripts/ci_tiers.py plan --event-name "$CI_EVENT_NAME" --event-json "$GITHUB_EVENT_PATH" --ref "$CI_REF" --github-output "$GITHUB_OUTPUT" --report "$CI_SCOPE_REPORT"' and
-            "if" not in steps[0], "Scope action must execute only the shared selector")
-    for name, job, scope in (("foundation", "bootstrap", "foundation"), ("workflow-tools", "workflow", "workflow_tools"),
-                             ("svc-scm", "build", "svc_scm"), ("svc-job", "build", "svc_job")):
-        check_scoped_job(read_json(root / ".github/workflows" / (name + ".yml")), job, scope)
-    return "pass"
+def support_jobs(plan):
+    scopes = plan["workflow_scope"]
+    jobs = [name for name in SUPPORT_JOBS if scopes[name.replace("-", "_")]]
+    if scopes["workflow_tools"] and not plan["run_cross"] and "foundation" not in jobs:
+        jobs.append("foundation")
+    return jobs
 
 
 M3_GROUPS = ("engine", "modules", "files", "buffer-stream", "process", "terminal", "sdk",
@@ -384,11 +360,9 @@ def classify(paths):
               "scripts/input_lock.py", "scripts/nightly_toolchain.py", "scripts/fetch_locked_toolchain.py",
               "scripts/workflow_support.py", "scripts/evidence.py", "scripts/foundation.py", "scripts/startup.py"}
     private_scm = {"apps/svc/probes/scm_main.c", "apps/svc/probes/scm_callbacks.c", "apps/svc/probes/scm_abi.h",
-                   "scripts/svc_scm.py", "scripts/svc_scm_windows.py", "tests/contracts/test_svc_scm.py",
-                   ".github/workflows/svc-scm.yml"}
+                   "scripts/svc_scm.py", "scripts/svc_scm_windows.py", "tests/contracts/test_svc_scm.py"}
     private_job = {"apps/svc/probes/job_probe.c", "scripts/svc_job.py", "scripts/svc_job_windows.py",
-                   "tests/contracts/test_svc_job.py", "tests/contracts/fixtures/svc-job-missing-export.json",
-                   ".github/workflows/svc-job.yml"}
+                   "tests/contracts/test_svc_job.py", "tests/contracts/fixtures/svc-job-missing-export.json"}
     native_sources = {"src/" + name for name in ("work.c", "values.c", "timers.c", "runtime_internal.h", "runtime.c",
         "process.c", "loop.c", "io_internal.h", "io.c", "host_module.c", "execution.c", "events.c", "cli.c")}
     for path in paths:
@@ -396,8 +370,7 @@ def classify(paths):
             continue
         windows_only &= path in WINDOWS_PATHS
         affected = node_groups(path)
-        if path.startswith(".github/workflows/") or path in shared or path in ("examples/SDK-README.md", "scripts/ci_tiers.py", "Makefile",
-                                      ".github/actions/ci-scope/action.yml") or path.startswith(
+        if path.startswith(".github/") or path in shared or path in ("examples/SDK-README.md", "scripts/ci_tiers.py", "Makefile") or path.startswith(
                 ("toolchains/", "patches/", "guests/", "third_party/")):
             scopes = dict.fromkeys(scopes, True)
             rank = max(rank, 3)
@@ -417,7 +390,7 @@ def classify(paths):
             scopes["svc_scm"] = True
         elif path in private_job:
             scopes["svc_job"] = True
-        elif path in (".github/workflows/foundation.yml", "tests/contracts/test_foundation.py"):
+        elif path == "tests/contracts/test_foundation.py":
             scopes["foundation"] = True
         elif path.startswith(("tests/native/", "tests/fixtures/modules/")):
             # Individual native probes and module cases can require the full CLI consumer.
@@ -858,9 +831,18 @@ def check_tier_transport(workflow):
     require(jobs.get("m3") == {"uses": "./.github/workflows/m3-acceptance.yml", "needs": "tier-plan",
                                "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.m3_mode != 'none' }}"},
             "Run M3 only when the shared plan selects work")
+    for name in SUPPORT_JOBS:
+        selector = "fromJSON(needs.tier-plan.outputs.workflow_scope)." + name.replace("-", "_")
+        if name == "foundation":
+            selector = "(" + selector + " || (fromJSON(needs.tier-plan.outputs.workflow_scope).workflow_tools && needs.tier-plan.outputs.run_cross != 'true'))"
+        call = {"uses": "./.github/workflows/" + name + ".yml", "needs": "tier-plan",
+                "if": "${{ !needs.tier-plan.outputs.feedback_run && " + selector + " }}"}
+        if name == "foundation":
+            call["with"] = {"portable": "${{ needs.tier-plan.outputs.run_cross == 'true' }}"}
+        require(jobs.get(name) == call, "Missing or misrouted support checks: " + name)
     gate = jobs["build"]
     require(gate.get("if") == "${{ always() }}" and gate.get("runs-on") == "ubuntu-24.04" and
-            set(gate.get("needs", [])) == (required - {"build"}) | {"m3"} and "name" not in gate and
+            set(gate.get("needs", [])) == (required - {"build"}) | {"m3"} | set(SUPPORT_JOBS) and "name" not in gate and
             any(step.get("uses", "").startswith("actions/checkout@") and step.get("with", {}).get("fetch-depth") == 0
                 for step in gate["steps"]) and
             [step.get("run") for step in gate["steps"] if "run" in step] ==
@@ -900,7 +882,11 @@ def check_tier_transport(workflow):
     planning = jobs["tier-plan"]
     require(planning.get("runs-on") == "ubuntu-24.04" and "if" not in planning, "Tier planner must always run on Ubuntu")
     calls = [step for step in planning["steps"] if "run" in step]
-    require(len(calls) == 1 and calls[0].get("id") == "plan" and calls[0]["run"] ==
+    require(len(calls) == 2 and calls[1].get("if") ==
+            "${{ !steps.plan.outputs.feedback_run && (steps.plan.outputs.foundation == 'true' || steps.plan.outputs.workflow_tools == 'true' || steps.plan.outputs.run_cross == 'true') }}"
+            and calls[1]["run"] == "python scripts/dev.py preflight --report out/tier/preflight.json",
+            "Selected preflight must run once after planning")
+    require(calls[0].get("id") == "plan" and calls[0]["run"] ==
         'python scripts/ci_tiers.py plan --event-name "$CI_EVENT_NAME" --event-json "$GITHUB_EVENT_PATH" --ref "$CI_REF" --github-output "$GITHUB_OUTPUT" --report out/tier/plan.json', "Workflow must call the shared tier planner")
     require("if" not in calls[0] and calls[0].get("env", {}).get("CI_VALIDATE_DOCS") == "true",
             "The required tier planner and documentation check cannot be skipped")
@@ -1179,7 +1165,7 @@ def required_gate(args):
     results = job_results(args)
     expected = {"tier-plan", "m3", "fast", "portable-build", "native-startup", "page-plan", "arm64-page-gaps",
                 "startup-matrix", "full-core", "offline-rebuild"}
-    require(isinstance(results, dict) and set(results) == expected, "Complete actual job results required")
+    require(isinstance(results, dict) and set(results) == expected | set(SUPPORT_JOBS), "Complete actual job results required")
     selection = selected_plan(args, results, "tier-plan", TIER_OUTPUTS)
     owner = results["tier-plan"]["outputs"].get("feedback_run")
     if owner:
@@ -1192,6 +1178,10 @@ def required_gate(args):
                 "admission_status": "pending_required", "long_tests": selection["long_tests"], "pending_required": selection["pending_required"],
                 "reason": "Push feedback owned by exact PR run; no product result claimed",
                 "evidence_verified": False, "release_ready": False}
+    support = support_jobs(selection)
+    for name in SUPPORT_JOBS:
+        expected_result = "success" if name in support else "skipped"
+        require(results[name].get("result") == expected_result, f"{name} must report {expected_result}")
     m3 = results["m3"]
     if selection["m3_mode"] == "none":
         require(m3.get("result") == "skipped", "Unselected M3 must be skipped")
@@ -1200,7 +1190,7 @@ def required_gate(args):
                 "M3 must complete the same plan before build can succeed")
     if selection["tier"] == "integration":
         require(selection["m3_mode"] == "targeted" and all(
-            row.get("result") == "skipped" for key, row in results.items() if key not in ("tier-plan", "m3")),
+            row.get("result") == "skipped" for key, row in results.items() if key not in ("tier-plan", "m3", *SUPPORT_JOBS)),
             "Integration requires only the shared M3 supply and its selected consumers")
     if selection["execution_profile"] == "Docs":
         # Legacy path-only replays can include surplus successes. Live gates require actual skips.
@@ -1229,7 +1219,7 @@ def required_gate(args):
     require(not failed, "Required selected jobs failed, cancelled or were skipped: " + ", ".join(failed))
     if selection["m3_mode"] != "none":
         selected.append("m3")
-    return {"status": "pass", "scope": "ci-required-gate", "selected_jobs": selected,
+    return {"status": "pass", "scope": "ci-required-gate", "selected_jobs": selected, "support_jobs": support,
             "validation_profile": selection["validation_profile"], "policy_version": selection["policy_version"],
             "qualification": selection["qualification"], "validation_level": selection["validation_level"],
             "stage": selection["stage"], "plan_id": selection["plan_id"], "m3_mode": selection["m3_mode"],

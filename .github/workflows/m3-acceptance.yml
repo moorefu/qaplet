@@ -1,5 +1,5 @@
 {
-  "name": "M3 acceptance evidence",
+  "name": "Runtime verification and manual endurance",
   "on": {
     "workflow_call": {
       "outputs": {

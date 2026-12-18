@@ -24,7 +24,7 @@ class CITiersContract(unittest.TestCase):
         self.assertIn(state, ("selected_pending_validation", "pinned"))
         key = "QAPLET_VALIDATION_LOCK_SHA256"
         ref_key = "QAPLET_VALIDATION_REF"
-        for name in ("foundation", "workflow-tools", "m0", "m3-acceptance", "svc-scm", "svc-job"):
+        for name in ("foundation", "acquire-nightly", "m0", "m3-acceptance", "svc-scm", "svc-job"):
             workflow = json.loads((ROOT / ".github/workflows" / (name + ".yml")).read_bytes())
             with self.subTest(workflow=name):
                 if state == "pinned":

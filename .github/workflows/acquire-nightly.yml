@@ -1,5 +1,5 @@
 {
-  "name": "Acquire official cosmocc Nightly",
+  "name": "Maintenance / cosmocc Nightly",
   "on": {
     "workflow_dispatch": {}
   },

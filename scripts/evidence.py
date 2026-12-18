@@ -7,7 +7,6 @@ fail closed, so expanding the checked schema requires an explicit implementation
 
 from datetime import datetime
 import json
-from pathlib import PurePosixPath, PureWindowsPath
 import re
 
 
@@ -85,51 +84,32 @@ def validate_report(report, schema_path):
 
 
 def check_workflow(path):
-    workflow = read_json(path)  # JSON is a YAML subset; no YAML package needed.
-    if set(workflow.get("on", {})) != {"push", "pull_request", "workflow_dispatch"}:
-        raise ValueError("Missing workflow triggers")
-    if workflow.get("permissions") != {"contents": "read"}:
-        raise ValueError("Foundation workflow requires read-only repository access")
-    jobs = workflow.get("jobs", {})
-    reserved = {"m0-build-distribute", "m0-native-pages", "m0-qemu-page-gaps", "svc-scm", "svc-job"}
-    if set(jobs) != reserved | {"bootstrap"}:
-        raise ValueError("Missing bootstrap or reserved M0/SVC jobs")
-    for name in reserved:
-        if jobs[name].get("if") != "${{ false }}":
-            raise ValueError("Unimplemented job must remain disabled: " + name)
-    for name, job in jobs.items():
-        if not job.get("runs-on") or not job.get("steps"):
-            raise ValueError("Job needs a runner and steps: " + name)
-        needs = job.get("needs", [])
-        for dependency in [needs] if isinstance(needs, str) else needs:
-            if dependency not in jobs:
-                raise ValueError("Unknown job dependency: " + dependency)
-    matrix = jobs["bootstrap"].get("strategy", {}).get("matrix", {}).get("include", [])
-    if not matrix:
-        raise ValueError("Bootstrap compiler matrix is empty")
-    for row in matrix:
-        if not isinstance(row.get("os"), str) or not row["os"].startswith("ubuntu-"):
-            raise ValueError("Build jobs must run on Ubuntu; other platforms validate supplied artifacts and SDKs")
-        compiler = row.get("cc")
-        if not isinstance(compiler, str) or not compiler or any(path(compiler).name != compiler for path in (PurePosixPath, PureWindowsPath)):
-            raise ValueError("Hosted bootstrap compiler must be an executable name resolved through PATH")
-    steps = jobs["bootstrap"]["steps"]
-    allowed_runs = {
-        "python scripts/foundation.py doctor", "python scripts/foundation.py test-foundation --profile bootstrap",
-        "python -m unittest discover -s tests/contracts -v", "python scripts/foundation.py check-ci",
-    }
-    if {step["run"] for step in steps if "run" in step} != allowed_runs:
-        raise ValueError("CI must invoke the shared local entry points")
-    run_order = [step["run"] for step in steps if "run" in step]
-    check_index = run_order.index("python scripts/foundation.py check-ci")
-    for run in ("python scripts/foundation.py test-foundation --profile bootstrap",
-                "python -m unittest discover -s tests/contracts -v"):
-        if check_index > run_order.index(run):
-            raise ValueError("Static workflow check must precede bootstrap compilation and contract tests")
-    for step in steps:
-        if step.get("continue-on-error") and step.get("run") != "python scripts/foundation.py doctor":
-            raise ValueError("Only blocked doctor inventory may continue on error")
-    if not any(step.get("uses", "").startswith("actions/upload-artifact@") and step.get("if") == "${{ always() }}" and step.get("with", {}).get("if-no-files-found") == "error" for step in steps):
-        raise ValueError("Evidence upload must run on failure and reject missing files")
-    return {"jobs": list(jobs), "disabled_product_jobs": sorted(reserved),
-            "validation": "JSON/YAML syntax and local orchestration contract; not an Actions server/actionlint execution"}
+    workflow = read_json(path)
+    if workflow.get("on") != {"workflow_call": {"inputs": {"portable": {"type": "boolean", "required": True}}},
+                              "workflow_dispatch": {}} or workflow.get("permissions") != {"contents": "read"}:
+        raise ValueError("Bootstrap requires a read-only reusable workflow and manual entry")
+    jobs = workflow["jobs"]
+    arm, contracts = jobs["bootstrap"], jobs["contracts"]
+    if arm.get("runs-on") != "ubuntu-24.04-arm" or contracts.get("runs-on") != "ubuntu-24.04":
+        raise ValueError("Ubuntu ARM64 host and x64 contracts required")
+    if arm.get("env") != {"CC": "cc"}:
+        raise ValueError("Bootstrap compiler must be the Ubuntu system compiler")
+    if "if" in arm or contracts.get("if") != "${{ !inputs.portable }}":
+        raise ValueError("Only a portable supplier may take over x64 contracts")
+    for job, expected in (
+        (arm, ["python scripts/foundation.py check-ci", "python scripts/foundation.py doctor",
+               "python scripts/foundation.py test-foundation --profile bootstrap",
+               "PYTHONPATH=tests/contracts python -m unittest -v test_foundation test_m3_builtin_capabilities test_m3_cjs_root_metadata test_m3_readline_c test_m3_relocated test_pipe_write test_release_alpha test_sdk_temp"]),
+        (contracts, ["make check OUT=out/check"]),
+    ):
+        steps = job["steps"]
+        if job.get("continue-on-error") or [s["run"] for s in steps if "run" in s] != expected:
+            raise ValueError("Static checks must precede compilation and the selected host contracts")
+        for step in steps:
+            if "if" in step and "run" in step or (step.get("continue-on-error") and
+                                                  step.get("run") != "python scripts/foundation.py doctor"):
+                raise ValueError("Selected contracts cannot be skipped or ignored")
+        if not any(s.get("uses", "").startswith("actions/upload-artifact@") and s.get("if") == "${{ always() }}"
+                   and s.get("with", {}).get("if-no-files-found") == "error" for s in steps):
+            raise ValueError("Retain host evidence even on failure")
+    return {"jobs": list(jobs), "validation": "Local bootstrap workflow contract"}

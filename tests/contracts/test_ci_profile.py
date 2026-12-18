@@ -658,6 +658,7 @@ class Profile(unittest.TestCase):
                 ("tier-plan", "m3", "portable-build", "native-startup", "startup-matrix", "full-core",
                  "page-plan", "arm64-page-gaps", "offline-rebuild")}
         jobs["fast"] = {"result": "skipped"}
+        jobs.update({key: {"result": "skipped"} for key in ci_tiers.SUPPORT_JOBS})
         jobs["tier-plan"]["outputs"] = outputs
         jobs["page-plan"]["outputs"] = {"needs_guest": "true"}
         jobs["m3"]["outputs"] = {"plan_id": value["plan_id"]}

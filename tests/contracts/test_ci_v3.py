@@ -29,6 +29,45 @@ class Policy(unittest.TestCase):
         self.args.changed_paths.write_text(json.dumps(paths), encoding="utf-8")
         return tiers.plan(self.args)
 
+    def test_only_the_caller_starts_on_pr_or_push(self):
+        directory = Path(__file__).resolve().parents[2] / ".github/workflows"
+        for path in directory.glob("*.yml"):
+            if path.stem == "portable-preview":
+                continue  # Manual release dispatch has its own contract.
+            workflow = json.loads(path.read_bytes())
+            self.assertIn("workflow_dispatch", workflow["on"])
+            self.assertEqual(set(workflow["on"]) & {"push", "pull_request", "schedule", "pull_request_target"},
+                             {"push", "pull_request"} if path.stem == "m0" else set(), path)
+            if path.stem == "m0":
+                tiers.check_tier_transport(workflow)
+                del workflow["jobs"]["svc-scm"]
+                with self.assertRaises(ValueError):
+                    tiers.check_tier_transport(workflow)
+
+    def test_probe_must_run_only_for_its_actual_scope(self):
+        for paths, selected in ((["src/cli.c"], []), (["README.md"], []),
+                                (["apps/svc/probes/job_probe.c"], ["svc-job"]),
+                                (["scripts/svc_scm.py"], ["svc-scm"]),
+                                (["tests/contracts/test_foundation.py"], ["foundation"])):
+            result = self.select(*paths)
+            self.assertEqual(tiers.support_jobs(result), selected)
+        jobs = {name: {"result": "skipped"} for name in (
+            "fast", "portable-build", "native-startup", "page-plan", "arm64-page-gaps", "startup-matrix",
+            "full-core", "offline-rebuild", "m3", *tiers.SUPPORT_JOBS)}
+        jobs["tier-plan"] = {"result": "success", "outputs": {k: tiers.output_value(result[k]) for k in tiers.TIER_OUTPUTS}}
+        for outcome in ("skipped", "cancelled", "failure", "success"):
+            jobs["foundation"]["result"] = outcome
+            self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
+            if outcome == "success":
+                self.assertEqual(tiers.required_gate(self.args)["support_jobs"], selected)
+            else:
+                with self.assertRaisesRegex(ValueError, "foundation"):
+                    tiers.required_gate(self.args)
+        del jobs["foundation"]
+        self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Complete"):
+            tiers.required_gate(self.args)
+
     def test_impact_closure(self):
         for profile, paths in (
             ("docs", ["README.zh-CN.md", "CHANGELOG.md"]),
@@ -94,7 +133,7 @@ class Policy(unittest.TestCase):
         result = self.select("src/node_stream.js", "src/node_events.js")
         jobs = {name: {"result": "success"} for name in
                 ("tier-plan", "m3", "portable-build", "native-startup", "page-plan", "arm64-page-gaps", "startup-matrix")}
-        jobs.update({name: {"result": "skipped"} for name in ("fast", "full-core", "offline-rebuild")})
+        jobs.update({name: {"result": "skipped"} for name in ("fast", "full-core", "offline-rebuild", *tiers.SUPPORT_JOBS)})
         jobs["tier-plan"]["outputs"] = {k: tiers.output_value(result[k]) for k in tiers.TIER_OUTPUTS}
         jobs["m3"]["outputs"] = {"plan_id": result["plan_id"]}
         jobs["page-plan"]["outputs"] = {"needs_guest": "true"}

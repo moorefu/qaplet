@@ -76,7 +76,7 @@ class Incremental(unittest.TestCase):
 
         first = push(self.head, "toolchains/qaplet.lock.json")
         second = push(self.head, "README.md")
-        for name in ("m0", "foundation", "svc-job", "svc-scm", "workflow-tools"):
+        for name in ("m0", "foundation", "svc-job", "svc-scm"):
             key = name.replace("-", "_")
             self.assertTrue(first[key])
             self.assertFalse(second[key])
@@ -93,7 +93,7 @@ class Incremental(unittest.TestCase):
                           GITHUB_REF=self.args.ref, GITHUB_EVENT_PATH=str(self.args.event_json), GITHUB_REPOSITORY="owner/project")
         plan = self.select("push")
         jobs = {name: {"result": "skipped"} for name in ("fast", "portable-build", "native-startup",
-                "page-plan", "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild")}
+                "page-plan", "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild", "svc-scm", "svc-job", "foundation")}
         outputs = {key: ci.output_value(plan[key]) for key in ci.TIER_OUTPUTS}
         jobs["tier-plan"] = {"result": "success", "outputs": outputs}
         jobs["m3"] = {"result": "skipped"}
@@ -280,7 +280,7 @@ class Incremental(unittest.TestCase):
             self.assertEqual(ci.push_feedback_owner(dict(plan, event="pull_request")), "")
             self.assertEqual(ci.push_feedback_owner(dict(plan, ref="refs/heads/main")), "")
             jobs = {name: {"result": "skipped"} for name in ("m3", "fast", "portable-build", "native-startup",
-                    "page-plan", "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild")}
+                    "page-plan", "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild", "svc-scm", "svc-job", "foundation")}
             outputs = {key: ci.output_value(plan[key]) for key in ci.TIER_OUTPUTS}
             jobs["tier-plan"] = {"result": "success", "outputs": dict(outputs, feedback_run="17")}
             os.environ["CI_JOB_RESULTS"] = json.dumps(jobs)

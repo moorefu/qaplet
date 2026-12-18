@@ -167,7 +167,7 @@ class RequiredGateContract(unittest.TestCase):
                          "full-offline-fail", "full-guest-fail", "full-pass", "full-native-pass"):
                 with self.subTest(mode=mode):
                     results = {name: {"result": "skipped"} for name in ("fast", "portable-build", "native-startup", "page-plan",
-                        "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild")}
+                        "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild", "svc-scm", "svc-job", "foundation")}
                     event, changed, output = work / "event.json", work / "paths.json", work / "outputs"
                     event.write_text("{}", encoding="utf-8")
                     source = "docs/INDEX.md" if mode == "docs" else "src/cli.c"

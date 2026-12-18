@@ -257,9 +257,13 @@ def windows(args, report, directory):
 
 def check_ci(args, report):
     workflow = read_json(args.workflow)
-    from ci_tiers import check_scoped_job
-    check_scoped_job(workflow, "build", "svc_job")
     jobs = workflow["jobs"]
+    if (workflow["on"] != {"workflow_call": {}, "workflow_dispatch": {}} or
+            workflow.get("permissions") != {"contents": "read", "actions": "read"} or
+            any("if" in job or job.get("continue-on-error") or
+                any(step.get("continue-on-error") or ("run" in step and step.get("if") not in (None, "${{ always() }}"))
+                    for step in job["steps"]) for job in jobs.values())):
+        raise BuildError("Selected Windows probe requires unconditional producer and consumer")
     if set(jobs) != {"build", "windows-job"} or not jobs["build"]["runs-on"].startswith("ubuntu-"):
         raise BuildError("Job workflow requires isolated Ubuntu producer and Windows consumer")
     consumer = jobs["windows-job"]

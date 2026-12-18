@@ -31,9 +31,9 @@
 
 ## 按实际分组准备供件
 
-M0 的 `tier-plan` 仍在每次事件检查完整差异。普通 push 与 Docs 的 `m3_mode=none` 直接跳过 M3 调用，省去空的 `m3-plan` 和 `m3-gate`。必需的 `build` 复算计划并要求 M3 为 skipped。选中 M3 时要求其成功并返回同一 plan_id。同头 PR 接管仍须二次核对。M0、Foundation、SVC 和 workflow-tools 不按分支共享并发组。连续 push 只比较各自增量，后续文档改动不能取消前一次工具链验证。
+M0 的 `tier-plan` 仍在每次事件检查完整差异。普通 push 与 Docs 的 `m3_mode=none` 直接跳过 M3 调用，省去空的 `m3-plan` 和 `m3-gate`。必需的 `build` 复算计划并要求 M3 为 skipped。选中 M3 时要求其成功并返回同一 plan_id。同头 PR 接管仍须二次核对。统一入口及可复用工作流 不按分支共享并发组。连续 push 只比较各自增量，后续文档改动不能取消前一次工具链验证。
 
-Foundation、SVC Job、SVC SCM、workflow-tools 保留各自的检查名称、完整检出和分流报告。Ubuntu 自带的 python3 先运行共享选择器，只有选中后才安装指定 Python 并运行对应合同。已知的 Crypto 模块及其私有工厂不触发独立 SVC 编译或 Foundation 复测。共享工具链、未知路径和破坏性变更继续保守选择。
+`Qaplet CI` 是唯一响应 push 与 pull_request 的工作流。`tier-plan` 在分配 Runner 前决定 Foundation 和 Windows 专项。`build` 复算范围，检查每个已选作业成功、未选专项跳过。所有独立手动验证均不构成自动准入。
 
 | 修改既有文件 | PR 合同 |
 | --- | --- |
@@ -65,7 +65,7 @@ B 和 C 完成各自验收后均撤下六个工作流的候选授权。仅在历
 
 M3 回读时从固定提交提取 LF 快照，直接调用该快照的 `scripts/evidence_m3_native.py`，以 `--repo` 指定含 Git 对象的主工作区。来宾导出和执行使用同一源码根。在 Windows 混合检出中分别核对 TypeScript 夹具和无扩展名 companion 的字节，不能对原件或摘要做行尾归一化。
 
-日常检查和工具合同使用现有 foundation workflow 与独立 `workflow-tools.yml`；两者均在 Ubuntu 执行。新工具 CI 先拒绝已跟踪的生成输出、检查 Python 语法与自身编排，再执行公共CLI合同，并在失败时保留报告。完整 M0/SVC 仍由各独立workflow调度。foundation中的 RESERVED 占位不等于这些独立workflow被禁用。
+工程检查由 `tier-plan` 执行 `dev.py preflight`，核对已跟踪输出、语法和生成器。`portable-build` 的 `make check` 已包含公共工具合同和 x64 bootstrap。没有 Portable Build 时由选中的 Foundation 负责 x64 合同。ARM64 只重复主机相关合同和实际 C 编译。
 
 ## 小输出与可重放结果
 
@@ -161,7 +161,7 @@ python scripts/m3_ci.py groups --groups files --supply out/m3-ci/supply --commit
 
 - Fast 的独立 Ubuntu job 只构建当前 SDK 并运行相关 Runtime/ESM/Promise/生命周期与最小公开 C 合同，不构建历史 M0/四类 OS probes或执行 offline pair。Cross/Full portable producer 一次供应，同字节给选中真实 native；测试宿主不重编译。
 - Full offline pair/refusal/seal 位于独立 `offline-rebuild`，和 native consumer 并行，Core仍等待其原件。不同运行独立保留，Fast、Targeted、Full、RC 和手工作业均不自动取消前一次验证。
-- foundation、workflow-tools、SCM、Job 仍共享作用域决策。M0 无路径过滤，调用同提交的 M3 可复用工作流，不再另起一次 M3 push。Integration 仅构建一次 M3 供件，Qualification 保留独立 Portable Build。
+- Foundation、SCM 和 Job 由调用方分流。M0 无路径过滤，调用同提交的 M3 可复用工作流，不再另起一次 M3 push。Integration 仅构建一次 M3 供件，Qualification 保留独立 Portable Build。
 
 M0 保留 `build` 作为 always 最终检查。选中 M3 时，`m3-gate` 与 build 从实际事件、检出提交和锁重新计算选择，核对输出并传递同一 plan_id。选中 Job 非成功、缺少所需供应 ID、Full 缺离线或 Core 等均不通过。page-gap 按真实缺口判定。用 `ci_tiers.py gate` 或 `m3-gate` 加 `--needs-json FILE --commit TESTED_SHA` 和原事件名称、ref 离线复验。托管运行必须用 `--event-json` 选择留存的 `plan.json`，以重算原事件、运行编号与 attempt 绑定，并在实际受验提交的干净检出核对树。单独的事件 JSON 缺少托管身份，不能重现托管门禁。PR 传被测合并 SHA。复验只判给定数据，不认证来源。
 
@@ -371,7 +371,7 @@ SHA/长度、真实 gpgv 签名及 InRelease→Packages→package 关系后才�
 
 ## CI skeleton
 
-`.github/workflows/foundation.yml` 用 JSON 表达 YAML，便于在无第三方 Python 包的本地环境解析。`make check-ci` 检查触发器、只读权限、共享命令、失败时上传证据及禁用的产品槽位，并验证静态检查先于编译和合同测试；同时用 `build_ape.py check-ci` 委派共享 tier 合同检查独立 `m0.yml` 的分层选择、可信 cache、固定输入/构建/分发合同，拒绝测试 job 再编译。没有执行 Actions 服务端校验或 actionlint。
+`.github/workflows/foundation.yml` 用 JSON 表达 YAML，便于在无第三方 Python 包的本地环境解析。`make check-ci` 检查触发器、只读权限、共享命令、失败时上传证据及 ARM64 编译与 x64 互斥路径，并验证静态检查先于编译和合同测试；同时用 `build_ape.py check-ci` 委派共享 tier 合同检查独立 `m0.yml` 的分层选择、可信 cache、固定输入/构建/分发合同，拒绝测试 job 再编译。没有执行 Actions 服务端校验或 actionlint。
 
 提交前在 Ubuntu 运行 `make check`。Windows/WSL 差异由普通用户上下文的对应验证命令采集，并分别保存报告；其他平台消费 Ubuntu 已构建制品。受限上下文仅补充可见范围内的证据。WSL 不可用负向用例用显式不存在的 `--wsl` 隔离；其回归位于 `tests/contracts/test_foundation.py`。
 
@@ -379,7 +379,7 @@ bootstrap 编译矩阵仅含 Ubuntu runner，compiler 使用 PATH 中的 `cc`。
 
 启用的 `bootstrap` job 在 Ubuntu 上做环境盘点、真实 C 冒烟和合同回归；doctor 的 blocked 允许继续，测试失败则阻断。报告与原始日志即使失败也上传。runner 页大小来自实际 OS 查询，不能从镜像名推断。该 workflow 名称和 artifact 均标为 bootstrap；其他平台的产品/SDK 验证由对应 workflow 消费同摘要制品。
 
-禁用的 `m0-build-distribute`、`m0-native-pages`、`m0-qemu-page-gaps` 分别为锁定构建/同摘要制品分发、原生 ARM64 页探测和缺失页配置完整系统 TCG guest 预留位置。SCM 和 Job 分属 `svc-scm`/`svc-job`，使用独立应用制品，不进入 Core 门禁。启用这些位置之前须由对应任务接入可运行的共享脚本、输入与制品；当前不能从 disabled/skip 推出通过。首次远程 bootstrap 的实际结果及 Windows 配置修复见[验证记录](../../.scratch/qaplet-m0/foundation-validation.md#首次远程-ci-与-windows-配置修复)。
+[运行级成本与工作流迁移清单](ci-workflows.md)记录了各项检查的消费者和保留原因。独立 SCM 和 Job 仍使用各自的 Windows 应用制品。
 
 ## CI 查询与故障定位
 
