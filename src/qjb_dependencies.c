@@ -80,7 +80,8 @@ const char *qjb_dependencies(const qjb_source *source, qjb_options *opts) {
   if (!file) return NULL;
   JSRuntime *rt = JS_NewRuntime();
   if (!rt) return "ERR_QJB_LIMIT: dependency reader";
-  JS_SetMemoryLimit(rt, 8 << 20);
+  /* Allow input-sized strings and parser scratch without unbounded expansion. */
+  JS_SetMemoryLimit(rt, 4 * QJB_LIMIT);
   JS_SetMaxStackSize(rt, 256 << 10);
   JSContext *ctx = JS_NewContext(rt);
   const char *error = ctx ? check_declarations(ctx, source, file, opts) :

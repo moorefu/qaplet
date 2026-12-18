@@ -58,11 +58,14 @@ def exercise(build, cache, cwd):
     tool("pack", source, "-o", source / "bad", fail=b"inside source")
     tool("pack", source, "--entry", "app/" + entry, "-o", "bad", fail=b"ERR_QJB_MANIFEST")
     # The app.json metadata cap does not apply to ordinary application files.
-    (source / "package.json").write_bytes(b"{}".ljust(65537))
-    tool("pack", source, "-o", "large.qjb")
-    qjb.pack_entry(source, cwd / "large-ref.qjb", [], cache, relative=entry)
-    if (cwd / "large.qjb").read_bytes() != (cwd / "large-ref.qjb").read_bytes():
-        raise RuntimeError("Large package.json changed during packing")
+    for name, data in [("padded", b"{}".ljust(65537)),
+                       ("large", b'{"description":"' + b"a" * (9 << 20) + b'"}')]:
+        (source / "package.json").write_bytes(data)
+        tool("pack", source, "-o", name + ".qjb")
+        reference = cwd / (name + "-ref.qjb")
+        qjb.pack(source, reference, entry)
+        if (cwd / (name + ".qjb")).read_bytes() != reference.read_bytes():
+            raise RuntimeError("Large package.json changed during packing")
     (source / "package.json").write_text('{"dependencies":{"missing":"1.2.3"}}')
     tool("pack", source, "-o", "bad", fail=b"missing@1.2.3")
     (source / "package.json").write_text('{"dependencies":{"commander":"15.0.0"}}')

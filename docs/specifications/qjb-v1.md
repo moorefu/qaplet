@@ -59,7 +59,7 @@ printf 'Hello Qaplet!\n' > input.txt
 ./qaplet.com compile wizard --entry cli.mjs --npm '@clack/prompts' --npm-cache inputs -o configure.com
 ```
 
-1. 发现依赖时检查根 `package.json` 的直接 dependencies 是否有对应的离线包清单。不会静态推断所有动态导入，也不对手工准备的依赖树承诺版本范围解析。
+1. 发现依赖时检查根 `package.json` 的直接 dependencies 是否有对应的离线包清单。该文件遵守应用成员体积上限，独立 JSON 解析器限制为 64 MiB 堆和 256 KiB 栈，结构过于复杂的清单可能被拒绝。不会静态推断所有动态导入，也不对手工准备的依赖树承诺版本范围解析。
 2. 显式 `--npm` 使用现有锁中的固定版本和传递闭包，与本地 `node_modules` 互斥。每次接受一个锁定根。未支持通用 npm registry 解析。
 3. 获取独立于构建。维护者可显式使用已有 `scripts/npm_inputs.py fetch`，本机开发 CLI 不联网，不执行生命周期脚本。
 4. 工具生产时复用原始输入验证器核对归档、Registry 记录、SRI 和许可。原生端只接受与锁定长度和 SHA-256 一致的本地 tgz，逐文件复核路径、范围和摘要。若根包有传递依赖，使用 `--tgz` 时还须提供 `--npm-cache`。
