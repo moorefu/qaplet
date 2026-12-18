@@ -14,7 +14,7 @@ import subprocess
 import zipfile
 import zlib
 
-from ci_evidence import members, selection, unpack
+from ci_evidence import matches, members, selection, unpack
 from evidence_store import metadata, physical
 from node_oracle import TARGETS
 from workflow_support import identity, normalized_evidence_path, parse_evidence_json, read_json
@@ -304,7 +304,27 @@ def require_pr_attempt(row, attempt):
     require_run_attempt(row, attempt, "pull_request")
 
 
-def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_only=False):
+def member_sizes(bundle, files):
+    for entry in files:
+        try:
+            with bundle.open(entry) as stream:
+                size = sum(len(block) for block in iter(lambda: stream.read(1024 * 1024), b""))
+        except (RuntimeError, OSError, EOFError, zipfile.BadZipFile, zlib.error, lzma.LZMAError) as error:
+            raise ValueError(f"Provider ZIP member {entry.filename}: {error}") from error
+        yield size
+
+
+def stage_supply(role, archive, output):
+    root = output / "m3-ubuntu-supply/sdk" if role == "m3-ubuntu-sdk" else output / role
+    path = Path(archive["path"])
+    files = unpack(path, root, 8 * 1024**3,
+                   portable_names=role in {"m3-ubuntu-supply", "m3-ubuntu-c-supply"})
+    require(files and matches(path, archive),
+            "Shared provider original is empty or changed during staging: " + role)
+    return root, files
+
+
+def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_only=False, guest_stage=None):
     """Bind originals and return stageable partition selections for semantic replay."""
     manifest = selected_file(str(manifest), Path.cwd())
     selection_identity = identity(manifest)
@@ -383,6 +403,11 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
         paths[name] = selected_file(archive["path"], manifest.parent, basename=f"{number}-{name}.zip")
 
     verified = {}
+    if guest_stage is not None:
+        # Check every native partition first. Stage the supplies in workflow order
+        # so the SDK always lands inside the already unpacked Ubuntu supply.
+        order = {name: index for index, name in enumerate(supply_names)}
+        artifacts.sort(key=lambda item: order.get(item["name"], -1))
     for artifact in artifacts:
         path = paths[artifact["name"]]
         before = metadata(path)
@@ -390,12 +415,15 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
         with zipfile.ZipFile(path) as bundle:
             files = [entry for entry in members(bundle, 8 * 1024**3) if not entry.is_dir()]
             require(files, "Provider archive is empty: " + path.name)
-            for entry in files:
-                try:
-                    with bundle.open(entry) as stream:
-                        size = sum(len(block) for block in iter(lambda: stream.read(1024 * 1024), b""))
-                except (RuntimeError, OSError, EOFError, zipfile.BadZipFile, zlib.error, lzma.LZMAError) as error:
-                    raise ValueError(f"Provider ZIP member {entry.filename}: {error}") from error
+            if guest_stage is not None and artifact["name"] in supply_names:
+                # unpack streams every member to EOF (CRC) and measures the bytes
+                # written. Retain the provider's independent declared length check.
+                role = artifact["name"].removesuffix(suffix)
+                _, records = stage_supply(role, measured, guest_stage)
+                sizes = (record["size_bytes"] for record in records)
+            else:
+                sizes = member_sizes(bundle, files)
+            for entry, size in zip(files, sizes, strict=True):
                 require(size == entry.file_size, "Provider ZIP member size mismatch: " + entry.filename)
         require(metadata(path) == before, "Provider archive changed during verification: " + path.name)
         verified[artifact["name"]] = {**artifact, "archive": measured}

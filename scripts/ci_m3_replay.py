@@ -339,8 +339,8 @@ def run_guests(output, manifest, context):
     from m3_ci_guest import execute
 
     staged = output / "staged"
-    verified = provider.verify_native_provider(manifest, ROOT, context["source_commit"])
-    native.stage_supplies(verified, staged)
+    provider.verify_native_provider(manifest, ROOT, context["source_commit"], guest_stage=staged)
+    native.merge_c_supply(staged)
     cache = ROOT / ".cache/guests"
     source = provider.freeze_source(ROOT, context["source_commit"], staged)
     support = guest_support(output, cache, cache / "support")

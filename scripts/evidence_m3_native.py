@@ -22,7 +22,7 @@ from evidence_m3_legacy_continuity import verify_target as verify_legacy_target
 from evidence_m3_local_full import verify_local_full
 import evidence_m3_local_useful_cli as local_cli
 from evidence_m3_m0_continuity import verify_m0_continuity
-from evidence_m3_native_provider import ORACLE_LOCK, freeze_source, selected_file, verify_native_provider
+from evidence_m3_native_provider import ORACLE_LOCK, freeze_source, selected_file, stage_supply, verify_native_provider
 from input_lock import InputLock, check_loader_bundle
 import m3_application_evidence
 import m3_native_matrix as matrix
@@ -63,18 +63,16 @@ def stage_supplies(provider, output):
     roots = {}
     for artifact in provider["supplies"]:
         role = artifact["name"].rsplit("-", 2)[0]
-        root = roots[role] = (roots["m3-ubuntu-supply"] / "sdk" if role == "m3-ubuntu-sdk"
-                              else output / role)
-        archive = artifact["archive"]
-        files = ci_evidence.unpack(Path(archive["path"]), root, LIMIT,
-                                   portable_names=role in {"m3-ubuntu-supply", "m3-ubuntu-c-supply"})
-        require(files and ci_evidence.matches(Path(archive["path"]), archive),
-                "Shared provider original is empty or changed during staging: " + role)
-    if "m3-ubuntu-c-supply" not in roots:
-        return roots
-    supply = roots["m3-ubuntu-supply"]
+        roots[role], _ = stage_supply(role, artifact["archive"], output)
+    if "m3-ubuntu-c-supply" in roots:
+        merge_c_supply(output)
+    return roots
+
+
+def merge_c_supply(output):
+    supply = output / "m3-ubuntu-supply"
     occupied = {child.name.casefold() for child in supply.iterdir()}
-    lanes = list(roots["m3-ubuntu-c-supply"].iterdir())
+    lanes = list((output / "m3-ubuntu-c-supply").iterdir())
     for lane in lanes:
         name = lane.name.casefold()
         require(lane.is_dir() and name not in occupied and
@@ -83,7 +81,6 @@ def stage_supplies(provider, output):
         occupied.add(name)
     for lane in lanes:
         lane.rename(supply / lane.name)
-    return roots
 
 
 def reported_path(prefix, suffix):

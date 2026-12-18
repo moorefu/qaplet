@@ -15,6 +15,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+import ci_m3_replay
 import evidence_m3_native
 from evidence_m3_native_provider import catalogue_rows, require_pr_attempt, verify_native_provider
 from evidence_m3_actual64k import read_lanes
@@ -548,6 +549,40 @@ class NativeProviderSelection(unittest.TestCase):
         self.assertEqual({artifact["id"] for artifact in result["supplies"]}, {100, 101, 102, 103, 104})
         self.assertEqual(before, {path.name: archive_identity(path) for path in self.root.glob("*.zip")})
 
+    def test_guest_preparation_reads_each_member_once_and_matches_independent_stage(self):
+        self.fixture(typescript=True, pull_request=True, lock_upload=True, lock_bytes=b"fixture")
+        self.artifacts.reverse()
+        self.write_selection()
+        provider = verify_native_provider(self.manifest, self.repo, self.commit)
+        reference = self.root / "reference"
+        evidence_m3_native.stage_supplies(provider, reference)
+
+        reads = []
+        original = zipfile.ZipFile.open
+
+        def counted(bundle, entry, *args, **kwargs):
+            reads.append((bundle.filename, entry.filename))
+            return original(bundle, entry, *args, **kwargs)
+
+        output = self.root / "guest"
+        output.mkdir()
+        with (patch.object(ci_m3_replay, "ROOT", self.repo),
+              patch.object(zipfile.ZipFile, "open", counted),
+              patch.object(ci_m3_replay.provider, "freeze_source"),
+              patch.object(ci_m3_replay, "guest_support"),
+              patch("m3_ci_guest.execute") as execute):
+            ci_m3_replay.run_guests(output, self.manifest, self.selection)
+            execute.assert_called_once()
+        expected = []
+        for item in self.artifacts:
+            with zipfile.ZipFile(item["archive"]["path"]) as bundle:
+                expected.extend((bundle.filename, entry.filename) for entry in bundle.infolist() if not entry.is_dir())
+        self.assertCountEqual(reads, expected)
+
+        def contents(root):
+            return {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+        self.assertEqual(contents(output / "staged"), contents(reference))
 
     def replay_failure(self, tag):
         self.assertEqual(self.verify().returncode, 0)
@@ -1153,6 +1188,25 @@ class NativeProviderSelection(unittest.TestCase):
         archive.update(archive_identity(original))
         self.rows[0]["digest"] = "sha256:" + archive["sha256"]
         self.rejects("Bad CRC")
+        with self.assertRaisesRegex(zipfile.BadZipFile, "Bad CRC"):
+            verify_native_provider(self.manifest, self.repo, self.commit, guest_stage=self.root / "stage")
+
+    def test_guest_supply_still_requires_declared_member_length_after_crc(self):
+        self.fixture(typescript=True)
+        archive = self.artifacts[0]["archive"]
+        path = Path(archive["path"])
+        data = bytearray(path.read_bytes())
+        # Only increase the uncompressed size in the single central directory
+        # entry. The stored bytes and their CRC still agree.
+        offset = data.index(b"PK\x01\x02") + 24
+        data[offset:offset + 4] = (len(SUPPLIES[0]) + 1).to_bytes(4, "little")
+        path.write_bytes(data)
+        archive.update(archive_identity(path))
+        self.rows[0]["digest"] = "sha256:" + archive["sha256"]
+        self.write_selection()
+        for stage in (None, self.root / "stage"):
+            with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "Provider ZIP member size mismatch"):
+                verify_native_provider(self.manifest, self.repo, self.commit, guest_stage=stage)
 
     def test_explicit_paths_must_identify_the_original_without_aliases(self):
         self.fixture()
