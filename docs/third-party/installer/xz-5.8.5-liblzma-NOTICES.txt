@@ -1,0 +1,262 @@
+Qaplet optional Installer | XZ Utils 5.8.5 (liblzma)
+====================================================
+
+Source archive   xz-5.8.5.tar.gz
+SHA-256          7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789
+Upstream         https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz
+
+Paths are relative to xz-5.8.5/. Each numbered group lists files
+that share the notice text immediately below them.
+
+The optional installer library uses 58 C files and 61 headers,
+including shared code in src/common. The list covers build inputs
+before static linking and section removal.
+
+From COPYING (liblzma and 0BSD excerpts)
+
+- liblzma is under the BSD Zero Clause License (0BSD).
+
+This software includes code from XZ Utils <https://tukaani.org/xz/>.
+Copyright (C) The XZ Utils authors and contributors
+
+COPYING.0BSD
+
+Permission to use, copy, modify, and/or distribute this
+software for any purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL
+WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL
+THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR
+CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+Source acknowledgments
+----------------------
+
+src/liblzma/api/lzma.h
+
+ * liblzma is part of XZ Utils <https://tukaani.org/xz/>. XZ Utils
+ * includes a gzip-like command line tool named xz and some other tools.
+ * XZ Utils is developed and maintained by Lasse Collin.
+ *
+ * Major parts of liblzma are based on code written by Igor Pavlov,
+ * specifically the LZMA SDK <https://7-zip.org/sdk.html>.
+ *
+ * The SHA-256 implementation in liblzma is based on code written by
+ * Wei Dai in Crypto++ Library <https://www.cryptopp.com/>.
+ *
+ * liblzma is distributed under the BSD Zero Clause License (0BSD).
+
+src/liblzma/check/sha256.c
+
+//  The C code is based on the public domain SHA-256 code found from
+//  Crypto++ Library 5.5.1 released in 2007: https://www.cryptopp.com/
+//  A few minor tweaks have been made in liblzma.
+
+Source and header notices
+-------------------------
+The SPDX lines, author lines and table generation credits follow the upstream files.
+
+[01]
+  src/common/mythread.h
+  src/common/sysdefs.h
+  src/common/tuklib_cgroup.c
+  src/common/tuklib_cgroup.h
+  src/common/tuklib_common.h
+  src/common/tuklib_physmem.c
+  src/common/tuklib_physmem.h
+  src/liblzma/check/check.c
+  src/liblzma/check/check.h
+  src/liblzma/common/alone_decoder.c
+  src/liblzma/common/alone_decoder.h
+  src/liblzma/common/alone_encoder.c
+  src/liblzma/common/auto_decoder.c
+  src/liblzma/common/block_buffer_decoder.c
+  src/liblzma/common/block_buffer_encoder.c
+  src/liblzma/common/block_buffer_encoder.h
+  src/liblzma/common/block_decoder.c
+  src/liblzma/common/block_decoder.h
+  src/liblzma/common/block_encoder.c
+  src/liblzma/common/block_encoder.h
+  src/liblzma/common/block_header_decoder.c
+  src/liblzma/common/block_header_encoder.c
+  src/liblzma/common/block_util.c
+  src/liblzma/common/common.c
+  src/liblzma/common/common.h
+  src/liblzma/common/easy_buffer_encoder.c
+  src/liblzma/common/easy_decoder_memusage.c
+  src/liblzma/common/easy_encoder.c
+  src/liblzma/common/easy_encoder_memusage.c
+  src/liblzma/common/easy_preset.c
+  src/liblzma/common/easy_preset.h
+  src/liblzma/common/file_info.c
+  src/liblzma/common/filter_buffer_decoder.c
+  src/liblzma/common/filter_buffer_encoder.c
+  src/liblzma/common/filter_common.c
+  src/liblzma/common/filter_common.h
+  src/liblzma/common/filter_decoder.c
+  src/liblzma/common/filter_decoder.h
+  src/liblzma/common/filter_encoder.c
+  src/liblzma/common/filter_encoder.h
+  src/liblzma/common/filter_flags_decoder.c
+  src/liblzma/common/filter_flags_encoder.c
+  src/liblzma/common/index.c
+  src/liblzma/common/index.h
+  src/liblzma/common/index_decoder.c
+  src/liblzma/common/index_decoder.h
+  src/liblzma/common/index_encoder.c
+  src/liblzma/common/index_encoder.h
+  src/liblzma/common/index_hash.c
+  src/liblzma/common/memcmplen.h
+  src/liblzma/common/stream_buffer_decoder.c
+  src/liblzma/common/stream_buffer_encoder.c
+  src/liblzma/common/stream_decoder.c
+  src/liblzma/common/stream_decoder.h
+  src/liblzma/common/stream_encoder.c
+  src/liblzma/common/stream_flags_common.c
+  src/liblzma/common/stream_flags_common.h
+  src/liblzma/common/stream_flags_decoder.c
+  src/liblzma/common/stream_flags_encoder.c
+  src/liblzma/common/string_conversion.c
+  src/liblzma/common/vli_decoder.c
+  src/liblzma/common/vli_encoder.c
+  src/liblzma/common/vli_size.c
+  src/liblzma/delta/delta_common.h
+  src/liblzma/delta/delta_decoder.h
+  src/liblzma/delta/delta_encoder.h
+  src/liblzma/lzma/lzma_encoder_presets.c
+  src/liblzma/simple/simple_coder.h
+  src/liblzma/simple/simple_decoder.h
+  src/liblzma/simple/simple_encoder.h
+
+// SPDX-License-Identifier: 0BSD
+//  Author:     Lasse Collin
+
+[02]
+  src/common/tuklib_config.h
+
+// SPDX-License-Identifier: 0BSD
+
+[03]
+  src/common/tuklib_integer.h
+
+// SPDX-License-Identifier: 0BSD
+//  Authors:    Lasse Collin
+//              Joachim Henke
+
+[04]
+  src/liblzma/api/lzma.h
+  src/liblzma/api/lzma/base.h
+  src/liblzma/api/lzma/bcj.h
+  src/liblzma/api/lzma/block.h
+  src/liblzma/api/lzma/check.h
+  src/liblzma/api/lzma/container.h
+  src/liblzma/api/lzma/delta.h
+  src/liblzma/api/lzma/filter.h
+  src/liblzma/api/lzma/hardware.h
+  src/liblzma/api/lzma/index.h
+  src/liblzma/api/lzma/index_hash.h
+  src/liblzma/api/lzma/lzma12.h
+  src/liblzma/api/lzma/stream_flags.h
+  src/liblzma/api/lzma/version.h
+  src/liblzma/api/lzma/vli.h
+
+/* SPDX-License-Identifier: 0BSD */
+ * Author: Lasse Collin
+
+[05]
+  src/liblzma/check/crc32_fast.c
+  src/liblzma/check/crc64_fast.c
+
+// SPDX-License-Identifier: 0BSD
+//  Authors:    Lasse Collin
+//              Ilya Kurdyukov
+
+[06]
+  src/liblzma/check/crc32_table_le.h
+
+// SPDX-License-Identifier: 0BSD
+// This file has been generated by crc32_tablegen.c.
+
+[07]
+  src/liblzma/check/crc64_table_le.h
+
+// SPDX-License-Identifier: 0BSD
+// This file has been generated by crc64_tablegen.c.
+
+[08]
+  src/liblzma/check/crc_common.h
+
+// SPDX-License-Identifier: 0BSD
+//  Authors:    Lasse Collin
+//              Ilya Kurdyukov
+//              Jia Tan
+
+[09]
+  src/liblzma/check/sha256.c
+
+// SPDX-License-Identifier: 0BSD
+//  Authors:    Wei Dai
+//              Lasse Collin
+
+[10]
+  src/liblzma/common/hardware_physmem.c
+
+// SPDX-License-Identifier: 0BSD
+//  Author:     Jonathan Nieder
+
+[11]
+  src/liblzma/lz/lz_decoder.c
+  src/liblzma/lz/lz_decoder.h
+  src/liblzma/lz/lz_encoder.c
+  src/liblzma/lz/lz_encoder.h
+  src/liblzma/lz/lz_encoder_hash.h
+  src/liblzma/lz/lz_encoder_mf.c
+  src/liblzma/lzma/fastpos.h
+  src/liblzma/lzma/lzma2_decoder.c
+  src/liblzma/lzma/lzma2_decoder.h
+  src/liblzma/lzma/lzma2_encoder.c
+  src/liblzma/lzma/lzma2_encoder.h
+  src/liblzma/lzma/lzma_common.h
+  src/liblzma/lzma/lzma_decoder.h
+  src/liblzma/lzma/lzma_encoder.c
+  src/liblzma/lzma/lzma_encoder.h
+  src/liblzma/lzma/lzma_encoder_private.h
+  src/liblzma/rangecoder/range_common.h
+  src/liblzma/rangecoder/range_decoder.h
+  src/liblzma/rangecoder/range_encoder.h
+
+// SPDX-License-Identifier: 0BSD
+//  Authors:    Igor Pavlov
+//              Lasse Collin
+
+[12]
+  src/liblzma/lzma/fastpos_table.c
+
+// SPDX-License-Identifier: 0BSD
+// This file has been generated by fastpos_tablegen.c.
+
+[13]
+  src/liblzma/lzma/lzma_decoder.c
+
+// SPDX-License-Identifier: 0BSD
+//  Authors:    Igor Pavlov
+//              Lasse Collin
+//              Jia Tan
+
+[14]
+  src/liblzma/lzma/lzma_encoder_optimum_fast.c
+  src/liblzma/lzma/lzma_encoder_optimum_normal.c
+  src/liblzma/rangecoder/price.h
+
+// SPDX-License-Identifier: 0BSD
+//  Author:     Igor Pavlov
+
+[15]
+  src/liblzma/rangecoder/price_table.c
+
+// SPDX-License-Identifier: 0BSD
+// This file has been generated by price_tablegen.c.

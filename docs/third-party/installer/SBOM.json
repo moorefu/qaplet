@@ -1,0 +1,358 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "bom-ref": "installer",
+      "name": "Qaplet optional Installer",
+      "version": "1b03f8396d65dded3166338fa6bb9e8a606baa19",
+      "description": "Archive and compression dependencies for the Installer profile only. Member lists describe linker selection before section removal.",
+      "properties": [
+        {
+          "name": "qaplet:targets",
+          "value": "app-host.com, qaplet.com"
+        },
+        {
+          "name": "qaplet:architectures",
+          "value": "x86_64, aarch64"
+        },
+        {
+          "name": "qaplet:scripts/installer_deps.py:sha256",
+          "value": "eb5d8c0f9b511b6c4c69ad5773a775b81eafd8871f17072c478bfb28aea80ec6"
+        },
+        {
+          "name": "qaplet:toolchains/installer-deps.lock.json:sha256",
+          "value": "e6f8b982f2731516fe4390b187278fcd64dec5a867e517f2bb71dbabd4e160ae"
+        },
+        {
+          "name": "qaplet:toolchains/cosmocc.lock.json:sha256",
+          "value": "84398f056272acdbc2ab1159de0ae8213541a7efd6a8379c93fde85b0e1051bd"
+        },
+        {
+          "name": "qaplet:recipe_sha256",
+          "value": "7d86f3c3a425a196d58d7519f764ca0de71a8d06f870cbbc582477d0f282f226"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "libarchive",
+      "name": "libarchive",
+      "version": "3.8.11",
+      "scope": "required",
+      "description": "Private static subset with a reduced writer registry and allocation and zlib initialization hooks. The file notices include the inactive ISC fallback.",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-2-Clause"
+          }
+        },
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        },
+        {
+          "license": {
+            "name": "Public domain (PPMd)"
+          }
+        },
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.gz",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "900fe9fc7237c2b04f090f3c3648de8fe597525771f5035016537ce2d667d12b"
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "qaplet:source_archive_size_bytes",
+          "value": "9341028"
+        },
+        {
+          "name": "qaplet:source_archive_sha256",
+          "value": "900fe9fc7237c2b04f090f3c3648de8fe597525771f5035016537ce2d667d12b"
+        },
+        {
+          "name": "qaplet:static_archive:lib/libarchive.a:sha256",
+          "value": "f55623afa770d987a48fa7b935c0327e31dd43e96bee57fc974bc3f621c7a6af"
+        },
+        {
+          "name": "qaplet:static_archive:lib/.aarch64/libarchive.a:sha256",
+          "value": "2873294da22a16656cb2e3c4dc74500f3dce2ea6dc2c711bf07b44c2189f01cb"
+        },
+        {
+          "name": "qaplet:compiled_c_files",
+          "value": "42"
+        },
+        {
+          "name": "qaplet:upstream_headers",
+          "value": "25"
+        },
+        {
+          "name": "qaplet:selected_members",
+          "value": "archive_acl.o, archive_check_magic.o, archive_crc32.o, archive_cryptor.o, archive_entry.o, archive_entry_sparse.o, archive_entry_xattr.o, archive_hmac.o, archive_ppmd8.o, archive_rb.o, archive_read.o, archive_read_add_passphrase.o, archive_read_support_format_tar.o, archive_read_support_format_zip.o, archive_string.o, archive_string_sprintf.o, archive_time.o, archive_util.o, archive_virtual.o"
+        },
+        {
+          "name": "qaplet:notice:libarchive-3.8.11-NOTICES.txt:sha256",
+          "value": "808c1da91af6b519cd0dcc7a869fde9cf5b2bb32550ae90ce903e6b0b77afd7c"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "xz",
+      "name": "XZ Utils (liblzma)",
+      "version": "5.8.5",
+      "scope": "required",
+      "description": "Single-threaded subset with shared src/common files. Qaplet supplies decoded TAR bytes to libarchive.",
+      "licenses": [
+        {
+          "license": {
+            "id": "0BSD"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789"
+            }
+          ]
+        }
+      ],
+      "properties": [
+        {
+          "name": "qaplet:source_archive_size_bytes",
+          "value": "3086994"
+        },
+        {
+          "name": "qaplet:source_archive_sha256",
+          "value": "7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789"
+        },
+        {
+          "name": "qaplet:static_archive:lib/liblzma.a:sha256",
+          "value": "642384cb5d97824bc12bddde9645d0bc62f87a0cbc918dc646f0d882164a62a2"
+        },
+        {
+          "name": "qaplet:static_archive:lib/.aarch64/liblzma.a:sha256",
+          "value": "96e601ed79dfadf3f020519146dd9fb8ebc216540882a9a0ec080351944251f8"
+        },
+        {
+          "name": "qaplet:compiled_c_files",
+          "value": "58"
+        },
+        {
+          "name": "qaplet:upstream_headers",
+          "value": "61"
+        },
+        {
+          "name": "qaplet:selected_members",
+          "value": "block_decoder.o, block_header_decoder.o, block_util.o, check.o, common.o, crc32_fast.o, crc64_fast.o, filter_common.o, filter_decoder.o, filter_flags_decoder.o, index_hash.o, lz_decoder.o, lzma2_decoder.o, lzma_decoder.o, sha256.o, stream_decoder.o, stream_flags_common.o, stream_flags_decoder.o, vli_decoder.o, vli_size.o"
+        },
+        {
+          "name": "qaplet:notice:xz-5.8.5-liblzma-NOTICES.txt:sha256",
+          "value": "039498d170af7fa24d229814a64cf358c788acf8872657dae7d21417227548e8"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "cosmo-zlib",
+      "name": "Cosmopolitan (zlib provider)",
+      "version": "5.1.0",
+      "scope": "required",
+      "description": "Prebuilt libcosmo.a zlib implementation. Version identifies Cosmopolitan. Exact upstream zlib revision unresolved. Licenses describe the included notice references.",
+      "licenses": [
+        {
+          "license": {
+            "id": "Zlib"
+          }
+        },
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        },
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip",
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69"
+            }
+          ]
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/jart/cosmopolitan/blob/3b5cef4ad7a0c6b5e7517491d97eaeae9565278c/third_party/zlib/LICENSE#L1-L58"
+        },
+        {
+          "type": "license",
+          "url": "https://github.com/jart/cosmopolitan/blob/3b5cef4ad7a0c6b5e7517491d97eaeae9565278c/third_party/zlib/LICENSE.chromium#L1-L27"
+        }
+      ],
+      "properties": [
+        {
+          "name": "qaplet:provider_asset",
+          "value": "cosmocc-5.1.0.zip"
+        },
+        {
+          "name": "qaplet:provider_asset_id",
+          "value": "880037446"
+        },
+        {
+          "name": "qaplet:provider_asset_sha256",
+          "value": "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69"
+        },
+        {
+          "name": "qaplet:provider_asset_size_bytes",
+          "value": "443880999"
+        },
+        {
+          "name": "qaplet:release_tag_commit",
+          "value": "3b5cef4ad7a0c6b5e7517491d97eaeae9565278c"
+        },
+        {
+          "name": "qaplet:libc_source_status",
+          "value": "unproven"
+        },
+        {
+          "name": "qaplet:zlib_header_version",
+          "value": "1.2.11"
+        },
+        {
+          "name": "qaplet:zlib_embedded_credit_version",
+          "value": "1.2.13"
+        },
+        {
+          "name": "qaplet:provider:aarch64-linux-cosmo/lib/libcosmo.a:sha256",
+          "value": "880795a3816ac2588c12d699fad4dcd325b497d70964bf5f0335a1b7e8adfe43"
+        },
+        {
+          "name": "qaplet:provider:x86_64-linux-cosmo/lib/libcosmo.a:sha256",
+          "value": "c6a5152d7c62342fdad28e96616719e699443e6422eff3550c250264da0698fd"
+        },
+        {
+          "name": "qaplet:provider:include/third_party/zlib/zlib.h:sha256",
+          "value": "3f57ee8b2d1ee048b53d421fe4a6fc3547c6134d22dfef4afaf6909e032a72b7"
+        },
+        {
+          "name": "qaplet:provider:include/third_party/zlib/zconf.h:sha256",
+          "value": "ce56143745eea9ef12c54c04f5640055b963f830e7b096b125f7d32a232d8049"
+        },
+        {
+          "name": "qaplet:x86_64:members_selected_by_Cz_references",
+          "value": "adler32.o, adler32_simd.o, crc32.o, crc32_simd_sse42.o, crc_folding.o, deflate.o, inffast_chunk.o, inflate.o, inftrees.o, trees.o, zutil.o"
+        },
+        {
+          "name": "qaplet:aarch64:members_selected_by_Cz_references",
+          "value": "adler32.o, adler32_simd.o, cpu_features.o, crc32.o, crc32_simd_neon.o, deflate.o, inffast_chunk.o, inflate.o, inftrees.o, trees.o, zutil.o"
+        },
+        {
+          "name": "qaplet:notice:Cosmopolitan-zlib-NOTICES.txt:sha256",
+          "value": "ef949d35d8df302324993e623c147630c536527683832cceb8bfdd622f3904b2"
+        },
+        {
+          "name": "qaplet:notice:zlib-LICENSE.txt:sha256",
+          "value": "49337b3c5dd49bc752db59acfbe6b96f6f710749e6f2e1d1caf7a33712ed9bd7"
+        },
+        {
+          "name": "qaplet:notice:LICENSE.chromium.txt:sha256",
+          "value": "368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b"
+        }
+      ]
+    },
+    {
+      "type": "data",
+      "bom-ref": "unicode-data",
+      "name": "UnicodeData (composition table)",
+      "version": "6.0.0",
+      "scope": "required",
+      "description": "Generated table in libarchive. Version follows its source comment. Hash identifies the generated header. The notice reproduces the current Unicode license reference.",
+      "licenses": [
+        {
+          "license": {
+            "name": "Unicode License v3 (current reference)"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.unicode.org/Public/6.0.0/ucd/UnicodeData.txt"
+        },
+        {
+          "type": "license",
+          "url": "https://www.unicode.org/license.txt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "qaplet:libarchive:libarchive/archive_string_composition.h:sha256",
+          "value": "cc5a28335f6566b22b5568558027e5bf2be82bf39aa29db46ac403c9fa648026"
+        },
+        {
+          "name": "qaplet:notice:Unicode-LICENSE.txt:sha256",
+          "value": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "installer",
+      "dependsOn": [
+        "libarchive",
+        "xz",
+        "cosmo-zlib"
+      ]
+    },
+    {
+      "ref": "libarchive",
+      "dependsOn": [
+        "cosmo-zlib",
+        "unicode-data"
+      ]
+    },
+    {
+      "ref": "xz",
+      "dependsOn": []
+    },
+    {
+      "ref": "cosmo-zlib",
+      "dependsOn": []
+    },
+    {
+      "ref": "unicode-data",
+      "dependsOn": []
+    }
+  ]
+}

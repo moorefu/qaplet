@@ -14,7 +14,7 @@ Ubuntu x86_64 使用 Python 3.10 和仓库已验证的 Cosmocc 5.1.0。主仓库
 
 ```sh
 set -eu
-cache=/mnt/d/Workspace/dairn/qaplet/.cache
+cache="$(git rev-parse --path-format=absolute --git-common-dir)/../.cache"
 p="$PWD/out/installer-first"
 q="$PWD/out/installer-second"
 unshare -Urn python3 -B scripts/installer_deps.py --cache "$cache" --output "$p" --jobs 8
@@ -69,6 +69,12 @@ Ubuntu x86_64 的 QuickJS 探针通过了同线程重入拒绝、双线程隔离
 | 读写 | 1477742 | 1011283 | 741003 | 31 / 41 |
 
 差值包含探针代码和随之链接的运行库，不能直接推算产品增量。Ubuntu `/usr/bin/time -f %M` 经 Bash 启动三者均记录 3072 KiB，样本过小，不能据此推断峰值预算。两平台对 1 MiB 字典报告 `lzma_memusage` 为 1114744 字节。16 MiB 限额拒绝 32 MiB 字典，返回 `LZMA_MEMLIMIT_ERROR`，需求为 33620600 字节，输出 0 字节。preset 0 的 `lzma_easy_encoder_memusage` 估算为 2855431 字节。
+
+## 当前集成构建
+
+[Installer 许可补充材料与 CycloneDX 清单](../third-party/installer/README.md) 记录单独构建的宿主和 CLI 在两个架构上选中的静态库成员。随包保留基线声明和这份补充材料。Cosmopolitan 预编译 zlib 的头文件和内嵌署名并不一致，来源按锁定资产和哈希标识。
+
+影响 Installer 的 PR 在现有 Ubuntu 供件作业显式获取两份固定原件，随后离线构建启用 Installer 的工具。Linux 与 Windows x64 从同一供件校验摘要并执行 FS、压缩、归档、资源同步和 Bootstrap 入口测试。开发者本地构建仍需先准备缓存。Salt 原件与安装事务仅在独立环境验收。
 
 ## 历史探针的链接对象与许可
 
