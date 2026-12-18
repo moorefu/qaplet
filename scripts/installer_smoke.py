@@ -21,6 +21,8 @@ def vectors(root):
             for path, data in rows:
                 z.writestr(path, data, compress_type=zipfile.ZIP_DEFLATED)
 
+    zip_entries('v1.zip', [('version', b'one')])
+    zip_entries('v2.zip', [('version', b'two')])
     zip_entries('ok.zip', files)
     zip_entries('bad-case.zip', files + [('A', b'oops')])
     zip_entries('bad-path.zip', files + [('../escape', b'no')])
@@ -55,7 +57,9 @@ def run(binary):
     with tempfile.TemporaryDirectory(prefix='installer smoke ') as tmp:
         root = Path(tmp)
         vectors(root)
-        for name in ['fs', 'codec', 'archive']:
+        for module in ('journal.mjs', 'transaction.mjs'):
+            shutil.copyfile(fixtures.parents[2] / 'examples/onedir-bootstrap' / module, root / module)
+        for name in ['fs', 'codec', 'archive', 'transaction-test']:
             src = root / (name + '.mjs')
             shutil.copyfile(fixtures / src.name, src)
             args = ['--', 'stream'] if name == 'codec' else []
@@ -113,6 +117,15 @@ def consume(supply, expected):
                 if (invoke(tool, 'run', bundle, '--', 'status', 'missing-root', code=1) != expected_error or
                         invoke(app, 'status', 'missing-root', code=1) != expected_error):
                     raise ValueError('Bootstrap private root rejection failed')
+                with zipfile.ZipFile(root / 'sample.zip', 'w') as z:
+                    z.writestr('salt/version', b'fixture')
+                for command in ([tool, 'run', bundle, '--'], [app]):
+                    rejection = invoke(*command, 'install', 'box', '3006.23', 'sample.zip', code=1)
+                    if 'SHA-256 mismatch' not in rejection[1]:
+                        raise ValueError('Unexpected installation failure: ' + str(rejection))
+                    state = json.loads(invoke(*command, 'status', 'box')[0])
+                    if state['current'] is not None or state['pending'] is not None or state['installed']:
+                        raise ValueError('Rejected install changed the selection')
     return result
 
 

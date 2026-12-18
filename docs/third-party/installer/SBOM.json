@@ -7,7 +7,7 @@
       "type": "application",
       "bom-ref": "installer",
       "name": "Qaplet optional Installer",
-      "version": "1b03f8396d65dded3166338fa6bb9e8a606baa19",
+      "version": "0631527e8eb01321352a5233e4a043748638828c",
       "description": "Archive and compression dependencies for the Installer profile only. Member lists describe linker selection before section removal.",
       "properties": [
         {

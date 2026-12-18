@@ -41,4 +41,4 @@ extractSync('input.zip', 'new-directory', {sha256: process.argv[2]});
 
 归档按内容选择标准 TAR、tar.gz、tar.xz 或单卷 ZIP STORE/Deflate 子集。ZIP 不支持描述符、加密、ZIP64 或归档注释。输入上限 128 MiB，解码总量 256 MiB，单文件 64 MiB。最多 12,000 个路径节点，深度 32，仅可移植 ASCII 名称。拒绝设备、硬链接、大小写冲突和重复文件。默认拒绝符号链接。显式 `allowSymlinks:true` 仅允许可解析的同目录单名称链接，Windows 禁止落盘链接。Linux 目录使用 0700，普通文件按是否可执行选用 0755 或 0644，并受 umask 影响。不会恢复属主、时间戳、ACL 或特殊权限。
 
-解包要求可信来源的 SHA-256 小写十六进制值，摘要覆盖实际读取的完整原件。不得将本地 inspect 结果当作来源证明。支持 `maxEntries`、`maxBytes`、`maxFileBytes` 下调限额。以同步 `onEntry({name,type,size,target,mode})` 观察或抛错拒绝，信号在条目边界检查。验证完成后才能发布。中断恢复、配置和版本切换由应用负责。串行化状态文件不能保证断电后全树持久性。
+解包要求可信来源的 SHA-256 小写十六进制值。传入摘要时，Native Reader 使用同一已打开的描述符分段预读完整原件，校验后再启动解码与条目回调。消费时再次核对摘要。预读增加一遍输入 I/O，不扩大整包内存限额。使用调用者独占的稳定输入，避免并发改写。不得将本地 inspect 结果当作来源证明。支持 `maxEntries`、`maxBytes`、`maxFileBytes` 下调限额。以同步 `onEntry({name,type,size,target,mode})` 观察或抛错拒绝，信号在条目边界检查。验证完成后才能发布。中断恢复、配置和版本切换由应用负责。串行化状态文件不能保证断电后全树持久性。

@@ -418,7 +418,7 @@
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-ubuntu-failed-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-ci/\n!out/m3-ci/preview/**/*.com\n!out/m3-ci/supply/app-host.com",
+            "path": "out/m3-ci/\n!out/m3-ci/preview/**/*.com\n!out/m3-ci/supply/app-host.com\n!out/m3-ci/supply/installer.com",
             "if-no-files-found": "error",
             "retention-days": 7,
             "include-hidden-files": true

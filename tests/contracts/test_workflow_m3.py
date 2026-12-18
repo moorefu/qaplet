@@ -602,7 +602,8 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertNotIn('continue-on-error', step)
         failure, = (s for s in supplier['steps'] if s.get('if') == '${{ failure() }}')
         self.assertEqual(failure['with']['path'].splitlines(), ['out/m3-ci/', '!out/m3-ci/preview/**/*.com',
-                                                             '!out/m3-ci/supply/app-host.com'])
+                                                             '!out/m3-ci/supply/app-host.com',
+                                                             '!out/m3-ci/supply/installer.com'])
         self.assertEqual(step['env']['QAPLET_INSTALLER_REQUIRED'], '${{ needs.m3-plan.outputs.run_installer }}')
         self.assertEqual(supplier['outputs']['installer-sha256'], '${{ steps.crypto.outputs.installer-sha256 }}')
         self.assertEqual(supplier['outputs']['crypto-sha256'], '${{ steps.crypto.outputs.sha256 }}')
