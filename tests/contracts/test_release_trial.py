@@ -155,11 +155,18 @@ class ReleaseTrial(unittest.TestCase):
 
     def test_manual_main_only_and_windows_contract(self):
         workflow = (ROOT / ".github/workflows/portable-preview.yml").read_text(encoding="utf-8")
-        self.assertIn("on:\n  workflow_dispatch:", workflow)
-        for forbidden in ("pull_request", "head_ref", "GITHUB_HEAD_REF", "push:", "schedule:", "gh release", "refs/tags/"):
-            self.assertNotIn(forbidden, workflow)
-        required = ["actions: read", "refs/heads/main", "ref: ${{ github.sha }}", "python scripts/release_trial.py",
-                    "Get-NetFirewallProfile", "Confirm-Bytes $image $digest", "New-NetFirewallRule",
+        spec = json.loads(workflow)
+        self.assertEqual(set(spec["on"]), {"workflow_dispatch"})
+        self.assertEqual(spec["permissions"], {"contents": "read", "actions": "read"})
+        job = spec["jobs"]["offline"]
+        self.assertEqual(job["runs-on"], "windows-2022")
+        guard, checkout, _, supply, trial = job["steps"]
+        self.assertIn("refs/heads/main", guard["run"])
+        self.assertEqual(checkout["with"], {"ref": "${{ github.sha }}", "persist-credentials": False})
+        self.assertEqual(supply["run"], "python scripts/release_trial.py")
+        self.assertEqual(trial["run"], "./scripts/release_trial.ps1")
+        workflow = (ROOT / trial["run"]).read_text(encoding="utf-8")
+        required = ["Get-NetFirewallProfile", "Confirm-Bytes $image $digest", "New-NetFirewallRule",
                     "Get-NetFirewallRule", "qaplet $env:TRIAL_VERSION", "@('compile',$package",
                     "Confirm-Bytes $built $env:APP_SHA", "HELLO QAPLET!", "required option", "ENOENT",
                     "Remove-NetFirewallRule"]

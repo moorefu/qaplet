@@ -32,8 +32,6 @@ class Policy(unittest.TestCase):
     def test_only_the_caller_starts_on_pr_or_push(self):
         directory = Path(__file__).resolve().parents[2] / ".github/workflows"
         for path in directory.glob("*.yml"):
-            if path.stem == "portable-preview":
-                continue  # Manual release dispatch has its own contract.
             workflow = json.loads(path.read_bytes())
             self.assertIn("workflow_dispatch", workflow["on"])
             self.assertEqual(set(workflow["on"]) & {"push", "pull_request", "schedule", "pull_request_target"},
