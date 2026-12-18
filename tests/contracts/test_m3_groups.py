@@ -28,8 +28,15 @@ class GroupContracts(unittest.TestCase):
         self.common = ['--supply', str(self.supply), '--commit', 'a' * 40, '--runner', 'windows-2022']
         self.oracle = ['--oracle-cache', str(self.root / 'cache'), '--oracle-receipt', str(self.root / 'acquisition.json')]
 
-    def cli(self, *args, target='win-x64', output=None):
-        runner = 'ubuntu-24.04' if target == 'linux-x64' else 'windows-2022'
+    def plan_args(self, profile):
+        return ['--development-profile', profile, '--policy-version', '3',
+                '--plan-scope', 'development', '--plan-id', 'f' * 64]
+
+    def cli(self, *args, profile='integration', target='win-x64', output=None):
+        from ci_tiers import M3_TARGETS, NATIVE
+        runner = NATIVE[M3_TARGETS.index(target)]['runner']
+        if args[0] == 'groups':
+            args = (*args, *self.plan_args(profile))
         argv = ['m3_ci.py', *args, *self.common[:-1], runner, '--target', target, '--output', str(output or self.output)]
         with patch.object(sys, 'argv', argv), \
                 redirect_stdout(StringIO()), redirect_stderr(StringIO()):
@@ -86,7 +93,7 @@ class GroupContracts(unittest.TestCase):
 
     def test_missing_supply_and_missing_inputs_fail_and_keep_all_results(self):
         command = [sys.executable, '-B', str(ROOT / 'scripts/m3_ci.py'), 'groups', '--groups', 'files,applications',
-                   *self.common, '--target', 'win-x64', '--output', str(self.output)]
+                   *self.plan_args('integration'), *self.common, '--target', 'win-x64', '--output', str(self.output)]
         self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
         result = self.summary()
         self.assertEqual(result['status'], 'fail')
@@ -116,7 +123,7 @@ class GroupContracts(unittest.TestCase):
                 raise subprocess.TimeoutExpired('clack', 1)
             if args.lane == 'commander-host':
                 return 0
-            receipt = dict(schema='qaplet-m3-ci-lane.v1', scope=args.lane, feedback_group=group,
+            receipt = dict(**m3_groups.plan_fields(args), schema='qaplet-m3-ci-lane.v1', scope=args.lane, feedback_group=group,
                            formal_m3=False, target=args.target, source=args.commit, status='pass',
                            recipe='recipe', sdk='sdk', lineage={'sha256': 'b' * 64})
             if args.lane == 'commander':
@@ -136,36 +143,110 @@ class GroupContracts(unittest.TestCase):
         self.assertIn('applications/commander-host', summary['missing_lanes'])
         self.assertEqual(summary['group_statuses'], {'applications': 'fail', 'sdk': 'fail'})
 
-    def test_short_cycles_are_replayed_and_counted_without_relaxing_formal_workloads(self):
+    def test_full_native_differences_require_startup_abi_and_real_platform_probes(self):
+        groups = list(m3_groups.LANES)
+        self.assertEqual(m3_groups.DEVELOPMENT['fast'], ('linux-x64',))
+        self.assertEqual(m3_groups.DEVELOPMENT['integration'], ('linux-x64', 'win-x64'))
+        self.assertCountEqual(m3_groups.DEVELOPMENT['full'], matrix.TARGETS)
+        for target in matrix.TARGETS:
+            routes = m3_groups.target_lanes('full', target, groups)
+            lanes = {lane for group in routes.values() for lane in group}
+            self.assertTrue({'startup', 'relocated', 'checkpoint-c', 'lifecycle', 'mixed'} <= lanes)
+            self.assertFalse({'full-mixed', 'soak'} & lanes)
+            if target in ('linux-x64', 'win-x64'):
+                self.assertEqual(routes, m3_groups.LANES)
+            else:
+                self.assertNotIn('signals-cli', lanes)
+                self.assertNotIn('applications', routes)
+                self.assertLess(len(lanes), sum(map(len, m3_groups.LANES.values())))
+                if target.startswith('darwin-'):
+                    self.assertTrue({'child-sdk-c', 'stdio-c', 'signals-c', 'tty-c', 'readline-terminal',
+                                     'sync-files-c', 'async-files-c', 'files-c', 'path-url-c'} <= lanes)
+                    self.assertIn('oracle', routes['process'])
+                    self.assertIn('oracle', routes['files'])
+                else:
+                    self.assertTrue({'buffer-c', 'numeric-nan-profile'} <= lanes)
+        for profile, target in (('fast', 'win-x64'), ('integration', 'darwin-x64'),
+                                ('qualification', 'linux-x64'), ('other', 'linux-x64')):
+            with self.assertRaises(SystemExit):
+                self.cli('groups', '--groups', 'engine', profile=profile, target=target)
+        with self.assertRaises(ValueError):
+            m3_groups.target_lanes('full', 'darwin-arm64', ['applications'])
+
+    def test_profile_replay_requires_exact_warmup_counts_paths_and_plan(self):
         def invoke(argv, report):
             mode = report['scope']
+            self.assertNotIn('--short', argv)
+            self.assertNotIn('--allow-short', argv)
+            self.assertNotIn('--platform', argv)
+            self.assertEqual(argv[argv.index('--development-profile') + 1], profile)
             if argv[2] == 'run':
-                self.assertIn('--short', argv)
-                self.assertNotIn('--platform', argv)
                 self.assertEqual(int(argv[argv.index('--count') + 1]), counts[mode])
+                self.assertEqual(argv[argv.index('--mode') + 1], mode)
+                if fault == 'command':
+                    return 1
+                write_json(argv[argv.index('--output-dir') + 1] / 'report.json', dict(mode=mode, status='observed'))
             else:
                 self.assertEqual(argv[2], 'verify-run')
-                self.assertIn('--allow-short', argv)
                 self.assertEqual(argv[argv.index('--expect-source') + 1], 'a' * 40)
-                write_json(argv[argv.index('--report') + 1], dict(status='pass', mode=mode,
-                                                                 scope='sensitivity', count=counts[mode] - missing))
+                measured = dict.fromkeys(('load', 'cancel', 'error'), counts['mixed'] // 3 if mode == 'mixed' else 0)
+                receipt = dict(status='pass', mode=mode, scope='development', validation_profile=profile,
+                               policy_version=3, release_ready=False, run=identity(argv[argv.index('--run') + 1]),
+                               source=report['source'], recipe=report['recipe'], sdk=report['sdk'],
+                               warmup_count=3, count=counts[mode], measured_workloads=measured)
+                if fault == 'outcomes' and mode == 'mixed':
+                    measured.update(cancel=0, load=2 * measured['load'])
+                if fault == 'version':
+                    receipt['policy_version'] = 2
+                if fault == 'run':
+                    receipt['run']['sha256'] = '0' * 64
+                if fault == 'warmup':
+                    receipt['warmup_count'] = 2
+                if fault == 'count':
+                    receipt['count'] -= 1
+                if fault == 'scope':
+                    receipt['scope'] = 'sensitivity'
+                if fault == 'profile':
+                    receipt['validation_profile'] = 'qualification'
+                if fault == 'plan':
+                    report['plan_id'] = '0' * 64
+                write_json(argv[argv.index('--report') + 1], receipt)
             return 0
 
         with patch.object(m3_ci, 'native_supply', self.native_supply):
-            for target, counts in (('win-x64', {'lifecycle': 100, 'mixed': 30}),
-                                   ('linux-x64', {'lifecycle': 10, 'mixed': 9})):
-                for missing in (0, 1):
-                    self.output = self.root / f'trial-{target}-{missing}'
-                    with patch.object(m3_ci, 'invoke', side_effect=invoke):
-                        self.assertEqual(self.cli('groups', '--groups', 'endurance', target=target), missing)
-                    if not missing:
-                        for mode, count in counts.items():
-                            self.assertEqual(self.summary()['lanes']['endurance/' + mode]['workload']['count'], count)
+            for profile, lifecycle, mixed in [('fast', 3, 3), ('integration', 5, 6), ('full', 10, 12)]:
+                counts = dict(lifecycle=lifecycle, mixed=mixed)
+                for target in m3_groups.DEVELOPMENT[profile]:
+                    for fault in ('none', 'count', 'scope', 'outcomes', 'profile', 'warmup', 'plan', 'command',
+                                  'version', 'run'):
+                        self.output = self.root / f'{profile}-{target}-{fault}'
+                        with self.subTest(profile=profile, target=target, fault=fault), \
+                                patch.object(m3_ci, 'invoke', side_effect=invoke):
+                            code = self.cli('groups', '--groups', 'endurance', target=target, profile=profile)
+                            self.assertEqual(code, int(fault != 'none'))
+                            summary = self.summary()
+                            self.assertEqual(summary['status'], 'pass' if not code else 'fail')
+                            self.assertEqual(summary['validation_profile'], profile)
+                            self.assertEqual(summary['plan_id'], 'f' * 64)
+                            self.assertEqual(summary['plan_scope'], 'development')
+                            self.assertEqual(summary['policy_version'], 3)
+                            self.assertFalse(summary['formal_m3'] or summary['release_ready'])
+                            if not code:
+                                for mode, count in counts.items():
+                                    actual = summary['lanes']['endurance/' + mode]['workload']
+                                    self.assertEqual(actual['count'], count)
+                                    self.assertEqual(actual['warmup_count'], 3)
+                                    self.assertEqual(actual['measured_workloads']['cancel'], mixed // 3 if mode == 'mixed' else 0)
+
+    def test_qualification_keeps_original_counts_and_platform_roles(self):
+        with patch.object(m3_ci, 'native_supply', self.native_supply):
             for lane, count in [('lifecycle', 1000), ('mixed', 100), ('full-mixed', 10000), ('soak', 3600)]:
                 with patch.object(m3_ci, 'invoke', return_value=1) as child:
                     self.assertEqual(self.cli('run', '--lane', lane, output=self.root / lane), 1)
                     command = child.call_args.args[0]
                     self.assertNotIn('--short', command)
+                    self.assertNotIn('--development-profile', command)
+                    self.assertEqual('--platform' in command, lane in ('lifecycle', 'mixed'))
                     self.assertEqual(command[command.index('--count') + 1], str(count))
 
     def test_files_differential_uses_exact_applicable_suites_and_replays_originals(self):

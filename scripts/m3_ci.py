@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import zipfile
 
 from build_ape import BuildError
+import ci_profiles
 import clack_acceptance
 import commander_acceptance
 from core_gate import Evidence, interval, same
@@ -508,8 +509,9 @@ def run(args, *, group=None):
               'commands': [], 'invocations': []}
     try:
         if group is not None:
-            report['feedback_group'] = group
-            require(args.lane in m3_groups.LANES[group], 'Lane outside the selected feedback group')
+            report.update(feedback_group=group, **m3_groups.plan_fields(args))
+            selected = m3_groups.target_lanes(args.development_profile, args.target, args.groups)
+            require(args.lane in selected.get(group, ()), 'Lane outside the selected feedback group')
             error = lane_input_error(args)
             if error:
                 report.update(status='not_run', reason=error)
@@ -625,8 +627,9 @@ def run(args, *, group=None):
             script = str(ROOT / 'scripts/sdk_node_endurance.py')
             role = ['--platform'] if per_target else []
             if group is not None:
-                count = m3_groups.SHORT_COUNTS[args.target][args.lane]
-                role = ['--short']
+                lifecycle, mixed = ci_profiles.workloads(args.development_profile)
+                count = {'lifecycle': lifecycle, 'mixed': mixed}[args.lane]
+                role = ['--development-profile', args.development_profile]
             result = output / 'run'
             result_path = result / 'report.json'
             execute = [sys.executable, script, 'run', '--producer', args_endurance, *launch, '--output-dir', result,
@@ -635,7 +638,7 @@ def run(args, *, group=None):
                       '--expect-source', args.commit, '--expect-handoff', report['lineage']['sha256'],
                       '--path-map', original + '=' + supply.as_posix()]
             if group is not None:
-                replay.append('--allow-short')
+                replay.extend(role)
             for argv in (execute, replay):
                 report['exit_code'] = invoke(argv, report)
                 if report['exit_code']:
@@ -645,10 +648,11 @@ def run(args, *, group=None):
                 receipt = read_json(verified)
                 require(receipt['status'] == 'pass', 'Missing successful workload replay receipt')
                 if group is not None:
-                    workload = {key: receipt[key] for key in ('scope', 'mode', 'count')}
-                    require(workload == dict(scope='sensitivity', mode=mode, count=count),
-                            'Short workload replay differs from the requested sample')
-                    report['workload'] = workload
+                    require(receipt['policy_version'] == args.policy_version and receipt['release_ready'] is False
+                            and receipt['run'] == identity(result_path)
+                            and all(receipt[key] == report[key] for key in ('source', 'recipe', 'sdk')),
+                            'Development replay differs from the selected run or supply')
+                    report['workload'] = m3_groups.development_workload(args.development_profile, mode, receipt)
                 report.update(result=identity(verified), status='pass')
     except (AttributeError, BuildError, IndexError, KeyError, OSError, TypeError, ValueError,
             npm_inputs.InputError, zipfile.BadZipFile) as error:
@@ -909,7 +913,7 @@ def main():
         operation.add_argument('--supply', type=Path, required=True)
         operation.add_argument('--commit', required=True)
     for operation in (runner, groups):
-        operation.add_argument('--target', choices=TARGETS if operation is runner else m3_groups.TARGETS, required=True)
+        operation.add_argument('--target', choices=TARGETS, required=True)
         operation.add_argument('--runner', required=True)
         operation.add_argument('--output', type=Path, required=True)
         operation.add_argument('--oracle-cache', type=Path)
@@ -922,11 +926,23 @@ def main():
                         choices=('startup', 'legacy', 'oracle', 'commander', 'clack', 'lifecycle', 'mixed', 'full-mixed', 'soak',
                                  'm2-c9', 'm2-darwin-c9', m3_signals_cli.SCOPE, m3_numeric_nan_profile.SCOPE, m3_typed_capabilities.SCOPE,
                                  *NATIVE_PUBLIC_CASES))
+    # Preserve the local feedback command. Hosted receipts must bind the explicit v3 plan.
+    hosted = ci_facts() is not None
+    groups.add_argument('--development-profile', choices=m3_groups.DEVELOPMENT, default='integration', required=hosted)
+    groups.add_argument('--policy-version', type=int, choices=[ci_profiles.VERSION], default=ci_profiles.VERSION,
+                        required=hosted)
+    groups.add_argument('--plan-scope', choices=['development'], default='development', required=hosted)
+    groups.add_argument('--plan-id', required=hosted)
     groups.add_argument('--groups', required=True, action='extend', type=m3_groups.parse_groups,
                         help='Comma-separated feedback groups: ' + ', '.join(m3_groups.LANES))
     args = parser.parse_args()
-    if args.operation == 'groups' and len(args.groups) != len(set(args.groups)):
-        parser.error('Duplicate M3 group')
+    if args.operation == 'groups':
+        if args.plan_id is not None and not re.fullmatch('[0-9a-f]{64}', args.plan_id):
+            parser.error('Invalid plan ID')
+        try:
+            m3_groups.target_lanes(args.development_profile, args.target, args.groups)
+        except ValueError as error:
+            parser.error(str(error))
     if args.operation == 'run' and (error := lane_input_error(args)):
         parser.error(error)
     try:

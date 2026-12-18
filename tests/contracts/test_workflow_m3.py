@@ -571,6 +571,8 @@ class M3WorkflowContract(unittest.TestCase):
     def build_condition(self, step):
         lane = step['run'].split()[2].removeprefix('build-')
         choices = ["needs.m3-plan.outputs.m3_mode != 'targeted'"]
+        if lane == 'resource-termination-c':
+            choices.append("needs.m3-plan.outputs.validation_profile == 'full'")
         choices.extend(f"contains(needs.m3-plan.outputs.m3_groups, '{group}')"
                        for group, lanes in m3_ci.m3_groups.LANES.items() if lane in lanes)
         return "${{ !cancelled() && steps.seal.outcome == 'success' && (" + " || ".join(choices) + ") }}"
@@ -748,7 +750,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertNotIn('concurrency', workflow)
         jobs = workflow['jobs']
         dependencies = ['m3-plan', 'supply', 'oracle-inputs']
-        required = [*dependencies, 'native', 'extended-endurance', 'targeted', 'pr-replay']
+        required = [*dependencies, 'native', 'extended-endurance', 'targeted', 'early-guest', 'pr-replay']
         self.assertEqual(set(jobs), {*required, 'm3-gate'})
         self.assertNotIn('if', jobs['m3-plan'])
         self.assertNotIn('needs', jobs['m3-plan'])
@@ -763,16 +765,30 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertCountEqual(jobs['native']['needs'], dependencies)
         self.assertCountEqual(jobs['targeted']['needs'], dependencies)
         self.assertCountEqual(jobs['extended-endurance']['needs'], ['m3-plan', 'supply'])
+        early = jobs['early-guest']
+        self.assertCountEqual(early['needs'], dependencies)
+        self.assertEqual(early['runs-on'], 'ubuntu-22.04')
+        development = f"({targeted} && needs.m3-plan.outputs.validation_profile == 'full')"
+        legacy = (f"({native} && github.event_name == 'pull_request' && "
+                  "contains(github.event.pull_request.labels.*.name, 'ci:full-replay'))")
+        supply_ids = [f"needs.{provider}.outputs.{name} != ''"
+                      for provider, outputs in (('supply', ('artifact-id', 'sdk-artifact-id', 'c-artifact-id',
+                                                            'npm-artifact-id')),
+                                                ('oracle-inputs', ('artifact-id', 'typescript-artifact-id')))
+                      for name in outputs]
+        self.assertEqual(early['if'], '${{ ' + f'({development} || {functional}) && ' +
+                         ' && '.join(supply_ids) + ' }}')
         replay = jobs['pr-replay']
-        self.assertEqual(replay['if'], "${{ always() && !cancelled() && github.event_name == 'pull_request' && "
-                         f"({functional} || contains(github.event.pull_request.labels.*.name, 'ci:full-replay')) && "
-                         "needs.m3-plan.result == 'success' && needs.native.result == 'success' && "
-                         f"({native} || {functional}) && needs.extended-endurance.result == 'skipped'" + " }}")
-        self.assertCountEqual(replay['needs'], ['m3-plan', 'native', 'extended-endurance'])
+        self.assertEqual(replay['if'], "${{ always() && !cancelled() && needs.m3-plan.result == 'success' && "
+                         "needs.extended-endurance.result == 'skipped' && ((needs.early-guest.result == 'success' && "
+                         f"(({development} && needs.targeted.result == 'success') || "
+                         f"({functional} && needs.native.result == 'success'))) || "
+                         f"({legacy} && needs.native.result == 'success'))" + " }}")
+        self.assertCountEqual(replay['needs'], ['m3-plan', 'native', 'targeted', 'early-guest', 'extended-endurance'])
         # Use the proven M0 image and package source for locked full-system QEMU.
         gaps = json.loads((ROOT / '.github/workflows/m0.yml').read_bytes())['jobs']['arm64-page-gaps']
         self.assertEqual(gaps['runs-on'], 'ubuntu-22.04')
-        self.assertEqual(replay['runs-on'], '${{ ' + functional + " && 'ubuntu-22.04' || 'ubuntu-24.04' }}")
+        self.assertEqual(replay['runs-on'], '${{ ' + "needs.early-guest.result == 'success' && 'ubuntu-22.04' || 'ubuntu-24.04' }}")
 
         def qemu_install(job):
             commands = [step['run'] for step in job['steps'] if 'install qemu-system-arm' in step.get('run', '')]
@@ -791,13 +807,34 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertTrue(any('arm64_guest.py prepare' in step.get('run', '') for step in replay['steps']))
         self.assertNotIn('if', reader)
         self.assertEqual(reader['shell'], 'bash')
-        self.assertTrue(all(step.get('if') == '${{ ' + functional + ' }}' for step in replay['steps'][3:-2]))
+        self.assertEqual(early['outputs'], replay['outputs'])
+        self.assertEqual(early['permissions'], replay['permissions'])
+        self.assertTrue(all(step.get('if') == "${{ needs.early-guest.result == 'success' }}"
+                            for step in replay['steps'][3:-2]))
+        self.assertEqual(early['steps'][:-4], [{k: v for k, v in step.items() if k != 'if'}
+                                               for step in replay['steps'][:-2]])
+        guest, transfer, diagnostics, failed = early['steps'][-4:]
+        self.assertNotIn('if', guest)
+        self.assertEqual(guest['id'], 'replay')
+        self.assertEqual(guest['shell'], 'bash')
+        self.assertEqual(guest['env'], reader['env'])
         self.assertEqual(reader['env']['M3_MODE'], '${{ needs.m3-plan.outputs.m3_mode }}')
+        self.assertEqual(reader['env']['VALIDATION_PROFILE'], '${{ needs.m3-plan.outputs.validation_profile }}')
+        self.assertEqual(reader['env']['GITHUB_TOKEN'], '${{ github.token }}')
+        command = ('python scripts/ci_m3_replay.py --mode "$M3_MODE" --phase {} --output-dir out/m3-{} '
+                   '--validation-profile "$VALIDATION_PROFILE" --plan-id "$PLAN_ID"')
+        output = "printf 'plan_id=%s\\nmode=%s\\n' \"$PLAN_ID\" \"$M3_MODE\" >> \"$GITHUB_OUTPUT\""
+        self.assertEqual(guest['run'].splitlines(), [command.format('guest', 'guest'), output])
+        self.assertEqual(transfer, {'uses': 'actions/upload-artifact@v7', 'with': {
+            'name': 'm3-guest' + ARTIFACT_SUFFIX, 'path': 'out/m3-guest/transfer/',
+            'include-hidden-files': True, 'if-no-files-found': 'error', 'retention-days': 7}})
+        self.assertEqual(diagnostics['if'], '${{ always() }}')
+        self.assertEqual(failed['if'], "${{ failure() && steps.replay.outcome == 'failure' }}")
+        self.assertIn('out/m3-guest/transfer/guests/', failed['with']['path'].splitlines())
         self.assertEqual(reader['run'].splitlines(), [
-            "args=(--mode \"$M3_MODE\")",
-            "if [[ \"$M3_MODE\" == functional ]]; then args+=(--run-actual-64k); fi",
-            "python scripts/ci_m3_replay.py --output-dir out/m3-replay \"${args[@]}\"",
-            "printf 'plan_id=%s\\nmode=%s\\n' \"$PLAN_ID\" \"$M3_MODE\" >> \"$GITHUB_OUTPUT\""])
+            'if [[ "$M3_MODE" == native ]]; then',
+            '  python scripts/ci_m3_replay.py --mode native --output-dir out/m3-replay',
+            'else', '  ' + command.format('verify', 'replay'), 'fi', output])
         retained = replay['steps'][-1]['with']['path'].splitlines()
         self.assertIn('out/m3-replay/replay/*.json', retained)
         self.assertIn('out/m3-replay/reader.*.log', retained)
@@ -822,7 +859,7 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertNotIn('concurrency', job)
             self.assertNotIn('continue-on-error', job)
             checkout = {'persist-credentials': False}
-            if name in ('m3-plan', 'm3-gate', 'pr-replay'):
+            if name in ('m3-plan', 'm3-gate', 'pr-replay', 'early-guest'):
                 checkout['fetch-depth'] = 0
             self.assertEqual(job['steps'][0], {'uses': 'actions/checkout@v7', 'with': checkout})
             self.assertEqual(job['steps'][1], {'uses': 'actions/setup-python@v7', 'with': {'python-version': '3.13'}})
@@ -836,7 +873,8 @@ class M3WorkflowContract(unittest.TestCase):
         self.check_m3_routing(workflow)
         jobs = workflow['jobs']
         self.assertEqual(jobs['m3-plan']['outputs'], {
-            key: '${{ steps.plan.outputs.' + key + ' }}' for key in ('m3_mode', 'm3_groups', 'm3_matrix', 'plan_id', 'run_crypto')
+            key: '${{ steps.plan.outputs.' + key + ' }}' for key in (
+                'm3_mode', 'm3_groups', 'm3_matrix', 'plan_id', 'run_crypto', 'validation_profile', 'scope', 'policy_version')
         })
         for step_id, command, env in (
             ('plan', 'plan --event-name "$CI_EVENT_NAME" --event-json "$GITHUB_EVENT_PATH" --ref "$CI_REF"',
@@ -885,6 +923,12 @@ class M3WorkflowContract(unittest.TestCase):
             ('native instead of targeted', jobs['native'], {'if': jobs['targeted']['if']}),
             ('targeted without input IDs', jobs['targeted'], {'if': "${{ needs.m3-plan.outputs.m3_mode == 'targeted' }}"}),
             ('branch soak', jobs['extended-endurance'], {'if': "${{ github.event_name == 'push' }}"}),
+            ('serialized guest', jobs['early-guest'], {'needs': ['m3-plan', 'native']}),
+            ('guest without supply', jobs['early-guest'], {'if': '${{ always() }}'}),
+            ('missing original', jobs['early-guest']['steps'][-3]['with'], {'include-hidden-files': False}),
+            ('unverified guest', jobs['pr-replay']['steps'][-2], {'run': 'true'}),
+            ('skipped guest ignored', jobs['pr-replay'], {'if': '${{ always() }}'}),
+            ('missing guest result', gate, {'needs': [job for job in gate['needs'] if job != 'early-guest']}),
             ('wrong QEMU for Full', jobs['pr-replay'], {'runs-on': 'ubuntu-24.04'}),
             ('unnecessary native image change', jobs['pr-replay'], {'runs-on': 'ubuntu-22.04'}),
             ('different QEMU source', jobs['pr-replay']['steps'][3], {'run': 'sudo apt-get install qemu-system-arm'}),
@@ -913,7 +957,10 @@ class M3WorkflowContract(unittest.TestCase):
                          '--oracle-receipt out/m3-ci/oracle/acquisition.json --npm-cache .cache/npm-m3-02 '
                          '--npm-receipt out/m3-ci/npm/acquisition.json '
                          '--typescript-archive .cache/typescript-m3/typescript-6.0.3.tgz '
-                         '--typescript-receipt out/m3-ci/typescript/acquisition.json')
+                         '--typescript-receipt out/m3-ci/typescript/acquisition.json '
+                         '--development-profile ${{ needs.m3-plan.outputs.validation_profile }} '
+                         '--policy-version ${{ needs.m3-plan.outputs.policy_version }} '
+                         '--plan-scope ${{ needs.m3-plan.outputs.scope }} --plan-id ${{ needs.m3-plan.outputs.plan_id }}')
         self.assertNotIn('if', run)  # No condition may silently bypass a planned integration matrix leg.
         for kind, output in (('oracle', 'artifact-id'), ('npm', 'npm-artifact-id'),
                              ('typescript', 'typescript-artifact-id')):
