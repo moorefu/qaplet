@@ -20,7 +20,7 @@ import local_check as local
 from sdk_matrix import catalog
 
 
-def fixture(root, os_name='Windows', ci=None, commit='a' * 40):
+def fixture(root, os_name='Windows', ci=None, commit='a' * 40, profile='engine'):
     """Data-only fixture; these bytes must never be executed as product binaries."""
     artifacts = root / '.cache/build/local-check/fixture/artifacts'
     result_root = root / 'out/fast'
@@ -60,7 +60,7 @@ def fixture(root, os_name='Windows', ci=None, commit='a' * 40):
     local.write_json(path, producer)
     host = {'os': os_name, 'cpu': 'x86_64', 'execution_arch': 'x86_64', 'execution_mode': 'native', 'page_size': 4096}
     cases = []
-    with local.selected_catalog(local.select_cases('engine')):
+    with local.selected_catalog(local.select_cases(profile)):
         for index, (case, name, argv, code, out, err, contains) in enumerate(catalog(host)):
             stdout, stderr = result_root / ('stdout-' + str(index)), result_root / ('stderr-' + str(index))
             stdout.write_bytes(out.encode('utf-8'))
@@ -68,14 +68,17 @@ def fixture(root, os_name='Windows', ci=None, commit='a' * 40):
             cases.append({'case_id': case, 'status': 'pass', 'artifact': local.identity(artifacts / (name + '.com')),
                 'commands': [{'exit_code': code, 'timed_out': False, 'stdout_log': str(stdout), 'stderr_log': str(stderr)}]})
     runtime = result_root / 'selected-sdk.json'
-    local.write_json(runtime, {'status': 'pass', 'host': host, 'ci': ci, 'cases': cases})
+    lifecycle = {'status': 'not_selected', 'reason': 'Fixed SDK loops require qualification'}
+    local.write_json(runtime, {'status': 'pass', 'host': host, 'ci': ci, 'cases': cases,
+        'report_kind': 'qaplet-local-sdk', 'scope': 'selected-run', 'lifecycle': lifecycle, **local.fast_scope()})
     report = result_root / 'check.json'
-    value = {'report_kind': 'qaplet-local-check', 'scope': 'development-only', 'profile': 'engine',
+    value = {'report_kind': 'qaplet-local-check', 'scope': 'development-only', 'profile': profile, **local.fast_scope(),
         'status': 'pass', 'execution_status': 'executed', 'commit': commit, 'ci': ci,
-        'contract_sha256': local.contract_identity('engine')['sha256'], 'current_recipe_sha256': local.current_recipe()['sha256'],
+        'contract_sha256': local.contract_identity(profile)['sha256'], 'current_recipe_sha256': local.current_recipe()['sha256'],
         'finished_at': datetime.now(timezone.utc).isoformat(),
         'supplier': {'producer_report': local.identity(path), 'artifacts_directory': str(artifacts)},
-        'runtime': {'status': 'pass', 'report': local.identity(runtime), 'host': host}, 'public_c': {'status': 'not_applicable'}}
+        'runtime': {'status': 'pass', 'report': local.identity(runtime), 'host': host, 'lifecycle': lifecycle},
+        'public_c': {'status': 'not_applicable'}}
     if os_name == 'Linux':
         import struct
         compiler, source, deps, obj = [result_root / name for name in ('fixture-cc', 'fixture.c', 'fixture.d', 'fixture.o')]
@@ -98,6 +101,27 @@ def fixture(root, os_name='Windows', ci=None, commit='a' * 40):
 
 
 class StartupReuseContract(unittest.TestCase):
+    def test_all_reuse_rejects_long_loop_claims_or_a_changed_selection(self):
+        from types import SimpleNamespace
+        from ci_evidence import reuse
+        with tempfile.TemporaryDirectory() as temp:
+            path, value = fixture(Path(temp), 'Linux', profile='all')
+            args = SimpleNamespace(input_report=path, profile='all', commit=value['commit'], expected_os='Linux',
+                                   expected_arch='x86_64', supplier_dir=None, max_age_hours=24)
+            self.assertEqual(reuse(args)['endurance'], 'not_selected')
+            runtime = Path(value['runtime']['report']['path'])
+            original = local.read_json(runtime)
+            for mutation in ({'validation_profile': 'qualification'},
+                             {'lifecycle': {'status': 'pass', 'completed_cycles': 1000}},
+                             {'cases': original['cases'][:-1]},
+                             {'cases': original['cases'] + [{'case_id': 'qaplet-host.m2-process-js-cycles'}]}):
+                with self.subTest(field=next(iter(mutation))):
+                    local.write_json(runtime, {**original, **mutation})
+                    value['runtime']['report'] = local.identity(runtime)
+                    local.write_json(path, value)
+                    with self.assertRaises(ValueError):
+                        reuse(args)
+
     def test_rejected_reuse_reaches_the_actual_execution_supplier_and_preserves_rejection(self):
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)

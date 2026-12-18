@@ -48,10 +48,27 @@ class LocalCheckTests(unittest.TestCase):
             self.assertFalse(value['evidence_verified'])
             self.assertFalse(value['release_ready'])
             self.assertIn('m2-work-js-cancel', value['selection']['host_cases'])
-            self.assertIn('lifetime', value['selection']['host_cases'])
+            self.assertIn('m2-runtime', value['selection']['host_cases'])
+            self.assertNotIn('lifetime', value['selection']['host_cases'])
+            self.assertEqual(value['validation_profile'], 'fast')
+            self.assertEqual(value['endurance'], 'not_selected')
             self.assertIn('run-cache-namespace', value['selection']['cli_cases'])
             self.assertNotIn('m2-process-inherit', value['selection']['host_cases'])
             self.assertIsNone(value['supplier'])
+
+    def test_fast_profiles_keep_short_cleanup_and_process_cases_without_fixed_loops(self):
+        fixed = {'lifetime', 'm2-process-js-cycles', 'm3-cjs'}
+        for profile in local.PROFILES:
+            if profile == 'ci':
+                continue
+            with self.subTest(profile=profile):
+                hosts, _, _ = local.select_cases(profile)
+                names = {row[0] for row in hosts}
+                self.assertFalse(names & fixed)
+                self.assertTrue({'m2-runtime', 'm2-close', 'close-states'} <= names)
+                if profile in ('process', 'all'):
+                    self.assertTrue({'m2-process-js-basic', 'm2-process-js-io-cancel', 'm2-process-cleanup'} <= names)
+        self.assertTrue(fixed <= {row[0] for row in local.sdk.HOST_CASES})
 
     def test_tty_product_absence_cannot_pass_as_os_probe(self):
         if any(row[0].startswith(('m2-tty', 'm2-stdio')) for row in local.sdk.HOST_CASES):
@@ -161,7 +178,7 @@ class LocalCheckTests(unittest.TestCase):
 
     def test_contract_identity_binds_expected_values_and_helper_bytes(self):
         original = local.contract_identity('engine')
-        cases = tuple((name, argv, expected + ' altered' if name == 'lifetime' else expected)
+        cases = tuple((name, argv, expected + ' altered' if name == 'm2-runtime' else expected)
                       for name, argv, expected in local.sdk.HOST_CASES)
         with patch.object(local.sdk, 'HOST_CASES', cases):
             self.assertNotEqual(local.contract_identity('engine')['sha256'], original['sha256'])

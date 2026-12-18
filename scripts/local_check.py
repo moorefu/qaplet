@@ -16,6 +16,7 @@ import sys
 import uuid
 import zipfile
 
+import ci_profiles
 import sdk
 from input_lock import InputLock
 from workflow_support import (guard_evidence_outputs, identity, now, read_json,
@@ -23,7 +24,7 @@ from workflow_support import (guard_evidence_outputs, identity, now, read_json,
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES = ('engine', 'loop', 'work', 'process', 'tty', 'all', 'ci')
-CORE = {'facts', 'abi', 'lifetime', 'promises', 'modules', 'module-async',
+CORE = {'facts', 'abi', 'm2-runtime', 'm2-close', 'promises', 'modules', 'module-async',
         'resources', 'close-states', 'm3-runtime', 'm3-capabilities'}
 ENGINE = {'scalar', 'state', 'owner', 'creation', 'integers', 'strings', 'bytes',
           'diagnostics', 'value-limits', 'promise-values', 'module-limits',
@@ -38,13 +39,22 @@ EXAMPLES = {'abi', 'application', 'rejection'}
 CI_PATTERNS = ('test_ci*.py', 'test_workflow_tools.py', 'test_local_check.py')
 
 
+def fast_scope():
+    # The supplied SDK Host has fixed loops. Counted M3 samples require the
+    # separately built endurance Host used by manual Fast and PR jobs.
+    policy = ci_profiles.describe('fast', selected=False)
+    return {'policy_version': policy['policy_version'], 'validation_profile': policy['validation_profile'],
+            'validation_scope': policy['scope'], 'endurance': 'not_selected'}
+
+
 def select_cases(profile):
     if profile not in PROFILES:
         raise ValueError('Unknown local profile')
     if profile == 'ci':
         return (), (), ()
+    hosts = sdk.native_host_cases(development=True)
     groups = ('engine', 'loop', 'work', 'process') if profile == 'all' else (profile,)
-    if profile == 'all' and any(row[0].startswith(('m2-tty', 'm2-stdio')) for row in sdk.HOST_CASES):
+    if profile == 'all' and any(row[0].startswith(('m2-tty', 'm2-stdio')) for row in hosts):
         groups += ('tty',)
     names = set(CORE)
     for group in groups:
@@ -53,20 +63,20 @@ def select_cases(profile):
         prefixes = {'loop': ('m2-timers', 'm2-wait', 'm2-notify', 'events'),
                     'work': ('m2-work',), 'process': ('m2-process',),
                     'tty': ('m2-tty', 'm2-stdio')}.get(group, ())
-        matches = {row[0] for row in sdk.HOST_CASES if row[0].startswith(prefixes)} if prefixes else set()
+        matches = {row[0] for row in hosts if row[0].startswith(prefixes)} if prefixes else set()
         if group == 'tty' and not matches:
             raise sdk.BuildError('Product TTY/stdio is not implemented; OS probes are not a Runtime test', 'blocked')
         names.update(matches)
         if group == 'loop':
-            names.update({'m2-runtime', 'm2-drive', 'm2-configuration', 'm2-owner', 'm2-close'})
-    available = {row[0] for row in sdk.HOST_CASES}
+            names.update({'m2-drive', 'm2-configuration', 'm2-owner'})
+    available = {row[0] for row in hosts}
     if not names <= available:
         raise ValueError('Required SDK catalog cases missing: ' + ', '.join(sorted(names - available)))
     cli_names = CLI_CORE | ({'run-timer-tla', 'eval-interval-entry', 'eval-immediate-result'}
                             if profile in ('loop', 'all') else set())
     if not cli_names <= {row[0] for row in sdk.CLI_CASES}:
         raise ValueError('Required CLI catalog cases missing')
-    return (tuple(row for row in sdk.HOST_CASES if row[0] in names),
+    return (tuple(row for row in hosts if row[0] in names),
             tuple(row for row in sdk.CLI_CASES if row[0] in cli_names),
             tuple(row for row in sdk.EXAMPLE_CASES if row[0] in EXAMPLES))
 
@@ -77,7 +87,7 @@ def current_recipe():
 
 def contract_identity(profile):
     catalog = select_cases(profile)
-    paths = ('scripts/local_check.py', 'scripts/sdk.py', 'scripts/sdk_matrix.py',
+    paths = ('scripts/local_check.py', 'scripts/ci_profiles.py', 'scripts/sdk.py', 'scripts/sdk_matrix.py',
              'scripts/startup.py', 'scripts/build_ape.py', 'scripts/sdk_link.py', 'scripts/foundation.py',
              'scripts/workflow_support.py', 'scripts/input_lock.py',
              'scripts/sdk_signal.py', 'scripts/m2_cli_signal.py', 'scripts/m2_cli_signal_windows.py',
@@ -274,6 +284,7 @@ def run_product(args, report, cache, catalog, expected, directory):
         options.loader_dir = cache / 'toolchains/cosmocc' / InputLock().component('cosmocc')['archive']['sha256'] / 'tree/bin'
     guard_evidence_outputs([args.report, args.output_dir, directory], [path], [artifacts], [options.artifact])
     selected = sdk_report('selected-run')
+    selected.update(fast_scope())
     selected_directory = directory / 'selected'
     selected_directory.mkdir()
     try:
@@ -431,6 +442,8 @@ def main():
         'contract_limits': 'Selected current SDK contracts only; no M0 probe, QEMU, network acquisition, native matrix or release gate.'}
     if args.expected_commit:
         report['commit'] = args.expected_commit
+    if args.profile != 'ci':
+        report.update(fast_scope())
     args.output_dir.mkdir(parents=True, exist_ok=True)
     directory = args.output_dir / 'evidence' / uuid.uuid4().hex
     directory.mkdir(parents=True)
