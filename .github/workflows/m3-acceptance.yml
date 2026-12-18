@@ -372,7 +372,7 @@
           "id": "crypto",
           "shell": "bash",
           "if": "${{ needs.m3-plan.outputs.run_crypto == 'true' }}",
-          "run": "set -eu\npython scripts/qjb_preview.py build --node-crypto --check-builtins -o out/m3-ci/preview\ncp out/m3-ci/preview/app-host.com out/m3-ci/supply/\nfor entry in hash.mjs aliases.cjs vectors.mjs subset.cjs; do\n  python scripts/qjb.py pack tests/fixtures/node-crypto --entry \"$entry\" -o \"out/m3-ci/supply/$entry.qjb\"\n  python scripts/qjb_preview.py compile \"out/m3-ci/supply/$entry.qjb\" --host out/m3-ci/preview/app-host.com -o \"out/m3-ci/preview/$entry.com\"\ndone\ncd out/m3-ci/preview\nsha256sum app-host.com hash.mjs.com aliases.cjs.com vectors.mjs.com subset.cjs.com > ../supply/crypto.sha256\necho \"sha256=$(sha256sum ../supply/crypto.sha256 | cut -d ' ' -f1)\" >> \"$GITHUB_OUTPUT\""
+          "run": "set -eu\npython scripts/qjb_preview.py build --node-crypto --check-builtins -o out/m3-ci/preview\npython scripts/m3_ci.py package-crypto --preview out/m3-ci/preview --supply out/m3-ci/supply >> \"$GITHUB_OUTPUT\""
         },
         {
           "id": "upload-supply",
@@ -1263,7 +1263,7 @@
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-gate-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-gate/gate.json",
+            "path": "out/m3-gate/",
             "if-no-files-found": "error",
             "retention-days": 7
           }

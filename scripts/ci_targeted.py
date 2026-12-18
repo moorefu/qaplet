@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Bind targeted M3 lane receipts to the uploaded originals without replaying products."""
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -48,6 +49,23 @@ def lanes(groups):
     return {f"{group}/{lane}": (group, lane) for group in groups for lane in LANES[group]}
 
 
+def check_crypto(receipt, output, expected):
+    from m3_ci import CRYPTO_APPS
+
+    checks = receipt.get("crypto_preview", {})
+    names = ("app-host.com", *CRYPTO_APPS)
+    require(set(checks) == set(names), "Incomplete Crypto executions")
+    manifest = "".join(digest(checks[n]["sha256"]) + "  " + n + "\n" for n in names)
+    require(hashlib.sha256(manifest.encode("ascii")).hexdigest() == expected, "Wrong Crypto execution manifest")
+    for name, value in CRYPTO_APPS.items():
+        app = checks[name]
+        cmd = app.get("command", {})
+        require(cmd.get("timed_out") is False and type(cmd.get("exit_code")) is int and cmd["exit_code"] == 0
+                and cmd.get("argv") and cmd["argv"][-1] == app["path"] and Path(app["path"]).name == name
+                and (output / (name + ".stdout.log")).read_bytes().splitlines() == [value.encode("ascii")]
+                and not (output / (name + ".stderr.log")).stat().st_size, "Failed Crypto execution " + name)
+
+
 def summarize(root, jobs, target, runner, archive_id, archive_digest):
     ci = ci_facts()
     require(ci and ci["runner_os"] == TARGETS[target][0] and ci["runner_arch"] == "X64",
@@ -70,6 +88,8 @@ def summarize(root, jobs, target, runner, archive_id, archive_digest):
                                    group_statuses=summary["groups"], failed_lanes=[], missing_lanes=[]).items()
             and report["formal_m3"] is False and report["lanes"].keys() == expected.keys(),
             "Incomplete or mismatched targeted groups")
+    if summary["crypto"]:
+        require("engine/startup" in expected, "Missing Crypto startup lane")
     receipts = {}
     for name, (group, lane) in expected.items():
         lane_path = results / name / "lane.json"
@@ -80,6 +100,8 @@ def summarize(root, jobs, target, runner, archive_id, archive_digest):
                 and receipt["formal_m3"] is False and receipt.items() >= dict(
                     **common, schema="qaplet-m3-ci-lane.v1", scope=lane, feedback_group=group).items(),
                 "Incomplete or mismatched targeted lane " + name)
+        if summary["crypto"] and name == "engine/startup":
+            check_crypto(receipt, lane_path.parent, summary["crypto"])
         receipts[name] = row["receipt"]["sha256"]
     require(re.fullmatch("[1-9][0-9]*", archive_id), "Missing targeted result archive")
     return dict(summary, lanes=receipts, report=identity(path)["sha256"], archive_id=archive_id,

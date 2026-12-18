@@ -372,7 +372,7 @@ CRYPTO_INPUTS = {"src/node_crypto.js", "src/node_crypto_source.h", "scripts/embe
                  "tests/fixtures/node-crypto/hash.mjs", "tests/fixtures/node-crypto/aliases.cjs",
                  "tests/fixtures/node-crypto/vectors.mjs", "tests/fixtures/node-crypto/crypto.cjs",
                  "tests/fixtures/node-crypto/subset.cjs"}
-CRYPTO_NATIVE = {"src/node_crypto.c", "src/node_crypto.h",
+CRYPTO_NATIVE = {"src/crypto_sha256.c", "src/crypto_sha256.h", "src/node_crypto.c", "src/node_crypto.h",
                  "src/builtin_factory.h", "tests/native/builtin_factory.c", "tests/oracle/crypto-factory.mjs"}
 
 
@@ -409,7 +409,7 @@ def classify(paths):
             groups.update(("engine", "modules", "buffer-stream"))
             rank = max(rank, 1)
             reasons.append("embedded crypto factory and opt-in preview")
-        elif path in CRYPTO_NATIVE or path in ("src/modules.c", "src/crypto_sha256.c", "src/crypto_sha256.h"):
+        elif path in CRYPTO_NATIVE or path == "src/modules.c":
             scopes["m0"] = True
             rank = 3
             groups.update(("engine", "modules", "sdk", "endurance"))

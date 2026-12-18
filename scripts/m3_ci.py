@@ -449,15 +449,36 @@ def windows_console(args, output, supply, lineage, report):
     report['status'] = 'pass'
 
 
+ABC = hashlib.sha256(b'abc').hexdigest()
+CRYPTO_APPS = {'hash.mjs.com': ABC, 'aliases.cjs.com': ABC,
+               'vectors.mjs.com': 'sha256 TypeError TypeError', 'subset.cjs.com': 'sha256 subset'}
+
+
+def package_crypto(args):
+    from qjb import pack
+    from qjb_preview import compile_app
+
+    preview, supply = args.preview, args.supply
+    host = preview / 'app-host.com'
+    shutil.copyfile(host, supply / host.name)
+    for name in CRYPTO_APPS:
+        entry = Path(name).stem
+        bundle = supply / (entry + '.qjb')
+        pack(ROOT / 'tests/fixtures/node-crypto', bundle, entry)
+        compile_app(host, bundle, preview / name)
+    manifest = supply / 'crypto.sha256'
+    manifest.write_bytes(''.join(identity(preview / n)['sha256'] + '  ' + n + '\n'
+                                 for n in (host.name, *CRYPTO_APPS)).encode('ascii'))
+    print('sha256=' + identity(manifest)['sha256'])
+
+
 def crypto_preview(supply, loader, output, report):
     from qjb_preview import compile_app
 
     manifest = supply / 'crypto.sha256'
     require(identity(manifest)['sha256'] == os.environ.get('QAPLET_CRYPTO_SHA256'),
             'Wrong crypto supply digest')
-    abc = hashlib.sha256(b'abc').hexdigest()
-    apps = {'hash.mjs.com': abc, 'aliases.cjs.com': abc,
-            'vectors.mjs.com': 'sha256 TypeError TypeError', 'subset.cjs.com': 'sha256 subset'}
+    apps = CRYPTO_APPS
     rows = manifest.read_text(encoding='ascii').splitlines()
     host = supply / 'app-host.com'
     checks = report['crypto_preview'] = {host.name: identity(host)}
@@ -869,6 +890,9 @@ def lane_input_error(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='operation', required=True)
+    crypto = commands.add_parser('package-crypto')
+    crypto.add_argument('--preview', type=Path, required=True)
+    crypto.add_argument('--supply', type=Path, required=True)
     sealer = commands.add_parser('seal')
     public_builds = {f'build-{lane}': commands.add_parser(f'build-{lane}') for lane in PUBLIC_C}
     runner = commands.add_parser('run')
@@ -910,7 +934,7 @@ def main():
             return m3_groups.run(args, run)
         if args.operation in public_builds:
             return build_public_c(args)
-        return {'seal': seal, 'run': run, 'oracle-inputs': oracle_inputs,
+        return {'package-crypto': package_crypto, 'seal': seal, 'run': run, 'oracle-inputs': oracle_inputs,
                 'typescript-inputs': m3_typed_capabilities.acquire}[args.operation](args)
     except (BuildError, KeyError, OSError, ValueError, zipfile.BadZipFile) as error:
         parser.exit(1, f'{error}\n')

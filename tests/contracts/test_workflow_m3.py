@@ -593,8 +593,8 @@ class M3WorkflowContract(unittest.TestCase):
         step, = (s for s in supplier['steps'] if s.get('id') == 'crypto')
         self.assertEqual(step['if'], "${{ needs.m3-plan.outputs.run_crypto == 'true' }}")
         self.assertEqual(step['run'].count('qjb_preview.py build --node-crypto --check-builtins'), 1)
-        self.assertIn('hash.mjs aliases.cjs vectors.mjs subset.cjs', step['run'])
-        self.assertIn('cp out/m3-ci/preview/app-host.com out/m3-ci/supply/', step['run'])
+        self.assertIn('m3_ci.py package-crypto --preview out/m3-ci/preview --supply out/m3-ci/supply', step['run'])
+        self.assertEqual(set(m3_ci.CRYPTO_APPS), {'hash.mjs.com', 'aliases.cjs.com', 'vectors.mjs.com', 'subset.cjs.com'})
         self.assertNotIn('builtin-factory.com', step['run'])
         failure, = (s for s in supplier['steps'] if s.get('if') == '${{ failure() }}')
         self.assertEqual(failure['with']['path'].splitlines(), ['out/m3-ci/', '!out/m3-ci/preview/**/*.com',
@@ -871,7 +871,7 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertEqual(upload['uses'], 'actions/upload-artifact@v7')
             self.assertEqual(upload['if'], '${{ always() }}')
             self.assertEqual(upload['with']['name'], name + ARTIFACT_SUFFIX)
-            self.assertEqual(upload['with']['path'], 'out/m3-plan/' if step_id == 'plan' else report)
+            self.assertEqual(upload['with']['path'], 'out/m3-plan/' if step_id == 'plan' else 'out/m3-gate/')
 
     def test_routing_rejects_unplanned_work_and_bypassed_gate_or_missing_receipts(self):
         workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
