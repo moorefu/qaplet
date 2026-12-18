@@ -59,7 +59,16 @@ def observer_scripts(source, side):
     return SCRIPTS
 
 
-def commands(flags, backend):
+def scenarios(development_profile):
+    if development_profile is None:
+        return (('tty', TTY), ('permission', PERMISSIONS), ('commander', COMMANDER), ('clack', CLACK))
+    require(development_profile == 'full', 'Unexpected development platform profile')
+    # Keep ownership, real permissions, file effects, and a live interactive pair.
+    return (('tty', ('unicode', 'stream-close', 'signal-term')), ('permission', PERMISSIONS),
+            ('commander', ('transform-files', 'denied-destination')), ('clack', ('success',)))
+
+
+def commands(flags, backend, development_profile=None):
     setup = command('m3-platform-setup', [DRIVER, 'setup'])
     setup['expected_stdout'] = 'M3 guest test tools staged\n'
     catalog = [setup]
@@ -72,8 +81,8 @@ def commands(flags, backend):
     for side, executable in (('product', [LOADER, CLI, 'run', '--compat=node']), ('oracle', ['/payload/oracle-node', *flags])):
         if backend != 'both' and backend != side:
             continue
-        for domain, scenarios in (('tty', TTY), ('permission', PERMISSIONS), ('commander', COMMANDER), ('clack', CLACK)):
-            for name in scenarios:
+        for domain, names in scenarios(development_profile):
+            for name in names:
                 if domain == 'tty' and side == 'oracle' and name in TTY_PRODUCT_ONLY:
                     continue
                 argv = [DRIVER, domain, name, side, *executable]
@@ -236,12 +245,15 @@ def selected_inputs(args, bundle, evidence, *, allow_extract=False):
                  for name in observer_scripts(source, args.side))
     files.extend(payload('/payload/platform/' + name, checked(fixtures / 'node-oracle' / name)) for name in sorted(set(TTY.values())))
     files.extend(payload('/payload/platform/' + name + '.mjs', checked(fixtures / 'node-fs' / (name + '.mjs'))) for name in PERMISSIONS)
-    return files, commands(lock['flags'], args.side), producer, lock
+    return files, commands(lock['flags'], args.side, getattr(args, 'development_profile', None)), producer, lock
 
 
 def platform_selection(args, producer):
     selection = {'supplier': checked(args.supplier), 'python_report': checked(args.python_report),
                  'npm_report': checked(args.npm_report), 'source': producer['sdk_recipe']['git_commit']}
+    if getattr(args, 'development_profile', None):
+        from ci_profiles import VERSION
+        selection.update(policy_version=VERSION, scope='development', validation_profile=args.development_profile)
     if getattr(args, 'hosted_lineage', None):
         selection.update(hosted_lineage=checked(args.hosted_lineage), tty_host=checked(args.tty_host),
                          recipe=producer['sdk_recipe']['sha256'])
@@ -356,7 +368,7 @@ def replay(args, bundle, evidence, report, *, bind_transport=None):
                                                     product_source=product_root(args))
         cases.update(other_cases)
     observations = {}
-    for domain, names in (('tty', TTY), ('permission', PERMISSIONS), ('commander', COMMANDER), ('clack', CLACK)):
+    for domain, names in scenarios(getattr(args, 'development_profile', None)):
         for name in names:
             if domain == 'tty' and name in TTY_PRODUCT_ONLY:
                 product = cases[f'm3-{domain}-{name}-product']
@@ -380,6 +392,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('operation', choices=('export', 'verify'))
     parser.add_argument('--side', choices=('both', 'product', 'oracle', 'sdk'), default='both')
+    parser.add_argument('--development-profile', choices=('full',))
     for name in ('output', 'supplier', 'distribution', 'npm-report', 'npm-cache', 'python-report', 'oracle-cache',
                  'oracle-libraries', 'oracle-acquisition'):
         parser.add_argument('--' + name, type=Path, required=True)
@@ -392,6 +405,8 @@ def main():
     parser.add_argument('--paths', type=Path)
     parser.add_argument('--ubuntu-keyring', type=Path, default=UBUNTU_KEYRING)
     args = parser.parse_args()
+    if args.development_profile and args.operation != 'export':
+        parser.error('Development platform samples require the dedicated development reader')
     if args.hosted_lineage and args.side != 'sdk':
         parser.error('--hosted-lineage requires --side sdk')
     if args.operation == 'verify' and not (args.manifest and args.guest_report):

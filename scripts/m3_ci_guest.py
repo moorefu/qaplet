@@ -1,4 +1,6 @@
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import os
 from pathlib import Path, PurePosixPath
 import platform
@@ -6,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 from evidence_m3_native_provider import checked_identity, require
 from workflow_support import identity, read_json, write_json
@@ -15,6 +18,15 @@ ENDURANCE = ("single-lifecycle", "mixed")
 PUBLIC = ("public", "checkpoint", "mixed-c")
 PLATFORM = {"tty": "sdk", "platform-product": "product", "platform-oracle": "oracle"}
 DIFFERENTIAL = ("public", "signed-node")
+
+
+@contextmanager
+def timed(timings, name):
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        timings[name] = round(time.monotonic() - start, 6)
 
 
 def run(root, *arguments):
@@ -96,12 +108,14 @@ def path_mappings(cache, support, oracle, acquisition, runtime, libraries):
     return {"path_mappings": [{"source": source, "root": str(local)} for source, local in mappings.items()]}
 
 
-def exports(supply, oracle, acquisition, inputs, paths):
+def exports(supply, oracle, acquisition, inputs, paths, development_profile=None):
+    profile_args = ["--development-profile", development_profile] if development_profile else []
     node = "scripts/m3_guest_node.py"
     product = ["--supplier", supply / "sdk/build.json", "--distribution", supply / "sdk/artifacts"]
     hosted = [*product, "--hosted-lineage", supply / "lineage.json"]
     for lane in ENDURANCE:
-        yield lane, [node, "export-endurance", *product, "--endurance", supply / "endurance/report.json", "--lane", lane]
+        yield lane, [node, "export-endurance", *product, "--endurance", supply / "endurance/report.json", "--lane", lane,
+                     *profile_args]
     yield "public", [node, "export-contracts", *hosted, "--example-report", supply / "relocated/build.json",
                      "--example-host", supply / "relocated/artifacts/qaplet-node-example.com"]
     for lane, profile, folder in (("checkpoint", "checkpoint", "checkpoint-c"), ("mixed-c", "mixed", "resource-termination-c")):
@@ -112,7 +126,7 @@ def exports(supply, oracle, acquisition, inputs, paths):
     yield "signed-node", [node, "export-oracle", *signed]
     for lane, side in PLATFORM.items():
         args = [*hosted, "--tty-host", supply / "tty-c/build.json"] if side == "sdk" else product
-        yield lane, ["scripts/m3_guest_node_platform.py", "export", "--side", side, *args, *signed,
+        yield lane, ["scripts/m3_guest_node_platform.py", "export", "--side", side, *profile_args, *args, *signed,
                      "--npm-cache", inputs["npm_cache"], "--npm-report", inputs["npm_report"]["path"],
                      "--python-report", inputs["python_report"]["path"]]
 
@@ -140,10 +154,10 @@ def platform_manifest(manifest, bundle, inputs, supply):
     write_json(manifest, exported, exclusive=True)
 
 
-def run_guest(root, cache, manifest, report_ids):
+def run_guest(root, cache, manifest, development_profile=None):
     lane = manifest.parent.name
     report = manifest.with_name("guest.json")
-    watchdog = ["--timeout", "3600", "--long-lifecycle"] if lane == "single-lifecycle" else [
+    watchdog = ["--timeout", "3600", "--long-lifecycle"] if lane == "single-lifecycle" and not development_profile else [
         "--timeout", "600" if lane == "mixed" else "700"]
     selected = identity(manifest)
     commands = read_json(manifest)["commands"]
@@ -153,16 +167,27 @@ def run_guest(root, cache, manifest, report_ids):
     result = read_json(report)
     guest = result["guest"]
     require(result["report_kind"] == "arm64-guest" and result["status"] == "pass"
-            and result["manifest"] == selected == identity(manifest) and result["report_id"] not in report_ids
+            and result["manifest"] == selected == identity(manifest) and result["report_id"]
             and (guest["os"], guest["architecture"], guest["execution_mode"], guest["page_size"],
                  guest["page_size_alias"], guest["smaps_kib"]) == ("Linux", "aarch64", "emulated-system", 65536, 65536, 64)
             and [(case["case_id"], case["status"]) for case in result["cases"]]
             == [(command["case_id"], "pass") for command in commands], "Incomplete ARM64 guest execution for " + lane)
-    report_ids.add(result["report_id"])
-    return {"manifest": selected, "guest_report": identity(report)}
+    return result["report_id"], {"manifest": selected, "guest_report": identity(report)}
 
 
-def execute(root, staged, cache, support, output):
+def selected_inputs(cache, support, oracle, npm_cache, output):
+    differential = {"oracle_cache": str(oracle), "oracle_libraries": identity(support / "45-arm64-oracle-libraries.json"),
+                    "oracle_library_cache": str(cache / "node-oracle-arm64-20261031"),
+                    "guest_input_cache": str(cache / "inputs")}
+    inputs = {**differential, "npm_cache": str(npm_cache), "npm_report": identity(output / "npm/materialized.json"),
+              "python_cache": str(cache / "m3-python-arm64-20261031"),
+              "python_report": identity(support / "45-arm64-python-v2.json")}
+    return inputs, differential
+
+
+def execute(root, staged, cache, support, output, *, development_profile=None, timings=None, parallel=False):
+    require(development_profile in (None, "full"), "Unexpected guest validation profile")
+    timings = {} if timings is None else timings
     require(sys.platform == "linux" and platform.freedesktop_os_release()["ID"] == "ubuntu",
             "Full-system ARM64 guests require Ubuntu")
     root, staged, cache, support, output = map(Path, (root, staged, cache, support, output))
@@ -186,26 +211,36 @@ def execute(root, staged, cache, support, output):
     write_json(paths, path_mappings(cache, support, oracle, acquired, runtime, read_json(libraries)), exclusive=True)
     npm_cache = staged / "m3-npm-inputs/.cache/npm-m3-02"
     npm_report = output / "npm/materialized.json"
-    run(root, "scripts/npm_inputs.py", "materialize", "--cache", npm_cache,
-        "--output", output / "npm/materialized", "--report", npm_report)
+    with timed(timings, "npm"):
+        run(root, "scripts/npm_inputs.py", "materialize", "--cache", npm_cache,
+            "--output", output / "npm/materialized", "--report", npm_report)
     materialized = read_json(npm_report)
     require(materialized["status"] == "pass" and materialized["source_commit"] == source
             and all(materialized[key] == npm[key] for key in ("packages", "graph")),
             "Offline npm materialization differs from the selected source or acquisition")
-    differential = {"oracle_cache": str(oracle), "oracle_libraries": identity(libraries),
-                    "oracle_library_cache": str(cache / "node-oracle-arm64-20261031"),
-                    "guest_input_cache": str(cache / "inputs")}
-    inputs = {**differential, "npm_cache": str(npm_cache), "npm_report": identity(npm_report),
-              "python_cache": str(cache / "m3-python-arm64-20261031"), "python_report": identity(python_report)}
+    inputs, differential = selected_inputs(cache, support, oracle, npm_cache, output)
     manifests = {}
-    for lane, arguments in exports(supply, oracle, acquisition, inputs, paths):
+    for lane, arguments in exports(supply, oracle, acquisition, inputs, paths, development_profile):
         manifest = output / lane / "manifest.json"
-        run(root, *arguments, "--output", manifest.with_name("export.json") if lane in PLATFORM else manifest)
-        if lane in PLATFORM:
-            platform_manifest(manifest, runtime["bundle"], inputs, supply)
+        with timed(timings, "export/" + lane):
+            run(root, *arguments, "--output", manifest.with_name("export.json") if lane in PLATFORM else manifest)
+            if lane in PLATFORM:
+                platform_manifest(manifest, runtime["bundle"], inputs, supply)
         manifests[lane] = manifest
-    report_ids = set()
-    results = {lane: run_guest(root, cache, manifest, report_ids) for lane, manifest in manifests.items()}
+
+    def launch(name):
+        with timed(timings, "run/" + name):
+            return run_guest(root, cache, manifests[name], development_profile)
+
+    # Earlier serial boots populate the verified kernel cache. The paired boots
+    # use distinct lane directories, UUID initramfs builds and RAM-only guests.
+    paired = ("platform-product", "platform-oracle") if parallel else ()
+    completed = {name: launch(name) for name in manifests if name not in paired}
+    if paired:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            completed.update(zip(paired, pool.map(launch, paired), strict=True))
+    require(len({key for key, _ in completed.values()}) == len(manifests), "Duplicate guest report ID")
+    results = {name: result for name, (_, result) in completed.items()}
 
     def lanes(names):
         return {"lanes": {name: results[name] for name in names}}

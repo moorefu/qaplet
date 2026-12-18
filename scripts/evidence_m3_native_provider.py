@@ -71,7 +71,15 @@ def workflow_roles(repository, commit):
     if (TYPESCRIPT + TAIL in oracle or "typescript-artifact-id" in jobs["oracle-inputs"].get("outputs", {})
             or any(step.get("id") == "download-typescript" for step in jobs["native"]["steps"])):
         required_inputs += (TYPESCRIPT,)
-    for declarations, roles in ((supplier, SUPPLIES), (oracle, required_inputs), (native, (NATIVE, ORACLE))):
+    # New workflows acquire npm in supply for the preview. Historical workflows
+    # uploaded it from oracle-inputs. Bind the role to the reviewed job output.
+    npm = INPUTS[1]
+    moved = "npm-artifact-id" in jobs["supply"].get("outputs", {})
+    require(not moved or "npm-artifact-id" not in jobs["oracle-inputs"].get("outputs", {}),
+            "Ambiguous npm supply output")
+    owner, other = (supplier, oracle) if moved else (oracle, supplier)
+    require(owner[npm + TAIL] == 1 and not other[npm + TAIL], "Expected exactly one reviewed npm upload")
+    for declarations, roles in ((supplier, SUPPLIES), (oracle, set(required_inputs) - {npm}), (native, (NATIVE, ORACLE))):
         require(all(declarations[role + TAIL] == 1 for role in roles),
                 "Reviewed M3 workflow lacks unique required provider uploads")
     targets = jobs["native"]["strategy"]["matrix"]["include"]

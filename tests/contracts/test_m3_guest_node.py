@@ -15,6 +15,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 from foundation import ROOT
+import m3_guest_node as node
+import m3_guest_node_platform as platform
 from m3_guest_node import (ORACLE_LIBRARY_LOCK, ORACLE_LOCK, cached_oracle_binary, checked, export_endurance, export_oracle,
                            replay as replay_guest, replay_evidence,
                            replay_transport, verify_oracle_library_inventory)
@@ -24,6 +26,31 @@ from m3_guest_node_resources import export as export_resources
 
 
 class GuestNodeContract(unittest.TestCase):
+    def test_full_uses_distinct_measured_commands_and_no_long_watchdog(self):
+        for lane, mode, short, long in (("single-lifecycle", "lifecycle", 10, 1000), ("mixed", "mixed", 12, 100)):
+            for profile, expected in (("full", short), (None, long)):
+                command, = node.endurance_commands(lane, profile)
+                self.assertEqual(command["case_id"], f"m3-{mode}-{expected}")
+                self.assertEqual(command["argv"][-3:], [mode, str(expected), "0"])
+                self.assertEqual(command["timeout_seconds"] > 300, expected == 1000)
+        for lane, profile in (("lifecycle-01", "full"), ("unbatched", "full"), ("mixed", "fast")):
+            with self.assertRaises(ValueError):
+                node.endurance_catalog(lane, profile)
+
+    def test_development_platform_catalog_has_live_paired_cases_and_ownership(self):
+        ids = {}
+        for side in ("product", "oracle"):
+            full = platform.commands([], side, "full")
+            self.assertTrue(all(row in platform.commands([], side) for row in full))
+            self.assertEqual(full[0]["case_id"], "m3-platform-setup")
+            ids[side] = {row["case_id"].removesuffix("-" + side) for row in full[1:]}
+            self.assertNotIn("m3-clack-long-wait", ids[side])
+            self.assertIn("m3-clack-long-wait-" + side, {row["case_id"] for row in platform.commands([], side)})
+        self.assertEqual(ids["product"] - ids["oracle"], {"m3-tty-stream-close"})
+        self.assertEqual(ids["oracle"], {"m3-tty-unicode", "m3-tty-signal-term", "m3-permission-permissions",
+                         "m3-permission-metadata-permissions", "m3-commander-transform-files",
+                         "m3-commander-denied-destination", "m3-clack-success"})
+
     def test_guest_commander_imports_only_from_the_selected_observer_bundle(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
