@@ -12,7 +12,7 @@ import qjb_embed
 from foundation import ROOT
 
 
-def build(output):
+def build(output, *, m4=False):
     import crypto_sha256
     import sdk
     from workflow_support import workspace
@@ -39,14 +39,25 @@ def build(output):
                  "-I" + str(engine), "-I" + str(ROOT / "include"), "-I" + str(ROOT / "src"),
                  "-I" + str(ROOT), f"-ffile-prefix-map={ROOT}=qaplet",
                  f"-ffile-prefix-map={engine}=quickjs"]
-        crypto_sha256.inputs()
+        provider = []
+        if m4:
+            import m4_provider
+            options, provider = m4_provider.build(work, cache, tree)
+            flags.extend([*options, "-DQAPLET_M4_TLS", "-DQAPLET_TCP_M2"])
+        else:
+            crypto_sha256.inputs()
         sources = [ROOT / p for p in sdk.RECIPE
                    if p.startswith("src/") and p.endswith(".c") and p != "src/cli.c"]
         sources.extend(engine / name for name in ape.SOURCES)
         sources.extend(ROOT / "src" / name for name in
                        ("qjb_index.c", "qjb_mount.c", "qjb_app.c", "qjb_verify.c", "crypto_sha256.c"))
         vendor = crypto_sha256.VENDOR
-        sources.extend(vendor / name for name in ("sha256.c", "zeroize.c", "notice.c"))
+        if m4:
+            sources.extend(ROOT / "src" / name for name in
+                           ("crypto_provider.c", "tcp_transport.c", "tcp_client.c", "dns_lookup.c",
+                            "dns_work.c", "tls_client.c"))
+        else:
+            sources.extend(vendor / name for name in ("sha256.c", "zeroize.c", "notice.c"))
         objects = []
         for path in sources:
             obj = work / (path.stem + ".o")
@@ -58,6 +69,15 @@ def build(output):
             objects.append(obj)
         archive = work / "runtime.a"
         ape.run(report, logs, "archive", [tree / "bin/cosmoar", "rcsD", archive, *objects], 120, work, env)
+        if m4:
+            probe = work / "tls_main.o"
+            ape.run(report, logs, "tls-probe",
+                    [tree / "bin/cosmocc", *flags, "-c", ROOT / "tests/native/tls_client.c", "-o", probe],
+                    180, work, env)
+            ape.link_portable(args, report, logs, tree, helpers, "tls-client",
+                              [probe, archive], output / "tls-client.com", work, env,
+                              libraries=(*provider, "-lm", "-lpthread"))
+            ape.headers(output / "tls-client.com", ())
         for name, options in (("qaplet", []), ("app-host", ["-DQAPLET_PORTABLE_APP"])):
             obj = work / (name + ".o")
             binary = work / (name + ".com")
@@ -69,7 +89,7 @@ def build(output):
             link_tmp.mkdir()
             ape.link_portable(args, report, logs, tree, helpers, name, [obj, archive], binary, work,
                               dict(env, TMPDIR=str(link_tmp)),
-                              libraries=("-Wl,--wrap=WinMain", "-lm", "-lpthread"))
+                              libraries=("-Wl,--wrap=WinMain", *provider, "-lm", "-lpthread"))
             ape.headers(binary, ())
             for arch, suffix in (("x86_64", "*.com.dbg.map"), ("aarch64", "*.aarch64.elf.map")):
                 maps = list(link_tmp.glob(suffix))
@@ -96,6 +116,7 @@ def main():
     if (ROOT / "src/qjb_app.c").is_file():
         producer = commands.add_parser("build", help="Build both hosts with pinned inputs from .cache")
         producer.add_argument("-o", "--output", type=Path, required=True, help="New output directory")
+        producer.add_argument("--m4-provider", action="store_true", help="Opt in to the private M4 candidate and TLS probe")
     compiler = commands.add_parser("compile", help="Embed into the supplied trusted app-host.com")
     compiler.add_argument("package", type=Path)
     compiler.add_argument("--host", type=Path, required=True)
@@ -103,7 +124,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "build":
-            build(args.output)
+            build(args.output, m4=args.m4_provider)
         else:
             compile_app(args.host, args.package, args.output)
     except (OSError, RuntimeError, ValueError, qjb.QjbError, ape.BuildError) as exc:

@@ -72,7 +72,7 @@ def build(output, cache, tree):
             if not arch.is_file() or not arch.stat().st_size:
                 raise ValueError(f"Missing provider archive: {arch}")
     return [*FLAGS, "-DQAPLET_PSA_PROVIDER", f"-I{src}/include",
-            f"-I{src}/tf-psa-crypto/include"], libs
+            f"-I{src}/tf-psa-crypto/include", f"-I{src}/tf-psa-crypto/drivers/builtin/include"], libs
 
 
 if __name__ == "__main__":
