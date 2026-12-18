@@ -297,6 +297,7 @@ def main():
         parser.add_argument("--" + name, type=Path)
     parser.add_argument("--page-size", type=int, choices=(4096, 65536), default=65536)
     parser.add_argument("--expected-commit")
+    parser.add_argument("--github-output", type=Path)
     sdk.validation_options(parser, ("full", "qualification"))
     parser.add_argument("--controlled-probe", action="store_true")
     parser.add_argument("--report", type=Path, required=True)
@@ -339,6 +340,11 @@ def main():
         print(json.dumps({"status": "fail", "reason": str(error), "validation_reason": report.get("reason"),
                           "evidence_verified": False, "report_written": False}))
         return 1
+    if args.github_output and report["status"] == "pass":
+        if args.operation != "import" or not args.plan_id or not report["evidence_verified"]:
+            return 1
+        with args.github_output.open("a", encoding="utf-8") as output:
+            output.write("sdk_plan_id=" + args.plan_id + "\n")
     print(json.dumps({**{key: report[key] for key in ("status", "reason", "scope", "evidence_verified", "release_ready")}, "report_written": True}))
     return {"pass": 0, "fail": 1, "blocked": 2}[report["status"]]
 

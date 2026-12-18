@@ -19,7 +19,7 @@
 
 - 统一计划绑定实际 Git 变更、双亲、受验树、工作流字节、锁、run 和 attempt。新增敏感路径、删除、改名和类型变化保守升级。缺失身份直接阻断。计划本身的 execution_status 是 not_run。
 - Linux 和 Windows x64 使用 `m3_groups.LANES` 的实际选组。开发 Full 分别执行 40 条，Darwin 两端各 16 条，Linux ARM64 8 条。后者保留启动、原生 C、Buffer 与对齐样本。Darwin 保留文件、进程、终端、信号及原生消费者。各组精确清单和排除项见 `target_lanes` 和 `groups.json`。资格保留完整原生矩阵。没有合格向量时执行签名 Node 现场对照。
-- M0 原生启动与 M3 并行。M0 按 ARM64 原生页大小补缺，开发 SDK 64 KiB 运行 25 条，资格保留 241 条和独立超时约束。开发原生 SDK 排除 lifetime、m2-process-js-cycles、m3-cjs 三个固定长循环，短样不能满足旧矩阵。M3 Guest 单独核验 65536 页、生命周期、混合、公用 API、checkpoint、mixed-c、参考端、终端及产品差异。
+- M0 原生启动与 M3 并行。M0 按 ARM64 原生页大小补缺，开发 Full 另外强制核对 64 KiB SDK 导入凭据。开发 SDK 64 KiB 运行 25 条，资格保留 241 条和独立超时约束。开发原生 SDK 排除 lifetime、m2-process-js-cycles、m3-cjs 三个固定长循环，短样不能满足旧矩阵。M3 Guest 单独核验 65536 页、生命周期、混合、公用 API、checkpoint、mixed-c、参考端、终端及产品差异。
 - M3 的 supply 和 oracle-inputs 完成后，early-guest 与原生消费者并行。pr-replay 重新取得原件，核对 Guest 绑定和结果，Qualification 继续独立复核五端。按实际目标分别记录时间。默认单进程严格回读，独立比较可在 `evidence_m3_native.py` 使用 `--replay-workers 2`，每次指定新输出目录。没有足够实测收益不扩大并发。
 - 只读缓存、开发输出、资格原件和发行结论分开。必要项缺失、取消、失配或拒绝均阻断。开发通过不能消除资格欠项，任何档位都保持 `release_ready=false`。Windows Offline Trial 保留自己的候选身份和网络限制。
 
@@ -163,7 +163,7 @@ python scripts/m3_ci.py groups --groups files --supply out/m3-ci/supply --commit
 - Full offline pair/refusal/seal 位于独立 `offline-rebuild`，和 native consumer 并行，Core仍等待其原件。不同运行独立保留，Fast、Targeted、Full、RC 和手工作业均不自动取消前一次验证。
 - foundation、workflow-tools、SCM、Job 仍共享作用域决策。M0 无路径过滤，调用同提交的 M3 可复用工作流，不再另起一次 M3 push。Integration 仅构建一次 M3 供件，Qualification 保留独立 Portable Build。
 
-M0 保留 `build` 作为 always 最终检查。选中 M3 时，`m3-gate` 与 build 从实际事件、检出提交和锁重新计算选择，核对输出并传递同一 plan_id。选中 Job 非成功、缺少所需供应 ID、Full 缺离线或 Core 等均不通过。page-gap 按真实缺口判定。用 `ci_tiers.py gate` 或 `m3-gate` 加 `--needs-json FILE --commit TESTED_SHA` 和相同事件参数离线复验。使用原检出和原事件，PR 传被测合并 SHA。复验只判给定数据，不认证来源。
+M0 保留 `build` 作为 always 最终检查。选中 M3 时，`m3-gate` 与 build 从实际事件、检出提交和锁重新计算选择，核对输出并传递同一 plan_id。选中 Job 非成功、缺少所需供应 ID、Full 缺离线或 Core 等均不通过。page-gap 按真实缺口判定。用 `ci_tiers.py gate` 或 `m3-gate` 加 `--needs-json FILE --commit TESTED_SHA` 和原事件名称、ref 离线复验。托管运行必须用 `--event-json` 选择留存的 `plan.json`，以重算原事件、运行编号与 attempt 绑定，并在实际受验提交的干净检出核对树。单独的事件 JSON 缺少托管身份，不能重现托管门禁。PR 传被测合并 SHA。复验只判给定数据，不认证来源。
 
 Targeted 的每个选中平台在原件上传成功后回读本机 `groups.json`、各 lane 收据及 Ubuntu 供件清单。摘要绑定被测提交、计划、组、运行与 attempt、供件 ID、原件归档 ID 和 SHA-256。摘要文件的 SHA-256 写入制品名。`m3-gate` 只下载本次摘要，每件独立解包，并以只读 Actions 权限核对当前运行的制品目录。PR 目录中的 head 与计划中的 PR head 对照，收据则绑定实际检出的合并提交。每端必须有且仅有一份匹配的摘要。原件缺失、混用 attempt 或身份不符均阻断，不重复执行产品验证。仅重跑失败作业若缺少本次供件或其他平台摘要，需重跑整个工作流。离线复验时在 `--needs-json` 文件旁放置完整目录 `artifacts.json` 和保留制品名子目录的 `m3-summaries/`，并设置原始 `GITHUB_RUN_ID` 和 `GITHUB_RUN_ATTEMPT`。
 

@@ -2,6 +2,8 @@
 """Profile dispatch and development evidence must remain separate from qualification."""
 from pathlib import Path
 import json
+import os
+from unittest.mock import patch
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -48,6 +50,31 @@ class Policy(unittest.TestCase):
                 self.assertEqual(plan["scheduled_workloads"]["soak-1h"], "not_run")
                 self.assertEqual(plan["scheduled_workloads"]["benchmark"], "not_run")
 
+    def test_hosted_gate_replay_requires_the_original_tree_and_attempt(self):
+        event = self.args.event_json
+        event.write_text('{"inputs":{"tier":"qualification"}}', encoding="utf-8")
+        self.args.changed_paths = None
+        self.args.event_name = "workflow_dispatch"
+        tree = "56" * 20
+
+        def revision(root, cmd, name):
+            return (tree if name == "HEAD^{tree}" else self.args.commit).encode()
+
+        with patch.object(tiers, "git_read", side_effect=revision):
+            with patch.dict(os.environ, GITHUB_EVENT_PATH=str(event), GITHUB_ACTIONS="true",
+                            GITHUB_RUN_ID="147", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA=self.args.commit,
+                            GITHUB_REPOSITORY="owner/project"):
+                hosted = tiers.plan(self.args)
+            with patch.dict(os.environ, GITHUB_ACTIONS="false"):
+                self.assertNotEqual(tiers.plan(self.args)["plan_id"], hosted["plan_id"])
+                event.write_text(json.dumps(hosted), encoding="utf-8")
+                self.assertEqual(tiers.plan(self.args, allow_replay=True)["plan_id"], hosted["plan_id"])
+                for key in ("tree", "GITHUB_RUN_ATTEMPT"):
+                    altered = dict(hosted["run_context"], **{key: "1"})
+                    event.write_text(json.dumps(dict(hosted, run_context=altered)), encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        tiers.plan(self.args, allow_replay=True)
+
     def test_full_is_never_reinterpreted(self):
         for name, profile, counts in (("fast", "fast", (3, 3)), ("integration", "integration", (5, 6)),
                                       ("development-full", "full", (10, 12)), ("full", "qualification", (1000, 100)),
@@ -72,6 +99,8 @@ class Policy(unittest.TestCase):
         jobs["m3"]["outputs"] = {"plan_id": result["plan_id"]}
         jobs["page-plan"]["outputs"] = {"needs_guest": "true"}
 
+        jobs["arm64-page-gaps"]["outputs"] = {"sdk_plan_id": result["plan_id"]}
+
         def gate():
             self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
             return tiers.required_gate(self.args)
@@ -85,6 +114,13 @@ class Policy(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     gate()
             jobs[name]["result"] = "success"
+        jobs["page-plan"]["outputs"]["needs_guest"] = "false"
+        with self.assertRaisesRegex(ValueError, "64 KiB"):
+            gate()
+        jobs["page-plan"]["outputs"]["needs_guest"] = "true"
+        jobs["arm64-page-gaps"]["outputs"]["sdk_plan_id"] = "a different plan"
+        with self.assertRaisesRegex(ValueError, "64 KiB"):
+            gate()
         jobs["tier-plan"]["outputs"]["validation_profile"] = "qualification"
         with self.assertRaises(ValueError):
             gate()

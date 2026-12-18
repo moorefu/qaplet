@@ -370,15 +370,9 @@ def node_groups(path):
     return set()
 
 
-# The opt-in preview is built separately from the default SDK. Only these
-# existing, single-module inputs have corresponding two-host checks.
-CRYPTO_INPUTS = {"src/node_crypto.js", "src/node_crypto_source.h", "scripts/embed_builtins.py",
-                 "src/builtins.json", "tests/contracts/test_embed_builtins.py",
-                 "tests/fixtures/node-crypto/hash.mjs", "tests/fixtures/node-crypto/aliases.cjs",
-                 "tests/fixtures/node-crypto/vectors.mjs", "tests/fixtures/node-crypto/crypto.cjs",
-                 "tests/fixtures/node-crypto/subset.cjs"}
-CRYPTO_NATIVE = {"src/crypto_sha256.c", "src/crypto_sha256.h", "src/node_crypto.c", "src/node_crypto.h",
-                 "src/builtin_factory.h", "tests/native/builtin_factory.c", "tests/oracle/crypto-factory.mjs"}
+# The CI branch carries no product preview registration. A product that
+# opts in must also supply its builder, fixtures and exact launch contract.
+from ci_preview import INPUTS as CRYPTO_INPUTS, NATIVE as CRYPTO_NATIVE
 
 
 def classify(paths):
@@ -402,19 +396,19 @@ def classify(paths):
             continue
         windows_only &= path in WINDOWS_PATHS
         affected = node_groups(path)
-        if path in shared or path in ("examples/SDK-README.md", "scripts/ci_tiers.py", "Makefile",
+        if path.startswith(".github/workflows/") or path in shared or path in ("examples/SDK-README.md", "scripts/ci_tiers.py", "Makefile",
                                       ".github/actions/ci-scope/action.yml") or path.startswith(
                 ("toolchains/", "patches/", "guests/", "third_party/")):
             scopes = dict.fromkeys(scopes, True)
             rank = max(rank, 3)
             reasons.append("toolchain/build/ABI dependency")
             groups.update(("engine", "sdk"))
-        elif path in CRYPTO_INPUTS:
+        elif path in CRYPTO_INPUTS or path in ("src/builtins.json", "scripts/embed_builtins.py"):
             scopes["m0"] = True
             groups.update(("engine", "modules", "buffer-stream"))
             rank = max(rank, 3 if path == "scripts/embed_builtins.py" else 2 if path == "src/builtins.json" else 1)
-            reasons.append("embedded crypto factory and opt-in preview")
-        elif path in CRYPTO_NATIVE or path == "src/modules.c":
+            reasons.append("registered optional application or builtin infrastructure")
+        elif path in CRYPTO_NATIVE or path in ("src/crypto_sha256.c", "src/crypto_sha256.h", "src/modules.c"):
             scopes["m0"] = True
             rank = 3
             groups.update(("engine", "modules", "sdk", "endurance"))
@@ -516,7 +510,14 @@ def plan(args, *, allow_replay=False):
             require(commit == event["after"], "Wrong push checkout")
         result["run_context"] = dict(context, tree=git_read(ROOT, "rev-parse", "HEAD^{tree}").decode().strip())
     elif retained and "run_context" in source:
-        result["run_context"] = source["run_context"]
+        context = source["run_context"]
+        require(isinstance(context, dict) and commit and git_read(
+            ROOT, "rev-parse", "HEAD").decode().strip() == commit and
+            context.get("tree") == git_read(ROOT, "rev-parse", "HEAD^{tree}").decode().strip(),
+            "Retained plan requires its exact tested checkout and tree")
+        require(all(re.fullmatch("[1-9][0-9]*", context.get(k, "")) for k in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+                and context.get("GITHUB_REPOSITORY"), "Missing retained run identity")
+        result["run_context"] = context
     result["plan_id"] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
     if retained:
         require(result["plan_id"] == source.get("plan_id"), "Recomputed plan_id differs from retained plan")
@@ -550,7 +551,7 @@ def decision(args, event, commit, retained_base=None):
         reason = "scheduled or release candidate Full"
         scopes["m0"] = True
         windows_only = False
-        mode = "native"
+        mode = "functional" if tag else "native"
     elif name == "pull_request":
         stage = "integration"
         tier = {3: "full", 2: "cross"}.get(risk, "integration") if scopes["m0"] else "fast"
@@ -997,7 +998,7 @@ def check_tier_transport(workflow):
         "python scripts/arm64_guest.py run --sdk-64k --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json"
         f" --timeout {SDK_64K_RUN_TIMEOUT} --command-timeout 60 --report out/page-gaps/${{{{ matrix.page_size }}}}/sdk/guest.json",
         "python scripts/arm64_guest.py run --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --timeout 600 --command-timeout 30 --report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json",
-        "python scripts/sdk_guest.py import --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --guest-report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json --report out/page-gaps/${{ matrix.page_size }}/sdk/import.json" + SDK_PLAN_ARGS],
+        "python scripts/sdk_guest.py import --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --guest-report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json --report out/page-gaps/${{ matrix.page_size }}/sdk/import.json" + SDK_PLAN_ARGS + ' --github-output "$GITHUB_OUTPUT"'],
         "Full must execute and independently import the actual changed SDK on the missing locked 64K kernel")
     require([step.get("if") for step in sdk_guest] == [
         "${{ !cancelled() && matrix.page_size == 65536 }}",
@@ -1005,6 +1006,10 @@ def check_tier_transport(workflow):
         "${{ !cancelled() && matrix.page_size == 65536 && needs.tier-plan.outputs.validation_profile == 'full' }}",
         "${{ !cancelled() && matrix.page_size == 65536 }}"],
             "SDK guest execution must preserve native-first missing-64K selection and retain failures")
+    require(page_gaps.get("outputs") == {"sdk_plan_id": "${{ steps.sdk-import.outputs.sdk_plan_id }}"}
+            and sdk_guest[-1].get("id") == "sdk-import"
+            and any(step.get("run") == "python scripts/startup.py page-gaps --input-report out/native-arm64/startup.json --github-output \"$GITHUB_OUTPUT\" --report out/page-plan/plan.json --sdk-scope \"${{ needs.tier-plan.outputs.validation_profile }}\""
+                    for step in jobs["page-plan"]["steps"]), "The mandatory SDK sample must reach build")
     core = jobs["full-core"]
     require(core.get("needs") == ["tier-plan", "portable-build", "native-startup", "arm64-page-gaps", "startup-matrix", "offline-rebuild"] and core.get("runs-on") == "ubuntu-24.04", "Full Core must await all selected same-commit jobs including offline evidence")
     require([step["run"] for step in core["steps"] if "run" in step] == [
@@ -1215,6 +1220,9 @@ def required_gate(args):
         selected.append("page-plan")
         needs_guest = results["page-plan"].get("outputs", {}).get("needs_guest")
         require(needs_guest in ("true", "false"), "Actual Full page-gap selection required")
+        if selection["validation_profile"] == "full":
+            require(needs_guest == "true" and results["arm64-page-gaps"].get("outputs", {}).get(
+                "sdk_plan_id") == selection["plan_id"], "Missing independently verified development SDK 64 KiB evidence")
         if needs_guest == "true":
             selected.append("arm64-page-gaps")
     failed = [name for name in selected if results[name].get("result") != "success"]

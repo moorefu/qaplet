@@ -59,10 +59,13 @@ class EfficiencyContract(unittest.TestCase):
     def test_actual_private_paths_and_unknown_service_names_preserve_dependency_boundaries(self):
         for path in ("apps/svc/probes/scm_main.c", "apps/svc/probes/scm_callbacks.c",
                      "apps/svc/probes/scm_abi.h", "scripts/svc_scm_windows.py",
-                     "tests/contracts/test_svc_scm.py", ".github/workflows/svc-scm.yml"):
+                     "tests/contracts/test_svc_scm.py"):
             with self.subTest(path=path):
                 self.assertEqual(self.plan([path])["workflow_scope"], {"m0": False,
                     "foundation": False, "svc_scm": True, "svc_job": False, "workflow_tools": False})
+        for job in ("svc-scm", "svc-job", "foundation"):
+            value = self.plan([".github/workflows/" + job + ".yml"], "pull_request")
+            self.assertTrue(value["run_full"] and value["workflow_scope"][job.replace("-", "_")])
         for path in ("apps/svc/probes/job_probe.c", "scripts/svc_job_windows.py",
                      "tests/contracts/fixtures/svc-job-missing-export.json"):
             with self.subTest(path=path):

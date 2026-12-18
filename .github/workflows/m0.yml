@@ -480,7 +480,7 @@
         {
           "name": "Compute only missing measured page configurations",
           "id": "plan",
-          "run": "python scripts/startup.py page-gaps --input-report out/native-arm64/startup.json --github-output \"$GITHUB_OUTPUT\" --report out/page-plan/plan.json"
+          "run": "python scripts/startup.py page-gaps --input-report out/native-arm64/startup.json --github-output \"$GITHUB_OUTPUT\" --report out/page-plan/plan.json --sdk-scope \"${{ needs.tier-plan.outputs.validation_profile }}\""
         },
         {
           "if": "${{ always() }}",
@@ -634,7 +634,8 @@
         {
           "name": "Independently verify the SDK 64K serial semantics and byte identities",
           "if": "${{ !cancelled() && matrix.page_size == 65536 }}",
-          "run": "python scripts/sdk_guest.py import --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --guest-report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json --report out/page-gaps/${{ matrix.page_size }}/sdk/import.json --validation-profile \"${{ needs.tier-plan.outputs.validation_profile }}\" --plan-id \"${{ needs.tier-plan.outputs.plan_id }}\""
+          "run": "python scripts/sdk_guest.py import --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --guest-report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json --report out/page-gaps/${{ matrix.page_size }}/sdk/import.json --validation-profile \"${{ needs.tier-plan.outputs.validation_profile }}\" --plan-id \"${{ needs.tier-plan.outputs.plan_id }}\" --github-output \"$GITHUB_OUTPUT\"",
+          "id": "sdk-import"
         },
         {
           "name": "Download identical M2 probe bytes for the missing 64K target",
@@ -706,7 +707,10 @@
             "retention-days": 7
           }
         }
-      ]
+      ],
+      "outputs": {
+        "sdk_plan_id": "${{ steps.sdk-import.outputs.sdk_plan_id }}"
+      }
     },
     "startup-matrix": {
       "needs": [
