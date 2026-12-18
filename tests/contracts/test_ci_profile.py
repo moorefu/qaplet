@@ -270,9 +270,20 @@ class Profile(unittest.TestCase):
                             import m3_ci
                             path.parent.mkdir(parents=True)
                             files = record["crypto_preview"] = {"app-host.com": dict(sha256="1" * 64)}
+                            prefix = []
+                            if target == "win-x64":
+                                record["loader"] = dict(status="not_applicable", route="Windows PE CreateProcess")
+                            else:
+                                loader = root / "supply/ape-x86_64.elf"
+                                loader.write_bytes(b"fixture")
+                                record["loader"] = dict(identity(loader), os="Linux", arch="x86_64")
+                                prefix = [str(loader.resolve())]
+                            cwd = path.parent.resolve()
                             for number, (app, output) in enumerate(m3_ci.CRYPTO_APPS.items(), 2):
-                                files[app] = dict(path=app, sha256=str(number) * 64,
-                                                  command=dict(argv=[app], exit_code=0, timed_out=False))
+                                cmd = dict(argv=[*prefix, app], cwd=str(cwd), exit_code=0, timed_out=False,
+                                           timeout_seconds=30, stdout_log=str(cwd / (app + ".stdout.log")),
+                                           stderr_log=str(cwd / (app + ".stderr.log")))
+                                files[app] = dict(path=app, sha256=str(number) * 64, command=cmd)
                                 (path.parent / (app + ".stdout.log")).write_bytes(output.encode())
                                 (path.parent / (app + ".stderr.log")).touch()
                             manifest = root / "supply/crypto.sha256"
@@ -420,8 +431,11 @@ class Profile(unittest.TestCase):
         checks = receipt["crypto_preview"]
         app = checks["hash.mjs.com"]
         with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_SHA=plan["commit"], RUNNER_OS="Linux", RUNNER_ARCH="X64"):
-            for change in ({}, {**checks, "hash.mjs.com": dict(app, sha256="0" * 64)},
-                           {**checks, "hash.mjs.com": dict(app, command=dict(app["command"], exit_code=1))}):
+            cases = [{}, {**checks, "hash.mjs.com": dict(app, sha256="0" * 64)}]
+            for fields in (dict(exit_code=1), dict(argv=["other-program", app["path"]]), dict(cwd="other"),
+                           dict(stdout_log="other"), dict(stderr_log="other"), dict(timed_out=True)):
+                cases.append({**checks, "hash.mjs.com": dict(app, command=dict(app["command"], **fields))})
+            for change in cases:
                 write_json(lane, dict(receipt, crypto_preview=change))
                 report["lanes"]["engine/startup"]["receipt"] = identity(lane)
                 write_json(groups, report)

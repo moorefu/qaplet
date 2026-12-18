@@ -52,6 +52,18 @@ def lanes(groups):
 def check_crypto(receipt, output, expected):
     from m3_ci import CRYPTO_APPS
 
+    output = output.resolve()
+    loader = receipt.get("loader", {})
+    if receipt["target"] == "win-x64":
+        require(loader == {"status": "not_applicable", "route": "Windows PE CreateProcess"},
+                "Wrong Crypto Windows launch route")
+        prefix = []
+    else:
+        require(receipt["target"] == "linux-x64" and loader.get("os") == "Linux"
+                and loader.get("arch") == "x86_64" and loader.get("path"), "Missing Crypto Linux loader")
+        observed = identity(loader["path"])
+        require(observed.items() <= loader.items(), "Wrong Crypto loader identity")
+        prefix = [loader["path"]]
     checks = receipt.get("crypto_preview", {})
     names = ("app-host.com", *CRYPTO_APPS)
     require(set(checks) == set(names), "Incomplete Crypto executions")
@@ -60,10 +72,14 @@ def check_crypto(receipt, output, expected):
     for name, value in CRYPTO_APPS.items():
         app = checks[name]
         cmd = app.get("command", {})
+        stdout = output / (name + ".stdout.log")
+        stderr = output / (name + ".stderr.log")
         require(cmd.get("timed_out") is False and type(cmd.get("exit_code")) is int and cmd["exit_code"] == 0
-                and cmd.get("argv") and cmd["argv"][-1] == app["path"] and Path(app["path"]).name == name
-                and (output / (name + ".stdout.log")).read_bytes().splitlines() == [value.encode("ascii")]
-                and not (output / (name + ".stderr.log")).stat().st_size, "Failed Crypto execution " + name)
+                and cmd.get("argv") == [*prefix, app["path"]] and Path(app["path"]).name == name
+                and cmd.get("cwd") == str(output) and cmd.get("stdout_log") == str(stdout)
+                and cmd.get("stderr_log") == str(stderr) and cmd.get("timeout_seconds") == 30
+                and stdout.read_bytes().splitlines() == [value.encode("ascii")]
+                and not stderr.stat().st_size, "Failed Crypto execution " + name)
 
 
 def summarize(root, jobs, target, runner, archive_id, archive_digest):
