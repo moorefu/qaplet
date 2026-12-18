@@ -214,7 +214,8 @@ class StartupReuseContract(unittest.TestCase):
                 try:
                     # The synthetic provider owns its run identity, including on hosted reruns.
                     env = dict(os.environ, GITHUB_TOKEN='must-not-reach-loopback',
-                               GITHUB_RUN_ID='23', GITHUB_RUN_ATTEMPT='2' if mode == 'previous-attempt' else '1')
+                               GITHUB_RUN_ID='23' if mode == 'previous-attempt' else '25',
+                               GITHUB_RUN_ATTEMPT='2' if mode == 'previous-attempt' else '1')
                     process = subprocess.run([sys.executable, str(ROOT / 'scripts/local_check.py'), '--profile', 'engine',
                         '--reuse-only', '--reuse-actions', '--reuse-repository', 'owner/repo',
                         '--reuse-api-base', 'http://127.0.0.1:' + str(server.server_port), '--expected-commit', commit,
