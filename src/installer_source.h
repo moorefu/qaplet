@@ -319,7 +319,7 @@ static const builtin_factory install_codec_factory = {
   "qaplet:compression", "<qaplet:compression>", install_codec_source, sizeof install_codec_source - 1,
   install_codec_args, 5, install_codec_exports, 2
 };
-/* src/install_archive.js | 5400 bytes | d314e5bf8615cd9f95d9c5d9c59fcb08788a82d76b63bb44bea95aa45e46e568 */
+/* src/install_archive.js | 5496 bytes | 46fbfea6eda0f67510e8eda0ea74b99b6b0625ac89e775b1416ba6a00083672e */
 static const char install_archive_source[] =
   "// SPDX-License-Identifier: MIT\012"
   "((walk, fs) => {\012"
@@ -396,6 +396,19 @@ static const char install_archive_source[] =
   "      if (onEntry) onEntry({name, type, size, target, mode});\012"
   "      checkSignal();\012"
   "    }\012"
+  "    function validateLinks() {\012"
+  "      for (let i = 0; i < links.length; ++i) {\012"
+  "        let link = links[i];\012"
+  "        for (let depth = 0; link.type === 'symlink'; depth++) {\012"
+  "          const next = get(paths, lower(link.to));\012"
+  "          if (depth >= 32 || !next || next.name !== link.to)\012"
+  "            throw new Error('Unresolved archive link');\012"
+  "          link = next;\012"
+  "        }\012"
+  "      }\012"
+  "      checkSignal();\012"
+  "      if (dest !== null) verifyOwner(dest);\012"
+  "    }\012"
   "    checkSignal();\012"
   "    let owner;\012"
   "    function verifyOwner(path) {\012"
@@ -415,18 +428,8 @@ static const char install_archive_source[] =
   "        verifyOwner(canonical);\012"
   "        dest = canonical;\012"
   "      }\012"
-  "      const actual = walk(input, dest, allowSymlinks, accept, sha256);\012"
+  "      const actual = walk(input, dest, allowSymlinks, accept, sha256, validateLinks);\012"
   "      if (sha256 !== undefined && actual !== sha256) throw new Error('Archive SHA-256 mismatch');\012"
-  "      for (let i = 0; i < links.length; ++i) {\012"
-  "        let link = links[i];\012"
-  "        for (let depth = 0; link.type === 'symlink'; depth++) {\012"
-  "          const next = get(paths, lower(link.to));\012"
-  "          if (depth >= 32 || !next || next.name !== link.to)\012"
-  "            throw new Error('Unresolved archive link');\012"
-  "          link = next;\012"
-  "        }\012"
-  "      }\012"
-  "      checkSignal();\012"
   "      if (dest !== null) verifyOwner(dest);\012"
   "      return {entries, bytes, files, directories, links:links.length, sha256:actual};\012"
   "    } catch (error) {\012"
@@ -448,7 +451,7 @@ static const char install_archive_source[] =
   "})\012";
 extern JSValue install_archive_walk(JSContext *, JSValueConst, int, JSValueConst *);
 static const builtin_argument install_archive_args[] = {
-  {"walk", install_archive_walk, 5},
+  {"walk", install_archive_walk, 6},
   {"fs", NULL, -1},
 };
 static const char *const install_archive_exports[] = {"inspectSync", "extractSync"};

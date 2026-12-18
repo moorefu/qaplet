@@ -73,6 +73,19 @@
       if (onEntry) onEntry({name, type, size, target, mode});
       checkSignal();
     }
+    function validateLinks() {
+      for (let i = 0; i < links.length; ++i) {
+        let link = links[i];
+        for (let depth = 0; link.type === 'symlink'; depth++) {
+          const next = get(paths, lower(link.to));
+          if (depth >= 32 || !next || next.name !== link.to)
+            throw new Error('Unresolved archive link');
+          link = next;
+        }
+      }
+      checkSignal();
+      if (dest !== null) verifyOwner(dest);
+    }
     checkSignal();
     let owner;
     function verifyOwner(path) {
@@ -92,18 +105,8 @@
         verifyOwner(canonical);
         dest = canonical;
       }
-      const actual = walk(input, dest, allowSymlinks, accept, sha256);
+      const actual = walk(input, dest, allowSymlinks, accept, sha256, validateLinks);
       if (sha256 !== undefined && actual !== sha256) throw new Error('Archive SHA-256 mismatch');
-      for (let i = 0; i < links.length; ++i) {
-        let link = links[i];
-        for (let depth = 0; link.type === 'symlink'; depth++) {
-          const next = get(paths, lower(link.to));
-          if (depth >= 32 || !next || next.name !== link.to)
-            throw new Error('Unresolved archive link');
-          link = next;
-        }
-      }
-      checkSignal();
       if (dest !== null) verifyOwner(dest);
       return {entries, bytes, files, directories, links:links.length, sha256:actual};
     } catch (error) {

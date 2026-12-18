@@ -22,7 +22,16 @@ enum {
   MAX_FILE = 64 << 20, MAX_ENTRIES = INSTALL_TREE_LIMIT, MAX_NAME = 768, MAX_DEPTH = 32
 };
 
+/* The root descriptor stays open while the JS policy checks the entire graph.
+ * Charge deferred names and targets to the existing archive memory budget. */
+typedef struct pending_link {
+  struct pending_link *next;
+  char *target;
+  char path[];
+} pending_link;
+
 typedef struct {
+  pending_link *links;
   qaplet_runtime *runtime;
   qaplet_sha256 digest;
   install_decoder *decoder;
@@ -168,32 +177,43 @@ static int check_input(reader *s, const char *expected) {
   return strcmp(actual,expected) ? -2 : 0;
 }
 
-static int prepare(reader *s, struct archive *a, const char *input, const char *expected) {
+static const char *input_error(void) {
+  if (errno == EACCES || errno == EPERM) return "Archive input permission denied";
+  if (errno == ENOENT) return "Archive input not found";
+  return "Archive input I/O failed";
+}
+
+static const char *prepare(reader *s, struct archive *a, const char *input, const char *expected) {
   struct stat st;
-  if (lstat(input,&st) || !S_ISREG(st.st_mode)) return -1;
-  if (!temporary_file_reserve(s->runtime)) return -1;
+  if (lstat(input,&st)) return input_error();
+  if (!S_ISREG(st.st_mode)) return "Unsupported archive input type";
+  if (!temporary_file_reserve(s->runtime)) return "Archive descriptor limit";
   s->input = open(input, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  const char *failure = s->input < 0 ? input_error() : NULL;
   temporary_file_open_complete(s->runtime, s->input != -1);
-  if (s->input < 0 || fstat(s->input,&st) || !S_ISREG(st.st_mode) ||
-      st.st_size < 6 || st.st_size > INPUT_LIMIT) return -1;
+  if (failure) return failure;
+  if (fstat(s->input,&st)) return input_error();
+  if (!S_ISREG(st.st_mode)) return "Unsupported archive input type";
+  if (st.st_size < 6) return "Truncated archive";
+  if (st.st_size > INPUT_LIMIT) return "Archive input size limit";
   s->expected = st.st_size;
   if (expected) {
     int status = check_input(s,expected);
-    if (status) return status;
+    if (status) return status == -2 ? "Archive SHA-256 mismatch" : "Archive digest read interrupted or failed";
   }
-  if (qaplet_sha256_init(&s->digest) || refill(s) || s->length < 6) return -1;
+  if (qaplet_sha256_init(&s->digest) || refill(s) || s->length < 6) return "Archive header read failed";
   s->zip = !memcmp(s->raw, "PK\003\004", 4);
   if (s->zip) {
-    if (zip_directory(s) || archive_read_support_format_zip_streamable(a) != ARCHIVE_OK) return -1;
+    if (zip_directory(s) || archive_read_support_format_zip_streamable(a) != ARCHIVE_OK) return "Invalid or unsupported ZIP directory";
   } else {
     int xz = !memcmp(s->raw,"\3757zXZ\0",6);
     if (xz || !memcmp(s->raw,"\037\213",2)) {
       s->decoder = install_decoder_open(s->runtime, xz, MAX_OUTPUT);
-      if (!s->decoder) return -1;
+      if (!s->decoder) return "Archive decoder initialization failed";
     }
-    if (archive_read_support_format_tar(a) != ARCHIVE_OK) return -1;
+    if (archive_read_support_format_tar(a) != ARCHIVE_OK) return "Archive TAR reader unavailable";
   }
-  return archive_read_open(a, s, NULL, pump, NULL) == ARCHIVE_OK ? 0 : -1;
+  return archive_read_open(a, s, NULL, pump, NULL) == ARCHIVE_OK ? NULL : "Invalid or unsupported archive header";
 }
 
 static int announce(JSContext *c, JSValueConst visit, const char *name,
@@ -212,7 +232,7 @@ static int announce(JSContext *c, JSValueConst visit, const char *name,
 }
 
 static const char *walk(reader *s, struct archive *a, output_handle root, int links,
-                        JSValueConst visit, char hash[65]) {
+                        JSValueConst visit, JSValueConst validate, const char *expected, char hash[65]) {
   struct archive_entry *entry;
   int status;
   unsigned remaining = INSTALL_TREE_LIMIT;
@@ -238,7 +258,16 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
     if (announce(s->runtime->context,visit,name,dir ? "dir" : link ? "symlink" : "file",
                  size,link,mode)) return "Entry callback failed";
     output_handle file = -1;
-    if (root != -1 && materialize(s->runtime,root,name,dir,mode & 0111,link,&file,&remaining)) return "Cannot create archive entry";
+    if (root != -1 && link) {
+      size_t len = strlen(link) + 1;
+      pending_link *p = qaplet_archive_malloc(sizeof(*p) + n + 1 + len);
+      if (!p) return "Archive link memory limit";
+      memcpy(p->path, name, n+1);
+      p->target = memcpy(p->path+n+1, link, len);
+      p->next = s->links;
+      s->links = p;
+    } else if (root != -1 && materialize(s->runtime,root,name,dir,mode & 0111,NULL,&file,&remaining))
+      return "Cannot create archive entry";
     int64_t actual=0;
     const char *error=NULL;
     for (;;) {
@@ -261,14 +290,34 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
   while ((status=pump(a,s,&rest)) > 0) {}
   if (status || s->read != s->expected || (!s->zip && (s->expanded % 512 || s->zero_tail < 1024)))
     return "Incomplete archive or codec trailer";
-  return finish_digest(s,hash);
+  if (!s->zip) {
+    /* libarchive records the logical header position before reading EOF.
+     * The pump counts all decoded bytes including any read-ahead. */
+    int64_t end = archive_read_header_position(a);
+    if (end < 0 || end % 512 || (uint64_t)end > s->expanded-1024 ||
+        s->zero_tail < s->expanded-(size_t)end) return "Invalid TAR padding";
+  }
+  const char *error = finish_digest(s,hash);
+  if (error) return error;
+  if (expected && strcmp(expected,hash)) return "Archive SHA-256 mismatch";
+  JSContext *c = s->runtime->context;
+  JSValue result = JS_Call(c,validate,JS_UNDEFINED,0,NULL);
+  if (JS_IsException(result)) return "Archive link validation failed";
+  JS_FreeValue(c,result);
+  for (pending_link *p=s->links; p; p=p->next) {
+    output_handle file = -1;
+    if (qaplet_execution_check(s->runtime)) return "Archive interrupted";
+    if (materialize(s->runtime,root,p->path,0,0,p->target,&file,&remaining))
+      return "Cannot create archive link";
+  }
+  return NULL;
 }
 
 /* The synchronous reader and writer have no persistent native handles.
  * Charge input, root, parent and child separately as they become live. */
 JSValue install_archive_walk(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
   qaplet_runtime *r = JS_GetContextOpaque(c);
-  if (argc!=5 || (!JS_IsUndefined(argv[4]) && !JS_IsString(argv[4])) || !JS_IsString(argv[0]) || (!JS_IsNull(argv[1]) && !JS_IsString(argv[1])) ||
+  if (argc!=6 || !JS_IsFunction(c,argv[5]) || (!JS_IsUndefined(argv[4]) && !JS_IsString(argv[4])) || !JS_IsString(argv[0]) || (!JS_IsNull(argv[1]) && !JS_IsString(argv[1])) ||
       !JS_IsBool(argv[2]) || !JS_IsFunction(c,argv[3])) return JS_ThrowTypeError(c,"Invalid archive request");
   char *input = install_local_path(c,argv[0],0,0);
   if (!input) return JS_EXCEPTION;
@@ -290,12 +339,16 @@ JSValue install_archive_walk(JSContext *c, JSValueConst self, int argc, JSValueC
       s->input=-1;
       int pinned = !JS_IsUndefined(argv[4]);
       const char *expected = pinned ? JS_ToCString(c,argv[4]) : NULL;
-      int status = a && (!pinned || expected) ? prepare(s,a,input,expected) : -1;
+      if (a && (!pinned || expected)) error = prepare(s,a,input,expected);
+      if (!error && extract && (!temporary_file_reserve(r) ||
+          (root=opened(r,open_root(dest),1))==-1)) error="Cannot open extraction directory";
+      if (!error) error = walk(s,a,root,JS_ToBool(c,argv[2]),argv[3],argv[5],expected,hash);
       if (expected) JS_FreeCString(c,expected);
-      if (status == -2) error = "Archive SHA-256 mismatch";
-      if (!status && (!extract || (temporary_file_reserve(r) &&
-          (root=opened(r,open_root(dest),1))!=-1)))
-        error = walk(s,a,root,JS_ToBool(c,argv[2]),argv[3],hash);
+      while (s->links) {
+        pending_link *next = s->links->next;
+        qaplet_archive_free(s->links);
+        s->links = next;
+      }
     }
     if (a && archive_read_free(a) != ARCHIVE_OK) error="Archive close failed";
     if (install_memory_leave()) error="Archive memory limit or allocation failure";

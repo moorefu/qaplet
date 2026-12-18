@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 """Offline opt-in installer profile smoke test. Supply the single-file tool."""
+import gzip
 import hashlib
+import lzma
 import io
 import json
 import os
@@ -46,6 +48,11 @@ def vectors(root):
                 t.addfile(entry)
         if not link:
             (root / ('bad-short.' + suffix)).write_bytes(file.read_bytes()[:-1])
+    # The second archive starts within read-ahead and extends beyond it.
+    tail = (root / 'ok.tar').read_bytes()
+    for label, prefix in [('short', tail[:1024] + bytes(1024)), ('long', tail)]:
+        for suffix, encode in [('', bytes), ('.gz', gzip.compress), ('.xz', lzma.compress)]:
+            (root / ('bad-concat-' + label + '.tar' + suffix)).write_bytes(encode(prefix + tail))
     (root / 'inputs.json').write_text(json.dumps({
         p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in root.iterdir() if p.is_file()
     }), encoding='utf-8')

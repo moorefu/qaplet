@@ -46,7 +46,14 @@ const sha256 = hashes['link.tar'];
 refuse(() => extractSync('link.tar', 'partial', {sha256}));
 check(inspectSync('link.tar', {allowSymlinks:true}).links === 1, 'link read');
 if (process.platform !== 'win32') {
-  extractSync('link.tar', 'installed', {allowSymlinks:true, sha256});
+  let last = false;
+  extractSync('link.tar', 'installed', {allowSymlinks:true, sha256, onEntry({name}) {
+    if (name === 'end') {
+      last = true;
+      check(!existsSync('installed/link'), 'Delayed symlink creation');
+    }
+  }});
+  check(last, 'Expected final entry');
   check(readFileSync('installed/link', 'utf8') === 'ok', 'link');
   rmSync('installed', {recursive:true});
 }

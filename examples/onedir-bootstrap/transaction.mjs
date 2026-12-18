@@ -33,6 +33,18 @@ function payload(root, record) {
   return slot + '/payload';
 }
 
+function verifyCommitted(profile, root, state) {
+  const committed = state.history[0];
+  if (committed) {
+    try {
+      const release = profile.releases.find(r => r.version === committed.version);
+      profile.health(profile.path(payload(root, committed)), release);
+    } catch {
+      throw new Error('MANUAL_REPAIR_REQUIRED: committed version failed health check');
+    }
+  }
+}
+
 function activate(profile, state, request) {
   const { root, action, archive, interrupt, rejectHealth } = request;
   const [current, previous] = state.history;
@@ -68,6 +80,7 @@ function activate(profile, state, request) {
     // This invocation still owns the unpublished directory. Never clean
     // up a reused version during a failed switch or rollback.
     if (fresh) rmSync(fresh, { recursive: true });
+    verifyCommitted(profile, root, state);
     publish(root, state);
     throw error;
   }
@@ -90,15 +103,7 @@ export function run(profile, request) {
     const recovered = !readOnly && state.pending !== null;
     if (recovered) {
       // Check the committed selection under the same lock before clearing intent.
-      const committed = state.history[0];
-      if (committed) {
-        try {
-          const release = profile.releases.find(r => r.version === committed.version);
-          profile.health(profile.path(payload(root, committed)), release);
-        } catch {
-          throw new Error('MANUAL_REPAIR_REQUIRED: committed version failed health check');
-        }
-      }
+      verifyCommitted(profile, root, state);
       state.pending = null;
       publish(root, state);
     }
