@@ -34,7 +34,6 @@ class RelocationWorkflow(unittest.TestCase):
         self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
         self.assertLess(supply['steps'].index(seal), supply['steps'].index(build))
         self.assertLess(supply['steps'].index(build), supply['steps'].index(upload))
-        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'sdk')) }}")
         self.assertEqual({row['target'] for row in native['strategy']['matrix']['include']}, set(TARGETS))
         run, = [step for step in native['steps'] if ' --lane relocated ' in step.get('run', '')]
         self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")

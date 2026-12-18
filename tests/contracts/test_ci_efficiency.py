@@ -94,31 +94,6 @@ class EfficiencyContract(unittest.TestCase):
             if event != "push":
                 self.assertTrue(all(row["required"] for row in value["contracts"][:4]))
 
-    def test_manual_fast_cross_and_full_are_isolated_in_every_workflow_job(self):
-        workflow = json.loads((ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8"))
-        # Execute the actual limited Actions boolean/ternary expressions, rather
-        # than inferring cancellation from a second policy implementation.
-        def evaluate(expression, event, full, run, ref="refs/heads/topic"):
-            expression = expression.split("${{", 1)[1].split("}}", 1)[0]
-            for key, value in (("github.event_name", event), ("needs.tier-plan.outputs.run_full", str(full).lower()),
-                               ("github.run_id", run), ("format('refs/heads/{0}', github.event.repository.default_branch)", "refs/heads/main"),
-                               ("github.ref", ref)):
-                expression = expression.replace(key, repr(value))
-            return eval(expression.replace("&&", " and ").replace("||", " or "), {"__builtins__": {}})
-        for name, job in workflow["jobs"].items():
-            if name == "ci-efficiency" or "concurrency" not in job:
-                continue
-            concurrency = job["concurrency"]
-            self.assertFalse(evaluate(concurrency["cancel-in-progress"], "push", False, "123", "refs/heads/main"))
-            self.assertEqual(evaluate("${{" + concurrency["group"].rsplit("${{", 1)[-1], "push", False, "123",
-                                      "refs/heads/main"), "123")
-            for event, full, cancel in (("workflow_dispatch", False, False), ("workflow_dispatch", True, False),
-                                        ("push", False, True), ("pull_request", False, True), ("push", True, False)):
-                with self.subTest(job=name, event=event, full=full):
-                    self.assertEqual(evaluate(concurrency["cancel-in-progress"], event, full, "123"), cancel)
-                    self.assertEqual(evaluate("${{" + concurrency["group"].rsplit("${{", 1)[-1], event, full, "123"),
-                                     "refs/heads/topic" if cancel else "123")
-
     def test_windows_fixture_selects_real_windows_and_shared_process_selects_all_hosts(self):
         value = self.plan(["tests/native/sdk_process_winchild.c"])
         self.assertEqual(value["tier"], "fast")

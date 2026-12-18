@@ -12,6 +12,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import ci_tiers
+import ci_targeted
+from workflow_support import identity, write_json
 
 
 class Profile(unittest.TestCase):
@@ -232,7 +234,169 @@ class Profile(unittest.TestCase):
             self.assertFalse(self.select(path, "pull_request")["run_crypto"], path)
         self.assertTrue(self.replay_plan("src/node_crypto.js")["run_crypto"])
 
+    def targeted_evidence(self, plan, jobs):
+        directory = self.args.event_json.parent / plan["plan_id"][:12]
+        self.args.needs_json = directory / "jobs.json"
+        environment = patch.dict(os.environ, GITHUB_RUN_ID="10", GITHUB_RUN_ATTEMPT="2")
+        environment.start()
+        self.addCleanup(environment.stop)
+        suffix = "-" + plan["commit"] + "-2"
+        rows = []
+
+        def archive(name, number):
+            rows.append(dict(name=name, id=int(number), expired=False, size_in_bytes=123,
+                             digest="sha256:" + "f" * 64, workflow_run={"id": 10, "head_sha": plan["commit"]}))
+
+        for name, number in ci_targeted.inputs(jobs).items():
+            archive(name + suffix, number)
+        for index, host in enumerate(plan["m3_matrix"]["include"], 7):
+            target = host["target"]
+            root = directory / target
+            lineage = root / "supply/lineage.json"
+            common = dict(status="pass", source=plan["commit"], sdk="b" * 64, recipe="d" * 64)
+            write_json(lineage, dict(common, schema="qaplet-m3-ci-supply.v1"))
+            jobs["supply"]["outputs"]["lineage-sha256"] = identity(lineage)["sha256"]
+            groups = plan["m3_groups"].split(",")
+            with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_SHA=plan["commit"],
+                            RUNNER_OS="Windows" if target == "win-x64" else "Linux", RUNNER_ARCH="X64"):
+                common.update(lineage=identity(lineage), target=target, ci=ci_targeted.ci_facts(), formal_m3=False)
+                lanes = {}
+                for group in groups:
+                    for lane in ci_targeted.LANES[group]:
+                        name = f"{group}/{lane}"
+                        path = root / "results" / name / "lane.json"
+                        write_json(path, dict(common, schema="qaplet-m3-ci-lane.v1", scope=lane, feedback_group=group))
+                        lanes[name] = dict(group=group, lane=lane, status="pass", exit_code=0, receipt=identity(path))
+                write_json(root / "results/groups.json", dict(common, schema="qaplet-m3-ci-groups.v1",
+                           scope="targeted-feedback", runner=host["runner"], selected_groups=groups,
+                           group_statuses=dict.fromkeys(groups, "pass"), missing_lanes=[], failed_lanes=[], lanes=lanes))
+                result = ci_targeted.summarize(root, jobs, **host, archive_id=str(index), archive_digest="f" * 64)
+            archive("m3-targeted-" + target + suffix, index)
+            summary = root / "summary.json"
+            write_json(summary, result)
+            name = "m3-summary-" + target + suffix + "-" + identity(summary)["sha256"]
+            archive(name, index + 10)
+            write_json(directory / "m3-summaries" / name / "summary.json", result)
+        write_json(directory / "artifacts.json", dict(total_count=len(rows), artifacts=rows))
+        return directory
+
+    def test_successful_matrix_cannot_hide_missing_or_mismatched_targeted_results(self):
+        self.args.commit = "a" * 40
+        plan = self.select("src/node_stream.js", "pull_request")
+        jobs = self.jobs(plan)
+        root = self.targeted_evidence(plan, jobs)
+        summaries = root / "m3-summaries"
+        self.assertEqual(set(self.gate(jobs)["targeted_summaries"]), {"linux-x64", "win-x64"})
+        folder, = summaries.glob("m3-summary-win-*")
+        path = folder / "summary.json"
+        original = path.read_bytes()
+        receipt = json.loads(original)
+        catalog = root / "artifacts.json"
+        rows = json.loads(catalog.read_bytes())["artifacts"]
+
+        def reject(label):
+            with self.subTest(fault=label), self.assertRaises((ValueError, OSError)):
+                self.gate(jobs)
+
+        folder.rename(root / "missing")
+        reject("missing Windows result")
+        (root / "missing").rename(folder)
+        duplicate = folder / "copy.json"
+        duplicate.write_bytes(original)
+        reject("duplicate result")
+        duplicate.unlink()
+        for data in (b"{", b'{"target":1,"target":2}', original + b" "):
+            path.write_bytes(data)
+            reject("corrupt, repeated key or wrong summary digest")
+        path.write_bytes(original)
+        for name in ("m3-ubuntu-sdk", "m3-targeted-win", "m3-summary-linux"):
+            kept = [row for row in rows if not row["name"].startswith(name)]
+            write_json(catalog, dict(total_count=len(kept), artifacts=kept))
+            reject("missing archive " + name)
+        # A prior attempt can have unrelated same-name artifacts.
+        extra = [dict(rows[0], id=i, name="old") for i in (30, 31)]
+        write_json(catalog, dict(total_count=len(rows) + 2, artifacts=rows + extra))
+        self.assertEqual(self.gate(jobs)["m3_mode"], "targeted")
+        write_json(catalog, dict(total_count=len(rows) + 1, artifacts=rows + [dict(rows[0], id=30)]))
+        reject("duplicate current supply")
+        raw = next(row for row in rows if row["id"] == 8)
+        for change in (dict(expired=True), dict(id=7), dict(digest="sha256:" + "0" * 64),
+                       dict(workflow_run={"id": 9, "head_sha": plan["commit"]}),
+                       dict(workflow_run={"id": 10, "head_sha": "e" * 40}), dict(run_attempt=1), dict(size_in_bytes=0)):
+            with patch.dict(raw, change):
+                write_json(catalog, dict(total_count=len(rows), artifacts=rows))
+                reject(str(change))
+
+        # Recompute the file digest and update the catalog too. A valid transport
+        # must not make an incomplete or stale execution result admissible.
+        entry = next(row for row in rows if row["name"] == folder.name)
+        changes = [dict(target="linux-x64"), dict(runner="ubuntu-24.04"), dict(source="b" * 40),
+                   dict(plan_id="e" * 64), dict(run_attempt="1"), dict(run_id="9"), dict(inputs={}),
+                   dict(lineage="e" * 64), dict(archive_id="7"), dict(report="bad"), dict(lanes={})]
+        for state in ("fail", "skipped", "cancelled", "not_run"):
+            changes.append(dict(groups=dict(receipt["groups"], engine=state)))
+        for change in changes:
+            write_json(path, dict(receipt, **change))
+            name = folder.name.rsplit("-", 1)[0] + "-" + identity(path)["sha256"]
+            moved = folder.rename(summaries / name)
+            with patch.dict(entry, name=name):
+                write_json(catalog, dict(total_count=len(rows), artifacts=rows))
+                reject(str(change))
+            moved.rename(folder)
+
+    def test_targeted_actions_catalog_binds_pr_head_and_tested_merge(self):
+        self.args.commit = "a" * 40
+        plan = self.select("src/node_stream.js", "pull_request")
+        plan["event_inputs"]["pull_request"] = {"head": {"sha": "e" * 40}}
+        jobs = self.jobs(plan)
+        root = self.targeted_evidence(plan, jobs)
+        catalog = json.loads((root / "artifacts.json").read_bytes())
+        for row in catalog["artifacts"]:
+            row["workflow_run"]["head_sha"] = "e" * 40
+        with patch.dict(os.environ, GITHUB_REPOSITORY="owner/repo", GITHUB_TOKEN="fixture"), \
+                patch.object(ci_targeted, "Path", return_value=root), \
+                patch("ci_m3_replay.api_bytes", return_value=json.dumps(catalog).encode()) as request:
+            self.assertEqual(set(ci_targeted.verify(jobs, plan, None)), {"linux-x64", "win-x64"})
+            self.assertEqual(request.call_count, 1)
+            self.assertTrue(request.call_args.args[0].endswith("/actions/runs/10/artifacts?per_page=100&page=1"))
+
+    def test_host_cannot_summarize_wrong_or_incomplete_lane_receipts(self):
+        self.args.commit = "a" * 40
+        plan = self.select("src/node_stream.js", "pull_request")
+        jobs = self.jobs(plan)
+        root = self.targeted_evidence(plan, jobs) / "linux-x64"
+        groups = root / "results/groups.json"
+        report = json.loads(groups.read_bytes())
+        lane = root / "results/engine/startup/lane.json"
+        receipt = json.loads(lane.read_bytes())
+
+        def summarize():
+            return ci_targeted.summarize(root, jobs, "linux-x64", "ubuntu-24.04", "7", "f" * 64)
+
+        with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_SHA=plan["commit"], RUNNER_OS="Linux", RUNNER_ARCH="X64"):
+            self.assertEqual(summarize()["report"], identity(groups)["sha256"])
+            for change in (dict(status="fail"), dict(failed_lanes=["engine/startup"]), dict(lanes={}),
+                           dict(group_statuses={}), dict(selected_groups=[]), dict(source="b" * 40)):
+                write_json(groups, dict(report, **change))
+                with self.assertRaises(ValueError):
+                    summarize()
+            write_json(groups, report)
+            lane.write_bytes(lane.read_bytes() + b" ")
+            with self.assertRaises(ValueError):
+                summarize()
+            for change in (dict(status="skipped"), dict(target="win-x64"), dict(recipe="a" * 64),
+                           dict(sdk="e" * 64), dict(ci=dict(receipt["ci"], run_attempt="1"))):
+                write_json(lane, dict(receipt, **change))
+                report["lanes"]["engine/startup"]["receipt"] = identity(lane)
+                write_json(groups, report)
+                with self.assertRaises(ValueError):
+                    summarize()
+            lane.unlink()
+            with self.assertRaises(OSError):
+                summarize()
+
     def test_targeted_gate_checks_required_inputs_platforms_and_duplicate_results(self):
+        self.args.commit = "a" * 40
         for path, required in (("src/node_crypto.js", set()), ("src/values.c", {"typescript-artifact-id"}),
                                ("src/node_readline.c", {"npm-artifact-id"})):
             plan = self.select(path, "pull_request")
@@ -246,6 +410,7 @@ class Profile(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "crypto supply"):
                     self.gate(jobs)
                 jobs["supply"]["outputs"]["crypto-sha256"] = "c" * 64
+            self.targeted_evidence(plan, jobs)
             self.assertEqual(self.gate(jobs)["m3_mode"], "targeted")
             for key in required | {"artifact-id"}:
                 value = provider(key).pop(key)
@@ -266,6 +431,7 @@ class Profile(unittest.TestCase):
                 ci_tiers.job_results(self.args)
 
     def test_gate_requires_exact_jobs_artifacts_and_plan(self):
+        self.args.commit = "a" * 40
         for name, path, mode, inputs in (
                 ("push", "README.md", "none", {}),
                 ("push", "src/node_files_windows.inc", "none", {}),
@@ -284,7 +450,10 @@ class Profile(unittest.TestCase):
                 self.assertIn("full-qualification", selection["pending_required"])
             if "workload" in inputs:
                 self.assertIn("m0-full", selection["pending_required"])
-            result = self.gate(self.jobs(selection))
+            jobs = self.jobs(selection)
+            if mode == "targeted":
+                self.targeted_evidence(selection, jobs)
+            result = self.gate(jobs)
             self.assertFalse(result["release_ready"])
             for job in result["selected_jobs"]:
                 for state in ("cancelled", "failure", "skipped", "timed_out", "not_run", None):

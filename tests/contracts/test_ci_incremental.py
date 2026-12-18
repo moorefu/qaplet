@@ -63,6 +63,28 @@ class Incremental(unittest.TestCase):
         self.args.event_json.write_text(json.dumps(payload), encoding="utf-8")
         return ci.plan(self.args)
 
+    def test_later_docs_push_cannot_replace_toolchain_coverage(self):
+        def push(before, path):
+            self.save(path, "next")
+            self.head = self.commit()
+            self.args.event_name = "push"
+            self.args.commit = self.head
+            event = dict(repository={"default_branch": "main"}, before=before, after=self.head)
+            self.args.event_json.write_text(json.dumps(event), encoding="utf-8")
+            return ci.plan(self.args)["workflow_scope"]
+
+        first = push(self.head, "toolchains/qaplet.lock.json")
+        second = push(self.head, "README.md")
+        for name in ("m0", "foundation", "svc-job", "svc-scm", "workflow-tools"):
+            key = name.replace("-", "_")
+            self.assertTrue(first[key])
+            self.assertFalse(second[key])
+            workflow = json.loads((ROOT / ".github/workflows" / (name + ".yml")).read_bytes())
+            self.assertNotIn("concurrency", workflow)
+            for job, definition in workflow["jobs"].items():
+                if job != "ci-efficiency":
+                    self.assertNotIn("concurrency", definition, (name, job))
+
     def test_docs_gate_requires_planner_and_unexecuted_product_jobs(self):
         self.select("push")
         os.environ.update(GITHUB_EVENT_NAME="push", GITHUB_ACTIONS="true", GITHUB_SHA=self.head,
@@ -211,7 +233,7 @@ class Incremental(unittest.TestCase):
         self.assertTrue(self.select()["run_full"])
 
     def test_planner_and_gate_edits_cannot_exempt_themselves(self):
-        for path in ("scripts/ci_tiers.py", ".github/workflows/m3-acceptance.yml", "scripts/m3_ci.py"):
+        for path in ("scripts/ci_tiers.py", "scripts/ci_targeted.py", ".github/workflows/m3-acceptance.yml", "scripts/m3_ci.py"):
             self.save(path, "old")
             self.base = self.commit()
             self.save(path, "new")

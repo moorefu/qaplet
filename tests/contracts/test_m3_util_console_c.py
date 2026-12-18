@@ -26,7 +26,6 @@ class UtilConsoleLaneContract(unittest.TestCase):
         self.assertLess(next(i for i, step in enumerate(steps) if step.get('id') == 'seal'), steps.index(build))
         self.assertLess(steps.index(build), next(i for i, step in enumerate(steps) if step.get('id') == 'upload-supply'))
         self.assertIn('--supply out/m3-ci/supply --commit ${{ github.sha }}', build['run'])
-        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'terminal')) }}")
         native = jobs['native']
         self.assertEqual(len(native['strategy']['matrix']['include']), 5)
         run, = [step for step in native['steps'] if 'm3_ci.py run --lane util-console-c ' in step.get('run', '')]

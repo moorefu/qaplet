@@ -248,7 +248,7 @@ class StartupReuseContract(unittest.TestCase):
                 if mode == 'unconditional-skip':
                     next(step for step in value['jobs']['fast']['steps'] if 'local_check.py --profile all --output' in step.get('run', ''))['if'] = '${{ false }}'
                 if mode == 'manual-cancel':
-                    value['jobs']['fast']['concurrency']['cancel-in-progress'] = "${{ needs.tier-plan.outputs.run_full != 'true' }}"
+                    value['jobs']['fast']['concurrency'] = {'group': '${{ github.ref }}', 'cancel-in-progress': True}
                 path = work / (mode + '.json')
                 local.write_json(path, value)
                 result = subprocess.run([sys.executable, str(ROOT / 'scripts/build_ape.py'), 'check-ci', '--workflow', str(path),

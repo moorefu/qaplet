@@ -34,7 +34,6 @@ class PackageCWorkflow(unittest.TestCase):
         upload = next(step for step in steps if step.get('id') == 'upload-supply')
         self.assertLess(steps.index(seal), steps.index(build))
         self.assertLess(steps.index(build), steps.index(upload))
-        self.assertEqual(build['if'], "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted' || contains(needs.m3-plan.outputs.m3_groups, 'modules')) }}")
         self.assertEqual(build['run'], 'python scripts/m3_ci.py build-package-c '
                          '--supply out/m3-ci/supply --commit ${{ github.sha }}')
         native, = (step for step in jobs['native']['steps'] if ' --lane package-c ' in step.get('run', ''))

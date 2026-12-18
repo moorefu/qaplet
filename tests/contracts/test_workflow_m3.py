@@ -597,7 +597,8 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertIn('cp out/m3-ci/preview/app-host.com out/m3-ci/supply/', step['run'])
         self.assertNotIn('builtin-factory.com', step['run'])
         failure, = (s for s in supplier['steps'] if s.get('if') == '${{ failure() }}')
-        self.assertIn('!out/m3-ci/preview/builtin-factory.com', failure['with']['path'].splitlines())
+        self.assertEqual(failure['with']['path'].splitlines(), ['out/m3-ci/', '!out/m3-ci/preview/**/*.com',
+                                                             '!out/m3-ci/supply/app-host.com'])
         self.assertEqual(supplier['outputs']['crypto-sha256'], '${{ steps.crypto.outputs.sha256 }}')
         for name, command in (('native', ' --lane startup '), ('targeted', ' groups --groups ')):
             run, = (s for s in jobs[name]['steps'] if command in s.get('run', ''))
@@ -840,19 +841,27 @@ class M3WorkflowContract(unittest.TestCase):
         for step_id, command, env in (
             ('plan', 'plan --event-name "$CI_EVENT_NAME" --event-json "$GITHUB_EVENT_PATH" --ref "$CI_REF"',
              {'CI_EVENT_NAME': '${{ github.event_name }}', 'CI_REF': '${{ github.ref }}'}),
-            ('gate', 'm3-gate', {'CI_JOB_RESULTS': '${{ toJSON(needs) }}'}),
+            ('gate', 'm3-gate', {'CI_JOB_RESULTS': '${{ toJSON(needs) }}', 'GITHUB_TOKEN': '${{ github.token }}'}),
         ):
             name = 'm3-' + step_id
             report = f'out/{name}/{step_id}.json'
             job = jobs[name]
             self.assertEqual(job['runs-on'], 'ubuntu-24.04')
-            run, *retained, upload = job['steps'][2:]
             if step_id == 'plan':
-                event, = retained
+                run, event, upload = job['steps'][2:]
                 self.assertEqual(event['if'], "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}")
                 self.assertEqual(event['run'], 'cp "$GITHUB_EVENT_PATH" out/m3-plan/push-event.json')
             else:
-                self.assertEqual(retained, [])
+                download, run, upload = job['steps'][2:]
+                caller = json.loads((ROOT / '.github/workflows/m0.yml').read_bytes())
+                self.assertEqual(caller['permissions']['actions'], 'read')
+                self.assertEqual(job['permissions'], {'contents': 'read', 'actions': 'read'})
+                self.assertEqual(download, {
+                    'if': "${{ needs.m3-plan.outputs.m3_mode == 'targeted' }}",
+                    'uses': 'actions/download-artifact@v8',
+                    'with': {'pattern': 'm3-summary-*' + ARTIFACT_SUFFIX + '-*', 'path': 'out/m3-summaries',
+                             'merge-multiple': False},
+                })
             self.assertNotIn('if', run)
             self.assertEqual(run['id'], step_id)
             self.assertEqual(run['env'], env)
@@ -881,9 +890,9 @@ class M3WorkflowContract(unittest.TestCase):
             ('different QEMU source', jobs['pr-replay']['steps'][3], {'run': 'sudo apt-get install qemu-system-arm'}),
             ('missing targeted result', gate, {'needs': [job for job in gate['needs'] if job != 'targeted']}),
             ('skip on failure', gate, {'if': '${{ success() }}'}),
-            ('tolerated gate', gate['steps'][2], {'continue-on-error': True}),
+            ('tolerated gate', gate['steps'][3], {'continue-on-error': True}),
             ('unchecked identity', gate['outputs'], {'plan_id': '${{ needs.m3-plan.outputs.plan_id }}'}),
-            ('empty targeted upload', jobs['targeted']['steps'][-1]['with'], {'if-no-files-found': 'warn'}),
+            ('empty targeted upload', jobs['targeted']['steps'][-3]['with'], {'if-no-files-found': 'warn'}),
         ):
             with self.subTest(label=label), patch.dict(node, change), self.assertRaises(AssertionError):
                 self.check_m3_routing(workflow)
@@ -894,7 +903,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual(job['runs-on'], '${{ matrix.runner }}')
         self.assertEqual(job['strategy'], {'fail-fast': False, 'matrix': '${{ fromJSON(needs.m3-plan.outputs.m3_matrix) }}'})
         steps = job['steps']
-        run, = (step for step in steps if 'run' in step)
+        run, upload, summary, compact = steps[-4:]
         self.assertNotIn('shell', run)
         group_argument = "${{ runner.os == 'Windows' && '$env:M3_GROUPS' || '$M3_GROUPS' }}"
         self.assertEqual(run['env']['M3_GROUPS'], '${{ needs.m3-plan.outputs.m3_groups }}')
@@ -925,7 +934,15 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertEqual(download['uses'], 'actions/download-artifact@v8')
             self.assertEqual(download['with'], {'artifact-ids': '${{ needs.' + provider + '.outputs.' + output + ' }}',
                                                 'path': '.'})
-        upload = steps[-1]
+        self.assertEqual(jobs['supply']['outputs']['lineage-sha256'], '${{ steps.seal.outputs.lineage-sha256 }}')
+        self.assertEqual(upload['id'], 'originals')
+        self.assertEqual(summary, {'id': 'summary', 'run': 'python scripts/ci_targeted.py', 'env': {
+            'CI_JOB_RESULTS': '${{ toJSON(needs) }}', 'M3_TARGET': '${{ matrix.target }}', 'M3_RUNNER': '${{ matrix.runner }}',
+            'ARCHIVE_ID': '${{ steps.originals.outputs.artifact-id }}',
+            'ARCHIVE_DIGEST': '${{ steps.originals.outputs.artifact-digest }}'}})
+        self.assertEqual(compact, {'uses': 'actions/upload-artifact@v7', 'with': {
+            'name': 'm3-summary' + NATIVE_ARTIFACT_SUFFIX + '-${{ steps.summary.outputs.sha256 }}',
+            'path': 'out/m3-summary/summary.json', 'if-no-files-found': 'error', 'retention-days': 7}})
         self.assertEqual(upload['uses'], 'actions/upload-artifact@v7')
         self.assertEqual(upload['if'], '${{ always() }}')
         self.assertEqual(upload['with'], {'name': 'm3-targeted' + NATIVE_ARTIFACT_SUFFIX,

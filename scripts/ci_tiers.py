@@ -187,9 +187,8 @@ def check_scoped_job(workflow, name, scope):
     setup, = [step for step in steps if step.get("uses", "").startswith("actions/setup-python@")]
     require(steps.index(planner[0]) < steps.index(setup) < steps.index(runs[0]) and
             setup.get("if") == runs[0]["if"], "Only selected contracts need the pinned Python")
-    require(workflow.get("concurrency") == {"group": "${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || github.ref_type == 'tag' || contains(github.event.pull_request.labels.*.name, 'ci:full-replay')) && github.run_id || github.ref }}",
-            "cancel-in-progress": "${{ (github.event_name == 'push' && github.ref_type == 'branch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch)) || (github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full-replay')) }}"},
-            "Only superseded ordinary push/PR runs may be cancelled")
+    require("concurrency" not in workflow and all("concurrency" not in job for job in workflow["jobs"].values()),
+            "Independent incremental scopes must not supersede earlier runs")
     return [step["run"] for step in runs]
 
 
@@ -971,13 +970,9 @@ def check_tier_transport(workflow):
     for name in required:
         require(any(step.get("uses", "").startswith("actions/upload-artifact@") and step.get("if") == "${{ always() }}" and
                     step.get("with", {}).get("if-no-files-found") == "error" for step in jobs[name]["steps"]), "Failure evidence retention missing: " + name)
-    for name, job in jobs.items():
-        if name in ("tier-plan", "ci-efficiency", "m3"):
-            continue
-        concurrency = job.get("concurrency", {})
-        require(concurrency.get("cancel-in-progress") == "${{ github.event_name != 'workflow_dispatch' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch) && needs.tier-plan.outputs.run_full != 'true' }}" and
-                "(github.event_name == 'workflow_dispatch' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || needs.tier-plan.outputs.run_full == 'true') && github.run_id || github.ref" in concurrency.get("group", ""),
-                "Manual/Full/RC evidence cannot be auto-cancelled: " + name)
+    require("concurrency" not in workflow and all("concurrency" not in job for name, job in jobs.items()
+                                                 if name != "ci-efficiency"),
+            "M0 must preserve coverage from independent runs")
     measured = jobs.get("ci-efficiency", {})
     require(measured.get("if") == "${{ always() }}" and measured.get("continue-on-error") is True and
             measured.get("concurrency", {}).get("cancel-in-progress") is False and
@@ -1042,6 +1037,8 @@ def selected_plan(args, results, job, keys):
 
 
 def m3_gate(args):
+    import ci_targeted
+
     results = job_results(args)
     expected = {"m3-plan", "supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"}
     require(isinstance(results, dict) and set(results) == expected, "Incomplete M3 job results")
@@ -1060,20 +1057,14 @@ def m3_gate(args):
         if selection["run_crypto"]:
             require(re.fullmatch("[0-9a-f]{64}", results["supply"].get("outputs", {}).get("crypto-sha256", "")),
                     "Missing opt-in crypto supply")
-        groups = selection["m3_groups"].split(",")
-        required = [("supply", key) for key in ("artifact-id", "sdk-artifact-id", "c-artifact-id")]
-        required.append(("oracle-inputs", "artifact-id"))
-        if mode != "targeted" or "applications" in groups:
-            required.append(("supply", "npm-artifact-id"))
-        if mode != "targeted" or "sdk" in groups:
-            required.append(("oracle-inputs", "typescript-artifact-id"))
-        supplies = [results[job].get("outputs", {}).get(key) for job, key in required]
-        require(all(isinstance(number, str) and re.fullmatch("[1-9][0-9]*", number) for number in supplies)
-                and len(set(supplies)) == len(supplies), "Missing or repeated M3 input artifact")
+        if mode != "targeted":
+            ci_targeted.inputs(results)
     for job in expected:
         required = "success" if job in selected else "skipped"
         require(results[job].get("result") == required, f"M3 job {job} must be {required}")
+    summaries = ci_targeted.verify(results, selection, args.needs_json) if mode == "targeted" else {}
     return {"status": "pass", "scope": "m3-selected-jobs", "plan_id": selection["plan_id"],
+            "targeted_summaries": summaries,
             "m3_mode": mode, "selected_jobs": sorted(selected), "job_results": results,
             "long_tests": selection["long_tests"], "pending_required": selection["pending_required"], "evidence_verified": False, "release_ready": False}
 

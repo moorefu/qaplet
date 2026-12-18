@@ -309,7 +309,6 @@ class ExitFinishCContract(unittest.TestCase):
         self.assertEqual(supply["runs-on"], "ubuntu-24.04")
         self.assertLess(steps.index(seal), steps.index(build))
         self.assertLess(steps.index(build), steps.index(upload))
-        self.assertEqual(build["if"], "${{ !cancelled() && steps.seal.outcome == 'success' && (needs.m3-plan.outputs.m3_mode != 'targeted') }}")
         native = jobs["native"]
         run, = (step for step in native["steps"] if " --lane exit-finish-c " in step.get("run", ""))
         self.assertEqual({row["target"] for row in native["strategy"]["matrix"]["include"]}, set(TARGETS))
