@@ -80,6 +80,26 @@ unsigned char *qjb_snapshot(const char *path, size_t limit, size_t *length) {
 
 /* Only the verified private copy is used for both the CRC and the payload.
  * The output name becomes visible in one no-replace operation. */
+/* Reject link components before any realpath or directory traversal.
+ * Inputs are required to stay private and stable throughout the operation. */
+int qjb_plain_path(const char *path) {
+  char *copy = strdup(path);
+  if (!copy) return 0;
+  int ok = 1;
+  for (char *p = copy; *p; ++p) {
+    if (*p != '/' && *p != '\\') continue;
+    if (p == copy || (p == copy + 2 && copy[1] == ':')) continue;
+    char saved = *p;
+    *p = 0;
+    struct stat st;
+    ok = !lstat(copy, &st) && S_ISDIR(st.st_mode);
+    *p = saved;
+    if (!ok) break;
+  }
+  free(copy);
+  return ok;
+}
+
 static int stage(const char *output, char **path) {
   if (asprintf(path, "%s.tmp.XXXXXX", output) < 0) return -1;
   int fd = mkstemp(*path);
@@ -144,6 +164,7 @@ done:
 const char *qjb_build(const char *source, const char *output, const char *entry,
                       const char *template_path, const qjb_template *t) {
   struct stat st;
+  if (!qjb_plain_path(source)) return "ERR_QJB_PATH: invalid source component";
   if (lstat(source, &st)) return "ERR_QJB_IO: cannot open input";
   int directory = S_ISDIR(st.st_mode);
   if (!directory && (!t || entry || !S_ISREG(st.st_mode))) return "ERR_QJB_PATH: expected source directory";

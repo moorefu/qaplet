@@ -22,7 +22,7 @@ static int by_path(const void *a, const void *b) {
 /* The app is an offline directory, with its dependency closure already in
  * node_modules. Do not resolve from parents, download or run install hooks. */
 static const char *scan(struct source *s, const char *folder, const char *prefix) {
-  if (++s->directories > MAX_ITEMS) return "ERR_QJB_LIMIT: too many directories";
+  if (strcmp(prefix, "app") && ++s->directories > MAX_ITEMS) return "ERR_QJB_LIMIT: too many directories";
   DIR *dir = opendir(folder);
   if (!dir) return "ERR_QJB_IO: cannot open source directory";
   const char *error = NULL;
@@ -78,7 +78,8 @@ static const char *scan(struct source *s, const char *folder, const char *prefix
 
 static const char *entry_name(const struct source *s, const char *entry) {
   const char *only = NULL, *main = NULL;
-  int choices = 0, defaults = 0;
+  if (entry && !strncmp(entry, "app/", 4)) return NULL;
+  int choices = 0;
   for (size_t i = 3; i < s->count; ++i) {
     const char *name = s->files[i].member.name;
     const char *file = name + 4;
@@ -90,13 +91,11 @@ static const char *entry_name(const struct source *s, const char *entry) {
     } else if (!strchr(file, '/')) {
       only = name;
       ++choices;
-      if (!strcmp(file, "main.mjs") || !strcmp(file, "main.cjs")) {
-        main = name;
-        ++defaults;
-      }
+      if (!strcmp(file, "main.mjs")) return name;
+      if (!strcmp(file, "main.cjs")) main = name;
     }
   }
-  return defaults == 1 ? main : choices == 1 ? only : NULL;
+  return main ? main : choices == 1 ? only : NULL;
 }
 
 static void meta(qjb_input *item, const char *name, unsigned char *bytes, size_t n) {

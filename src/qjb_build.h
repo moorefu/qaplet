@@ -18,6 +18,7 @@ typedef struct {
   unsigned char *bytes;
 } qjb_input;
 
+int qjb_plain_path(const char *);
 unsigned char *qjb_snapshot(const char *, size_t, size_t *);
 const char *qjb_pack_directory(int, const char *, const char *);
 const char *qjb_write_store(int, qjb_input *, size_t);
