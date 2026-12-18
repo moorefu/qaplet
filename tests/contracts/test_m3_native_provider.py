@@ -243,6 +243,35 @@ class NativeProviderSelection(unittest.TestCase):
         self.select_tag_push("v1.0-rc1")
         self.rejects("Duplicate or invalid provider catalogue identity")
 
+    def test_qualification_dispatch_relaxes_only_unselected_names_on_same_branch(self):
+        self.fixture(typescript=True)
+        event_path = self.root / "dispatch-event.json"
+        event = {"ref": "codex/m3-acceptance", "inputs": {"tier": "qualification"},
+                 "repository": {"full_name": REPO, "id": REPOSITORY_ID}}
+        self.rows.extend({"id": number, "name": "m0-retry"} for number in (200, 201))
+        row = self.rows[0]
+        run = row["workflow_run"]
+        run.update(event="workflow_dispatch", run_attempt=2)
+
+        def verify():
+            write(event_path, event)
+            self.selection["dispatch_event"] = archive_identity(event_path)
+            self.write_selection()
+            return verify_native_provider(self.manifest, self.repo, self.commit)
+
+        self.assertEqual(verify()["dispatch_event"], archive_identity(event_path))
+        for item, change in (
+            (event, {"ref": "refs/tags/codex/m3-acceptance"}), (event, {"ref": "codex/M3-acceptance"}),
+            (event, {"inputs": {"tier": "development-full"}}), (event, {"event": "push"}),
+            (event, {"attempt": 1}), (event["repository"], {"id": 1}), (event, {"pull_request": {}}),
+            (run, {"event": "push"}), (run, {"run_attempt": 1}), (row, {"attempt": 3}),
+            (run, {"head_branch": REF}), (run, {"head_sha": "0" * 40}),
+            (self.rows[-1], {"name": row["name"]}), (self.rows[-1], {"id": row["id"]}),
+            (self.rows[-1], {"name": "M0-retry"}),
+        ):
+            with self.subTest(change=change), patch.dict(item, change), self.assertRaises(ValueError):
+                verify()
+
     def test_pr_allows_exact_repeats_outside_selected_names(self):
         self.fixture(pull_request=True)
         self.rows.extend([{"id": 200, "name": "build-log"}, {"id": 201, "name": "build-log"}])

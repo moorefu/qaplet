@@ -1,4 +1,4 @@
-"""Offline contracts for same-run PR collection and the strict M3 reader boundary."""
+"""Offline contracts for same-run Actions collection and the strict M3 reader boundary."""
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import hashlib
 import io
@@ -209,15 +209,16 @@ class M3PullReplay(unittest.TestCase):
                   "product": {**PRODUCT, "toolchain_archive": identity(self.compiler)},
                   "provider": {"status": "verified", "provider": selection, "selection": identity(manifest),
                                "provider_catalog": selection["provider_catalog"],
-                               "pull_request_event": selection["pull_request_event"],
                                "artifact_count": len(selection["artifacts"])},
                   "native_evidence": {"status": "replayed", "targets": targets},
                   "native_acceptance": {"status": "pass"},
                   "legacy_continuity": {"status": "pass", "source": MERGE, "targets": targets}}
-        if "pull_request_merge_ref" in selection:
-            report["provider"]["pull_request_merge_ref"] = selection["pull_request_merge_ref"]
-        if "pull_request_previous_merge" in selection:
-            report["provider"]["pull_request_previous_merge"] = selection["pull_request_previous_merge"]
+        if "pull_request_event" in selection:
+            for key in ("pull_request_event", "pull_request_merge_ref", "pull_request_previous_merge"):
+                if key in selection:
+                    report["provider"][key] = selection[key]
+        else:
+            report["provider"] = replay.provider.verify_native_provider(manifest, self.root, MERGE)
         if self.guest_inputs:
             if "--phase" in self.guest_inputs:
                 self.assertEqual(options["--actual-64k-manifest"], str(self.transfer / "guests/actual64.json"))
@@ -226,7 +227,7 @@ class M3PullReplay(unittest.TestCase):
                 for key, value in zip(self.guest_inputs[::2], self.guest_inputs[1::2]):
                     self.assertEqual(options[key], value)
             for scope, names in replay.GUEST_SCOPES.items():
-                report[scope] = dict(PRODUCT, provider=selection, status="pass", evidence_verified=True,
+                report[scope] = dict(PRODUCT, provider=report["provider"]["provider"], status="pass", evidence_verified=True,
                                      execution_mode="emulated-system", native_arm64_slot=False,
                                      lanes={name: dict(self.guests[name]) for name in names})
         if self.mode in ("native", "functional"):
@@ -403,7 +404,7 @@ class M3PullReplay(unittest.TestCase):
         for image in images:
             self.assertEqual(replay.provider.selected_file(str(image), self.root), image)
 
-    def test_split_qualification_final_reader_requires_all_sixteen_plus_guest(self):
+    def qualification_setup(self):
         native = self.rows[6:16]
         self.split_setup()
         self.mode = "functional"
@@ -411,12 +412,77 @@ class M3PullReplay(unittest.TestCase):
         self.plan.return_value.update(**replay.ci_profiles.describe("qualification", True), m3_mode="functional")
         # The guest artifact arrives after the ten native uploads.
         self.rows.extend(native)
+
+    def test_split_qualification_final_reader_requires_all_sixteen_plus_guest(self):
+        self.qualification_setup()
         self.transfer_guest()
         self.invoke(0, "verdict")
         self.assertCountEqual(self.downloads, range(1, 18))
         self.launch.assert_called_once()
         self.child.assert_called_once()
         self.assertEqual(len(read_json(self.output / "provider.json")["artifacts"]), 16)
+
+    def test_rc_tag_push_binds_event_and_tag_in_both_qualification_phases(self):
+        self.qualification_setup()
+        tag = "v1.0-rc1"
+        ref = "refs/tags/" + tag
+        self.env.update(GITHUB_EVENT_NAME="push", GITHUB_REF=ref)
+        self.event.write_bytes(encode({"ref": ref, "after": MERGE, "repository": REPO, "deleted": False}))
+        for row in self.rows:
+            row["workflow_run"].update(head_branch=tag, head_sha=MERGE, event="push", run_attempt=2)
+        def tag_git(repo, error, command, *args):
+            if command == "for-each-ref":
+                self.assertEqual(args[-1], ref)
+                return f"{ref} {MERGE} \n".encode()
+            self.assertEqual((command, *args), ("rev-parse", "--verify", MERGE + "^{commit}"))
+            return MERGE.encode()
+
+        with patch.object(replay.provider, "reviewed_git", side_effect=tag_git):
+            self.transfer_guest()
+            self.assertEqual(self.binding["head"], {"ref": tag, "sha": MERGE})
+            for change in ({"event": "workflow_dispatch"}, {"run_attempt": 1}, {"head_branch": ref}):
+                with self.subTest(change=change), patch.dict(self.rows[-1]["workflow_run"], change):
+                    self.pages.clear()
+                    self.invoke(1, "catalog", "wrong-" + next(iter(change)))
+            self.pages.clear()
+            self.invoke(0, "verdict")
+        report = read_json(self.output / "replay/native-evidence.json")
+        original = self.output / "push-event.json"
+        self.assertEqual(original.read_bytes(), self.event.read_bytes())
+        self.assertEqual(report["provider"]["push_event"], identity(original))
+        original.write_bytes(b"{}")
+        manifest = self.output / "provider.json"
+        with self.assertRaisesRegex(ValueError, "Changed original"):
+            replay.check_native_verdict(self.output / "replay/native-evidence.json", read_json(manifest),
+                                        manifest, identity(self.compiler))
+
+    def test_push_requires_rc_qualification_and_exact_event_before_collection(self):
+        self.split_setup()
+        self.env.update(GITHUB_EVENT_NAME="push", GITHUB_REF="refs/tags/v1-rc1")
+        self.event.write_bytes(encode({"ref": self.env["GITHUB_REF"], "after": MERGE, "repository": REPO}))
+        self.invoke(1, "identity", "development")
+        self.mode = "functional"
+        self.guest_inputs[-1] = "qualification"
+        for index, ref in enumerate(("refs/heads/v1-rc1", "refs/tags/v1", "refs/tags/v2-rc1")):
+            with patch.dict(self.env, GITHUB_REF=ref):
+                self.invoke(1, "identity", f"wrong-ref-{index}")
+        self.plan.assert_not_called()
+        self.child.assert_not_called()
+        self.assertFalse(self.pages)
+
+    def test_manual_qualification_restores_full_branch_ref_and_allows_other_job_retries(self):
+        self.qualification_setup()
+        self.env.update(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/topic/review")
+        self.event.write_bytes(encode({"ref": self.env["GITHUB_REF"], "repository": REPO,
+                                       "inputs": {"tier": "qualification"}}))
+        for row in self.rows:
+            row["workflow_run"].update(head_branch="topic/review", head_sha=MERGE, event="workflow_dispatch")
+        self.transfer_guest()
+        self.rows.extend({"id": i, "name": "m1-sdk-native-linux-" + MERGE} for i in (100, 101))
+        self.invoke(0, "verdict")
+        report = read_json(self.output / "replay/native-evidence.json")
+        self.assertEqual(report["provider"]["dispatch_event"], identity(self.output / "dispatch-event.json"))
+        self.assertEqual(report["provider"]["artifact_count"], 16)
 
     def test_changed_supply_blocks_reuse(self):
         self.split_setup()

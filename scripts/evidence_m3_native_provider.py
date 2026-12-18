@@ -29,6 +29,7 @@ INPUTS = ("m3-oracle-inputs", "m3-npm-inputs")
 LOCAL_CLI_SUPPLIES = SUPPLIES[:2] + INPUTS
 TYPESCRIPT = "m3-typescript-inputs"
 ORACLE_LOCK = "toolchains/node-oracle.lock.json"
+RC_TAG = re.compile(r"refs/tags/(v[^/]*(?:rc|RC)[^/]*)")
 
 
 def require(condition, message):
@@ -286,6 +287,25 @@ def matches_event_attempt(record, event, attempt):
                     for key in ("run_attempt", "attempt") if key in record))
 
 
+def branch_name(ref):
+    branch = ref.removeprefix("refs/heads/")
+    require(ref != branch and re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", branch),
+            "Expected an explicit GitHub branch ref, repository, run ID and attempt")
+    return branch
+
+
+def dispatch_identity(reference, provider, tier):
+    event, original = event_original(reference, "dispatch_event")
+    ref = provider["ref"]
+    branch = branch_name(ref)
+    require(event.get("ref") in (branch, ref) and event.get("inputs", {}).get("tier") == tier
+            and not {"pull_request", "after", "before"} & event.keys()
+            and same_repository(event.get("repository"), provider)
+            and matches_event_attempt(event, "workflow_dispatch", provider["attempt"]),
+            "Unexpected manual dispatch identity")
+    return original
+
+
 def tag_push_identity(reference, provider, repo):
     event, original = event_original(reference, "push_event")
     ref, commit = provider["ref"], provider["source_commit"]
@@ -347,9 +367,11 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
             and all(positive(provider[key]) for key in ("repository_id", "run_id", "attempt")),
             "Expected an explicit GitHub repository, run ID and attempt")
     pull_ref = re.fullmatch(r"refs/pull/([1-9][0-9]*)/merge", provider["ref"])
-    tag_ref = re.fullmatch(r"refs/tags/(v[^/]*(?:rc|RC)[^/]*)", provider["ref"])
+    tag_ref = RC_TAG.fullmatch(provider["ref"])
+    dispatch = "dispatch_event" in selected
     require(pull_ref or "pull_request_event" not in selected, "Unexpected pull_request_event")
     require(tag_ref or "push_event" not in selected, "Unexpected push_event")
+    require(not dispatch or not (pull_ref or tag_ref), "Unexpected dispatch_event")
     events = {}
     api_sha = source_commit
     if pull_ref:
@@ -361,10 +383,9 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
         branch = tag_ref[1]
         events["push_event"] = tag_push_identity(selected.get("push_event"), provider, repo)
     else:
-        branch = provider["ref"].removeprefix("refs/heads/")
-        require(provider["ref"] != branch
-                and re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", branch),
-                "Expected an explicit GitHub branch ref, repository, run ID and attempt")
+        branch = branch_name(provider["ref"])
+        if dispatch:
+            events["dispatch_event"] = dispatch_identity(selected["dispatch_event"], provider, "qualification")
     require("pull_request_merge_ref" not in selected or "pull_request_merge_ref" in events,
             "Unexpected pull_request_merge_ref")
     require("pull_request_previous_merge" not in selected or "pull_request_previous_merge" in events,
@@ -385,7 +406,7 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
         require(selected_names == names, "Native provider selection differs from the complete reviewed workflow artifact set")
 
     catalogue, catalog_identity = catalogue_rows(selected["provider_catalog"], manifest.parent,
-                                                unique_names=selected_names if pull_ref else None)
+                                                unique_names=selected_names if pull_ref or dispatch else None)
     run_id = provider["run_id"]
     repository_id = provider["repository_id"]
     expected_run = {"id": run_id, "repository_id": repository_id, "head_repository_id": repository_id,
@@ -402,6 +423,8 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
             require_pr_attempt(row, provider["attempt"])
         elif tag_ref:
             require_run_attempt(row, provider["attempt"], "push")
+        elif dispatch:
+            require_run_attempt(row, provider["attempt"], "workflow_dispatch")
         endpoint = f"https://api.github.com/repos/{provider['repository']}/actions/artifacts/{number}"
         require(row["expired"] is False and row["url"] == endpoint and row["archive_download_url"] == endpoint + "/zip",
                 "Expired provider original or wrong provider artifact path: " + name)

@@ -88,34 +88,38 @@ def previous_merge_original(output, repository, sha):
     return identity(path)
 
 
-def current_pr(output, token, *, split=False):
-    manual = split and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch"
-    require(os.environ["GITHUB_ACTIONS"] == "true" and (manual or os.environ["GITHUB_EVENT_NAME"] == "pull_request"),
-            "Expected an Actions PR or explicit branch dispatch")
+def current_run(output, token, profile):
+    event = os.environ["GITHUB_EVENT_NAME"]
+    ref, commit = os.environ["GITHUB_REF"], os.environ["GITHUB_SHA"]
+    pull_ref = re.fullmatch(r"refs/pull/([1-9][0-9]*)/merge", ref)
+    tag_ref = provider.RC_TAG.fullmatch(ref)
+    require(os.environ["GITHUB_ACTIONS"] == "true" and (
+        (event == "pull_request" and pull_ref)
+        or (event == "workflow_dispatch" and profile in ("full", "qualification"))
+        or (event == "push" and tag_ref and profile == "qualification")),
+        "Expected an Actions PR, explicit branch dispatch or RC tag qualification")
     repository = os.environ["GITHUB_REPOSITORY"]
     require(re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", repository)
             and repository.split("/")[1] not in (".", ".."), "Invalid repository")
     repo_id = actions_number("GITHUB_REPOSITORY_ID")
-    event_path = output / ("dispatch-event.json" if manual else "pull-request-event.json")
+    event_path = output / {"workflow_dispatch": "dispatch-event.json", "push": "push-event.json",
+                           "pull_request": "pull-request-event.json"}[event]
     with Path(os.environ["GITHUB_EVENT_PATH"]).open("rb") as stream:
         raw = stream.read(MAX_JSON + 1)
-    require(len(raw) <= MAX_JSON, "PR event exceeds limit")
+    require(len(raw) <= MAX_JSON, "Actions event exceeds limit")
     event_path.write_bytes(raw)
-    ref, commit = os.environ["GITHUB_REF"], os.environ["GITHUB_SHA"]
-    pull_ref = re.fullmatch(r"refs/pull/([1-9][0-9]*)/merge", ref)
-    require((manual or pull_ref) and re.fullmatch(r"[0-9a-f]{40}", commit)
+    require(re.fullmatch(r"[0-9a-f]{40}", commit)
             and git_read(ROOT, "--no-replace-objects", "rev-parse", "HEAD").decode("ascii").strip() == commit,
-            "Checkout differs from the submitted merge")
+            "Checkout differs from the tested commit")
     context = {"repository": repository, "repository_id": repo_id, "run_id": actions_number("GITHUB_RUN_ID"),
                "attempt": actions_number("GITHUB_RUN_ATTEMPT"), "ref": ref, "source_commit": commit}
-    if manual:
-        event = parse_evidence_json(raw)
-        branch = ref.removeprefix("refs/heads/")
-        require(ref != branch and re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", branch)
-                and event["ref"] in (branch, ref) and provider.same_repository(event["repository"], context)
-                and provider.matches_event_attempt(event, "workflow_dispatch", context["attempt"]),
-                "Unexpected manual dispatch identity")
-        return context, {"ref": branch, "sha": commit}
+    if event == "push":
+        context["push_event"] = provider.tag_push_identity(identity(event_path), context, ROOT)
+        return context, {"ref": tag_ref[1], "sha": commit}
+    if event == "workflow_dispatch":
+        tier = "development-full" if profile == "full" else "qualification"
+        context["dispatch_event"] = provider.dispatch_identity(identity(event_path), context, tier)
+        return context, {"ref": provider.branch_name(ref), "sha": commit}
     context["pull_request_event"] = identity(event_path)
     branch, head, originals = provider.pull_request_identity(
         context["pull_request_event"], context, pull_ref[1], ROOT,
@@ -162,6 +166,8 @@ def required_names(context, mode):
 
 def select(context, head, rows, names):
     by_name = {row["name"]: row for row in rows.values()}
+    event = ("push" if "push_event" in context else
+             "workflow_dispatch" if "dispatch_event" in context else "pull_request")
     expected = {"id": context["run_id"], "repository_id": context["repository_id"],
                 "head_repository_id": context["repository_id"], "head_branch": head["ref"], "head_sha": head["sha"]}
     selected = []
@@ -171,7 +177,6 @@ def select(context, head, rows, names):
         run = row["workflow_run"]
         require(all(type(run[key]) is type(value) and run[key] == value for key, value in expected.items()),
                 "Artifact belongs to another run")
-        event = "pull_request" if context["ref"].startswith("refs/pull/") else "workflow_dispatch"
         provider.require_run_attempt(row, context["attempt"], event)
         endpoint = f"{API}/{context['repository']}/actions/artifacts/{row['id']}"
         require(row["expired"] is False and row["url"] == endpoint and row["archive_download_url"] == endpoint + "/zip"
@@ -290,16 +295,18 @@ def check_native_verdict(path, context, manifest, toolchain):
     verified = report["provider"]
     for key in ("repository", "repository_id", "ref", "run_id", "attempt", "source_commit"):
         require(verified["provider"][key] == context[key], "Unrelated M3 provider")
-    for key, name in (("pull_request_event", "pull-request-event.json"),
+    for key, name in (("push_event", "push-event.json"),
+                      ("dispatch_event", "dispatch-event.json"),
+                      ("pull_request_event", "pull-request-event.json"),
                       ("pull_request_merge_ref", "pull-request-merge-ref.json"),
                       ("pull_request_previous_merge", "pull-request-previous-merge.commit")):
         if key in context or key in verified:
-            require(verified[key] == context[key] == identity(manifest.parent / name), "Changed PR original: " + key)
+            require(verified.get(key) == context.get(key) == identity(manifest.parent / name), "Changed original: " + key)
     require(report["schema"] == "qaplet-m3-strict-native-evidence.v1" and report["status"] == "pass"
             and report["release_ready"] is False and report["product"]["source"] == context["source_commit"]
             and report["product"]["toolchain_archive"] == toolchain
             and verified["status"] == "verified" and verified["selection"] == identity(manifest)
-            and ("pull_request_event" in context or context["ref"].startswith("refs/heads/"))
+            and len({"pull_request_event", "push_event", "dispatch_event"} & context.keys()) == 1
             and verified["artifact_count"] == 16 and verified["provider_catalog"] == identity(manifest.parent / "provider-catalog.json")
             and report["legacy_continuity"]["source"] == context["source_commit"]
             and report["native_evidence"]["status"] == "replayed" and report["native_acceptance"]["status"] == "pass"
@@ -546,7 +553,7 @@ def replay(output, receipt, token, actual, cases, run_actual, mode, phase=None, 
         receipt.update(phase=phase, plan_id=plan_id, **ci_profiles.describe(profile, True))
     else:
         require(mode != "targeted" and not (profile or plan_id), "Development guests require a split plan")
-    context, head = current_pr(output, token, split=bool(phase))
+    context, head = current_run(output, token, profile)
     if phase:
         check_plan(context, mode, profile, plan_id)
     receipt.update(source_commit=context["source_commit"], run_id=context["run_id"], attempt=context["attempt"], mode=mode)
