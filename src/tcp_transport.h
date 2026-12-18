@@ -44,6 +44,10 @@ qaplet_tcp_owner qaplet_tcp_m2_locked(qaplet_runtime *);
  * Feed finish only the current watch's actual revents. */
 qaplet_code qaplet_tcp_listen(qaplet_tcp *, const qaplet_tcp_owner *);
 qaplet_code qaplet_tcp_connect(qaplet_tcp *, const qaplet_tcp_owner *, uint16_t port);
+/* Borrow the resolved address for this call only. Never fall back to a
+ * different destination on a family or address mismatch. */
+qaplet_code qaplet_tcp_connect_address(qaplet_tcp *, const qaplet_tcp_owner *, int family,
+                                        const char *address, size_t length, uint16_t port);
 qaplet_code qaplet_tcp_finish(qaplet_tcp *, short revents);
 /* RESOURCE_LIMIT leaves peer NEW. If accept4 already consumed a connection
  * before low-fd relocation ran out of capacity, that connection is closed.

@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 #include "tcp_transport.h"
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <netinet/in.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -167,10 +169,24 @@ qaplet_code qaplet_tcp_accept(const qaplet_tcp *listener, qaplet_tcp *peer) {
 }
 
 qaplet_code qaplet_tcp_connect(qaplet_tcp *s, const qaplet_tcp_owner *owner, uint16_t port) {
-  if (!port) return QAPLET_INVALID_ARGUMENT;
+  static const char local[] = "127.0.0.1";
+  return qaplet_tcp_connect_address(s, owner, 4, local, sizeof(local) - 1, port);
+}
+
+qaplet_code qaplet_tcp_connect_address(qaplet_tcp *s, const qaplet_tcp_owner *owner,
+                                        int family, const char *address, size_t length,
+                                        uint16_t port) {
+  if (!port || !address || !length) return QAPLET_INVALID_ARGUMENT;
+  if (family != 4) return QAPLET_UNSUPPORTED;
+  char text[INET_ADDRSTRLEN] = {0};
+  if (length >= sizeof(text) || memchr(address, 0, length)) return QAPLET_INVALID_ARGUMENT;
+  memcpy(text, address, length);
+  struct sockaddr_in remote = {.sin_family = AF_INET, .sin_port = htons(port)};
+  if (inet_pton(AF_INET, text, &remote.sin_addr) != 1) return QAPLET_INVALID_ARGUMENT;
+  if (remote.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) return QAPLET_UNSUPPORTED;
+
   qaplet_code code = acquire(s, owner, QAPLET_TCP_CONNECTING, -1);
   if (code) return code;
-  struct sockaddr_in remote = loopback(port);
   /* A retryable I/O error is not evidence of an outstanding connect.
    * Even immediate success goes through the same completion gate. */
   if (connect(s->fd, (void *)&remote, sizeof(remote)) && errno != EINPROGRESS)
