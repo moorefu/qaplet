@@ -17,6 +17,7 @@ from input_fixtures import oracle_supplier_fixture
 from m3_native_matrix import (Originals, TARGETS, catalog, collect_oracle, recorded_path,
                               replay_target_oracle)
 import m3_sync_files
+import sdk
 from m3_sync_files import preflight_capture
 from workflow_support import identity, write_json
 
@@ -37,6 +38,13 @@ class SyncFileCatalog(unittest.TestCase):
         self.assertEqual(set(case['applicable']), set(TARGETS))
         self.assertEqual(case['source'], 'tests/fixtures/node-fsync/main.mjs')
         self.assertEqual(case['route'], {'suite': m3_sync_files.SUITE, 'cases': ['fsync']})
+
+        suite = ROOT / m3_sync_files.SUITE
+        fixtures = json.loads(suite.read_bytes())['cases']
+        self.assertEqual(next(c for c in fixtures if c['id'] == 'fsync')['files'], ['qaplet-fsync.tmp'])
+        for spec in fixtures:
+            source = (suite.parent / spec['fixture']).resolve().relative_to(ROOT).as_posix()
+            self.assertEqual(sdk.RECIPE.count(source), 1, source)
 
     def test_windows_flags_are_native_and_unsupported_extensions_are_product_only(self):
         inventory = catalog()['cases']
