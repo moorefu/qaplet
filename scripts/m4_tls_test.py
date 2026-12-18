@@ -29,10 +29,12 @@ def credentials(root):
         "-set_serial", "1", "-out", "leaf.pem", "-days", "1", "-extfile", "ext")
 
 
-def exercise(root, exe, version, mode, name="localhost", issuer="issuer"):
+def exercise(root, exe, version, mode, name="localhost", issuer="issuer", chacha=False):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ctx.maximum_version = version
     ctx.load_cert_chain(root / "leaf.pem", root / "leaf.key")
+    if chacha:
+        ctx.set_ciphers("ECDHE-ECDSA-CHACHA20-POLY1305")
     ctx.set_alpn_protocols(["http/1.1"] if mode != "alpn" else ["h2"])
     names = []
     ctx.set_servername_callback(lambda conn, host, sslctx: names.append(host))
@@ -86,6 +88,8 @@ def exercise(root, exe, version, mode, name="localhost", issuer="issuer"):
         raise RuntimeError("Client sent application data without accepted identity and ALPN")
     if mode in ("ok", "limit", "truncated") and received != [REQUEST]:
         raise RuntimeError(("request mismatch", received))
+    if chacha and b"CHACHA20-POLY1305" not in proc.stdout:
+        raise RuntimeError("ChaCha20-Poly1305 was not negotiated")
     if mode == "ok" and (not proc.stdout.endswith(REPLY) or errors):
         raise RuntimeError(("stream mismatch", errors))
 
@@ -95,6 +99,7 @@ def suite(root, exe):
         exercise(root, exe, version, "ok")
         exercise(root, exe, version, "cert", name="wrong.invalid")
         exercise(root, exe, version, "cert", issuer="untrusted")
+    exercise(root, exe, ssl.TLSVersion.TLSv1_2, "ok", chacha=True)
     for mode in ("alpn", "limit", "truncated", "deadline", "cancel"):
         exercise(root, exe, ssl.TLSVersion.TLSv1_3, mode)
 

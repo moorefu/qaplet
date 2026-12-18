@@ -67,11 +67,15 @@ qaplet_code qaplet_tls_step(qaplet_tls *t) {
   if (!measured) return QAPLET_IO_ERROR;
   if (stopped) return QAPLET_CANCELLED;
   if (now >= t->deadline) return QAPLET_DEADLINE_EXCEEDED;
+  if (!t->budget) {
+    t->interest = 0;
+    return QAPLET_BUSY;
+  }
   if (t->interest && !t->events) return QAPLET_BUSY;
   if (t->events & POLLNVAL) return QAPLET_IO_ERROR;
   short events = t->events;
   t->events = t->interest = 0;
-  t->budget = r->m2_limits.io_block_bytes;
+  if (t->budget > r->m2_limits.io_block_bytes) t->budget = r->m2_limits.io_block_bytes;
   int rc;
   switch (t->phase) {
     case TLS_CONNECT: {
@@ -169,6 +173,14 @@ qaplet_code qaplet_tls_run(qaplet_runtime *r, qaplet_tcp_client *client, qaplet_
   mbedtls_ssl_config_free(&t.config);
   mbedtls_x509_crt_free(&t.roots);
   pthread_mutex_lock(&r->mutex);
+  /* Linearize success under the same lock as stop and the final clock
+   * observation, including time spent sending the closing notification. */
+  if (!code) {
+    if (!qaplet_clock_locked(r, &now)) code = QAPLET_IO_ERROR;
+    else if (r->snapshot.lifecycle != QAPLET_OPEN || r->snapshot.termination_reason)
+      code = QAPLET_CANCELLED;
+    else if (now >= t.deadline) code = QAPLET_DEADLINE_EXCEEDED;
+  }
   qaplet_code close_code = code ? qaplet_tcp_cancel(t.socket) : qaplet_tcp_close(t.socket);
   pthread_mutex_unlock(&r->mutex);
   if (!code) code = close_code;

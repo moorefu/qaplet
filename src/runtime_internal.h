@@ -289,7 +289,7 @@ typedef enum {
   QAPLET_PUMP_MANUAL, QAPLET_PUMP_AUTOMATIC, QAPLET_PUMP_ENTRY,
   QAPLET_PUMP_CHECKPOINT
 } qaplet_pump_mode;
-qaplet_code qaplet_pump_ready(qaplet_runtime *, qaplet_progress *, qaplet_diagnostic *, qaplet_pump_mode);
+qaplet_code qaplet_pump_ready(qaplet_runtime *, qaplet_progress *, qaplet_diagnostic *, qaplet_pump_mode, uint64_t *);
 int qaplet_loop_referenced_locked(qaplet_runtime *);
 /* CLI-only automatic drive, returning at entry completion before a new ledger. */
 qaplet_code qaplet_drive_entry(qaplet_runtime *, qaplet_drive_result *, qaplet_diagnostic *);

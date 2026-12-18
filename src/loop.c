@@ -550,11 +550,14 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
       continuous ? QAPLET_PUMP_AUTOMATIC : QAPLET_PUMP_MANUAL;
   int before_exit = 0;
   for (;;) {
-    code = qaplet_pump_ready(runtime, &progress, diagnostic, before_exit ? QAPLET_PUMP_CHECKPOINT : mode);
+    uint64_t io_remaining = runtime->m2_limits.pump_io_bytes;
+    code = qaplet_pump_ready(runtime, &progress, diagnostic,
+                             before_exit ? QAPLET_PUMP_CHECKPOINT : mode, &io_remaining);
     progressed |= progress.progressed;
     if (code) { if(qaplet_get_lifecycle(runtime)!=QAPLET_OPEN)qaplet_process_shutdown(runtime); reason = code == QAPLET_EXECUTION_STOPPED ? QAPLET_DRIVE_STOPPED : QAPLET_DRIVE_ERROR; break; }
 #ifdef QAPLET_M4_TLS
     if (tls) {
+      tls->budget = io_remaining;
       code = runtime->node_exit_requested ? QAPLET_CANCELLED : qaplet_tls_step(tls);
       if (code != QAPLET_BUSY) {
         reason = code ? QAPLET_DRIVE_ERROR : QAPLET_DRIVE_PROGRESS;

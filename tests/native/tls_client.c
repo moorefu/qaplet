@@ -30,6 +30,7 @@ int main(int argc, char **argv) {
   qaplet_config config = QAPLET_CONFIG_INIT;
   qaplet_m2_config limits = QAPLET_M2_CONFIG_INIT;
   limits.limits.io_block_bytes = 97;
+  limits.limits.pump_io_bytes = 1;
   CHECK(!qaplet_create_m2(&config, &limits, &r, NULL));
   qaplet_tcp_client client = {0};
   pthread_mutex_lock(&r->mutex);
@@ -52,7 +53,7 @@ int main(int argc, char **argv) {
   fflush(stdout);
   CHECK(client.socket.fd == -1);
   if (!strcmp(mode, "ok")) {
-    CHECK(!code && !x.verify_flags && x.received && x.read_waits && x.write_waits);
+    CHECK(!code && !x.verify_flags && x.received && x.read_waits > x.received && x.write_waits > sizeof request);
     CHECK(fwrite(reply, 1, x.received, stdout) == x.received);
   } else {
     CHECK(!x.received);
