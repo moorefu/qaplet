@@ -35,8 +35,29 @@ subset. Private primitives include SHA-512, HMAC and random bytes.
 The client consumes a connecting TCP socket for one bounded exchange. It
 requires explicit PEM roots, checks hostname and chain, sends SNI and requires
 HTTP/1.1 ALPN. Only consume the response after successful TLS shutdown.
-There is no system trust-store policy yet. The local test compares a fixed
-HTTP reply byte for byte. It cannot validate general HTTP message framing.
+There is no system trust-store policy yet. The default test compares a fixed
+HTTP reply byte for byte.
+
+### Commander loopback transfer
+
+With the existing Commander 15.0.0 fixture in the cache, run the following
+from the repository root. The destination must be new.
+
+```sh
+python3 scripts/m4_tls_test.py out/m4-client/tls-client.com \
+  --commander-cache .cache/npm-m3-02 --received out/m4-received
+```
+
+Python supplies the local HTTPS server, expected SHA-512 from the npm lock,
+and output directory. The native probe sends a fixed GET and accepts a single
+HTTP/1.1 200 response with one exact Content-Length. Headers are restricted
+to printable ASCII, at most 16 KiB and 64 fields. The probe buffers at most
+64 KiB for the entire response. Encoded or partial responses, redirects,
+chunked transfer and extra bytes are unsupported. The native probe verifies
+SHA-512 before returning the binary body. The fixture also compares it to
+the locked input before writing it. Use the resulting directory as
+`--npm-cache` with the DX tool. This tests the transport and offline handoff.
+Registry access, native cache publication and a public fetch API remain open.
 
 Windows and Ubuntu x64 exercised TLS 1.2 and 1.3, AES-GCM and TLS 1.2
 ChaCha20-Poly1305. Rejections covered trust, hostname, ALPN, truncation,

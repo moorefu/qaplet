@@ -55,7 +55,7 @@ def build(output, *, m4=False):
         if m4:
             sources.extend(ROOT / "src" / name for name in
                            ("crypto_provider.c", "tcp_transport.c", "tcp_client.c", "dns_lookup.c",
-                            "dns_work.c", "tls_client.c"))
+                            "dns_work.c", "tls_client.c", "http_response.c"))
         else:
             sources.extend(vendor / name for name in ("sha256.c", "zeroize.c", "notice.c"))
         objects = []
