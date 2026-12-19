@@ -2,6 +2,7 @@
 (function(net, tls, Buffer, URL, EventEmitter, compression, renewIdle) {
   'use strict';
 
+  const {observeAbort, snapshotCA} = renewIdle;
   const HEADER_LIMIT = 16384, BODY_LIMIT = 16 * 1024 * 1024;
   const STREAM_LIMIT = 256 * 1024 * 1024, QUEUE_LIMIT = 1024 * 1024;
   const token = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
@@ -351,6 +352,7 @@
     #key;
     #socket;
     #stopped = false;
+    #unlisten;
     get socket() { return this.#socket; }
     constructor(o, callback) {
       super();
@@ -367,15 +369,16 @@
       this._queued = 0;
       this.destroyed = this.headersSent = this.writableEnded = false;
       this.setTimeout(o.timeout ?? 0);
+      // Pooled HTTPS still requires a caller-supplied PEM string.
+      if (o.secure && !(o.agent instanceof Agent)) o.ca = snapshotCA(o.ca, true);
       if (callback) this.once('response', callback);
-      this._abort = () => {
+      const {signal} = o;
+      if (signal != null) this.#unlisten = observeAbort(signal, () => {
         const e = failure('Request aborted', 'ABORT_ERR');
         e.name = 'AbortError';
-        e.cause = o.signal?.reason;
+        e.cause = signal.reason;
         this.destroy(e);
-      };
-      if (o.signal?.aborted) defer(this._abort);
-      else o.signal?.addEventListener('abort', this._abort, {once: true});
+      });
     }
     getHeader(k) { return this._headers.get(k) ?? undefined; }
     getHeaders() { return Object.assign(Object.create(null), Object.fromEntries(this._headers)); }
@@ -592,8 +595,8 @@
       if (!success || this._queue.length)
         this._failWrites(error ?? failure('Request closed', 'ERR_STREAM_DESTROYED'));
       if (this._timer != null) clearTimer(this._timer);
-      try { this._options.signal?.removeEventListener('abort', this._abort); }
-      catch { /* A foreign signal must not interrupt transport cleanup. */ }
+      this.#unlisten?.();
+      this.#unlisten = undefined;
       if (!success) return this.#socket?.destroy();
       if (this.#pool && this.writableFinished && !this._blocked &&
           !this._eof && !this.res.headers.upgrade &&
@@ -645,7 +648,11 @@
       if (typeof options === 'function') { callback = options; options = undefined; }
       return new ClientRequest(optionsFor(protocol, input, options), callback);
     }
-    function get(...args) { return request(...args).end(); }
+    function get(...args) {
+      const req = request(...args);
+      try { return req.end(); }
+      catch (error) { req.destroy(); throw error; }
+    }
     return {request, get, Agent, ClientRequest, IncomingMessage, maxHeaderSize: HEADER_LIMIT};
   }
   const http = client('http:'), https = client('https:');
@@ -986,15 +993,14 @@
       if (!['follow', 'manual', 'error'].includes(this.redirect)) throw new TypeError('Invalid redirect mode');
       for (const key of ['signal', 'timeout', 'ca', 'maxBodySize', 'maxHeaderSize', 'maxRedirects'])
         this[key] = init[key] ?? old?.[key];
+      this.ca = snapshotCA(this.ca);
       if (init.rejectUnauthorized === false) throw new TypeError('TLS verification required');
     }
     clone() {
       // Request inputs currently materialize as a bounded single chunk.
       // Never share a mutable queue or tee a live response stream.
       const body = this.body;
-      const copy = new Request(this, body ? {body: body.snapshot()} : {});
-      if (this.ca instanceof ArrayBuffer || ArrayBuffer.isView(this.ca)) copy.ca = bytes(this.ca);
-      return copy;
+      return new Request(this, body ? {body: body.snapshot()} : {});
     }
   }
 
@@ -1077,7 +1083,7 @@
       if (signal?.aborted) throw reason();
       return body ? request._consume() : null;
     }
-    let lease;
+    let lease, unlisten;
     const stop = error => {
       const source = body.source;
       body.finish(error);
@@ -1086,7 +1092,7 @@
     const abort = () => stop(reason());
     try {
       if (signal?.aborted) throw reason();
-      signal?.addEventListener('abort', abort, {once:true});
+      if (signal != null) unlisten = observeAbort(signal, abort);
       if (deadline !== undefined) {
         const remaining = Math.ceil(deadline - now());
         const expired = () => failure('Request body timeout', 'ETIMEDOUT');
@@ -1099,13 +1105,14 @@
       throw err;
     } finally {
       if (lease != null) clearTimer(lease);
-      signal?.removeEventListener('abort', abort);
+      unlisten?.();
     }
   }
 
   async function fetch(input, init) {
     const request = new Request(input, init);
-    const {headers, signal, timeout, ca, maxBodySize, maxHeaderSize} = request;
+    const {headers, signal, timeout, maxBodySize, maxHeaderSize} = request;
+    const ca = snapshotCA(request.ca, true);
     const deadline = timeout ? now() + limit(timeout, 2147483647, 'timeout') : undefined;
     const max = limit(request.maxRedirects ?? 20, 20, 'redirect limit');
     let url = endpoint(request.url), method = request.method;
@@ -1120,9 +1127,7 @@
       const response = await new Promise((resolve, reject) => {
         const transport = url.protocol === 'https:' ? https : http;
         const req = transport.request(url, {method, headers, signal, timeout, ca, maxBodySize, maxHeaderSize});
-        req._deadline = deadline;
-        req.on('error', reject);
-        req.once('response', msg => {
+        const onResponse = msg => {
           try {
             const status = msg.statusCode, location = msg.headers.location;
             if (![301, 302, 303, 307, 308].includes(status) ||
@@ -1149,9 +1154,13 @@
             url = next;
             resolve(null);
           } catch (error) { req.destroy(); reject(error); }
-        });
-        try { req.end(data); }
-        catch (error) { req.destroy(); reject(error); }
+        };
+        try {
+          req._deadline = deadline;
+          req.on('error', reject);
+          req.once('response', onResponse);
+          req.end(data);
+        } catch (error) { req.destroy(); reject(error); }
       });
       if (response) return response;
     }
@@ -1198,7 +1207,7 @@
       if (options.withCredentials) throw new TypeError('Credentials unsupported');
       this.url = endpoint(input).href;
       this.withCredentials = false;
-      const {ca, timeout} = options;
+      const ca = snapshotCA(options.ca, true), timeout = options.timeout;
       defer(() => this.#consume(ca, timeout)).catch(error => {
         if (this.#state === 2) return;
         this.close();
