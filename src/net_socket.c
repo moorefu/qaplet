@@ -9,7 +9,7 @@
 
 /* Owner-only. Never borrow JS storage past a binding call. A write that
  * returns false is queued in full. Reject excess before copying any bytes. */
-enum { HIGH_WATER = 65536, MAX_QUEUE = 1048576, BLOCK = 16384 };
+enum { HIGH_WATER = 65536, MAX_QUEUE = 1048576, BLOCK = 16384, BULK_READ = 65536 };
 typedef struct packet {
   struct packet *next;
   size_t length, offset, capacity;
@@ -26,6 +26,7 @@ typedef struct qaplet_net_socket {
   uint64_t deadline, idle_ns;
   packet *head, *tail;
   size_t queued;
+  int bulk_read;
   int last_receipt, connected, paused, ending, eof, closing, drain, receipt, prefer_read, notified;
   operation retry;
   short want, events, registered;
@@ -62,6 +63,10 @@ static void dispose(qaplet_runtime *r, stream *s) {
   qaplet_tcp_close(&s->client.socket);
   if (!r->net_sockets) retire_backend(r);
   pthread_mutex_unlock(&r->mutex);
+  if (s->bulk_read && !--r->net_bulk_users) {
+    qaplet_native_free(r, r->net_read_scratch, BULK_READ);
+    r->net_read_scratch = NULL;
+  }
   while (s->head) pop_packet(r, s);
   if (s->tls) {
     qaplet_tls_free(s->tls);
@@ -474,7 +479,7 @@ static const char *connected(qaplet_runtime *r, stream *s) {
 /* A retrying TLS write retains the exact packet, offset and length.
  * Ordinary WANT_READ from read must still allow independent app writes. */
 static const char *step(qaplet_runtime *r, stream *s, uint64_t now, uint64_t *budget,
-                        unsigned char *buf, size_t *received) {
+                        unsigned char **buffer, size_t *received) {
   qaplet_tcp *tcp = &s->client.socket;
   qaplet_tls *t = s->tls;
   short events = s->events;
@@ -517,7 +522,7 @@ static const char *step(qaplet_runtime *r, stream *s, uint64_t now, uint64_t *bu
     if (op == HANDSHAKE) rc = qaplet_tls_handshake(t);
     else if (op == WRITE_DATA) rc = qaplet_tls_write(t, p->bytes + p->offset, n);
     else if (op == NOTIFY) rc = qaplet_tls_notify(t);
-    else rc = qaplet_tls_read(t, buf, n);
+    else rc = qaplet_tls_read(t, *buffer, n);
     *budget -= start - t->budget;
     if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
       if (op != READ_DATA || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
@@ -546,8 +551,26 @@ static const char *step(qaplet_runtime *r, stream *s, uint64_t now, uint64_t *bu
   }
   if (!t || op == NOTIFY) {
     pthread_mutex_lock(&r->mutex);
+    if (op == READ_DATA && s->bulk_read && *budget > BLOCK) {
+      /* Owner-only scratch is shared across streams, never with JS. Leave
+       * small native quotas on the stack path. Real allocation failure is
+       * terminal as for all other metered allocations. */
+      if (!r->net_read_scratch &&
+          r->snapshot.limits.native_storage_bytes - r->snapshot.native_current_bytes >= BULK_READ) {
+        r->net_read_scratch = qaplet_native_alloc_locked(r, BULK_READ);
+        if (!r->net_read_scratch) {
+          pthread_mutex_unlock(&r->mutex);
+          s->error = "TCP receive allocation failed";
+          return NULL;
+        }
+      }
+      if (r->net_read_scratch) {
+        *buffer = r->net_read_scratch;
+        n = BULK_READ;
+      }
+    }
     qaplet_code code = op == NOTIFY ? qaplet_tcp_shutdown_write(tcp) :
-        op == READ_DATA ? qaplet_tcp_read(tcp, buf, n, budget, &done) :
+        op == READ_DATA ? qaplet_tcp_read(tcp, *buffer, n, budget, &done) :
                           qaplet_tcp_write(tcp, p->bytes + p->offset, n, budget, &done);
     pthread_mutex_unlock(&r->mutex);
     if (code == QAPLET_BUSY) return NULL;
@@ -557,6 +580,10 @@ static const char *step(qaplet_runtime *r, stream *s, uint64_t now, uint64_t *bu
   if (done) refresh_idle_deadline(s, now);
   if (op == READ_DATA) {
     if (!done) { s->eof = 1; return "end"; }
+    if (!t && !s->bulk_read && done == BLOCK && r->m2_limits.io_block_bytes >= BULK_READ) {
+      s->bulk_read = 1;
+      ++r->net_bulk_users;
+    }
     *received = done;
     return "data";
   }
@@ -585,7 +612,7 @@ qaplet_code qaplet_net_handoff(qaplet_runtime *r, uint64_t *budget) {
   while (*link && !runnable(*link, now)) link = &(*link)->next;
   stream *s = *link;
   if (!s) return QAPLET_OK;
-  unsigned char buffer[BLOCK];
+  unsigned char local[BLOCK], *buffer = local;
   size_t received = 0;
   const char *event = NULL;
   if (s->eof && s->client.socket.write_shutdown && !s->receipt) s->closing = 1;
@@ -599,7 +626,7 @@ qaplet_code qaplet_net_handoff(qaplet_runtime *r, uint64_t *budget) {
       event = "flushed";
     } else {
       s->last_receipt = 0;
-      event = step(r, s, now, budget, buffer, &received);
+      event = step(r, s, now, budget, &buffer, &received);
     }
   }
   const char *error = s->error;

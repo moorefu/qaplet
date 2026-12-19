@@ -217,7 +217,7 @@
             total = limit(total + n, bodyLimit, 'response body');
             if (state !== 'eof' && !(remaining -= n))
               state = state === 'chunk' ? 'delimiter' : 'done';
-            msg.emit('data', data.subarray(i, i + n));
+            msg.emit('data', i === 0 && n === data.length ? data : data.subarray(i, i + n));
             i += n;
             continue;
           }
@@ -810,6 +810,8 @@
 
   // Hold at most one socket read beyond the high water mark. Codec output
   // from that read is additionally bounded by maxOutputBytes.
+  const resolved = Promise.resolve.bind(Promise);
+  const rejected = Promise.reject.bind(Promise);
   class BodyStream {
     constructor(source) {
       this.source = source;
@@ -850,7 +852,7 @@
       this.pending.length = 0;
       this.source = null;
     }
-    async _read() {
+    _read() {
       this.used = true;
       if (this.failed) throw this.error;
       if (this.done && !this.queue.length) return {done: true, value: undefined};
@@ -888,7 +890,12 @@
       let released = false;
       const active = () => { if (released) throw new TypeError('Reader released'); };
       return {
-        read: async () => { active(); return this._read(); },
+        // A pending read already has its own promise. Preserve rejection
+        // semantics for synchronous validation and buffered reads.
+        read: () => {
+          try { active(); return resolved(this._read()); }
+          catch (error) { return rejected(error); }
+        },
         cancel: async () => { active(); return this._cancel(); },
         releaseLock: () => {
           active();

@@ -48,6 +48,8 @@ struct qaplet_runtime {
   qaplet_io_pool *io_pool;
 #ifdef QAPLET_NET_SOCKET
   struct qaplet_net_socket *net_sockets;
+  unsigned char *net_read_scratch;
+  uint32_t net_bulk_users;
   uint32_t net_last_id;
   int net_sampled, net_backend, net_epoll_plus_one;
 #endif
