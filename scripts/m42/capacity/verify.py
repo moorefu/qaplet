@@ -15,6 +15,9 @@ def check_case(row, run):
     n = row['count']
     probe = run['kind'] == 'probe'
     status = row['status']
+    assert type(n) is int
+    if probe and status != 'skip':
+        assert row['binary'] == ('wait-64.com' if n <= 64 else 'wait-4096.com')
     if not probe and n > 64:
         assert status == 'skip' and row['reason'] == '64 runtime cap'
     elif status == 'EMFILE':
@@ -28,7 +31,6 @@ def check_case(row, run):
         assert row['connected'] == n + int(probe)
         assert row['idle_ns'] >= 180000000 and row['idle_cpu_us'] >= 0
         if probe:
-            assert row['binary'] == ('wait-64.com' if n <= 64 else 'wait-4096.com')
             assert len(row['calls']) == len(row['flags']) == run['rounds'] + 1
             assert min(row['calls']) > 0 and min(row['flags']) > 0
         elif run['kind'] == 'candidate' or 'networkSockets' in row['usage']:

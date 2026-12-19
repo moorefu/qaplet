@@ -3,6 +3,8 @@
 import argparse
 import csv
 import json
+import math
+import re
 from pathlib import Path
 
 
@@ -16,6 +18,18 @@ def report(root):
     meta = json.loads((root/'meta.json').read_bytes())
     rows = json.loads((root/'summary.json').read_bytes())
     args = meta['args']
+    if not re.fullmatch('[0-9a-fA-F]{64}', meta['qaplet_sha256'] or ''):
+        raise ValueError(f"invalid tool digest in {root}")
+    schema = None
+    for row in rows:
+        if row['runtime'] != 'qaplet':
+            continue
+        lag = row['lag_ms']['p95']
+        if (type(lag) not in (float, int) or not math.isfinite(lag) or lag < 0 or
+                any(type(v) is not int or v <= 0 for v in
+                    (row['count'], row['ok'], row['batches'], args['repeats'])) or
+                row['batches'] != args['repeats'] or row['ok'] != row['count'] * row['batches']):
+            raise ValueError(f"invalid observation count or lag in {root}")
     expected = {(layer, size) for layer in args['layers'] for size in args['sizes']}
     groups = [(r['layer'], r['size'], r['count']) for r in rows if r['runtime'] == 'qaplet']
     if not expected or len(groups) != len(set(groups)) or set(groups) != {
@@ -35,10 +49,16 @@ def report(root):
         if raw['exit'] or not samples or not selected or any(
                 r['problems'] or r['failed'] or not r['ok'] for r in selected):
             raise ValueError(f"Missing or failed measurement in {root}")
+        if schema is None:
+            schema = set(samples[0])
+        previous = {}
         for sample in samples:
-            if (set(sample) not in (COMMON, COMMON | WAITS) or
+            if (schema not in (COMMON, COMMON | WAITS) or set(sample) != schema or
                     any(type(n) is not int or n < 0 for n in sample.values())):
                 raise ValueError(f"invalid sample in {root}")
+            if any(sample[k] < value for k, value in previous.items()):
+                raise ValueError(f"cumulative counters decreased in {root}")
+            previous = sample
         # GC may run during teardown. Snapshots are cumulative, not additive.
         yield dict(run=root.name, sha256=meta['qaplet_sha256'], layer=raw['layer'],
                    size=raw['size'], measured=sum(r['ok'] for r in selected),
