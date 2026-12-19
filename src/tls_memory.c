@@ -17,6 +17,18 @@ typedef union {
 
 static _Thread_local qaplet_runtime *current_owner;
 
+/* A leaf lock keeps the pair coherent across runtimes. Never call the
+ * provider, allocator or runtime while holding it. */
+static pthread_mutex_t psa_mutex = PTHREAD_MUTEX_INITIALIZER;
+static qaplet_provider_memory psa_memory;
+
+qaplet_provider_memory qaplet_psa_memory_snapshot(void) {
+  pthread_mutex_lock(&psa_mutex);
+  qaplet_provider_memory result = psa_memory;
+  pthread_mutex_unlock(&psa_mutex);
+  return result;
+}
+
 qaplet_runtime *qaplet_tls_memory_swap(qaplet_runtime *owner) {
   qaplet_runtime *previous = current_owner;
   current_owner = owner;
@@ -31,6 +43,18 @@ static void *allocate(qaplet_runtime *owner, size_t count, size_t size) {
   if (!block) return NULL;
   block->allocation.owner = owner;
   block->allocation.charge = charge;
+  if (!owner) {
+    pthread_mutex_lock(&psa_mutex);
+    if (charge > SIZE_MAX - psa_memory.live_bytes) {
+      pthread_mutex_unlock(&psa_mutex);
+      free(block);
+      return NULL;
+    }
+    psa_memory.live_bytes += charge;
+    if (psa_memory.peak_bytes < psa_memory.live_bytes)
+      psa_memory.peak_bytes = psa_memory.live_bytes;
+    pthread_mutex_unlock(&psa_mutex);
+  }
   return block + 1;
 }
 
@@ -47,7 +71,11 @@ void qaplet_provider_free(void *ptr) {
   provider_block *block = (provider_block *)ptr - 1;
   if (block->allocation.owner)
     qaplet_native_free(block->allocation.owner, block, block->allocation.charge);
-  else
+  else {
+    pthread_mutex_lock(&psa_mutex);
+    psa_memory.live_bytes -= block->allocation.charge;
+    pthread_mutex_unlock(&psa_mutex);
     free(block);
+  }
 }
 #endif
