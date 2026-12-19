@@ -65,7 +65,7 @@ CLI 预期显示 `qaplet 0.2.0-alpha.3 (Embed SDK ABI 1)`。Commander 会输出 
 
 查看 JSON 中的 `current` 和 `path`。升级后选中 3008.6，回滚后回到 3006.23，再次切换到 3008.6 时无需重新解包。示例按预设的 SHA-256 校验归档，并在切换前检查关键文件。它不会启动 Salt、注册服务或修改系统设置。`health` 只检查文件布局和版本。
 
-若操作中断，请先运行 `status box` 和 `health box`，再用 `recover box` 处理未完成的操作。遇到 `MANUAL_REPAIR_REQUIRED` 时请停止并人工检查。中断后可能遗留未使用的目录。Windows 不支持目录同步，恢复机制无法保证断电后数据完整。状态记录和配置管理详见 [Onedir 指南](examples/onedir-bootstrap/README.md)。
+若操作中断，请先运行 `status box`。仅当 `current` 非空时运行 `health box`。用 `recover box` 处理未完成的操作。首次安装未提交时，恢复后用原始归档重试。遇到 `MANUAL_REPAIR_REQUIRED` 时请停止并人工检查。中断后可能遗留未使用的目录。Windows 不支持目录同步，恢复机制无法保证断电后数据完整。状态记录和配置管理详见 [Onedir 指南](examples/onedir-bootstrap/README.md)。
 
 ### 适用范围与限制
 

@@ -884,7 +884,7 @@
       "needs": "tier-plan",
       "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_fast == 'true' }}",
       "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 25,
+      "timeout-minutes": "${{ github.repository == 'moorefu/qaplet' && github.event_name == 'push' && github.ref == 'refs/heads/codex/alpha3-rc' && 25 || 10 }}",
       "steps": [
         {
           "uses": "actions/checkout@v7",

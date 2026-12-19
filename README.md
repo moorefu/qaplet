@@ -65,7 +65,7 @@ Salt is **supplied separately**. Place the two original archives for your OS bes
 
 Check the JSON `current` and `path` fields. The upgrade selects 3008.6, rollback returns to 3006.23 and switch selects 3008.6 again without extracting it. The example checks the archive against a pinned SHA-256 and checks key files before changing its selection. It never starts Salt, registers a service or edits system settings. A successful `health` checks the layout and version only.
 
-After interruption, check `status box` and `health box`. Use `recover box` to resolve pending work. Stop for manual inspection on `MANUAL_REPAIR_REQUIRED`. Unused directories can remain. Windows lacks directory sync and recovery does not guarantee durability after power loss. See the [Onedir guide](examples/onedir-bootstrap/README.md) for journal and configuration handling.
+After interruption, run `status box` first. Run `health box` only when `current` is set. Use `recover box` to resolve pending work. If the first install never committed, retry it with the original archive after recovery. Stop for manual inspection on `MANUAL_REPAIR_REQUIRED`. Unused directories can remain. Windows lacks directory sync and recovery does not guarantee durability after power loss. See the [Onedir guide](examples/onedir-bootstrap/README.md) for journal and configuration handling.
 
 ### Scope and limits
 
