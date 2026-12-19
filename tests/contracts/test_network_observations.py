@@ -4,13 +4,16 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import socket
+import socketserver
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
-from m4_client_test import Handler
+from m4_client_test import Handler, RAW_PRESSURE_BLOCK
 from network_observations import check_suite, EDGES
 
 CLI = 'qaplet-one.com run --compat=node '
@@ -47,7 +50,8 @@ class NetworkObservations(unittest.TestCase):
         self.check_mutations('m4_ws_test', ws, [('65535', '65536'), ('reject-mask', 'ok'), ('wss', 'ws')])
 
     def test_raw_pressure_frame_boundary(self):
-        for size, prefix in ((65536, b''), (65537, b'HTTP/1.1 414 ')):
+        for size, prefix in ((len(RAW_PRESSURE_BLOCK), b''), (len(RAW_PRESSURE_BLOCK) + 1,
+                                                               b'HTTP/1.1 414 ')):
             handler = object.__new__(Handler)
             handler.rfile = io.BytesIO(bytes(size))
             handler.wfile = io.BytesIO()
@@ -58,6 +62,34 @@ class NetworkObservations(unittest.TestCase):
             self.assertTrue(output.startswith(prefix))
             if size == 65536:
                 self.assertEqual(output, b'')
+            else:
+                lines = output.split(b'\r\n')
+                self.assertEqual(lines[0], b'HTTP/1.1 414 URI Too Long')
+                self.assertTrue(any(line.startswith(b'Content-Length: ') for line in lines))
+
+    def test_raw_pressure_socket_closes_without_http_write(self):
+        errors = []
+        server = socketserver.TCPServer(('127.0.0.1', 0), Handler)
+        server.timeout = 1
+        thread = threading.Thread(target=lambda: self._serve_one(server, errors))
+        thread.start()
+        try:
+            with socket.create_connection(server.server_address, timeout=2) as peer:
+                peer.sendall(RAW_PRESSURE_BLOCK)
+                peer.shutdown(socket.SHUT_WR)
+                self.assertEqual(peer.recv(1), b'')
+        finally:
+            thread.join(timeout=2)
+            server.server_close()
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+
+    @staticmethod
+    def _serve_one(server, errors):
+        try:
+            server.handle_request()
+        except BaseException as error:
+            errors.append(error)
 
     def test_isolation_relocated_kit(self):
         with tempfile.TemporaryDirectory() as folder:
