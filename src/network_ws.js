@@ -4,6 +4,8 @@
   const timeout = globalThis.setTimeout, cancel = globalThis.clearTimeout;
   const session = Symbol();
   const maxFrame = 65535, maxMessage = 262144;
+  // Private primitive: true requests a nonce, false a mask, a key its proof.
+  const maskingKey = () => Buffer.from(wsPrimitive(false));
   const accept = key => Buffer.from(wsPrimitive(key)).toString('base64');
   const nonce = () => Buffer.from(wsPrimitive(true)).toString('base64');
   function check(ok) {
@@ -60,6 +62,11 @@
     #opcode;
     #peerClose;
     #queued = 0;
+    #writes = 0;
+    #pongs = 0;
+    #failed = false;
+    #closeFlushed = false;
+    #ended = false;
     get readyState() { return this.#state; }
     get bufferedAmount() { return this.#queued; }
     constructor(input, options = {}) {
@@ -88,20 +95,31 @@
           () => { if (this.#state === 0) this.#socket.write(request); });
       }
       const s = this.#socket;
+      const listeners = [];
+      const on = (event, fn) => { listeners.push([event, fn]); s.on(event, fn); };
+      const detach = () => {
+        for (const [event, fn] of listeners) s.off(event, fn);
+        listeners.length = 0;
+        this.#pending = this.#parts = this.#socket = undefined;
+      };
       try {
-        s.on('error', err => this.#fail(err));
-        s.on('end', () => { if (!this.#peerClose) s.destroy(); });
-        s.on('close', () => {
+        on('error', err => this.#fail(err));
+        on('end', () => {
+          this.#ended = true;
+          if (!this.#peerClose) s.destroy();
+        });
+        on('close', hadError => {
           this.#state = 3;
           cancel(this.#timer);
-          this.#pending = this.#parts = undefined;
-          this.#emit('close', this.#peerClose ?? {code:1006,reason:'',wasClean:false});
+          detach();
+          const wasClean = !hadError && !this.#failed && this.#ended && this.#closeFlushed && !!this.#peerClose;
+          this.#emit('close', {...(this.#peerClose ?? {code:1006,reason:''}),wasClean});
         });
-        s.on('data', chunk => {
+        on('data', chunk => {
           try { this.#read(chunk); } catch (err) { this.#fail(err); }
         });
         this.#timer = timeout(() => this.#fail(new Error('Upgrade timeout')), 5000);
-      } catch (err) { s.destroy(); throw err; }
+      } catch (err) { detach(); s.destroy(); throw err; }
     }
     static createServer(listener) {
       if (typeof listener !== 'function') throw new TypeError('Expected listener');
@@ -118,7 +136,8 @@
       if (type !== 'error' || this.listenerCount(type)) this.emit(type, event);
     }
     #fail(error) {
-      if (this.#state === 3) return;
+      if (this.#state === 3 || this.#failed) return;
+      this.#failed = true;
       cancel(this.#timer);
       this.#state = 2;
       this.#socket.destroy();
@@ -126,8 +145,11 @@
     }
     #frame(opcode, payload) {
       const n = payload.length;
-      check(n <= maxFrame && this.#queued + n <= maxMessage);
-      const mask = this.#server ? null : Buffer.from(wsPrimitive(false));
+      check(n <= maxFrame);
+      // Leave space for pong and close, independently of queued application writes.
+      if (opcode < 8) check(this.#queued + n <= maxMessage && this.#writes < 1024);
+      if (opcode === 10) check(this.#pongs < 64);
+      const mask = this.#server ? null : maskingKey();
       const out = Buffer.alloc((n < 126 ? 2 : 4) + (mask ? 4 : 0) + n);
       out[0] = 128 | opcode;
       out[1] = (mask ? 128 : 0) | (n < 126 ? n : 126);
@@ -135,8 +157,13 @@
       if (n >= 126) { out[pos++] = n >> 8; out[pos++] = n & 255; }
       if (mask) { out.set(mask,pos); pos += 4; }
       for (let i=0; i<n; ++i) out[pos+i] = mask ? payload[i]^mask[i%4] : payload[i];
-      this.#socket.write(out, () => { this.#queued -= n; });
-      this.#queued += n;
+      this.#socket.write(out, err => {
+        if (opcode < 8) { this.#queued -= n; --this.#writes; }
+        if (opcode === 10) --this.#pongs;
+        if (opcode === 8 && !err) this.#closeFlushed = true;
+      });
+      if (opcode < 8) { this.#queued += n; ++this.#writes; }
+      if (opcode === 10) ++this.#pongs;
     }
     send(data) {
       check(this.#state === 1);
@@ -157,7 +184,7 @@
       check(text.length <= 123 && (code === 1000 || (code >= 3000 && codeOK(code))));
       this.#frame(8, Buffer.concat([Buffer.from([code >> 8, code & 255]), text]));
       this.#state = 2;
-      this.#timer = timeout(() => this.#socket.destroy(), 2000);
+      this.#timer = timeout(() => { this.#failed = true; this.#socket?.destroy(); }, 2000);
     }
     #received(op, fin, data) {
       if (op === 8) {
@@ -167,10 +194,10 @@
         const reason = decode(data.subarray(2));
         if (this.#state === 1) this.#frame(8, data);
         this.#state = 2;
-        this.#peerClose = {code,reason,wasClean:true};
+        this.#peerClose = {code,reason};
         this.#socket.end();
         cancel(this.#timer);
-        this.#timer = timeout(() => this.#socket.destroy(), 2000);
+        this.#timer = timeout(() => { this.#failed = true; this.#socket?.destroy(); }, 2000);
         return;
       }
       if (op === 9) return this.#frame(10, data);
@@ -204,7 +231,7 @@
         this.#emit('open');
         bytes = bytes.subarray(i+4);
       }
-      while (!this.#peerClose && bytes.length >= 2) {
+      while (!this.#socket.destroyed && !this.#peerClose && bytes.length >= 2) {
         const fin = !!(bytes[0]&128), op = bytes[0]&15, mask = !!(bytes[1]&128);
         let n = bytes[1]&127, pos = 2;
         check(!(bytes[0]&112) && mask === this.#server && [0,1,2,8,9,10].includes(op));
@@ -222,7 +249,7 @@
         this.#received(op, fin, data);
         bytes = bytes.subarray(pos+n);
       }
-      this.#pending = Buffer.from(bytes);
+      if (!this.#socket.destroyed) this.#pending = Buffer.from(bytes);
     }
   }
   return {WebSocket};

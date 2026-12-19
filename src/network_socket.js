@@ -197,9 +197,10 @@
       for (const cb of pending) defer(() => cb(err || failure('ERR_SOCKET_CLOSED', 'Socket closed')));
       defer(() => {
         try {
-          if (err?.code === 'ETIMEDOUT') this.emit('timeout');
-          if (err) this.emit('error', err);
-          this.emit('close', !!err);
+          try {
+            if (err?.code === 'ETIMEDOUT') this.emit('timeout');
+            if (err) this.emit('error', err);
+          } finally { this.emit('close', !!err); }
         } finally {
           const retire = this.#retire;
           this.#retire = undefined;
