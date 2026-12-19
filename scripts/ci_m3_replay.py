@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 from uuid import UUID
 import zipfile
@@ -38,6 +39,12 @@ SUPPLY_ROLES = (*provider.SUPPLIES, *provider.INPUTS, provider.TYPESCRIPT)
 RUN_KEYS = ("repository", "repository_id", "run_id", "attempt", "ref", "source_commit")
 FULL_TARGETS = ("linux-x64", "win-x64")
 FULL_LANES = {"full-mixed": ("mixed", 10000), "soak": ("soak", 3600)}
+
+
+class IncompleteArtifactPage(ValueError):
+    """A valid artifact page is temporarily shorter than its reported total."""
+
+
 GUEST_SCOPES = {
     "actual_64k_endurance": {"single-lifecycle", "mixed"},
     "actual_64k_public": {"public", "checkpoint", "mixed-c"},
@@ -131,26 +138,45 @@ def current_run(output, token, profile):
 
 def catalog(output, context, token, names):
     endpoint = f"{API}/{context['repository']}/actions/runs/{context['run_id']}/artifacts"
-    rows, remaining, total = [], MAX_JSON, None
-    for page in range(1, MAX_ARTIFACTS // PAGE_SIZE + 1):
-        raw = api_bytes(f"{endpoint}?per_page={PAGE_SIZE}&page={page}", token, remaining)
-        remaining -= len(raw)
-        (output / f"catalog-page-{page}.json").write_bytes(raw)
-        data = parse_evidence_json(raw)
-        count, items = data["total_count"], data["artifacts"]
-        require(type(count) is int and 0 < count <= MAX_ARTIFACTS and total in (None, count)
-                and isinstance(items, list) and len(items) == min(PAGE_SIZE, count - len(rows)),
-                "Incomplete or changing artifact catalog")
-        total = count
-        rows.extend(items)
-        if len(rows) == total:
-            break
-    path = output / "provider-catalog.json"
-    if page == 1:
-        path.write_bytes(raw)
-    else:
-        write_json(path, {"total_count": total, "artifacts": rows}, exclusive=True)
-    return provider.catalogue_rows(identity(path), output, unique_names=set(names))
+    budget = MAX_JSON
+    for attempt in range(5):
+        rows, remaining, total = [], budget, None
+        try:
+            for page in range(1, MAX_ARTIFACTS // PAGE_SIZE + 1):
+                require(remaining > 0, "Artifact catalog exceeds byte limit")
+                raw = api_bytes(f"{endpoint}?per_page={PAGE_SIZE}&page={page}", token, remaining)
+                remaining -= len(raw)
+                budget -= len(raw)
+                (output / f"catalog-page-{page}.json").write_bytes(raw)
+                data = parse_evidence_json(raw)
+                count, items = data["total_count"], data["artifacts"]
+                require(type(count) is int and 0 < count <= MAX_ARTIFACTS,
+                        "Invalid artifact catalog count")
+                require(isinstance(items, list), "Invalid artifact catalog items")
+                require(total in (None, count), "Changing artifact catalog")
+                expected = count - len(rows)
+                require(expected >= 0, "Artifact catalog has too many entries")
+                expected = min(PAGE_SIZE, expected)
+                if len(items) < expected:
+                    raise IncompleteArtifactPage
+                require(len(items) == expected, "Artifact catalog has too many page entries")
+                total = count
+                rows.extend(items)
+                if len(rows) == total:
+                    break
+            path = output / "provider-catalog.json"
+            if page == 1:
+                path.write_bytes(raw)
+            else:
+                write_json(path, {"total_count": total, "artifacts": rows}, exclusive=True)
+            return provider.catalogue_rows(identity(path), output, unique_names=set(names))
+        except IncompleteArtifactPage:
+            if attempt == 4:
+                raise
+            # GitHub's artifact listing can expose total_count before the
+            # corresponding item is visible. Retry only this completeness
+            # failure, keeping all identity and artifact checks strict.
+            time.sleep(1.0)
 
 
 def required_names(context, mode):
