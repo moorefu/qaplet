@@ -71,7 +71,8 @@ class NetworkObservations(unittest.TestCase):
             self.assertFalse(handler.parse_request())
             self.assertTrue(handler.close_connection)
             parse.assert_not_called()
-            for other in (bytes(65535), bytes(65536) + b'x', b'GET / HTTP/1.1\r\n', b'bad'):
+            for other in (bytes(65535), bytes(65535) + b'x', bytes(65536) + b'x',
+                          b'GET / HTTP/1.1\r\n', b'bad'):
                 handler.raw_requestline = other
                 with self.assertRaises(BrokenPipeError):
                     handler.parse_request()

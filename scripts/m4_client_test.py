@@ -17,6 +17,7 @@ from m4_tls_test import credentials, BODY
 from network_process import run_child
 
 ROOT = Path(__file__).resolve().parents[1]
+RAW_PRESSURE_BLOCK = bytes(65536)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -33,7 +34,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # edges.mjs also uses this listener for a raw TCP write followed by
         # destroy on drain. Only the exact NUL block is a sink. Replying HTTP
         # 400 after the peer FIN races EPIPE in the HTTP server thread.
-        if self.raw_requestline == bytes(65536):
+        if self.raw_requestline == RAW_PRESSURE_BLOCK:
             self.close_connection = True
             return False
         return super().parse_request()
