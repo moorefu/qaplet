@@ -85,7 +85,6 @@ def main():
     parser.add_argument("output", type=Path)
     opts = parser.parse_args()
     output = opts.output.resolve()
-    output.mkdir(parents=True, exist_ok=False)
     original = preview.ape.run
     hashes = {}
 
