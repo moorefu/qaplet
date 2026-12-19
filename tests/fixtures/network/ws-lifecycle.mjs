@@ -64,5 +64,57 @@ function exercise(mode) {
 }
 
 const factory = /*INSERT_WS_FACTORY*/;
+function fragmentedReads() {
+  // Count requested backing bytes, independent of host timing and Buffer pooling.
+  let allocated = 0;
+  const tracked = {};
+  for (const name of ['alloc','from','concat']) tracked[name] = (...args) => {
+    const result = Buffer[name](...args);
+    allocated += result.length;
+    return result;
+  };
+  const s = new Transport();
+  const net = {createServer: accept => accept(s)};
+  const {WebSocket} = factory(() => Buffer.alloc(20), net, null, tracked, URL, EventEmitter);
+  const messages = [];
+  let failure;
+  WebSocket.createServer(peer => {
+    peer.onerror = e => { failure = e.error; };
+    peer.onmessage = ({data}) => messages.push(data);
+  });
+  const upgrade = Buffer.from('GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n' +
+    'Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ' +
+    Buffer.alloc(16).toString('base64') + '\r\n\r\n');
+  for (const c of upgrade) s.emit('data', Buffer.from([c]));
+  const payload = Buffer.alloc(65535, 42);
+  const mask = [1,2,3,4];
+  const frame = Buffer.concat([Buffer.from([130,254,255,255,...mask]), payload]);
+  for (let i=0; i<payload.length; ++i) frame[i+8] ^= mask[i%4];
+  allocated = 0;
+  // Split the extended length and mask, then coalesce the last byte with
+  // a fragmented binary message, ping and a partial continuation.
+  for (let i=0; i<frame.length-1;) {
+    const end = Math.min(frame.length-1, i + (i < 8 ? 1 : 128));
+    const part = Buffer.from(frame.subarray(i,end));
+    s.emit('data', part);
+    check(part.equals(frame.subarray(i,end)), 'input changed');
+    part.fill(0);
+    i = end;
+  }
+  check(!messages.length && !s.destroyed, 'premature delivery');
+  s.emit('data', Buffer.from([frame[frame.length-1], 2,129,...mask,8, 137,128,...mask, 128]));
+  check(messages.length === 1 && messages[0].equals(payload), 'masked frame');
+  check(allocated < frame.length * 6, 'excess buffering: ' + allocated);
+  messages[0].fill(0);
+  s.emit('data', Buffer.from([129,...mask,11]));
+  check(messages.length === 2 && messages[1].equals(Buffer.from([9,10])), 'continuation');
+  s.emit('data', Buffer.from([130,254,0]));
+  check(!failure, 'premature length rejection');
+  s.emit('data', Buffer.from([125]));
+  check(failure && s.destroyed, 'accepted non-canonical length');
+  s.emit('close', true);
+}
+
+fragmentedReads();
 for (const mode of ['initial','tls','plain','peer','local']) exercise(mode);
 console.log('ws lifecycle ok');

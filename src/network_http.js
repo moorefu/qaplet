@@ -1179,12 +1179,11 @@
         throw new TypeError('Expected an SSE response');
       this.#state = 1;
       this.#dispatch('open');
-      const line = Buffer.alloc(16384);
+      const lineLimit = 16384;
+      let line;
       let used = 0, first = true, cr = false, id = '', kind = '', data = '';
       const origin = new URL(response.url).origin;
-      const accept = () => {
-        let value = line.subarray(0, used).toString('utf8');
-        used = 0;
+      const accept = value => {
         if (first) value = value.replace(/^\ufeff/, '');
         first = false;
         if (!value) {
@@ -1203,14 +1202,30 @@
         else if (key === 'event') kind = value;
       };
       for await (const chunk of response.body) {
-        for (const c of chunk) {
+        // Track both delimiters so LF-only and CR-only streams stay linear.
+        let nextCR = chunk.indexOf(13), nextLF = chunk.indexOf(10);
+        let start = cr && chunk[0] === 10 ? 1 : 0;
+        cr = false;
+        while (start < chunk.length) {
           if (this.#state === 2) return;
-          if (cr && c === 10) { cr = false; continue; }
-          cr = c === 13;
-          if (cr || c === 10) accept();
-          else {
-            limit(used + 1, line.length, 'event line');
-            line[used++] = c;
+          if (nextCR >= 0 && nextCR < start) nextCR = chunk.indexOf(13, start);
+          if (nextLF >= 0 && nextLF < start) nextLF = chunk.indexOf(10, start);
+          const end = Math.min(nextCR < 0 ? chunk.length : nextCR, nextLF < 0 ? chunk.length : nextLF);
+          const size = limit(used + end - start, lineLimit, 'event line');
+          // Only split lines need private bytes across reads, including any
+          // incomplete UTF-8 sequence. Decode complete lines in place.
+          if (used || end === chunk.length) {
+            line ??= Buffer.alloc(lineLimit);
+            if (end > start) line.set(chunk.subarray(start, end), used);
+            used = size;
+            if (end === chunk.length) break;
+            accept(line.toString('utf8', 0, used));
+            used = 0;
+          } else accept(chunk.toString('utf8', start, end));
+          start = end + 1;
+          if (end === nextCR) {
+            if (start === chunk.length) cr = true;
+            else if (chunk[start] === 10) ++start;
           }
         }
       }
