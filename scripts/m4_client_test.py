@@ -15,7 +15,7 @@ import time
 
 from m4_tls_test import credentials, BODY
 from network_process import run_child
-from network_observations import EDGES, EDGES_WITH_PRESSURE
+from network_observations import edge_receipt
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW_PRESSURE_SIZE = 64 * 1024
@@ -200,7 +200,7 @@ def suite(tool, root):
                 invoke(root, tool, *args[:-1], base.replace('localhost','127.0.0.1'), *ca, ok=False)
             invoke(root, tool, 'run', '--compat=node', ROOT / 'examples/http-client.mjs', '--', base+'/hello', *ca)
             edge_output = invoke(root, tool, 'run', '--compat=node', fixtures / 'edges.mjs', '--', base, *ca)
-            expected_edges = EDGES_WITH_PRESSURE if not ca else EDGES
+            expected_edges = edge_receipt(bool(ca))
             observed_edges = edge_output.decode(errors='replace').replace('\r\n', '\n')
             if observed_edges.endswith('\n'):
                 observed_edges = observed_edges[:-1]

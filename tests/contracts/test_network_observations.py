@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 from m4_client_test import Handler, RAW_PRESSURE_BLOCK, RAW_PRESSURE_SIZE
-from network_observations import check_suite, EDGES, EDGES_WITH_PRESSURE
+from network_observations import check_suite, edge_receipt
 
 CLI = 'qaplet-one.com run --compat=node '
 FIXTURE = CLI + '/work tree/tests/fixtures/network/'
@@ -193,7 +193,7 @@ class NetworkObservations(unittest.TestCase):
             lines.extend([CLI + '/work tree/examples/http-client.mjs -- ' + url + '/hello' + ca +
                           ' 0 0.1 HTTP 200\n{"message":"hello, Qaplet"}',
                           FIXTURE + 'edges.mjs -- ' + url + ca + ' 0 0.1 ' +
-                          (EDGES_WITH_PRESSURE if not ca else EDGES),
+                          edge_receipt(bool(ca)),
                           FIXTURE + 'agent.mjs -- ' + url + ca + ' 0 0.1 agent, concurrent verbs and chunked upload ok'])
         for port, change in enumerate(({'leaf': 'expired.pem'}, {'protocol': 'h2'}), 1237):
             lines.extend([f'Rejecting {change}', client + f'https://localhost:{port} issuer.pem' + refused])

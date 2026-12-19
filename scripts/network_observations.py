@@ -23,6 +23,10 @@ small queue pressure, ordered callbacks and buffered abort passed"""
 EDGES_WITH_PRESSURE = EDGES + '\n' + PRESSURE_BOUNDARY_RECEIPT
 
 
+def edge_receipt(has_ca):
+    return EDGES if has_ca else EDGES_WITH_PRESSURE
+
+
 def _require(ok, message):
     if not ok:
         raise ValueError(message)
@@ -114,8 +118,7 @@ def _http(lines, root):
                 'HTTP 200\n{"message":"hello, Qaplet"}')
         if not ca and root[1:2] == ':':
             _disconnect(lines, 'ConnectionAbortedError')
-        _invoke(lines, fixture + 'edges.mjs -- ' + base + ca,
-                EDGES_WITH_PRESSURE if not ca else EDGES)
+        _invoke(lines, fixture + 'edges.mjs -- ' + base + ca, edge_receipt(bool(ca)))
         _invoke(lines, fixture + 'agent.mjs -- ' + base + ca, 'agent, concurrent verbs and chunked upload ok')
     for change in ("{'leaf': 'expired.pem'}", "{'protocol': 'h2'}"):
         _require(lines.popleft() == 'Rejecting ' + change, 'Missing HTTP refusal ' + change)
