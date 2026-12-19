@@ -26,7 +26,7 @@ def cpu(process):
     return (stamps[2].value + stamps[3].value) / 1e7
 
 
-def run(tool, backend, count):
+def run(tool, backend, count, legacy):
     with ExitStack() as resources:
         server = resources.enter_context(socket.socket())
         server.bind(('127.0.0.1', 0))
@@ -64,8 +64,15 @@ def run(tool, backend, count):
             if p.returncode or stderr:
                 raise RuntimeError((p.returncode, stdout, stderr))
             usage = json.loads(stdout)
-            if usage['networkSockets'] not in (None, count) or usage['after'] not in (None, 0):
-                raise ValueError(usage)
+            if legacy:
+                if usage['networkSockets'] is not None or usage['after'] is not None:
+                    raise ValueError("legacy timing requires an uninstrumented baseline")
+                usage['retirement'] = 'not-measured'
+            else:
+                if (type(usage['networkSockets']) is not int or usage['networkSockets'] != count or
+                        type(usage['after']) is not int or usage['after'] != 0):
+                    raise ValueError(usage)
+                usage['retirement'] = 'verified'
             return dict(count=count, backend=backend, warmup_ms=times[:3], echo_ms=times[3:],
                         idle_cpu_s=idle, median_ms=statistics.median(times[3:]), usage=usage)
         except BaseException:
@@ -81,7 +88,10 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--counts', nargs='+', type=int, default=[62, 63, 64])
     parser.add_argument('--backends', nargs='+', default=['poll', 'auto'])
+    parser.add_argument('--legacy-timing-only', action='store_true')
     args = parser.parse_args()
+    if args.legacy_timing_only and args.backends != ['poll']:
+        parser.error('legacy runtimes support only --backends poll')
     if not all(1 <= n <= 64 for n in args.counts):
         parser.error('only production counts 1..64')
     tool = args.tool.resolve()
@@ -89,7 +99,7 @@ def main():
     with args.output.open('x') as out:
         for n in args.counts:
             for mode in args.backends:
-                result = run(tool, mode, n)
+                result = run(tool, mode, n, args.legacy_timing_only)
                 print(n, mode, result['median_ms'], result['idle_cpu_s'], flush=True)
                 print(json.dumps(dict(platform=platform.platform(), sha256=digest, **result)),
                       file=out, flush=True)

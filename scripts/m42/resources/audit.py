@@ -58,6 +58,12 @@ def hold(cli, mode, out, identity):
     if trace["sha256"] != identity:
         raise RuntimeError("CLI changed while running")
     rows = trace["runtime"]
+    for row in rows:
+        live = row['count']
+        if row['networkSockets'] != live or row['tlsSockets'] != (live if mode == 'tls' else 0):
+            raise RuntimeError(f"{mode} socket ledger mismatch: {row}")
+        if row['socketQueuedBytes'] != 0:
+            raise RuntimeError(f"{mode} pending payload after barrier: {row}")
     closed = [r["nativeBytes"] for r in rows if r["phase"] == "closed"]
     if len(closed) != 2 or closed[0] != closed[1]:
         raise RuntimeError(f"{mode} closed native bytes drifted: {closed}")

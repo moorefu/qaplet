@@ -13,7 +13,7 @@ import qjb_preview as preview
 # Counters follow the CLI owner thread. No process-global accounting claim.
 FIELDS = ("gc_calls gc_ns promise_alloc job_pops backing_attempts backing_bytes "
           "engine_malloc_bytes socket_js js_socket read_copy write_copy "
-          "tls_reads tls_writes tcp_send tcp_recv buffer_alloc buffer_adopt").split()
+          "tls_reads tls_writes tcp_send tcp_recv poll_calls epoll_waits epoll_updates wsa_waits buffer_alloc buffer_adopt").split()
 COMMON = """
 struct sample { unsigned long long %s; };
 extern _Thread_local struct sample m42;
@@ -59,6 +59,7 @@ def inject(name, text):
         before("  runtime->snapshot.engine_current_bytes += sizeof(*block) + size;",
                "  m42.engine_malloc_bytes += size;")
     elif name == "net_socket.c":
+        before("  if (rc < 0) rc = qaplet_net_wait", "  if (rc < 0) ++m42.poll_calls;")
         for function in ("socket_open","socket_write","server_socket","control"):
             enter("static JSValue "+function+"(", "  ++m42.js_socket;")
         before("  memcpy(p->bytes, bytes, n);", "  m42.write_copy += n;")
@@ -96,6 +97,15 @@ def main():
                 raw = src.read_text()
                 tagged = inject(src.name, raw)
                 tmp = Path(cmd[cmd.index('-o')+1]).parent / ("m42-"+src.name)
+                if src.name == 'net_socket.c':
+                    header = (src.parent / 'net_backend.h').read_text()
+                    version = header.replace('if (sys_epoll_ctl(', 'if (++m42.epoll_updates, sys_epoll_ctl(')
+                    version = version.replace('int n = sys_epoll_pwait(', '++m42.epoll_waits; int n = sys_epoll_pwait(')
+                    version = version.replace('int rc = wait_set(', '++m42.wsa_waits; int rc = wait_set(')
+                    if [version.count('++m42.'+k) for k in ('epoll_updates','epoll_waits','wsa_waits')] != [2,1,1]:
+                        raise ValueError('backend counter anchors changed')
+                    (tmp.parent / 'net_backend.h').write_text(version)
+                    hashes['net_backend.h'] = [hashlib.sha256(s.encode()).hexdigest() for s in (header, version)]
                 tmp.write_text(tagged)
                 hashes[src.name] = [hashlib.sha256(s.encode()).hexdigest() for s in (raw,tagged)]
                 cmd = list(cmd)
@@ -104,7 +114,7 @@ def main():
 
     preview.ape.run = run
     preview.build(output, m4=True, installer=True)
-    if len(hashes) != 6:
+    if len(hashes) != 7:
         raise ValueError("missing instrumentation")
     (output/'instrumented.json').write_text(json.dumps(hashes, indent=2))
 

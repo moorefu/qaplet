@@ -166,6 +166,11 @@ static int private_socket(qaplet_runtime *runtime, int fd) {
   }
   return copy;
 }
+#ifdef QAPLET_NET_SOCKET
+int qaplet_net_private_fd_locked(qaplet_runtime *r, int fd) {
+  return private_socket(r, fd);
+}
+#endif
 static int new_socket(qaplet_runtime *runtime) {
   if(!qaplet_native_handles_room_locked(runtime,1)){errno=EMFILE;return -1;}
   int fd = socket(AF_INET, SOCK_STREAM, 0);

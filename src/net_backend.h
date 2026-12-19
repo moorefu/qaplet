@@ -38,6 +38,17 @@ static void retire_backend(qaplet_runtime *r) {
   owner.retired(owner.context, 0, error);
 }
 
+/* Do not let an optional accelerator reserve the final admission slot.
+ * This runs on the owner before accept/connect, never on an issuing worker. */
+static void yield_backend(qaplet_runtime *r) {
+  if (r->net_epoll_plus_one && r->net_backend == AUTOMATIC &&
+      !qaplet_native_handles_room_locked(r, 1)) {
+    retire_backend(r);
+    for (stream *s = r->net_sockets; s; s = s->next) s->registered = 0;
+    r->net_backend = PORTABLE;
+  }
+}
+
 #ifdef __COSMOPOLITAN__
 /* 5.1 supplies Linux syscall thunks but no public epoll header. */
 struct lt_event {
@@ -59,16 +70,21 @@ extern long sys_epoll_pwait(int, struct lt_event *, int, int, void *, size_t);
 
 static int prepare_lt(qaplet_runtime *r) {
   if (!r->net_epoll_plus_one) {
-    if (!qaplet_native_handles_room_locked(r, 1)) { errno = EMFILE; return 0; }
+    if (!qaplet_native_handles_room_locked(r, r->net_backend == AUTOMATIC ? 2 : 1)) { errno = EMFILE; return 0; }
     int fd = sys_epoll_create1(02000000); /* CLOEXEC */
     if (fd < 0) return 0;
     qaplet_tcp_owner owner = qaplet_tcp_m2_locked(r);
     owner.acquired(owner.context, 0);
+    fd = qaplet_net_private_fd_locked(r, fd);
+    if (fd < 0) return 0;
     r->net_epoll_plus_one = fd + 1;
     struct lt_event wake = {1, 0};
     if (sys_epoll_ctl(fd, 1, r->wake_fd[0], &wake)) return 0;
   }
   for (stream *s = r->net_sockets; s; s = s->next) {
+    /* The transport can retire before JS error delivery. Linux removes
+     * watches on final close. Never DEL a stale fd or its replacement. */
+    if (s->client.socket.fd < 0) { s->registered = 0; continue; }
     short want = interest(s);
     if (want == s->registered) continue;
     int op = !want ? 2 : s->registered ? 3 : 1; /* DEL, MOD, ADD */

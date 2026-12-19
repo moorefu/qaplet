@@ -147,6 +147,7 @@ static JSValue socket_open(JSContext *ctx, JSValueConst self, int argc, JSValueC
   }
   if (!s->error) {
     pthread_mutex_lock(&r->mutex);
+    yield_backend(r);
     s->client.owner = qaplet_tcp_m2_locked(r);
     qaplet_code code = qaplet_tcp_connect_numeric(&s->client.socket, &s->client.owner,
                                                    ip, len, (uint16_t)port);
@@ -200,6 +201,7 @@ static JSValue server_socket(JSContext *ctx, JSValueConst self, int argc, JSValu
   s->deadline = UINT64_MAX;
   pthread_mutex_lock(&r->mutex);
   s->client.owner = qaplet_tcp_m2_locked(r);
+  yield_backend(r);
   qaplet_tcp *tcp = &s->client.socket;
   qaplet_code code = parent ? qaplet_tcp_accept(&parent->client.socket, tcp)
                             : qaplet_tcp_listen(tcp, &s->client.owner);
