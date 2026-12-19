@@ -40,30 +40,37 @@ class EmbeddedFactories(unittest.TestCase):
             self.assertEqual(dest.read_bytes(), b"drift")
             js = root / "src/node_crypto.js"
             original = js.read_bytes()
-            js.write_bytes(original.replace(b"#token = start()", b"#token = missingStart()"))
+
+            def mutate(before, after):
+                self.assertIn(before, original)
+                changed = original.replace(before, after)
+                self.assertNotEqual(changed, original)
+                js.write_bytes(changed)
+
+            mutate(b"#token;", b"#token = missingStart();")
             with self.assertRaisesRegex(ValueError, "undeclared factory reference missingStart"):
                 embed.generate(root=root)
-            js.write_bytes(original.replace(b"start()", b"start(...missingArgs)"))
+            mutate(b"start()", b"start(...missingArgs)")
             with self.assertRaisesRegex(ValueError, "unsupported syntax"):
                 embed.generate(root=root)
-            js.write_bytes(original.replace(b"const from =", b"const helper = this.missingService; const from ="))
+            mutate(b"const from =", b"const helper = this.missingService; const from =")
             with self.assertRaisesRegex(ValueError, "receiver outside"):
                 embed.generate(root=root)
             for body in ("start(missingService)\n{}", "// note\u2028missingService()",
                          "// note\u2029missingService()"):
-                js.write_bytes(original.replace(b"throw e;", body.encode() + b"; throw e;"))
+                mutate(b"throw e;", body.encode() + b"; throw e;")
                 with self.assertRaisesRegex(ValueError, "undeclared factory reference missingService"):
                     embed.generate(root=root)
             for expr in (b"function missingStart() {}", b"class missingStart {}"):
-                js.write_bytes(original.replace(b"#token = start()",
-                                                b"#helper = " + expr + b"; #token = missingStart()"))
+                mutate(b"#token;",
+                                                b"#helper = " + expr + b"; #token = missingStart();")
                 with self.assertRaisesRegex(ValueError, "statement declaration"):
                     embed.generate(root=root)
             for name in (b"undeclared", b"globalThis.service", b"input2", b"algorithm"):
-                js.write_bytes(original.replace(b"append(this.#token", name + b"(this.#token"))
+                mutate(b"append(this.#token", name + b"(this.#token")
                 with self.assertRaisesRegex(ValueError, "undeclared"):
                     embed.generate(root=root)
-            js.write_bytes(original.replace(b"start, append", b"start, hidden"))
+            mutate(b"start, append", b"start, hidden")
             with self.assertRaisesRegex(ValueError, "signature"):
                 embed.generate(root=root)
 
