@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Compare the extended Express source probe with the pinned local Node oracle."""
+"""Compare the extended Express probe in all three forms with the pinned local Node oracle."""
 import argparse
 from pathlib import Path
 import shutil
@@ -9,6 +9,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "m43/npm"))
 from run import LOCK, digest, execute, materialize, save
 import node_oracle
+sys.path.insert(0, str(HERE.parent))
+from application import application
 
 EXPECTED = b"""200 GET application/json; charset=utf-8 {"id":"red pen","label":"blue ink","tags":["a","b"]}
 201 POST application/json; charset=utf-8 {"id":"42","name":"pencil","count":3}
@@ -24,6 +26,8 @@ def main():
         description=__doc__, epilog="Use the repository .cache root and a fresh output directory.")
     for name in ("cache", "tool", "out"):
         parser.add_argument("--" + name, type=lambda s: Path(s).resolve(), required=True)
+    parser.add_argument("--build", action="store_true")
+    parser.add_argument("--kit", type=lambda path: Path(path).resolve(), required=True)
     parser.add_argument("--tool-sha256", required=True, type=str.lower)
     args = parser.parse_args()
     if digest(args.tool) != args.tool_sha256:
@@ -40,26 +44,34 @@ def main():
     packages = materialize(args.cache / "m43/npm", source, "express")
     if packages["node_modules/express"] != "5.1.0":
         raise ValueError("Expected Express 5.1.0")
-    entry = "full.mjs"
-    shutil.copyfile(HERE / entry, source / entry)
+    entry = "main.mjs"
+    shutil.copyfile(HERE / "full.mjs", source / entry)
+    bundle, app, identity = application(args, source, "express", dict(runner=digest(Path(__file__))))
     save(args.out / "inputs.json", dict(host=host, cli=args.tool_sha256,
          node=digest(node), node_version=lock["version"], lock=digest(LOCK),
          packages=packages, fixture=digest(source / entry), runner=digest(Path(__file__))))
 
     control = execute(args.out, "node", source, [node, *lock["flags"], entry])
-    candidate = execute(args.out, "source", source, [args.tool, "run", "--compat=node", entry, "--"])
-    if digest(args.tool) != args.tool_sha256:
-        raise ValueError("CLI changed during probe")
     oracle_ok = control.returncode == 0 and control.stdout == EXPECTED and not control.stderr
-    matched = candidate.returncode == 0 and candidate.stdout == control.stdout and not candidate.stderr
     cases = ("get", "json_post", "malformed_json", "route_error", "not_found", "close")
-    actual = candidate.stdout.splitlines(keepends=True)
-    expected = EXPECTED.splitlines(keepends=True)
-    checks = {name: i < len(actual) and actual[i] == expected[i] for i, name in enumerate(cases)}
-    result = dict(node=oracle_ok, source=oracle_ok and matched, response_matches=checks if oracle_ok else None)
+    result = dict(node=oracle_ok, identity=identity, modes={})
+    for label, argv in (("source", [args.tool, "run", "--compat=node", entry, "--"]),
+                        ("qjb", [args.tool, "run", bundle, "--"]), ("ape", [app])):
+        cwd = args.out / label
+        if label != "source":
+            cwd.mkdir()
+        proc = execute(args.out, label, cwd, argv)
+        matched = oracle_ok and proc.returncode == 0 and proc.stdout == EXPECTED and not proc.stderr
+        actual = proc.stdout.splitlines(keepends=True)
+        expected = EXPECTED.splitlines(keepends=True)
+        checks = {name: i < len(actual) and actual[i] == expected[i] for i, name in enumerate(cases)}
+        result["modes"][label] = dict(passed=matched, checks=checks if oracle_ok else None)
+    if (digest(node), digest(args.tool), digest(bundle), digest(app)) != (
+            node_oracle.load(args.out / "inputs.json")["node"], identity["cli"], identity["qjb"], identity["ape"]):
+        raise ValueError("Runtime or application changed during probe")
     save(args.out / "summary.json", result)
-    print(result)
-    return int(not result["source"])
+    print(result["modes"])
+    return int(not all(row["passed"] for row in result["modes"].values()))
 
 
 if __name__ == "__main__":

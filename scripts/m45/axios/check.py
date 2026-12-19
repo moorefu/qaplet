@@ -8,12 +8,13 @@ import shutil
 import sys
 import tempfile
 from unittest.mock import patch
-from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 DIAG = HERE.parent / "diagnose"
 sys.path.insert(0, str(DIAG))
 import diagnose
+sys.path.insert(0, str(HERE.parent))
+from application import application
 from diagnose import digest, npm, read, save
 
 BROWSER = "axios/dist/browser/axios.cjs"
@@ -95,52 +96,6 @@ def prepare(args, source):
     return node, lock
 
 
-def application(args, source):
-    bundle, app = args.kit / "axios.qjb", args.kit / "axios.com"
-    manifest = args.kit / "identity.json"
-
-    def stage(name, *argv):
-        proc = npm.execute(args.out, name, args.out, [args.tool, name, *argv])
-        if proc.returncode != 0:
-            raise RuntimeError(f"{name} failed: {proc.stderr[:500]!r}")
-
-    if args.build:
-        if sys.platform != "linux" or platform.freedesktop_os_release()["ID"] != "ubuntu":
-            raise ValueError("Package only on Ubuntu")
-        args.kit.mkdir(parents=True)
-        stage("pack", "source", "-o", bundle)
-    else:
-        expected = read(manifest)
-        for key, path in (("cli", args.tool), ("qjb", bundle), ("ape", app)):
-            if digest(path) != expected[key]:
-                raise ValueError(f"Ubuntu kit mismatch: {key}")
-    stage("inspect", bundle, "--json")
-    info = read(args.out / "inspect.stdout")
-    if info["integrity"] != "verified" or info["manifest"]["entry"] != "app/main.mjs":
-        raise ValueError("Unexpected QJB integrity or entry")
-    stage("verify", bundle, "--portable")
-    files = {"app/" + path.relative_to(source).as_posix(): path
-             for path in source.rglob("*") if path.is_file()}
-    with ZipFile(bundle) as archive:
-        members = [p for p in archive.namelist() if p.startswith("app/")]
-        if sorted(members) != sorted(files):
-            raise ValueError("Packaged file list differs from source")
-        for name, path in files.items():
-            if archive.read(name) != path.read_bytes():
-                raise ValueError("Packaged bytes differ for " + name)
-    if args.build:
-        stage("compile", bundle, "-o", app)
-    identity = dict(cli=digest(args.tool), qjb=digest(bundle), ape=digest(app),
-                    scan=diagnose.SCAN, npm_lock=digest(npm.LOCK), runner=digest(Path(__file__)),
-                    diagnose=digest(DIAG / "diagnose.py"), browser=digest(files["app/node_modules/" + BROWSER]),
-                    source_files=len(files))
-    if args.build:
-        save(manifest, identity)
-    if identity != read(manifest):
-        raise ValueError("Ubuntu kit identity mismatch")
-    return bundle, app, identity
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("cache", "scan", "tool", "kit", "out"):
@@ -150,7 +105,9 @@ def main():
     args.out.mkdir(parents=True)
     source = args.out / "source"
     node, lock = prepare(args, source)
-    bundle, app, identity = application(args, source)
+    bundle, app, identity = application(args, source, "axios", dict(
+        scan=diagnose.SCAN, runner=digest(Path(__file__)), diagnose=digest(DIAG / "diagnose.py"),
+        browser=digest(source / "node_modules" / BROWSER)))
     results = {}
     report = dict(identity_verified=False, platform=platform.platform(), machine=platform.machine(), identity=identity,
                   node=digest(node), version=lock["version"], flags=lock["flags"], results=results)
