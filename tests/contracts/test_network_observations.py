@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Network qualification must reject contradictory or incomplete suite output."""
+from contextlib import redirect_stdout
 import hashlib
 import io
 import json
@@ -40,6 +41,16 @@ class NetworkObservations(unittest.TestCase):
         ])
         with self.assertRaises(ValueError):
             check_suite('m43_trust_test', 'wrong.com 10 0.01 TLS trust checks passed', None, 'network')
+
+    def test_invoke_does_not_emit_an_empty_stream_separator(self):
+        import m4_client_test as client
+        process = type('Process', (), {'returncode': 0, 'stdout': b'ok\n', 'stderr': b''})()
+        output = io.StringIO()
+        with patch.object(client, 'run_child', return_value=process), \
+                patch.object(client.time, 'monotonic', side_effect=(1.0, 1.1)), \
+                redirect_stdout(output):
+            self.assertEqual(client.invoke(Path('/tmp'), Path('/tmp/qaplet-one.com'), 'run'), b'ok\n')
+        self.assertEqual(output.getvalue(), 'qaplet-one.com run 0 0.1 ok\n')
 
     def test_loopback_arguments(self):
         tcp = '\r\n'.join(FIXTURE + f'socket.mjs -- {ip} 1234 0 0.2 echo {ip} 131091' for ip in ('127.0.0.1', '::1'))

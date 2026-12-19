@@ -149,8 +149,14 @@ def invoke(root, exe, *args, ok=True, timeout=20):
     cmd = [] if os.name == 'nt' else ['/bin/bash']
     start = time.monotonic()
     p = run_child([*cmd, str(exe), *args], cwd=root, timeout=timeout)
-    print(exe.name, *args, p.returncode, round(time.monotonic()-start, 3),
-          p.stdout.decode(errors='replace').strip(), p.stderr.decode(errors='replace').strip(), flush=True)
+    record = [exe.name, *args, p.returncode, round(time.monotonic()-start, 3)]
+    stdout = p.stdout.decode(errors='replace').strip()
+    stderr = p.stderr.decode(errors='replace').strip()
+    if stdout:
+        record.append(stdout)
+    if stderr:
+        record.append(stderr)
+    print(*record, flush=True)
     if (ok and p.returncode) or (not ok and p.returncode != 1):
         raise RuntimeError('Unexpected client exit ' + str(p.returncode))
     if not ok and (b"TLS handshake or certificate verification failed" not in p.stderr or
