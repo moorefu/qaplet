@@ -694,11 +694,19 @@
       this.#start();
       this.writableEnded = true;
       this.socket.write(this.#empty ? '' : '0\r\n\r\n', err => {
-        if (!err) this.emit('finish');
-        this.emit('close');
+        if (!err) {
+          this.writableFinished = true;
+          this.#done();
+          this.emit('finish');
+        }
+        this._close();
       });
-      this.#done();
       return this;
+    }
+    _close() {
+      if (this.closed) return;
+      this.closed = true;
+      this.emit('close');
     }
   }
 
@@ -713,7 +721,11 @@
       const pair = current = {
         socket,
         destroyed:false,
-        destroy(err) { this.destroyed = true; socket.destroy(err); },
+        destroy(err) {
+          if (this !== current || this.destroyed) return;
+          this.destroyed = true;
+          socket.destroy(err);
+        },
         _fail(err) { this.destroy(err); },
         _checkDeadline() {},
         begin(msg) {
@@ -728,11 +740,12 @@
           this.advance();
         },
         advance() {
-          if (this !== current || this.destroyed || !this.message.complete || !this.response.writableEnded) return;
+          if (this !== current || this.destroyed || !this.message.complete || !this.response.writableFinished) return;
           this.destroyed = true;
+          this.closed = true;
           this.message.emit('close');
           if (this.response.close || !server.listening) endSocket(socket);
-          else { idle = true; reset(); }
+          else { idle = true; reset(); socket.resume(); }
         }
       };
       pair._reader = parser(pair, HEADER_LIMIT, BODY_LIMIT, true);
@@ -753,9 +766,13 @@
     socket.on('close', () => {
       connections.delete(retire);
       current.destroyed = true;
-      if (current.message && !current.message.complete) {
-        current.message.aborted = true;
-        current.message.emit('aborted');
+      current.response?._close();
+      if (current.message && !current.closed) {
+        if (!current.message.complete) {
+          current.message.aborted = true;
+          current.message.emit('aborted');
+        }
+        current.closed = true;
         current.message.emit('close');
       }
     });

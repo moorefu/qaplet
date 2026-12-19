@@ -4,7 +4,17 @@ import net from 'node:net';
 import {Buffer} from 'node:buffer';
 function check(ok, reason) { if (!ok) throw new Error(reason); }
 
+let retired;
 const server = http.createServer((req, res) => {
+  if (req.url === '/half') { res.end('z'.repeat(60000)); return; }
+  if (req.url === '/echo') {
+    if (retired) retired.destroy();
+    retired = req;
+    req.once('data', () => {
+      req.pause();
+      setTimeout(() => req.resume(), 25);
+    });
+  }
   if (req.url === '/events') {
     res.setHeader('Content-Type','text/event-stream; charset=utf-8');
     res.write(': keepalive\rid: 42\r\ndata: first\r\ndata: ');
@@ -70,6 +80,17 @@ await new Promise((resolve, reject) => {
       reject(new Error('wrong SSE '+events.join('|')));
     else resolve();
   });
+});
+await new Promise((resolve, reject) => {
+  const raw = net.connect({host:'127.0.0.1',port:server.address().port,timeout:3000});
+  let bytes = '';
+  raw.on('error', reject);
+  raw.on('data', part => { bytes += part.toString(); });
+  raw.on('end', () => {
+    if (!bytes.endsWith('z'.repeat(60000)+'\r\n0\r\n\r\n')) reject(new Error('truncated response'));
+    else resolve();
+  });
+  raw.end('GET /half HTTP/1.1\r\nHost: localhost\r\n\r\n');
 });
 await new Promise(resolve => server.close(resolve));
 check(!server.listening && server.address() === null, 'shutdown');
