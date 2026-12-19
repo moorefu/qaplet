@@ -40,7 +40,7 @@ function discard(add) {
 
 async function transfer(index) {
   const start = now();
-  let bytes = 0, chunks = 0, firstMs, sha256;
+  let bytes = 0, writes = 0, chunks = 0, firstMs, sha256;
   function add(chunk) {
     if (!chunks++) firstMs = now() - start;
     bytes += chunk.length;
@@ -61,6 +61,7 @@ async function transfer(index) {
           if (digest) digest.update(chunk);
           if (save) {
             for (let pos = 0; pos < chunk.length;) {
+              ++writes;
               const n = writeSync(fd, chunk, pos, chunk.length - pos, null);
               if (!(n > 0)) throw new Error('short write');
               pos += n;
@@ -74,7 +75,7 @@ async function transfer(index) {
       }
     }
     if (bytes !== size) throw new Error('wrong length ' + bytes);
-    return {bytes, chunks, firstMs, ms:now()-start, sha256};
+    return {bytes, chunks, writes, firstMs, ms:now()-start, sha256};
   } catch (err) {
     return {bytes, chunks, error:String(err), code:err?.code, cause:String(err?.cause)};
   }
@@ -99,4 +100,10 @@ const samples = await Promise.all(Array.from({length:count}, (_, i) => transfer(
 const elapsed = now() - start;
 done = true;
 await stopped;
-console.log(JSON.stringify({elapsed, samples, lag}));
+let usage;
+if (process.argv[7] === 'usage') {
+  const {resourceUsage} = await import('qaplet:runtime');
+  usage = {};
+  for (const [name, n] of Object.entries(resourceUsage())) usage[name] = Number(n);
+}
+console.log(JSON.stringify({elapsed, samples, lag, usage}));

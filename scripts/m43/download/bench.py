@@ -10,6 +10,7 @@ from pathlib import Path
 import platform
 import socket
 import ssl
+import subprocess
 import sys
 import tempfile
 import time
@@ -99,6 +100,52 @@ def validate(batch, layer, size, count, expected, work):
             raise ValueError("file SHA-256 mismatch")
 
 
+def costed(cmd, work, timeout):
+    """Process totals include startup and shutdown. Capture to files to avoid pipe stalls."""
+    stats = {}
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        with subprocess.Popen(cmd, cwd=work, stdout=out, stderr=err) as child:
+            try:
+                if WINDOWS:
+                    import ctypes as ct
+                    child.wait(timeout=timeout)
+                    handle = ct.c_void_p(int(child._handle))
+                    times = [ct.c_uint64() for _ in range(4)]
+                    # PROCESS_MEMORY_COUNTERS starts with two DWORDs then eight SIZE_Ts.
+                    class Memory(ct.Structure):
+                        _fields_ = [("size", ct.c_uint32), ("faults", ct.c_uint32),
+                                    ("values", ct.c_size_t * 8)]
+                    mem = Memory()
+                    mem.size = ct.sizeof(mem)
+                    io = (ct.c_uint64 * 6)()
+                    kernel = ct.windll.kernel32
+                    if not (kernel.GetProcessTimes(handle, *map(ct.byref, times)) and
+                            ct.windll.psapi.GetProcessMemoryInfo(handle, ct.byref(mem), mem.size) and
+                            kernel.GetProcessIoCounters(handle, ct.byref(io))):
+                        raise ct.WinError()
+                    stats.update(cpuMs=(times[2].value + times[3].value) / 10000,
+                                 peakWorkingSet=mem.values[0], readOperations=io[0], writeOperations=io[1])
+                else:
+                    until = time.monotonic() + timeout
+                    while True:
+                        pid, status, usage = os.wait4(child.pid, os.WNOHANG)
+                        if pid:
+                            break
+                        if time.monotonic() >= until:
+                            raise subprocess.TimeoutExpired(cmd, timeout)
+                        time.sleep(.002)
+                    child.returncode = os.waitstatus_to_exitcode(status)
+                    stats.update(cpuMs=(usage.ru_utime + usage.ru_stime) * 1000,
+                                 peakRss=usage.ru_maxrss * 1024)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+                return "timeout", "", "", {}
+        out.seek(0)
+        err.seek(0)
+        return child.returncode, out.read().decode(errors="replace"), err.read().decode(errors="replace"), stats
+
+
 async def measure(args, root, name, command, layer, case, iteration, expected, raw):
     mib, kib, count = case
     size = mib * MIB
@@ -112,7 +159,13 @@ async def measure(args, root, name, command, layer, case, iteration, expected, r
             port = server.sockets[0].getsockname()[1]
             cmd = [*command, layer, str(port), str(size), str(count), str(kib * 1024)]
             start = time.perf_counter()
-            rc, stdout, stderr = await asyncio.to_thread(invoke, cmd, work, args.timeout)
+            stats = {}
+            if args.process_cost:
+                if name not in ("native", "node"):
+                    cmd.append("usage")
+                rc, stdout, stderr, stats = await asyncio.to_thread(costed, cmd, work, args.timeout)
+            else:
+                rc, stdout, stderr = await asyncio.to_thread(invoke, cmd, work, args.timeout)
             wall = (time.perf_counter() - start) * 1000
         if rc != 0:
             issues.append(f"exit {rc}")
@@ -123,6 +176,10 @@ async def measure(args, root, name, command, layer, case, iteration, expected, r
         try:
             batch = json.loads(stdout)
             validate(batch, layer, size, count, expected, work)
+            if args.process_cost:
+                row.update(process=stats, usage=batch.get("usage"))
+                if layer in FILES:
+                    row["writeSyncCalls"] = sum(s["writes"] for s in batch["samples"])
             profiles = [json.loads(s[4:]) for s in stderr.splitlines() if s.startswith("M42 ")]
             if profiles:
                 row["profile"] = profiles[-1]
@@ -225,6 +282,7 @@ if __name__ == "__main__":
     parser.add_argument("--cache", type=Path, default=ROOT / ".cache")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--scratch", type=Path)
+    parser.add_argument("--process-cost", action="store_true", help="Windows or Linux process totals")
     parser.add_argument("--no-node", action="store_true")
     parser.add_argument("--layers", nargs="+", choices=NATIVE + JS, default=JS)
     cases = parser.add_mutually_exclusive_group()
