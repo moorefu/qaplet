@@ -87,6 +87,18 @@ class NetworkObservations(unittest.TestCase):
                     self.assertEqual(probe.call_args.args[0][-1], '-CleanupOnly')
                     self.assertEqual(probe.call_args.kwargs['env'], probe.call_args_list[0].kwargs['env'])
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Actions POSIX consumer')
+    def test_extracted_apes_only(self):
+        import ci_network as ci
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ci, 'KIT', Path(tmp)):
+            for name in ('test.com', 'data.qjb', 'other.com'):
+                (ci.KIT / name).touch(mode=0o600)
+            before = ci.inventory()
+            ci.restore_execute({'test.com', 'data.qjb'})
+            self.assertEqual(before, ci.inventory())
+            for name in before:
+                self.assertEqual((ci.KIT / name).stat().st_mode & 0o111, 0o100 if name == 'test.com' else 0)
+
     def test_profile_images(self):
         import ci_network as ci
         with tempfile.TemporaryDirectory() as tmp, patch.object(ci, 'KIT', Path(tmp)):

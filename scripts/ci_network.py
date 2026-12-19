@@ -289,12 +289,24 @@ def windows_trial(evidence):
     require(trial['exit'] == 0, 'Windows isolation failed ' + trial['output'])
 
 
+def restore_execute(files):
+    # Actions ZIP extraction drops mode bits. Restore only owner execution on
+    # supplied APEs after validating the complete manifest and content hashes.
+    for name in files:
+        if name.endswith('.com'):
+            path = KIT / name
+            require(path.is_file() and not path.is_symlink(), 'Invalid executable ' + name)
+            path.chmod(path.stat().st_mode | 0o100)
+
+
 def test():
     digest = check_supply()
     host = HOSTS[platform.system()]
     require(platform.machine().lower() in ('x86_64', 'amd64') and os.environ['NETWORK_TARGET'] == host,
             'Expected native x64 consumer')
     files = json.loads((KIT / 'manifest.json').read_bytes())['files']
+    if host == 'linux-x64':
+        restore_execute(files)
     profiles = {}
     for profile in PROFILES:
         folder = KIT / profile

@@ -147,12 +147,29 @@ def invoke(root, exe, *args, ok=True, timeout=20):
     return p.stdout
 
 
+def expired_leaf(root):
+    # Some OpenSSL versions reject negative -days. Sign the same CSR with an
+    # explicit past interval and check that expiration is the actual rejection.
+    (root / 'serial').write_text('02\n', encoding='ascii')
+    (root / 'index').touch()
+    (root / 'issuer.cnf').write_text(
+        '[ca]\ndefault_ca=test\n[test]\ncertificate=issuer.pem\nprivate_key=issuer.key\n'
+        'database=index\nserial=serial\nnew_certs_dir=.\ndefault_md=sha256\n'
+        'policy=local\n[local]\ncommonName=supplied\n', encoding='ascii')
+    run_child(['openssl', 'ca', '-batch', '-config', 'issuer.cnf', '-notext',
+               '-in', 'leaf.csr', '-out', 'expired.pem', '-extfile', 'ext',
+               '-startdate', '200101000000Z', '-enddate', '200102000000Z'],
+              cwd=root, check=True, timeout=20)
+    verify = ['openssl', 'verify', '-CAfile', 'issuer.pem', '-purpose', 'sslserver',
+              '-verify_hostname', 'localhost']
+    result = run_child([*verify, 'expired.pem'], cwd=root, timeout=20)
+    if not result.returncode or b'error 10 at 0 depth' not in result.stdout + result.stderr:
+        raise RuntimeError('Expected an expired localhost leaf')
+
+
 def suite(tool, root):
     credentials(root)
-    # Same verified issuer, key, hostname and usage, with a validity period in the past.
-    run_child(['openssl', 'x509', '-req', '-in', 'leaf.csr', '-CA', 'issuer.pem',
-               '-CAkey', 'issuer.key', '-set_serial', '2', '-out', 'expired.pem',
-               '-days', '-1', '-extfile', 'ext'], cwd=root, check=True, timeout=20)
+    expired_leaf(root)
     fixtures = ROOT / 'tests/fixtures/network'
     for name, receipt in [('read-ownership', b'read ownership ok'), ('clone-event', b'request and event ok')]:
         result = invoke(root, tool, 'run', '--compat=node', fixtures / (name + '.mjs'))
