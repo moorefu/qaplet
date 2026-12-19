@@ -49,6 +49,7 @@ struct qaplet_runtime {
 #ifdef QAPLET_NET_SOCKET
   struct qaplet_net_socket *net_sockets;
   uint32_t net_last_id;
+  int net_sampled;
 #endif
   void *js_processes, *js_io_endpoints, *js_io_tasks;
   int bridge_active;

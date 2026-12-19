@@ -55,6 +55,7 @@ static void dispose(qaplet_runtime *r, stream *s) {
 }
 
 void qaplet_net_shutdown(qaplet_runtime *r) {
+  r->net_sampled = 0;
   while (r->net_sockets) {
     stream *s = r->net_sockets;
     r->net_sockets = s->next;
@@ -318,19 +319,35 @@ nfds_t qaplet_net_watch(qaplet_runtime *r, struct pollfd *fds) {
   return n;
 }
 
+static int observe(qaplet_runtime *r, const struct pollfd *fds) {
+  int ready = 0;
+  for (stream *s = r->net_sockets; s; s = s->next) {
+    if (!interest(s)) continue;
+    short events = (fds++)->revents;
+    s->events |= events;
+    if (events) ready = 1;
+  }
+  return ready;
+}
+
 void qaplet_net_observe(qaplet_runtime *r, const struct pollfd *fds) {
-  for (stream *s = r->net_sockets; s; s = s->next)
-    if (interest(s)) s->events |= (fds++)->revents;
+  r->net_sampled = observe(r, fds);
 }
 
 /* Manual pumps and otherwise continuously runnable loops never have to
  * reach the blocking poll in drive(). Sample readiness once per slice. */
 void qaplet_net_probe(qaplet_runtime *r) {
+  /* Reuse at most one ready snapshot from drive(). Never suppress the
+   * next slice's probe on a busy loop or after a waker-only return. */
+  if (r->net_sampled) {
+    r->net_sampled = 0;
+    return;
+  }
   struct pollfd fds[QAPLET_NET_MAX];
   nfds_t n = qaplet_net_watch(r, fds);
   if (!n) return;
   int rc = poll(fds, n, 0);
-  if (rc > 0) qaplet_net_observe(r, fds);
+  if (rc > 0) observe(r, fds);
   if (rc < 0 && errno != EINTR)
     for (stream *s = r->net_sockets; s; s = s->next)
       if (interest(s)) s->error = "socket poll failed";
