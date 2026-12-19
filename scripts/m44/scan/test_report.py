@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: MIT
+import json
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
-from report import compare, findings
+from report import compare, exports_text, findings
 
 
 def surface(names):
@@ -14,6 +18,61 @@ def project(trace):
             for name in ("node:util", "util", "util")]
     return {"results": {"candidate": {"passed": False}, "trace": {"stdout": trace}},
             "native": [], "graph": {"files": {"node_modules/debug/node.js": {"uses": uses}}}}
+
+
+class Scanner(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def test_computed_destructuring(self):
+        (self.root / "package.json").write_text('{"dependencies": {}}')
+        (self.root / "main.mjs").write_text("""
+const deprecate = chooseKey();
+const {[deprecate]: dynamic, ['format']: literal} = require('util');
+dynamic.call();
+literal();
+""")
+        graph = Path(__file__).resolve().with_name("graph.mjs")
+        raw = subprocess.check_output(["node", "--expose-internals", "--experimental-import-meta-resolve",
+                                       graph], cwd=self.root, timeout=10)
+        trial = project("")
+        trial["graph"] = json.loads(raw)
+        surfaces = {"node": surface({"deprecate": "function", "format": "function"}),
+                    "candidate": surface({})}
+        ranking = findings({"surfaces": surfaces, "projects": {"trial": trial}})
+        self.assertEqual([r["api"] for r in ranking], ["node:util.format"])
+        self.assertEqual([u["line"] for u in trial["unknown"]], [3])
+
+    def test_descriptor_failure_is_not_a_load_failure(self):
+        (self.root / "load.cjs").write_text("module.exports = id => require(id);")
+        (self.root / "broken.cjs").write_text("""
+module.exports = new Proxy({x: 1}, {
+  getOwnPropertyDescriptor() { throw new Error('descriptor failed'); }
+});
+""")
+        script = Path(__file__).with_name("shape.mjs").read_text(encoding="utf-8")
+        (self.root / "probe.mjs").write_text(
+            "const ids = ['./broken.cjs', './missing.cjs'];\n" + script, encoding="utf-8")
+        rows = subprocess.check_output(["node", "probe.mjs"], cwd=self.root, timeout=10)
+        broken, missing, _ = map(json.loads, rows.splitlines())
+        for mode in ("esm", "cjs"):
+            with self.subTest(mode=mode):
+                use = {"id": "util", "mode": mode, "path": [], "line": 18}
+                surfaces = {"node": {"util": {mode: {"type": "object"}}}, "candidate": {"util": broken}}
+                trial = project("at (node_modules/debug/node.js:18:5)")
+                record = trial["graph"]["files"]["node_modules/debug/node.js"]
+                record["uses"] = [use]
+                record["imports"] = [dict(mode=mode, spec="util", builtin="node:util", line=18)]
+                self.assertEqual(findings({"surfaces": surfaces, "projects": {"trial": trial}}), [])
+                self.assertEqual(trial["unknown"][0]["status"], "unknown")
+                self.assertEqual(trial["failed_import_leads"], [])
+                self.assertEqual(trial["trace_leads"], [])
+                self.assertIn("descriptor failed", exports_text(broken[mode]))
+                self.assertIn("unknown", exports_text(broken[mode]))
+                surfaces["candidate"]["util"] = missing
+                self.assertEqual(compare(surfaces, use)["status"], "module-load-error")
 
 
 class Findings(unittest.TestCase):

@@ -18,7 +18,7 @@ HINTS = {
 
 def shape(surface, use):
     obj = surface.get(use["id"], {}).get(use["mode"])
-    if not obj:
+    if not obj or "inspection_error" in obj:
         return "unknown"
     if "error" in obj:
         return "unavailable"
@@ -129,6 +129,14 @@ def state(ok):
     return {True: "pass", False: "fail", None: "unrun"}[ok]
 
 
+def exports_text(obj):
+    if "inspection_error" in obj:
+        return "unknown (inspection failed) — " + obj["inspection_error"]
+    if "error" in obj:
+        return obj["error"]
+    return ", ".join(obj["names"]) or "empty"
+
+
 def markdown(report):
     history = report["baseline"]
     rows = [
@@ -194,8 +202,7 @@ def markdown(report):
     for name, module in sorted(report["surfaces"]["candidate"].items()):
         if not name.startswith("node:"):
             continue
-        exports = [module[k].get("error") or ", ".join(module[k]["names"]) or "empty"
-                   for k in ("esm", "cjs")]
+        exports = [exports_text(module[k]) for k in ("esm", "cjs")]
         rows.append(f"| {name} | {exports[0]} | {exports[1]} |")
     return "\n".join(rows) + "\n"
 

@@ -127,8 +127,8 @@ function analyze(file) {
       if (!ref) return;
       if (node.id.name) bindings.set(node.id.name, ref);
       for (const p of node.id.properties ?? []) {
-        const name = p.key?.name ?? p.key?.value;
-        if (name && p.value?.name) bindings.set(p.value.name, use([...ref, name], p));
+        const name = p.key?.type === 'Literal' ? p.key.value : !p.computed ? p.key?.name : undefined;
+        if (typeof name === 'string' && p.value?.name) bindings.set(p.value.name, use([...ref, name], p));
         else unknown.push({line: line(p), expression: 'computed or rest pattern'});
       }
     }

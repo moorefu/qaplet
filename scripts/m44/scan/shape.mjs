@@ -25,11 +25,16 @@ function describe(value) {
   return {type: typeof value, names, members};
 }
 
-const error = e => ({error: String(e), code: e.code});
+function inspect(value) {
+  try { return describe(value); }
+  catch (e) { return {inspection_error: String(e), code: e?.code}; }
+}
+
+const error = e => ({error: String(e), code: e?.code});
 for (const id of ids) {
   const result = {id};
-  try { result.esm = describe(await import(id)); } catch (e) { result.esm = error(e); }
-  try { result.cjs = describe(load(id)); } catch (e) { result.cjs = error(e); }
+  try { result.esm = inspect(await import(id)); } catch (e) { result.esm = error(e); }
+  try { result.cjs = inspect(load(id)); } catch (e) { result.cjs = error(e); }
   console.log(JSON.stringify(result));
 }
-console.log(JSON.stringify({id: 'globalThis', global: describe(globalThis)}));
+console.log(JSON.stringify({id: 'globalThis', global: inspect(globalThis)}));
