@@ -16,7 +16,11 @@ The listener starts draining after 30 seconds.
   enables test mode and authorizes `POST /shutdown` with that value in
   `x-shutdown-key`. The test reads the first frame before requesting shutdown.
   The second frame waits up to five seconds for the request to stop the listener.
-  The test checks the frame, EOF, drain and close order, and clean process exit.
+  The server logs listener shutdown, the `/events` response's `finish` event
+  and the `server.close()` callback in that order. The driver checks this order
+  and clean process exit. It separately verifies that the client reads the
+  second frame and reaches the end of the HTTP body. The server's `finish`
+  event alone cannot confirm client receipt.
 
 [adapter.mjs](adapter.mjs) accepts a Web Request handler returning a Response
 or a promise of one. It uses a fixed loopback origin and leaves connection

@@ -61,6 +61,10 @@ app.get('/events', () => streamResponse(events(), {
 const server = createLocalServer(app.fetch);
 const key = process.argv[2];
 if (key) {
+  server.on('request', (req, res) => {
+    if (req.method === 'GET' && req.url === '/events')
+      res.once('finish', () => console.log('events finished'));
+  });
   app.post('/shutdown', c => {
     if (c.req.header('x-shutdown-key') !== key) return c.notFound();
     stop();

@@ -116,8 +116,9 @@ def trial(directory, command, cwd, results):
                 time.sleep(.025)
             exercise(int(ready[1]), key, results)
             check(proc.wait(timeout=5) == 0, ('exit', proc.returncode))
-            check(output.read_bytes().splitlines()[1:] == [b'draining', b'closed'],
-                  'SSE must drain before the close callback')
+            events = output.read_bytes().splitlines()[1:]
+            check(events == [b'draining', b'events finished', b'closed'],
+                  ('expected SSE finish before server.close callback', events))
             check(not errors.read_bytes(), errors.read_bytes())
             results.append('closed')
         finally:
