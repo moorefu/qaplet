@@ -754,7 +754,7 @@ class M3WorkflowContract(unittest.TestCase):
                 ci_network.write(trials, ['loopback-only'])
                 with self.assertRaisesRegex(ValueError, 'trials'):
                     ci_network.verify()
-                trials.write_text(json.dumps(ci_network.TRIALS))
+                trials.write_text(json.dumps(ci_network.TRIALS), encoding='utf-8')
                 ci_network.verify()
                 ident['attempt'] = '2'
                 with self.assertRaisesRegex(ValueError, 'run mismatch'):
