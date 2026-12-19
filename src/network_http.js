@@ -718,6 +718,7 @@
   class ServerResponse extends EventEmitter {
     #headers = new Headers();
     #sent = 0;
+    #length;
     #done;
     #empty;
     constructor(request, done) {
@@ -729,9 +730,16 @@
       this.headersSent = this.writableEnded = false;
       this.close = /(?:^|,)\s*close\s*(?:,|$)/i.test(request.headers.connection || '');
     }
+    getHeader(name) { return this.#headers.get(name) ?? undefined; }
+    getHeaders() { return Object.assign(Object.create(null), Object.fromEntries(this.#headers)); }
+    hasHeader(name) { return this.#headers.has(name); }
+    removeHeader(name) {
+      if (this.headersSent) throw failure('Headers sent', 'ERR_HTTP_HEADERS_SENT');
+      this.#headers.delete(name);
+    }
     setHeader(name, value) {
       name = nameOf(name);
-      check(!this.headersSent && !['content-length','connection','transfer-encoding','upgrade'].includes(name),
+      check(!this.headersSent && !['connection','transfer-encoding','upgrade'].includes(name),
             'Framing managed by server');
       this.#headers.set(name, value);
       return this;
@@ -741,10 +749,15 @@
       const code = this.statusCode;
       check(Number.isInteger(code) && code >= 200 && code < 600, 'Invalid status');
       this.#empty ||= emptyStatus(code);
+      const length = this.getHeader('content-length');
+      if (length !== undefined) {
+        check(/^\d+$/.test(length) && code !== 204 && (code !== 205 || +length === 0));
+        this.#length = limit(+length, STREAM_LIMIT, 'response length');
+      }
       let text = 'HTTP/1.1 ' + code + (code === 200 ? ' OK' : ' ') + '\r\n';
       for (const [k,v] of this.#headers) text += k + ': ' + v + '\r\n';
-      if (!this.#empty) text += 'Transfer-Encoding: chunked\r\n';
-      else if (code === 205) text += 'Content-Length: 0\r\n';
+      if (!this.#empty && this.#length === undefined) text += 'Transfer-Encoding: chunked\r\n';
+      else if (code === 205 && this.#length === undefined) text += 'Content-Length: 0\r\n';
       text += 'Connection: ' + (this.close ? 'close' : 'keep-alive') + '\r\n\r\n';
       limit(text.length, HEADER_LIMIT, 'response header');
       this.socket.write(Buffer.from(text, 'latin1'));
@@ -756,17 +769,28 @@
       limit(chunk.length, 65536, 'server chunk');
       this.#start();
       if (this.#empty || !chunk.length) return true;
+      if (this.#length !== undefined) {
+        if (this.#sent + chunk.length > this.#length) this.#mismatch();
+        this.#sent += chunk.length;
+        return this.socket.write(chunk);
+      }
       this.#sent = limit(this.#sent + chunk.length, STREAM_LIMIT, 'server response');
       return this.socket.write(Buffer.concat([
         Buffer.from(chunk.length.toString(16) + '\r\n'), chunk, Buffer.from('\r\n')
       ]));
+    }
+    #mismatch() {
+      this.writableEnded = true;
+      this.socket.destroy();
+      throw failure('Response length mismatch', 'ERR_HTTP_CONTENT_LENGTH_MISMATCH');
     }
     end(data) {
       check(!this.writableEnded, 'Response ended');
       if (data != null) this.write(data);
       this.#start();
       this.writableEnded = true;
-      this.socket.write(this.#empty ? '' : '0\r\n\r\n', err => {
+      if (!this.#empty && this.#length !== undefined && this.#sent !== this.#length) this.#mismatch();
+      this.socket.write(this.#empty || this.#length !== undefined ? '' : '0\r\n\r\n', err => {
         try {
           if (err == null) {
             this.writableFinished = true;
