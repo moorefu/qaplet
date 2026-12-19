@@ -54,19 +54,44 @@ SHA-512 可选。进程异常中断可留下部分文件。只有退出码为 0 
 
 | Package | Implemented subset | Limits |
 | --- | --- | --- |
-| N4-01 | `node:net` connect, createConnection, Socket, half-close, pause/resume, drain | Client sockets only. Loopback listen/accept are native probes. 64 sockets maximum per Runtime, 64 KiB high-water mark and 1 MiB write queue per connection, subject to lower host limits. |
+| N4-01 | `node:net` connect, createConnection, Socket, half-close, pause/resume, drain | TCP clients plus ephemeral `127.0.0.1` listeners. 64 sockets maximum per Runtime, 64 KiB high-water mark and 1 MiB write queue per connection, subject to lower host limits. |
 | N4-02 | `node:dns` and `node:dns/promises` lookup, family, all, timeout, signal | ASCII names, 64 distinct addresses. TCP prefers IPv4 and tries one address. A cancelled resolver can retain a worker until the OS call returns. |
 | N4-03 | `node:tls.connect`, PEM trust, SNI, time, hostname, chain, HTTP/1.1 ALPN, TLS 1.2/1.3 | No trust-store discovery or insecure fallback. HTTP/1.1 required even for raw TLS in this profile. |
 | N4-04 | `node:http`, `node:https` request/get, streaming chunks, bounded opt-in Agent | Single-use by default. Agent keeps up to 8 idle sockets for 1 s. No pipelining. |
+| N4-05 | `node:http.createServer`, request events, response write/end, sequential keep-alive | Port 0 on 127.0.0.1 only. Maximum 100 consecutive requests per connection. No pipelining. Server manages framing. Response writes up to 64 KiB. |
 | N4-06 | Fetch, Headers, Request, Response, text/json/arrayBuffer, body reader, async iteration, gzip | 16 KiB headers, 16 MiB default body and read-all limit. Explicit streaming limit up to 256 MiB. Pass a positive timeout in ms for a total request deadline. |
+| N4-07 | Single-session EventSource, WebSocket client, local WebSocket test server | No automatic reconnect. SSE lines up to 16 KiB and events up to 65,536 JS code units. WS/WSS client with no extensions, subprotocols or credentials. Frame up to 65,535 bytes. Message up to 256 KiB and 128 fragments. |
 | N4-08 | `node:crypto.createHash` with SHA-256/384/512, explicit local fixtures | HMAC and random are private. No public timingSafeEqual. |
 
 HTTP/1.1 parsing is incremental JS over bounded socket reads. The historical C
 probe only recognizes a fixed Content-Length response, so it is unsuitable for
 chunked or streaming requests. No new parser dependency. Fetch supports the
 documented subset, without the complete Web Streams or Node Agent contracts.
-N4-05 and N4-07 are pending. ARM64 link evidence alone establishes no platform
+ARM64 link evidence alone establishes no platform
 qualification. No public registry or production TLS qualification is implied.
+
+## Local service experiment · 本机服务实验
+
+Use a build containing the server factories. The earlier client-only kit
+at `56be676d` does not include them. The following example starts its own
+ephemeral loopback server. It requires no external packages.
+
+```sh
+./qaplet.com run --compat=node examples/connected-local.mjs
+```
+
+该示例在一个进程中运行 HTTP 服务、Fetch、SSE 和 WebSocket 回显。
+服务端只接受 IPv4 回环地址及系统分配的端口。HTTP 按顺序复用连接，
+不处理流水线。EventSource 在本次连接结束后关闭，需由应用决定是否重连。
+`WebSocket.createServer` 是本地测试扩展，限定根路径，不接受浏览器 Origin、
+子协议或扩展。不能用作对外服务。二进制消息按 Buffer 交付。WSS 客户端
+使用 `new WebSocket(url, {ca: pem})`，必须提供根证书。握手仅在固定协议
+输入上调用现有 PSA 摘要，不新增通用 SHA-1 API。
+
+The default socket inactivity deadline is 30 seconds. Supply an explicit
+total timeout for Fetch. Fetch buffers outgoing bodies up to 16 MiB. Use
+`node:http` or `node:https` for streaming uploads. Do not use these
+development profiles for untrusted services.
 
 ## Build and verify in the checkout
 
@@ -82,6 +107,9 @@ python3 scripts/qjb_preview.py build --m4-provider --installer --check-builtins 
 python3 scripts/m4_tls_test.py out/m4-client/tls-client.com
 python3 scripts/m4_client_test.py out/m4-client/qaplet-one.com
 python3 scripts/m4_socket_test.py out/m4-client/qaplet-one.com
+python3 scripts/m4_ws_test.py out/m4-client/qaplet-one.com
+./out/m4-client/qaplet-one.com run --compat=node tests/fixtures/network/server.mjs
+./out/m4-client/qaplet-one.com run --compat=node tests/fixtures/network/ws.mjs
 python3 scripts/m4_application_test.py out/m4-client/qaplet-one.com --cache .cache --output out/m4-apps --salt
 ```
 

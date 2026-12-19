@@ -402,7 +402,7 @@ Node / Web APIs: net, dns, http, https, fetch, SSE, WebSocket
 
 DNS 可先采用既有 WorkPool + `getaddrinfo`，而不是直接引入第二个事件循环。TLS codec 通过 transport readiness 推进握手、读写和关闭；HTTP parser 不自行阻塞等待 OS I/O。不得让每个连接获得独占长期 polling 线程。
 
-**开发状态（2026-12-19）**　Alpha.3 已在 `426ec0f2` 发行。N4-01/02/03/04/06 的客户端子集已在独立的 Network 开发构建接通。N4-08 已开展双端回环、独立应用、流式下载及离线安装回归。N4-05 和 N4-07、服务端公开接口、跨平台完整资格及生产信任根策略待验。详见[客户端运行方式与限制](../m4-client-evaluation.md)。不据此宣告 Alpha 或 Beta 准入。
+**开发状态（2026-12-19）**　Alpha.3 已在 `426ec0f2` 发行。N4-01/02/03/04/06 的客户端子集已在独立的 Network 开发构建接通。N4-08 已开展双端回环、独立应用、流式下载及离线安装回归。N4-05、N4-07 已进入回环 HTTP Server、单会话 SSE 和有界 WebSocket 子集试验。完整平台资格及生产信任根策略待验。详见[客户端运行方式与限制](../m4-client-evaluation.md)。不据此宣告 Alpha 或 Beta 准入。
 
 ### 6.2 工作包（240–420 人时）
 
