@@ -203,6 +203,7 @@ class NetworkObservations(unittest.TestCase):
             (ownership + '\n', ''), (ownership, ownership + '\n' + ownership), ('untrusted.pem 1', 'untrusted.pem 0'),
             ('1235/hello', '1236/hello'), ('1234 0', '1234 10'), ('hello, Qaplet\n', 'hello, Qaplet\nfailure\n'),
             ('/trickle HTTP timeout', '/trickle success'), ('expired.pem', 'issuer.pem'), ('HTTP 200', 'HTTP 500'),
+            ('pressure boundary 64KiB passed', 'pressure boundary 64KiB passed '),
         ])
 
     def test_tls_observations(self):

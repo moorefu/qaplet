@@ -160,7 +160,7 @@ def check_suite(key, output, kit, profile):
     _require(profile in ('network', 'combined') and isinstance(output, str) and 0 < len(output) <= 262144,
              'Invalid network observation')
     output = output.replace('\r\n', '\n').removesuffix('\n')
-    lines = deque(s.removesuffix(' ') for s in output.split('\n'))
+    lines = deque(output.split('\n'))
     try:
         if key == 'isolation':
             _isolation(lines, kit, profile)
