@@ -1,22 +1,74 @@
-# M4 client capability check
+# M4 client development kit · 网络客户端试用
 
-Local development only. The separate M4 candidate lock is opt-in. Default builds,
-SDK ABI 1 and automatic CI are unchanged.
+The opt-in Network profile reports `0.3.0-dev`. The regular SDK and published Alpha.3
+binaries stay on their existing configuration and ABI 1. Use Node compatibility
+mode for individual scripts. A packaged application gets the same bindings from
+its own Network host.
 
-## Client
+这是本地开发包。使用 Windows 或 Linux x64，保留 IPv4 回环。独立文件模式使用
+`run --compat=node`。应用启动不需要 Python、Node、npm 或原始应用目录。
+只使用受信任的本机测试服务或获准的目的地址，运行时不提供网络沙箱。
+不要把测试证书用作生产根。下面的命令假定当前目录包含试用包，端口和摘要需取自你的测试服务及独立可信清单。
 
-The private DNS work item uses the existing WorkPool. Its completion runs on the
-runtime owner. The owner can now start the nonblocking TCP client from that result.
-The client reuses the M2 descriptor ledger, cancellation and cleanup. The exercised
-transport is IPv4 loopback only. The Loop drives socket readiness and TLS on
-the owner thread. There is no public TCP, HTTP or Fetch binding.
+## Try it · 快速开始
 
-Run `node examples/fetch-local.mjs PORT` against a loopback server returning
-`{"message":"hello, Qaplet"}` at GET /hello. This is the reference client.
-The current Qaplet CLI reports the missing Fetch binding. Keep npm acquisition
-explicit and outside pack/compile.
+For a loopback JSON smoke test place a file named `hello` containing
+`{"message":"hello, Qaplet"}` in a new empty directory. In that directory the
+test server can be started with `python3 -m http.server --bind 127.0.0.1 --protocol HTTP/1.1 8765`
+(Python 3.11+ on the test server only). Run the clients from the kit directory.
+For HTTPS, supply an explicit trusted PEM root file, the correct DNS hostname and
+a server negotiating HTTP/1.1 ALPN. The HTTPS examples below assume that service
+on port 8443. No default system roots are loaded.
 
-## Opt-in provider
+在空目录创建名为 `hello` 的文件，内容为上面的 JSON。在该目录运行上述
+Python 3.11+ 测试服务。在试用包目录运行客户端。HTTPS 示例另需本地支持
+HTTP/1.1 ALPN 的服务、SAN 包含 localhost 的有效证书和受信任的 CA 文件。
+Windows PowerShell 把 `./` 换成 `.\`，跳过 chmod。
+
+```sh
+chmod +x qaplet.com m4-download.com
+./qaplet.com --version
+./qaplet.com run --compat=node examples/fetch-local.mjs -- 8765
+./qaplet.com run --compat=node examples/http-client.mjs -- http://127.0.0.1:8765/hello
+./qaplet.com run --compat=node examples/http-client.mjs -- https://localhost:8443/hello issuer.pem
+./qaplet.com verify m4-download.qjb --portable
+./qaplet.com run m4-download.qjb -- https://localhost:8443/payload issuer.pem first.bin "$SHA256" "$SHA512"
+./m4-download.com https://localhost:8443/payload issuer.pem second.bin "$SHA256" "$SHA512"
+```
+
+Use a private staging directory and a new filename for each download. Pass
+lowercase hex SHA-256 and optionally SHA-512 from a trusted source. Only consume
+a file after exit 0 and retain the accompanying licenses. A normal failure
+removes the new file. Abrupt process termination can leave a partial file.
+The independent example streams to a descriptor, computes both hashes and syncs
+the file. It rejects redirects and encoded payloads. No download occurs in
+`pack` or `compile`. A separate native fetch command would duplicate this
+policy, so acquisition is explicit in the example.
+
+在私有暂存目录使用全新目标文件名。摘要用小写十六进制，SHA-256 必填，
+SHA-512 可选。进程异常中断可留下部分文件。只有退出码为 0 时才交给离线工具。
+安装、升级和回滚由独立 Onedir 示例负责，健康检查仅检查文件、入口和版本。
+不启动 Salt 服务。Windows 不承诺目录同步，未验证断电持久性。
+
+## Client contract · 能力边界
+
+| Package | Implemented subset | Limits |
+| --- | --- | --- |
+| N4-01 | `node:net` connect, createConnection, Socket, half-close, pause/resume, drain | Client sockets only. Loopback listen/accept are native probes. 64 sockets maximum per Runtime, 64 KiB high-water mark and 1 MiB write queue per connection, subject to lower host limits. |
+| N4-02 | `node:dns` and `node:dns/promises` lookup, family, all, timeout, signal | ASCII names, 64 distinct addresses. TCP prefers IPv4 and tries one address. A cancelled resolver can retain a worker until the OS call returns. |
+| N4-03 | `node:tls.connect`, PEM trust, SNI, time, hostname, chain, HTTP/1.1 ALPN, TLS 1.2/1.3 | No trust-store discovery or insecure fallback. HTTP/1.1 required even for raw TLS in this profile. |
+| N4-04 | `node:http`, `node:https` request/get, streaming chunks, bounded opt-in Agent | Single-use by default. Agent keeps up to 8 idle sockets for 1 s. No pipelining. |
+| N4-06 | Fetch, Headers, Request, Response, text/json/arrayBuffer, body reader, async iteration, gzip | 16 KiB headers, 16 MiB default body and read-all limit. Explicit streaming limit up to 256 MiB. Pass a positive timeout in ms for a total request deadline. |
+| N4-08 | `node:crypto.createHash` with SHA-256/384/512, explicit local fixtures | HMAC and random are private. No public timingSafeEqual. |
+
+HTTP/1.1 parsing is incremental JS over bounded socket reads. The historical C
+probe only recognizes a fixed Content-Length response, so it is unsuitable for
+chunked or streaming requests. No new parser dependency. Fetch supports the
+documented subset, without the complete Web Streams or Node Agent contracts.
+N4-05 and N4-07 are pending. ARM64 link evidence alone establishes no platform
+qualification. No public registry or production TLS qualification is implied.
+
+## Build and verify in the checkout
 
 Use the [complete 4.1.2 source release](https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-4.1.2)
 including TF-PSA-Crypto 1.1.2. Place the tar.bz2 named in
@@ -26,17 +78,35 @@ Use Ubuntu with the existing producer inputs, CMake (tested with 3.31.6),
 Ninja and OpenSSL. Choose a fresh output directory.
 
 ```sh
-python3 scripts/qjb_preview.py build --m4-provider -o out/m4-client
+python3 scripts/qjb_preview.py build --m4-provider --installer --check-builtins -o out/m4-client
 python3 scripts/m4_tls_test.py out/m4-client/tls-client.com
+python3 scripts/m4_client_test.py out/m4-client/qaplet-one.com
+python3 scripts/m4_socket_test.py out/m4-client/qaplet-one.com
+python3 scripts/m4_application_test.py out/m4-client/qaplet-one.com --cache .cache --output out/m4-apps --salt
 ```
 
-This build routes streaming QJB SHA-256 through PSA and excludes the old
-subset. Private primitives include SHA-512, HMAC and random bytes.
-The client consumes a connecting TCP socket for one bounded exchange. It
-requires explicit PEM roots, checks hostname and chain, sends SNI and requires
-HTTP/1.1 ALPN. Only consume the response after successful TLS shutdown.
-There is no system trust-store policy yet. The default test compares a fixed
-HTTP reply byte for byte.
+Omit `--installer` for the Network-only host, which reuses the gzip codec
+privately and excludes libarchive and XZ. Use the combined host for Onedir.
+The optional Salt trial requires both locked host archives under
+`.cache/sources/salt-VERSION/`. To run Windows fixtures use a working OpenSSL
+configuration. Tests generate ephemeral credentials and bind only to loopback.
+
+The same WorkPool and owner poll drive all public client callbacks. No worker
+holds JS values. C handles nonblocking sockets, poll interests, monotonic
+transport deadlines, queue reservations, TLS calls, and cleanup. TLS/X.509
+allocations are charged through the runtime allocator. PSA-wide allocations
+use a separate allocation path and are outside per-runtime accounting.
+The runtime owns queued copies and lends only bounded chunks per JS call.
+Factories capture private services before user scripts. ABI and default host
+rollback require only omitting the optional build flags.
+
+The producer checks all four link maps. The provider directory contains
+the M4 delta SBOM, source inventory, license materials and complete upstream
+archive. Installer builds retain XZ's internal SHA-256 checksum, checked against
+the locked liblzma archive. The old Mbed TLS subset is excluded.
+No upstream signed build attestation is inferred.
+
+## Earlier private probes and measurements
 
 ### Commander loopback transfer
 
@@ -57,7 +127,7 @@ chunked transfer and extra bytes are unsupported. The native probe verifies
 SHA-512 before returning the binary body. The fixture also compares it to
 the locked input before writing it. Use the resulting directory as
 `--npm-cache` with the DX tool. This tests the transport and offline handoff.
-Registry access, native cache publication and a public fetch API remain open.
+These results concern the original native probe only.
 
 Windows and Ubuntu x64 exercised TLS 1.2 and 1.3, AES-GCM and TLS 1.2
 ChaCha20-Poly1305. Rejections covered trust, hostname, ALPN, truncation,
@@ -94,9 +164,9 @@ source configuration gives the following engineering boundary.
 | Feature | Available evidence | Decision |
 | --- | --- | --- |
 | SHA-256 | Existing pinned QJB subset and digest tests | Reuse the streaming digest |
-| SHA-512 and HMAC | Source config enables SHA512 and MD. No corresponding public Mbed TLS digest or HMAC symbols found in either archive | Keep SRI SHA-512 verification in the existing explicit acquisition tool for now |
+| SHA-512 and HMAC | Source config enables SHA512 and MD. No corresponding public Mbed TLS digest or HMAC symbols found in either archive | The optional Network build uses TF-PSA-Crypto |
 | Randomness | getrandom, getentropy and arc4random_buf symbols on both targets | Check runtime error handling and platform support before binding TLS entropy |
-| X.509 and TLS 1.2 | Source config enables certificate parsing, client and TLS 1.2. No public parse or handshake implementation found in the shipped libraries | No TLS backend admitted |
+| X.509 and TLS 1.2 | Source config enables certificate parsing, client and TLS 1.2. No public parse or handshake implementation found in the shipped libraries | Do not use this legacy backend |
 | TLS 1.3 | No matching protocol configuration in this fork | Unsupported by this candidate |
 
 Do not enable the legacy protocol configuration. Reusing additional source would

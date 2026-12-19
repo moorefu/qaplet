@@ -402,6 +402,8 @@ Node / Web APIs: net, dns, http, https, fetch, SSE, WebSocket
 
 DNS 可先采用既有 WorkPool + `getaddrinfo`，而不是直接引入第二个事件循环。TLS codec 通过 transport readiness 推进握手、读写和关闭；HTTP parser 不自行阻塞等待 OS I/O。不得让每个连接获得独占长期 polling 线程。
 
+**开发状态（2026-12-19）**　Alpha.3 已在 `426ec0f2` 发行。N4-01/02/03/04/06 的客户端子集已在独立的 Network 开发构建接通。N4-08 已开展双端回环、独立应用、流式下载及离线安装回归。N4-05 和 N4-07、服务端公开接口、跨平台完整资格及生产信任根策略待验。详见[客户端运行方式与限制](../m4-client-evaluation.md)。不据此宣告 Alpha 或 Beta 准入。
+
 ### 6.2 工作包（240–420 人时）
 
 | 工作包 | 内容 | 人时 |
@@ -424,7 +426,7 @@ DNS 可先采用既有 WorkPool + `getaddrinfo`，而不是直接引入第二个
 | `v0.3.0-beta.1` | 经验收的安全 TLS、HTTPS、Fetch | 可信根、hostname、SNI、过期证书、私有 CA、拒绝不可信链；无隐式降级 |
 | `v0.3.0` | HTTP client/server、SSE、WebSocket 与声明的 Crypto/压缩子集 | 所有声明能力有真实互操作、资源及安全正负验收 |
 
-TLS 后端是 M4 的主要不确定性。Cosmopolitan 5.1.0 更新了根证书，不等于网络 TLS 安全验收已经完成；其线程 TLS ABI 也不是 TLS 网络协议。旧版 TLS 代码不得未经维护状态和安全审查直接投入发行。根据真实评估选择一个受控后端，核对库版本、补丁、符号闭包、许可证、漏洞处置和 SBOM。
+当前可选后端为 Mbed TLS 4.1.2 及随附 TF-PSA-Crypto 1.1.2。Cosmopolitan 5.1.0 更新了根证书，不等于网络 TLS 安全验收已经完成；其线程 TLS ABI 也不是 TLS 网络协议。旧版 TLS 代码不得未经维护状态和安全审查直接投入发行。根据真实评估选择一个受控后端，核对库版本、补丁、符号闭包、许可证、漏洞处置和 SBOM。
 
 TLS 1.3 和 HTTP/2 不自动成为 v0.3/v1.0 强制新增范围，但安全的网络通信是 HTTPS/Fetch 发行的硬条件。若 TLS 后端未达门槛，只能保持相应功能未发布或缩减已批准的网络范围；不得默认关闭证书校验、自动回退明文或以实验标记掩盖不安全实现。
 
