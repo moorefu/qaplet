@@ -201,7 +201,10 @@ def suite(tool, root):
             invoke(root, tool, 'run', '--compat=node', ROOT / 'examples/http-client.mjs', '--', base+'/hello', *ca)
             edge_output = invoke(root, tool, 'run', '--compat=node', fixtures / 'edges.mjs', '--', base, *ca)
             expected_edges = EDGES_WITH_PRESSURE if not ca else EDGES
-            if edge_output.decode(errors='replace').replace('\r\n', '\n').strip() != expected_edges:
+            observed_edges = edge_output.decode(errors='replace').replace('\r\n', '\n')
+            if observed_edges.endswith('\n'):
+                observed_edges = observed_edges[:-1]
+            if observed_edges != expected_edges:
                 raise RuntimeError('Unexpected complete edge receipt')
             invoke(root, tool, 'run', '--compat=node', fixtures / 'agent.mjs', '--', base, *ca)
 
