@@ -149,7 +149,7 @@
     // write again if a final block exactly filled the readable queue.
     // One outstanding write owns one iterator. Each next() borrows
     // the input only during a synchronous native step. Pause at readable HWM.
-    let pending;
+    let pending, steps = 0;
     function pump(owner) {
       const op = pending;
       if (!op || op.active || op.ticket) return;
@@ -158,19 +158,19 @@
       try {
         while (!owner.destroyed) {
           // At most eight native steps per turn, even for an eager reader.
-          if (op.steps === 8) {
+          if (steps === 8) {
             op.active = false;
             op.ticket = setImmediate(() => {
               op.ticket = undefined;
-              op.steps = 0;
+              steps = 0;
               if (pending === op) pump(owner);
             });
             return;
           }
-          op.steps++;
+          steps++;
           const {value, done} = op.cursor.next();
           if (done) {
-            if (op.final) owner.push(null);
+            if (op.action === 'finish') owner.push(null);
             break;
           }
           if (value === null) continue;
@@ -184,17 +184,16 @@
       pending = undefined;
       op.done(error);
     }
-    function start(owner, chunk, done) {
-      const action = chunk === null ? 'finish' : chunk === marker ? 'flush' : 'write';
-      pending = {steps:0, cursor:codec.steps(chunk ?? marker, action), done, active:false, final:chunk === null};
+    function start(owner, chunk, action, done) {
+      pending = {cursor:codec.steps(chunk, action), done, active:false, action};
       pump(owner);
     }
     try {
       const result = new Duplex({
         signal,
         read() { pump(this); },
-        write(chunk, encoding, done) { start(this, chunk, done); },
-        final(done) { start(this, null, done); },
+        write(chunk, encoding, done) { start(this, chunk, chunk === marker ? 'flush' : 'write', done); },
+        final(done) { start(this, marker, 'finish', done); },
         destroy(error, done) {
           const op = pending;
           pending = undefined;

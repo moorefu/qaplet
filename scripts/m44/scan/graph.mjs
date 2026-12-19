@@ -80,10 +80,12 @@ function analyze(file) {
   }
   const refs = new Map(), local = new Set();
   // Bindings are file-wide. A shadowed name cannot reliably identify a builtin.
-  const ambiguous = new Map();
+  const ambiguous = new Map(), collisions = new Map();
   function declare(pattern) {
     if (pattern?.type === 'Identifier') {
       if (local.has(pattern.name)) ambiguous.set(pattern.name, line(pattern));
+      if (globals.has(pattern.name) || pattern.name === 'globalThis')
+        collisions.set(pattern.name, line(pattern));
       local.add(pattern.name);
     }
     if (pattern?.type === 'RestElement') declare(pattern.argument);
@@ -112,6 +114,9 @@ function analyze(file) {
     if (node.type === 'CatchClause') declare(node.param);
     node.params?.forEach(declare);
     if (node.type === 'ImportDeclaration') node.specifiers.forEach(spec => declare(spec.local));
+  });
+  // Complete the conservative declaration pass before attributing any CJS edges.
+  walk(tree, node => {
     if (['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration'].includes(node.type) && node.source) {
       const ref = edge(node, node.source, 'esm');
       if (!ref) return;
@@ -124,8 +129,10 @@ function analyze(file) {
     } else if (node.type === 'ImportExpression') {
       refs.set(node, edge(node, node.source, 'esm', true));
     } else if (node.type === 'CallExpression') {
-      if (node.callee.name === 'require') refs.set(node, edge(node, node.arguments[0], 'cjs'));
-      else if (node.callee.name === 'eval' || ['dlopen', 'binding', 'require'].includes(node.callee.property?.name))
+      if (node.callee.name === 'require') {
+        if (local.has('require')) unknown.push({line: line(node), expression: 'shadowed require'});
+        else refs.set(node, edge(node, node.arguments[0], 'cjs'));
+      } else if (node.callee.name === 'eval' || ['dlopen', 'binding', 'require'].includes(node.callee.property?.name))
         unknown.push({line: line(node), expression: text.slice(node.start, Math.min(node.end, node.start + 80))});
     }
   });
@@ -152,8 +159,12 @@ function analyze(file) {
         !(parent?.key === node && !parent.computed && !parent.shorthand))
       use(lookup(node), node);
   });
+  for (const [name, line] of collisions) {
+    if (!bindings.has(name)) ambiguous.set(name, line);
+  }
   for (const [name, line] of ambiguous) {
-    if (bindings.has(name)) unknown.push({line, expression: 'ambiguous binding: ' + name});
+    if (bindings.has(name) || globals.has(name) || name === 'globalThis')
+      unknown.push({line, expression: 'ambiguous binding: ' + name});
   }
   return {imports, uses, unknown};
 }

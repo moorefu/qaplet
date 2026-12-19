@@ -109,21 +109,36 @@ log('pressure and abort ok');
 const exact = z.createInflateRaw();
 const span = exact.readableHighWaterMark;
 const payload = Buffer.alloc(span, 72);
+let finished = false, retired = false;
+const teardown = new Promise((resolve, reject) => {
+  exact.once('error', reject);
+  exact.once('finish', () => { finished = true; });
+  exact.once('close', resolve);
+});
 const receipt = new Promise((resolve, reject) => {
   exact.once('error', reject);
-  exact.write(z.deflateRawSync(payload), e => e ? reject(e) : resolve());
+  exact.write(z.deflateRawSync(payload), e => {
+    retired = true;
+    e ? reject(e) : resolve();
+  });
 });
 await new Promise(resolve => setTimeout(resolve, 20));
+strictEqual(retired, false);
 strictEqual(exact.readableLength, span);
 strictEqual(Buffer.compare(exact.read(span), payload), 0);
-let watchdog;
-try {
-  await Promise.race([receipt, new Promise((_, reject) => {
-    watchdog = setTimeout(() => reject(Error('write did not retire after drain')), 1500);
-  })]);
-} finally { clearTimeout(watchdog); }
+async function within(barrier) {
+  let watchdog;
+  try {
+    await Promise.race([barrier, new Promise((_, reject) => {
+      watchdog = setTimeout(() => reject(Error('codec did not retire')), 3000);
+    })]);
+  } finally { clearTimeout(watchdog); }
+}
+await within(receipt);
 exact.end();
 exact.resume();
+await within(teardown);
+strictEqual(finished, true);
 log('exact drain ok');
 
 const fast = z.createInflateRaw();
@@ -143,3 +158,21 @@ await new Promise((resolve, reject) => {
 strictEqual(sent, body.length);
 strictEqual(sawTurn, true);
 log('owner yielded');
+
+
+// A stream-wide budget must also apply across distinct small writes.
+const many = z.createDeflateRaw();
+const output = [];
+let count = 0, observed = false;
+many.on('data', block => output.push(block));
+await within(new Promise((resolve, reject) => {
+  many.once('error', reject);
+  many.once('close', resolve);
+  setImmediate(() => { observed = count < 80; });
+  for (let i = 0; i < 80; i++) many.write('x', () => { count++; });
+  many.end();
+}));
+strictEqual(observed, true);
+strictEqual(count, 80);
+strictEqual(z.inflateRawSync(Buffer.concat(output)).toString(), 'x'.repeat(80));
+log('writes yielded');

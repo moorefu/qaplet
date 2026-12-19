@@ -34,6 +34,18 @@ class Scanner(unittest.TestCase):
                                        graph], cwd=self.root, timeout=10)
         return json.loads(raw)
 
+    def test_file_wide_collisions_are_unknown(self):
+        record = self.graph("""
+fetch(url);
+try {} catch (fetch) {}
+function f(require, ...Buffer) { require('util').deprecate(); }
+Buffer.from('x');
+""")["files"]["main.mjs"]
+        self.assertEqual(record["imports"], [])
+        reasons = {item["expression"] for item in record["unknown"]}
+        self.assertTrue({"shadowed require", "ambiguous binding: Buffer",
+                         "ambiguous binding: fetch"} <= reasons)
+
     def test_computed_binding_shadows_outer_builtin(self):
         record = self.graph("""
 const u = require('util');
