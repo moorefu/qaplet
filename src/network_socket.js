@@ -18,6 +18,48 @@
     return Object.assign(new Error(String(reason)), {code});
   }
 
+  // The public registration hooks can abort, throw after attaching, or ignore
+  // removal. Keep the original pair private and retire native records as well.
+  function observeAbort(signal, cancel) {
+    const {abort} = bindings;
+    if (signal.aborted) { defer(cancel); return; }
+    let registering = true, pending = false;
+    const listener = () => {
+      if (registering) pending = true;
+      else cancel();
+    };
+    const release = () => {
+      try { abort.remove(signal, listener); } catch { /* Roll back below. */ }
+      abort.rollback(signal, listener);
+    };
+    try {
+      abort.listen(signal, listener, true);
+      if (signal.aborted || pending) {
+        release();
+        defer(cancel);
+        return;
+      }
+      registering = false;
+      return release;
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
+  const U8 = Uint8Array, AB = ArrayBuffer, decode = Buffer.prototype.toString;
+  // Read the intrinsic visible range, including for Buffer subclasses. Keep
+  // Request.ca as bytes, but use immutable PEM for transport and redirects.
+  function snapshotCA(ca, asText = false) {
+    if (ca == null || typeof ca === 'string') return ca;
+    if (ca instanceof AB) ca = new U8(ca);
+    if (apply(tag, ca, []) !== 'Uint8Array') throw new TypeError('Expected PEM string or bytes');
+    const size = apply(lengthOf, ca, []);
+    if (size >= 1048576) throw new RangeError('CA bundle too large');
+    if (asText) return apply(decode, ca, []);
+    return from(new U8(apply(storage, ca, []), apply(offsetOf, ca, []), size));
+  }
+
   function parse(args) {
     const cb = typeof args[args.length - 1] === 'function' ? args.pop() : undefined;
     const [arg, host] = args;
@@ -100,8 +142,7 @@
       this.#bytes = 0;
     }
     get destroyed() { return this.#closed; }
-    #signal;
-    #abort;
+    #unlisten;
     #cancel;
     #paused = false;
     #ended = false;
@@ -128,7 +169,7 @@
         if (o.rejectUnauthorized === false || typeof name !== 'string' ||
             !name || name.includes('\0') || !o.ca)
           throw new TypeError('TLS requires a hostname and trusted CA');
-        pem = typeof o.ca === 'string' ? o.ca : from(o.ca).toString();
+        pem = snapshotCA(o.ca, true);
         if (!pem || pem.includes('\0')) throw new TypeError('Invalid PEM');
       }
       const type = secure ? 'secureConnect' : 'connect';
@@ -136,11 +177,16 @@
       this.#started = this.connecting = true;
       this.#cancel = new AbortController();
       if (signal) {
-        this.#signal = signal;
-        this.#abort = () => this.destroy(failure('ABORT_ERR', 'Connection aborted'));
-        if (signal.aborted) { defer(this.#abort); return this; }
-        try { signal.addEventListener('abort', this.#abort, {once:true}); }
-        catch (error) { this.destroy(); throw error; }
+        try {
+          const release = observeAbort(signal, () => this.destroy(failure('ABORT_ERR', 'Connection aborted')));
+          if (this.#closed) release?.();
+          else this.#unlisten = release;
+          if (!release || this.#closed) return this;
+        } catch (error) {
+          if (cb) this.off(type, cb);
+          this.destroy();
+          throw error;
+        }
       }
       const deadline = now() + timeout;
       const done = (event, data) => this.#event(event, data, type, o.allowHalfOpen);
@@ -243,6 +289,8 @@
     }
     static {
       renewIdle = socket => !socket.#closed && bindings.renew(socket.#id);
+      renewIdle.observeAbort = observeAbort;
+      renewIdle.snapshotCA = snapshotCA;
       renewIdle.onRetire = (socket, fn) => {
         const release = socket.#retire;
         socket.#retire = () => { try { fn(); } finally { release(); } };
@@ -267,8 +315,8 @@
       this.#pending = [];
       const pending = this.#callbacks;
       this.#callbacks = [];
-      try { this.#signal?.removeEventListener('abort', this.#abort); }
-      catch (cleanup) { err ??= cleanup; }
+      this.#unlisten?.();
+      this.#unlisten = undefined;
       try { this.#cancel?.abort(); }
       finally {
         if (this.#id !== undefined) bindings.close(this.#id);

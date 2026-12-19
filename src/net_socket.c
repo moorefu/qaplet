@@ -328,6 +328,9 @@ int qaplet_network_bind_socket(JSContext *ctx, JSValueConst bindings) {
     JS_CFUNC_MAGIC_DEF("close", 1, control, CLOSE),
     JS_CFUNC_MAGIC_DEF("pause", 2, control, PAUSE),
   };
+  qaplet_runtime *r = JS_GetContextOpaque(ctx);
+  if (JS_DefinePropertyValueStr(ctx, bindings, "abort", JS_DupValue(ctx, r->node_abort_service), 0) < 0)
+    return -1;
   return JS_SetPropertyFunctionList(ctx, bindings, methods, sizeof(methods) / sizeof(*methods));
 }
 
