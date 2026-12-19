@@ -127,16 +127,27 @@ def costed(cmd, work, timeout):
                                  peakWorkingSet=mem.values[0], readOperations=io[0], writeOperations=io[1])
                 else:
                     until = time.monotonic() + timeout
+                    peak = 0
+                    status_file = Path(f"/proc/{child.pid}/status")
                     while True:
                         pid, status, usage = os.wait4(child.pid, os.WNOHANG)
                         if pid:
                             break
                         if time.monotonic() >= until:
                             raise subprocess.TimeoutExpired(cmd, timeout)
-                        time.sleep(.002)
+                        # wait4.ru_maxrss may include the Python parent's
+                        # pre-exec high water. Sample the live image instead.
+                        try:
+                            for line in status_file.read_text().splitlines():
+                                if line.startswith("VmHWM:"):
+                                    peak = max(peak, int(line.split()[1]) * 1024)
+                                    break
+                        except OSError:
+                            pass
+                        time.sleep(.005)
                     child.returncode = os.waitstatus_to_exitcode(status)
                     stats.update(cpuMs=(usage.ru_utime + usage.ru_stime) * 1000,
-                                 peakRss=usage.ru_maxrss * 1024)
+                                 sampledVmHWM=peak or None, wait4MaxRss=usage.ru_maxrss * 1024)
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
