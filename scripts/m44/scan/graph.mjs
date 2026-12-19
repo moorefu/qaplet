@@ -79,15 +79,22 @@ function analyze(file) {
     if (dest.builtin) return use([spec, mode], node);
   }
   const refs = new Map(), local = new Set();
+  // Bindings are file-wide. A shadowed name cannot reliably identify a builtin.
+  const ambiguous = new Map();
   function declare(pattern) {
-    if (pattern?.type === 'Identifier') local.add(pattern.name);
-    if (pattern?.type === 'ObjectPattern') pattern.properties.forEach(p => declare(p.value));
+    if (pattern?.type === 'Identifier') {
+      if (local.has(pattern.name)) ambiguous.set(pattern.name, line(pattern));
+      local.add(pattern.name);
+    }
+    if (pattern?.type === 'RestElement') declare(pattern.argument);
+    if (pattern?.type === 'ObjectPattern') pattern.properties.forEach(p => declare(p.value ?? p));
     if (pattern?.type === 'ArrayPattern') pattern.elements.forEach(declare);
     if (pattern?.type === 'AssignmentPattern') declare(pattern.left);
   }
   function lookup(node) {
     if (refs.has(node)) return refs.get(node);
     if (node?.type === 'Identifier') {
+      if (ambiguous.has(node.name)) return;
       if (bindings.has(node.name)) return bindings.get(node.name);
       if (local.has(node.name)) return;
       if (node.name === 'globalThis') return ['globalThis', 'global'];
@@ -102,6 +109,7 @@ function analyze(file) {
   }
   walk(tree, node => {
     declare(node.id);
+    if (node.type === 'CatchClause') declare(node.param);
     node.params?.forEach(declare);
     if (node.type === 'ImportDeclaration') node.specifiers.forEach(spec => declare(spec.local));
     if (['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration'].includes(node.type) && node.source) {
@@ -144,6 +152,9 @@ function analyze(file) {
         !(parent?.key === node && !parent.computed && !parent.shorthand))
       use(lookup(node), node);
   });
+  for (const [name, line] of ambiguous) {
+    if (bindings.has(name)) unknown.push({line, expression: 'ambiguous binding: ' + name});
+  }
   return {imports, uses, unknown};
 }
 

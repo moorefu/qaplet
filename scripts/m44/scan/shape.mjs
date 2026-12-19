@@ -25,16 +25,26 @@ function describe(value) {
   return {type: typeof value, names, members};
 }
 
-function inspect(value) {
-  try { return describe(value); }
-  catch (e) { return {inspection_error: String(e), code: e?.code}; }
+function diagnostic(e, field) {
+  let message;
+  try { message = String(e); } catch { message = 'Unprintable exception'; }
+  const result = {[field]: message};
+  try {
+    const code = e?.code;
+    if (typeof code === 'string' || typeof code === 'number') result.code = code;
+  } catch { /* A throwing getter must not hide the original failure. */ }
+  return result;
 }
 
-const error = e => ({error: String(e), code: e?.code});
+function inspect(value) {
+  try { return describe(value); }
+  catch (e) { return diagnostic(e, 'inspection_error'); }
+}
+
 for (const id of ids) {
   const result = {id};
-  try { result.esm = inspect(await import(id)); } catch (e) { result.esm = error(e); }
-  try { result.cjs = inspect(load(id)); } catch (e) { result.cjs = error(e); }
+  try { result.esm = inspect(await import(id)); } catch (e) { result.esm = diagnostic(e, 'error'); }
+  try { result.cjs = inspect(load(id)); } catch (e) { result.cjs = diagnostic(e, 'error'); }
   console.log(JSON.stringify(result));
 }
 console.log(JSON.stringify({id: 'globalThis', global: inspect(globalThis)}));

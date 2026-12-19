@@ -26,24 +26,58 @@ class Scanner(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
 
-    def test_computed_destructuring(self):
+    def graph(self, source):
         (self.root / "package.json").write_text('{"dependencies": {}}')
-        (self.root / "main.mjs").write_text("""
+        (self.root / "main.mjs").write_text(source)
+        graph = Path(__file__).resolve().with_name("graph.mjs")
+        raw = subprocess.check_output(["node", "--expose-internals", "--experimental-import-meta-resolve",
+                                       graph], cwd=self.root, timeout=10)
+        return json.loads(raw)
+
+    def test_computed_binding_shadows_outer_builtin(self):
+        record = self.graph("""
+const u = require('util');
+function inner(key) {
+  const {[key]: u} = require('path');
+  u.deprecate();
+}
+""")["files"]["main.mjs"]
+        self.assertNotIn(("util", ["deprecate"]), [(u["id"], u["path"]) for u in record["uses"]])
+        self.assertTrue(any(u["line"] == 4 for u in record["unknown"]))
+
+    def test_computed_destructuring(self):
+        trial = project("")
+        trial["graph"] = self.graph("""
 const deprecate = chooseKey();
 const {[deprecate]: dynamic, ['format']: literal} = require('util');
 dynamic.call();
 literal();
 """)
-        graph = Path(__file__).resolve().with_name("graph.mjs")
-        raw = subprocess.check_output(["node", "--expose-internals", "--experimental-import-meta-resolve",
-                                       graph], cwd=self.root, timeout=10)
-        trial = project("")
-        trial["graph"] = json.loads(raw)
         surfaces = {"node": surface({"deprecate": "function", "format": "function"}),
                     "candidate": surface({})}
         ranking = findings({"surfaces": surfaces, "projects": {"trial": trial}})
         self.assertEqual([r["api"] for r in ranking], ["node:util.format"])
         self.assertEqual([u["line"] for u in trial["unknown"]], [3])
+
+    def test_throwing_diagnostics_do_not_abort_probe(self):
+        (self.root / "load.cjs").write_text("module.exports = id => require(id);")
+        (self.root / "descriptor.cjs").write_text("""
+module.exports = new Proxy({}, {
+  ownKeys() { throw {toString() { return 'descriptor failed'; }, get code() { throw 1; }}; }
+});
+""")
+        (self.root / "load-error.cjs").write_text("""
+throw {toString() { throw 1; }, code: 'LOAD_FAILED'};
+""")
+        script = Path(__file__).with_name("shape.mjs").read_text(encoding="utf-8")
+        (self.root / "probe.mjs").write_text(
+            "const ids = ['./descriptor.cjs', './load-error.cjs'];\n" + script, encoding="utf-8")
+        rows = subprocess.check_output(["node", "probe.mjs"], cwd=self.root, timeout=10)
+        broken, failed, tail = map(json.loads, rows.splitlines())
+        self.assertEqual(broken["cjs"], {"inspection_error": "descriptor failed"})
+        self.assertEqual(failed["cjs"]["code"], "LOAD_FAILED")
+        self.assertTrue(failed["cjs"]["error"])
+        self.assertEqual(tail["id"], "globalThis")
 
     def test_descriptor_failure_is_not_a_load_failure(self):
         (self.root / "load.cjs").write_text("module.exports = id => require(id);")
