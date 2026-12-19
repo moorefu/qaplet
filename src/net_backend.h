@@ -38,11 +38,11 @@ static void retire_backend(qaplet_runtime *r) {
   owner.retired(owner.context, 0, error);
 }
 
-/* Do not let an optional accelerator reserve the final admission slot.
+/* Do not let an optional accelerator reserve the two slots needed for low-fd relocation.
  * This runs on the owner before accept/connect, never on an issuing worker. */
 static void yield_backend(qaplet_runtime *r) {
   if (r->net_epoll_plus_one && r->net_backend == AUTOMATIC &&
-      !qaplet_native_handles_room_locked(r, 1)) {
+      !qaplet_native_handles_room_locked(r, 2)) {
     retire_backend(r);
     for (stream *s = r->net_sockets; s; s = s->next) s->registered = 0;
     r->net_backend = PORTABLE;
@@ -70,7 +70,7 @@ extern long sys_epoll_pwait(int, struct lt_event *, int, int, void *, size_t);
 
 static int prepare_lt(qaplet_runtime *r) {
   if (!r->net_epoll_plus_one) {
-    if (!qaplet_native_handles_room_locked(r, r->net_backend == AUTOMATIC ? 2 : 1)) { errno = EMFILE; return 0; }
+    if (!qaplet_native_handles_room_locked(r, r->net_backend == AUTOMATIC ? 3 : 1)) { errno = EMFILE; return 0; }
     int fd = sys_epoll_create1(02000000); /* CLOEXEC */
     if (fd < 0) return 0;
     qaplet_tcp_owner owner = qaplet_tcp_m2_locked(r);

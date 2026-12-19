@@ -364,7 +364,13 @@ int qaplet_net_sleep_locked(qaplet_runtime *r, struct pollfd *fds, nfds_t prefix
   if (mode == UNAVAILABLE) { errno = ENOTSUP; return -1; }
 #ifdef __COSMOPOLITAN__
   if (IsLinux() && prefix <= 1 && (mode == LINUX_LT || mode == AUTOMATIC)) {
-    if (prepare_lt(r)) return wait_lt(r, prefix ? fds : NULL, ms);
+    if (prepare_lt(r)) {
+      int ready = wait_lt(r, prefix ? fds : NULL, ms);
+      if (ready >= 0 || mode == LINUX_LT ||
+          (errno != ENOSYS && errno != EPERM && errno != EACCES)) return ready;
+      // Recheck the original deadline and control state before sleeping again.
+      ms = 0;
+    }
     int error = errno;
     retire_backend(r);
     for (stream *s = r->net_sockets; s; s = s->next) s->registered = 0;
