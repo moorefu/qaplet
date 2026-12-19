@@ -31,6 +31,9 @@ class CapabilitySourceContract(unittest.TestCase):
 
         # Host ESM modules have their own registration path outside node:module.
         prefix, table = installed.split('typedef struct', 1)
+        source = json.loads((ROOT / 'compat/matrix.json').read_bytes())
+        self.assertEqual(crypto['identity']['version'], source['identity']['version'])
+        self.assertEqual(matrix['identity']['version'], source['identity']['version'])
         self.assertEqual(table, header.split('typedef struct', 1)[1])
         embedded = json.loads(''.join(json.loads(line.strip().rstrip(';'))
                                       for line in prefix.splitlines() if line.startswith('  "')))

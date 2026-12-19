@@ -2,161 +2,88 @@
 
 English · [简体中文](README.zh-CN.md)
 
-## [Developer Experience Preview · v0.2.0-alpha.2](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.2)
+Qaplet runs JavaScript with Bellard QuickJS and Cosmopolitan Libc. You can package an app as a QJB file for the CLI, compile it into a standalone executable or embed the runtime in C.
 
-[Download the kit](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.2/qaplet-0.2.0-alpha.2.zip) · [SHA256SUMS](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.2/SHA256SUMS)
+## Offline Installer Preview · v0.2.0-alpha.3
 
-The single-file tool builds apps offline from local sources and pinned inputs. Run `./qaplet.com verify commander.qjb` in the extracted folder. On Linux enable IPv4 loopback and run `chmod +x *.com` first.
+**Local candidate for Windows x64 and Linux x64.** Pending maintainer approval. [Earlier downloads](#earlier-downloads) are listed separately.
 
-The [Alpha.3 development build](docs/development/embedded-builtins.md) optionally provides incremental SHA-256 in Node mode. Only UTF-8 strings, Buffer and Uint8Array input with hex or Buffer output are covered. The released kit and default SDK do not enable this provider.
+The candidate uses the opt-in Installer build. Its standalone developer CLI, `qaplet.com`, embeds the matching application host. You can build offline from local sources and prepared dependencies without a separate host, Node.js, npm, Python or a compiler. The default Embed SDK stays at ABI 1 with Installer disabled.
 
-## Portable Application Preview · [v0.2.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.1)
+**Use only trusted code and archives.** Apps can access host files and processes. There is no sandbox. Check supplied hashes against trusted values before use. These checks cannot authenticate the publisher. Keep backups and use a new private local directory with hard links and no other writers.
 
-[qaplet-0.2.0-alpha.1.zip](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.1/qaplet-0.2.0-alpha.1.zip) · [SHA256SUMS](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.1/SHA256SUMS) · [Build and deploy offline](docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md)
+### Try the candidate without Salt
 
-Extract the kit and create `input.txt` in the extracted folder. Run `./my-app.com -s input.txt -o upper.txt` for the original Commander 15.0.0 example. It prints `converted` and writes uppercase text to `upper.txt`. Or run `./qaplet.com run commander.qjb -- -s input.txt -o upper.txt`.
+Start in the extracted kit directory. Use fresh output names. In PowerShell, use `.\qaplet.com` and `.\my-app.com`. On Linux, enable IPv4 loopback, provide a writable, executable private loader cache and run `chmod +x *.com` first. With WSL interop, prefix each `.com` command with `bash` to run on Linux.
 
-The same application runs offline on Windows x64 and Linux x64 without Node.js or npm. On Linux use Bash, run `chmod +x my-app.com qaplet.com` first and enable IPv4 loopback. Run trusted bundles only. The kit includes Python packaging tools for Ubuntu. For the static SDK use the earlier release below.
+~~~sh
+./qaplet.com --version
+./qaplet.com verify commander.qjb
+./qaplet.com run commander.qjb -- -s examples/onedir-bootstrap/README.md -o upper.txt
+./my-app.com --version
+./qaplet.com verify bootstrap.qjb
+./qaplet.com pack examples/onedir-bootstrap -o local.qjb
+./qaplet.com compile local.qjb -o local.com
+~~~
 
-## Earlier release · Runtime Preview and static SDK
+Expect `qaplet 0.2.0-alpha.3 (Embed SDK ABI 1)` from the CLI. Commander prints `converted` and writes uppercase text to `upper.txt`. Its standalone app reports its own version, `1.0.0`. The last two commands rebuild the Onedir example under new names.
 
-Qaplet runs JavaScript files from the command line and embeds JavaScript in C applications. It combines Bellard QuickJS and Cosmopolitan Libc in a portable runtime. Try the bundled Commander file converter or the Clack setup wizard without installing Node.js or npm.
+| Example | Run with `qaplet.com run FILE -- …` | Standalone |
+| --- | --- | --- |
+| Salt Onedir version selection | `bootstrap.qjb` | `bootstrap.com` |
+| Commander file conversion | `commander.qjb` | `my-app.com` |
+| Clack configuration wizard | `wizard.qjb` | `wizard.com new-config.json` |
+| Copy two packaged files | `install.qjb` | `install.com first-copy` |
 
-**[v0.1.0-alpha.1 · Runtime Preview](https://github.com/moorefu/qaplet/releases/tag/v0.1.0-alpha.1)** · Published December 17, 2026 · Pre-release
+Use a real terminal and a new filename for the wizard. Saving can overwrite a file. Install Bootstrap needs a new directory name and offers best-effort cleanup only.
 
-[Download qaplet-0.1.0-alpha.1.zip](https://github.com/moorefu/qaplet/releases/download/v0.1.0-alpha.1/qaplet-0.1.0-alpha.1.zip) (34,198,632 bytes) · [SHA256SUMS](https://github.com/moorefu/qaplet/releases/download/v0.1.0-alpha.1/SHA256SUMS)
+### Select a local Salt Onedir version
 
-**Run trusted code only.** Scripts can access host resources. Back up your data and keep previous installations separate.
-
-## Verify and install
-
-Download both files into an empty directory. GitHub’s automatic source archives omit the binaries. The downloaded `SHA256SUMS` lists the ZIP digest. The second manifest, inside the ZIP, checks 43 files.
-
-| File | SHA-256 |
-| --- | --- |
-| qaplet-0.1.0-alpha.1.zip | `839e5085aa759c2180ac82df451e304d6037c0cd640468b8a1e5405a451b7268` |
-| Downloaded `SHA256SUMS` | `068a04058ef561a564871b519aefdb0e00a7a2dfe643f73020985f0c610c82a8` |
-| `SHA256SUMS` inside the ZIP | `a979f0795af8f7ad1589ab8cfbf99dcce8ceaa02a6dec70fa2ec1910b63e3432` |
-
-Run one block from the download directory. Stop on any error. On success you will be in `preview`. Checksums detect changed files but cannot authenticate the publisher. This preview has no signed build attestation, and the exact libc source is unconfirmed.
+Salt is **supplied separately**. Place the two original archives for your OS beside the apps. Use a short path on Windows. Choose one sequence below and stop on error. Start with no `box` directory.
 
 **Windows x64 · PowerShell**
 
-```powershell
-$ErrorActionPreference = 'Stop'
-$file = 'qaplet-0.1.0-alpha.1.zip'
-if ((Get-FileHash .\SHA256SUMS -Algorithm SHA256).Hash -ne '068a04058ef561a564871b519aefdb0e00a7a2dfe643f73020985f0c610c82a8') { throw 'Download manifest mismatch' }
-if ((Get-FileHash $file -Algorithm SHA256).Hash -ne '839e5085aa759c2180ac82df451e304d6037c0cd640468b8a1e5405a451b7268') { throw 'ZIP mismatch' }
-New-Item -ItemType Directory -Path .\preview | Out-Null
-Expand-Archive -LiteralPath $file -DestinationPath .\preview
-Set-Location .\preview
-if ((Get-FileHash .\SHA256SUMS -Algorithm SHA256).Hash -ne 'a979f0795af8f7ad1589ab8cfbf99dcce8ceaa02a6dec70fa2ec1910b63e3432') { throw 'Manifest mismatch' }
-foreach ($line in Get-Content .\SHA256SUMS) {
-    $hash, $path = $line -split '  ', 2
-    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $hash) { throw $path }
-}
-```
+~~~powershell
+.\qaplet.com run bootstrap.qjb -- install box 3006.23 salt-3006.23-onedir-windows-amd64.zip
+.\bootstrap.com status box
+.\bootstrap.com upgrade box 3008.6 salt-3008.6-onedir-windows-amd64.zip
+.\bootstrap.com health box
+.\bootstrap.com rollback box
+.\bootstrap.com switch box 3008.6
+~~~
 
-**Linux · Bash, GNU coreutils, unzip**
+**Linux x64 · Bash**
 
-```bash
-printf '%s  SHA256SUMS\n' '068a04058ef561a564871b519aefdb0e00a7a2dfe643f73020985f0c610c82a8' | sha256sum -c - &&
-sha256sum --strict -c SHA256SUMS &&
-mkdir preview &&
-unzip -q qaplet-0.1.0-alpha.1.zip -d preview &&
-cd preview &&
-printf '%s  SHA256SUMS\n' 'a979f0795af8f7ad1589ab8cfbf99dcce8ceaa02a6dec70fa2ec1910b63e3432' | sha256sum -c - &&
-sha256sum --strict -c SHA256SUMS
-```
+~~~sh
+./qaplet.com run bootstrap.qjb -- install box 3006.23 salt-3006.23-onedir-linux-x86_64.tar.xz
+./bootstrap.com status box
+./bootstrap.com upgrade box 3008.6 salt-3008.6-onedir-linux-x86_64.tar.xz
+./bootstrap.com health box
+./bootstrap.com rollback box
+./bootstrap.com switch box 3008.6
+~~~
 
-## Convert a file
+Check the JSON `current` and `path` fields. The upgrade selects 3008.6, rollback returns to 3006.23 and switch selects 3008.6 again without extracting it. The example checks the archive against a pinned SHA-256 and checks key files before changing its selection. It never starts Salt, registers a service or edits system settings. A successful `health` checks the layout and version only.
 
-Installation was tested on Windows x64 and Ubuntu x86-64 under WSL2. Linux needs active loopback for event notifications. For the CLI on Linux ARM64 use `ape-aarch64.elf` in place of `ape-x86_64.elf`. The ZIP has no macOS loader.
+After interruption, check `status box` and `health box`. Use `recover box` to resolve pending work. Stop for manual inspection on `MANUAL_REPAIR_REQUIRED`. Unused directories can remain. Windows lacks directory sync and recovery does not guarantee durability after power loss. See the [Onedir guide](examples/onedir-bootstrap/README.md) for journal and configuration handling.
 
-Run these commands once in the verified directory. Use a fresh output filename on each run.
+### Scope and limits
 
-**Windows x64**
+- The [Installer modules](docs/development/installer.md) expose selected filesystem, compression and archive operations in Node-mode ES modules. Check `./qaplet.com capabilities --json` for the actual build. Node.js compatibility is partial.
+- Portable QJB is limited to 16 MiB and ASCII paths with STORE entries. Keep installation archives outside it. Keep secrets and links out of the source directory. Hidden files are included.
+- Packages are unsigned. There is no signed build attestation. Exact libc and bundled zlib source correspondence remains unproven. Historical Unicode terms remain under review. Keep the [Installer notices](docs/third-party/installer/README.md) with the base licenses and notices.
+- For a CLI rollback, return to the complete previous kit and its apps. Restore user files from backup. Salt rollback changes only the selection under `box`.
 
-```powershell
-Expand-Archive .\qaplet-examples-0.1.0-alpha.1.zip .
-.\qaplet.com --version
-.\qaplet.com run --compat=node examples/commander-transform.mjs -- --source examples/input.txt --output upper.txt
-Get-Content .\upper.txt
-```
+## Earlier downloads
 
-**Linux x86-64**
+Verify each ZIP against its own checksum file and extract each version separately.
 
-```sh
-unzip -q qaplet-examples-0.1.0-alpha.1.zip
-chmod +x ape-x86_64.elf qaplet.com
-./ape-x86_64.elf ./qaplet.com --version
-./ape-x86_64.elf ./qaplet.com run --compat=node examples/commander-transform.mjs -- --source examples/input.txt --output upper.txt
-cat upper.txt
-```
+| Published previews | ZIP | SHA-256 |
+| --- | --- | --- |
+| [v0.2.0-alpha.2](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.2) · Developer Experience Preview | [qaplet-0.2.0-alpha.2.zip](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.2/qaplet-0.2.0-alpha.2.zip) | [SHA256SUMS](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.2/SHA256SUMS) |
+| [v0.2.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.1) · Portable Application Preview | [qaplet-0.2.0-alpha.1.zip](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.1/qaplet-0.2.0-alpha.1.zip) | [SHA256SUMS](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.1/SHA256SUMS) |
+| [v0.1.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.1.0-alpha.1) · Runtime Preview + Embed SDK | [qaplet-0.1.0-alpha.1.zip](https://github.com/moorefu/qaplet/releases/download/v0.1.0-alpha.1/qaplet-0.1.0-alpha.1.zip) | [SHA256SUMS](https://github.com/moorefu/qaplet/releases/download/v0.1.0-alpha.1/SHA256SUMS) |
 
-Expect `qaplet 0.1.0-alpha.1 (Embed SDK ABI 1)`, then `converted` and `HELLO QAPLET`. To try Clack in an interactive terminal, replace everything after `run --compat=node` with `examples/cli.mjs -- config.json`. Choose a new file for the result.
-
-## Node.js compatibility
-
-For your own script, use `run --compat=node app.mjs` with dependencies already on disk. Default file mode has no global `console`. Node mode supports a subset of ES modules, CommonJS, package resolution, file I/O, paths, URLs, buffers, streams, timers, child processes and terminal APIs. JSON modules are experimental. Networking, native Node add-ons, QJB packages and the application compiler are unavailable.
-
-The [release matrix](compat/matrix.json) registers 21 of 72 known builtins. Check `registered` for each module and `status` and `difference` for each operation. Of 602 entries, 572 are partial, 28 unsupported and 2 experimental. The separate `execution` field tracks selected Node comparisons. Ten passed, 590 were not run and two differ in file handle close behavior and unsettled entry diagnostics.
-
-**Windows x64**
-
-```powershell
-.\qaplet.com capabilities --json
-```
-
-**Linux x86-64**
-
-```sh
-./ape-x86_64.elf ./qaplet.com capabilities --json
-```
-
-## Embed JavaScript in C
-
-The [C host](examples/application-node.c) registers a host module, starts a JavaScript file and posts an event. Here the host starts the file and sends a byte array while the script waits for an event. Build the complete example below to see how the host drives pending work, closes the runtime and waits for native work to finish before destroying it.
-
-```c
-  qaplet_progress progress = QAPLET_PROGRESS_INIT;
-  qaplet_code code = qaplet_run_entry(runtime, entry, strlen(entry), &progress, NULL);
-  fprintf(state->trace, "{\"stage\":\"entry\",\"code\":%u,\"phase\":%u}\n",
-          (unsigned)code, (unsigned)progress.phase);
-  if (code || progress.phase != QAPLET_PHASE_PENDING) return 0;
-
-  unsigned char payload[sizeof(event_bytes)];
-  memcpy(payload, event_bytes, sizeof(payload));
-  if (qaplet_post_event(runtime, 7, UINT64_MAX, payload, sizeof(payload), NULL)) return 0;
-  memset(payload, '?', sizeof(payload));
-```
-
-On Ubuntu x86-64, download [Cosmopolitan 5.1.0](https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip) separately. Two archives have shared this name. Before installing, check [asset 880037446](toolchains/cosmocc.acquisition.json) in the download directory. Stop unless the size matches and SHA-256 reports `OK`.
-
-```sh
-test "$(wc -c < cosmocc-5.1.0.zip)" = 443880999 &&
-  printf '%s  %s\n' 5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69 cosmocc-5.1.0.zip |
-  sha256sum --strict -c -
-```
-
-Extract the verified toolchain and set `TOOLCHAIN` to its absolute root path. From `preview`, extract the SDK into its own directory to avoid overwriting the CLI. Preserve both libraries, including `sdk/lib/.aarch64/libqaplet.a`.
-
-```sh
-unzip -q qaplet-sdk-0.1.0-alpha.1.zip -d embed
-cd embed
-SDK="$PWD/sdk"
-"$TOOLCHAIN/bin/cosmocc" -Os -D_GNU_SOURCE -I "$SDK/include" \
-  "$SDK/application-node.c" "$SDK/lib/libqaplet.a" -lm -lpthread -o application-node.com
-HOST="$PWD/application-node.com"
-mkdir 'application data'
-cd 'application data'
-printf 'input\000\377\n' > input.bin
-"$TOOLCHAIN/bin/ape-x86_64.elf" "$HOST" "$SDK/modules/application-node.mjs" stdout \
-  < input.bin > output.bin 2> errors.bin
-```
-
-Look for `host-survived` in `host.jsonl`. The JavaScript application sets exit code 17. The C host returns 0 on success. See the [SDK README](examples/SDK-README.md) for more scenarios.
-
-Keep `THIRD-PARTY-NOTICES.md` and `licenses/` with the programs. For rollback, stop the preview, restore your previous launch path and matching SDK, then check the version and rerun your application. See `RELEASE-NOTES.md` in the ZIP for details.
+See the [portable app guide](docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md) or the [archived Runtime Preview and C embedding instructions](https://github.com/moorefu/qaplet/blob/v0.2.0-alpha.2/README.md). The SDK example uses a separate [Cosmopolitan 5.1.0 toolchain](https://github.com/jart/cosmopolitan/releases/download/5.1.0/cosmocc-5.1.0.zip). Check the [asset identity](toolchains/cosmocc.acquisition.json) before use.
 
 [Changelog](CHANGELOG.md) · [Roadmap](docs/plans/qaplet-release-roadmap.md) · [Development](docs/development.md) · [MIT](LICENSE)
