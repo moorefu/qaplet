@@ -69,3 +69,10 @@ python -B scripts/m43/npm/run.py --tool "$R/out/m43/kit/qaplet-one.com" --cache 
 | tls.createCABundle | 每次由应用选择完整根集合，参见 [0019](../adr/0019-application-tls-trust.md)。没有系统根自动注入。 |
 
 复跑时把两个系统的 CLI 路径和 N 同步改成目标构建和新目录名。旧试验在 out/m43/npm/originals 的留存文件不再作为默认缓存。
+
+## 最终本地复验
+
+[73fc0e75 的开发工具](m43-report.md)在 Ubuntu WSL2 仅有回环的命名空间内，从固定本地缓存为七组源码重建 QJB 和 APE。Windows 使用同一批文件。见主工作区 out/m43/npm 中 app73/identity.json、app73-linux 和 app73-win。跨平台比对了 21 对源码、QJB 和 APE 的成功或失败状态及 stdout、stderr 原始字节。
+
+- Hono 路由和 eventsource 的四条 SSE 消息均无需应用外的适配。Ky GET 采用关闭重试的通用配置。这三项的三种形态都通过。
+- ws、Axios、Express、Undici 仍需补齐 Builtin 或继续定位导入错误。两端运行器均返回 1。这里未证明它们需要额外的原生能力，也未将打包成功计作运行通过。
