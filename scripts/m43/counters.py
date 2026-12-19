@@ -15,7 +15,7 @@ from m42.profile import inject, FIELDS
 
 def check_snapshot(row):
     if (not isinstance(row, dict) or set(row) != set(FIELDS) or
-            any(type(n) is not int or n < 0 for n in row.values())):
+            any(type(n) is not int or not 0 <= n < 2**64 for n in row.values())):
         raise ValueError("invalid M42 counter schema")
 
 

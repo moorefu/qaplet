@@ -263,7 +263,8 @@ async def main(args):
             commands["native"] = [*prefix, str(args.native)]
         hashes = {name: sha(path) for name, path in tools.items()}
         sources = [Path(__file__), HERE / "client.mjs", ROOT / "scripts/m41/layers/run.py",
-                   ROOT / "scripts/m41/layers/fixture.py", ROOT / "scripts/m4_tls_test.py"]
+                   ROOT / "scripts/m41/layers/fixture.py", ROOT / "scripts/m4_tls_test.py",
+                   ROOT / "scripts/m43/counters.py", ROOT / "scripts/m42/profile.py"]
         meta = dict(platform=platform.platform(), python=sys.version, openssl=ssl.OPENSSL_VERSION,
                     zlib=zlib.ZLIB_RUNTIME_VERSION, timestamp=time.time(), node=node_id,
                     sha256=hashes, args=vars(args), backend=os.getenv("QAPLET_NET_BACKEND"),
