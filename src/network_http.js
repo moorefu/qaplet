@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-(function(net, tls, Buffer, URL, EventEmitter, compression) {
+(function(net, tls, Buffer, URL, EventEmitter, compression, renewIdle) {
   'use strict';
 
   const HEADER_LIMIT = 16384, BODY_LIMIT = 16 * 1024 * 1024;
@@ -289,7 +289,7 @@
       if (!entry) return;
       entry.detach();
       try {
-        if (entry.socket._renewIdle()) return entry.socket;
+        if (renewIdle(entry.socket)) return entry.socket;
       } catch { /* Retire an unusable lease and let connect establish a fresh one. */ }
       entry.socket.destroy();
     }
@@ -648,20 +648,22 @@
     finish(error) {
       if (this.done) return;
       this.done = true;
+      this.failed = arguments.length !== 0;
       this.error = error;
-      if (error) this.queue.length = 0;
+      if (this.failed) this.queue.length = 0;
       for (const {resolve, reject} of this.pending)
-        if (error) reject(error);
+        if (this.failed) reject(error);
         else resolve({done: true, value: undefined});
       this.pending.length = 0;
       this.source = null;
     }
     async _read() {
       this.used = true;
-      if (this.error) throw this.error;
+      if (this.failed) throw this.error;
       if (this.done && !this.queue.length) return {done: true, value: undefined};
       if (this.signal?.aborted) {
         this.queue.length = this.buffered = 0;
+        this.failed = true;
         this.error = this.signal.reason ?? failure('Request aborted', 'ABORT_ERR');
         throw this.error;
       }

@@ -129,3 +129,14 @@ if (!pem) await new Promise((resolve, reject) => {
     else resolve();
   });
 });
+const falsy = new AbortController();
+const retained = await fetch(url+'/hello', {...options,signal:falsy.signal});
+await until(() => retained.body.done && retained.body.buffered > 0);
+const cancelledReader = retained.body.getReader();
+falsy.abort(false);
+for (let i = 0; i < 2; i++) {
+  try { await cancelledReader.read(); }
+  catch (err) { if (err === false) continue; throw err; }
+  throw new Error('aborted stream changed to EOF');
+}
+cancelledReader.releaseLock();

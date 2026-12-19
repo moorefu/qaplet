@@ -91,7 +91,9 @@ qaplet_code network_init(qaplet_runtime *r) {
       put(c, imports, "EventEmitter", JS_GetPropertyStr(c, r->node_events_value, "EventEmitter"))) goto fail;
   v = builtin_acquire(c, r->network_slots + 1, &socket_spec, imports);
   if (JS_IsException(v)) goto fail;
+  int transfer = put(c, imports, "renewIdle", JS_GetPropertyStr(c, v, "renewIdle"));
   JS_FreeValue(c, v);
+  if (transfer) goto fail;
 #ifdef QAPLET_INSTALLER
   JSValue codec = JS_DupValue(c, r->installer[installer_index("qaplet:compression")].value);
 #else

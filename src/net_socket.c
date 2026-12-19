@@ -202,6 +202,10 @@ static JSValue socket_write(JSContext *ctx, JSValueConst self, int argc, JSValue
   return JS_NewBool(ctx, !s->drain);
 }
 
+static void refresh_idle_deadline(stream *s, uint64_t now) {
+  s->deadline = now > UINT64_MAX - s->idle_ns ? UINT64_MAX : now + s->idle_ns;
+}
+
 enum { END, CLOSE, PAUSE, RENEW };
 static JSValue control(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a, int action) {
   (void)self;
@@ -213,7 +217,7 @@ static JSValue control(JSContext *ctx, JSValueConst self, int argc, JSValueConst
     pthread_mutex_lock(&r->mutex);
     int valid = s->connected && !s->closing && !s->error && !s->eof && !s->ending &&
                 qaplet_clock_locked(r, &now) && now < s->deadline;
-    if (valid) s->deadline = now > UINT64_MAX - s->idle_ns ? UINT64_MAX : now + s->idle_ns;
+    if (valid) refresh_idle_deadline(s, now);
     pthread_mutex_unlock(&r->mutex);
     return JS_NewBool(ctx, valid);
   }
@@ -275,14 +279,18 @@ void qaplet_net_probe(qaplet_runtime *r) {
       if (interest(s)) s->error = "socket poll failed";
 }
 
-static int runnable(stream *s, uint64_t now) {
-  if (s->closing || s->error || now >= s->deadline) return 1;
+static int transport_ready(stream *s) {
   if (s->retry == READ_DATA && s->paused) return 0;
   if (s->retry && !s->want) return 1;
-  if (s->connected && s->receipt && !s->queued) return 1;
-  if (s->connected && s->eof && s->client.socket.write_shutdown) return 1;
   short wanted = interest(s);
   return wanted && (s->events & (wanted | POLLERR | POLLHUP | POLLNVAL));
+}
+
+static int runnable(stream *s, uint64_t now) {
+  if (s->closing || s->error || now >= s->deadline) return 1;
+  if (s->connected && s->receipt && !s->queued) return 1;
+  if (s->connected && s->eof && s->client.socket.write_shutdown) return 1;
+  return transport_ready(s);
 }
 
 uint64_t qaplet_net_wait_locked(qaplet_runtime *r, uint64_t now) {
@@ -310,7 +318,7 @@ static const char *connected(qaplet_runtime *r, stream *s) {
     return NULL;
   }
   s->connected = 1;
-  s->deadline = now > UINT64_MAX - s->idle_ns ? UINT64_MAX : now + s->idle_ns;
+  refresh_idle_deadline(s, now);
   return "connect";
 }
 
@@ -393,7 +401,7 @@ static const char *step(qaplet_runtime *r, stream *s, uint64_t now, uint64_t *bu
     if (code) { s->error = "TCP stream error"; return NULL; }
   }
   /* Readiness alone (including TLS WANT_*) is not transport progress. */
-  if (done) s->deadline = now > UINT64_MAX - s->idle_ns ? UINT64_MAX : now + s->idle_ns;
+  if (done) refresh_idle_deadline(s, now);
   if (op == READ_DATA) {
     if (!done) { s->eof = 1; return "end"; }
     *received = done;
@@ -427,12 +435,12 @@ qaplet_code qaplet_net_handoff(qaplet_runtime *r, uint64_t *budget) {
   unsigned char buffer[BLOCK];
   size_t received = 0;
   const char *event = NULL;
-  if (s->eof && s->client.socket.write_shutdown) s->closing = 1;
+  if (s->eof && s->client.socket.write_shutdown && !s->receipt) s->closing = 1;
   if (!s->closing && now >= s->deadline) s->error = "ETIMEDOUT";
   if (!s->closing && !s->error) {
     /* A chain of empty writes must let ready transport work make progress. */
     if (s->connected && s->receipt && !s->queued &&
-        !(s->last_receipt && (s->events & (interest(s) | POLLERR | POLLHUP)))) {
+        (!s->last_receipt || s->ending || !transport_ready(s))) {
       s->receipt = 0;
       s->last_receipt = 1;
       event = "flushed";

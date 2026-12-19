@@ -25,6 +25,7 @@
     return [o, cb];
   }
 
+  let renewIdle;
   class Socket extends EventEmitter {
     #id;
     #closed = false;
@@ -151,7 +152,7 @@
       this.#ended = true;
       return this;
     }
-    _renewIdle() { return !this.#closed && bindings.renew(this.#id); }
+    static { renewIdle = socket => !socket.#closed && bindings.renew(socket.#id); }
     pause() { return this.#flow(true); }
     resume() { return this.#flow(false); }
     #flow(paused) {
@@ -185,5 +186,5 @@
   const connect = (...args) => new Socket().connect(...args);
   const net = {Socket, connect, createConnection:connect};
   const tls = {connect:(...args) => new Socket().start(true, ...args)};
-  return {net, tls};
+  return {net, tls, renewIdle};
 })
