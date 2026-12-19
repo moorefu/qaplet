@@ -9,8 +9,13 @@
     e.code = code;
     throw e;
   }
+  // Query the widest supported SHA-2 digest without creating a token.
+  const wide = start(null) === 'sha512';
   class Hash {
-    #token = start();
+    #token;
+    constructor(width) {
+      this.#token = wide && (width === '384' || width === '512') ? start(width) : start();
+    }
     #check() {
       if (this.#token === null) fail('ERR_CRYPTO_HASH_FINALIZED', 'Digest already called');
     }
@@ -43,9 +48,14 @@
   function createHash(algorithm, options) {
     if (typeof algorithm !== 'string') fail('ERR_INVALID_ARG_TYPE', 'Expected a hash name');
     const name = lower(algorithm);
-    if ((name !== 'sha256' && name !== 'sha-256') || options !== undefined)
-      fail('ERR_QAPLET_UNSUPPORTED', 'Only SHA-256 without options is supported');
-    return new Hash();
+    if (options === undefined) {
+      if (name === 'sha256' || name === 'sha-256') return new Hash();
+      if (wide && (name === 'sha384' || name === 'sha-384')) return new Hash('384');
+      if (wide && (name === 'sha512' || name === 'sha-512')) return new Hash('512');
+    }
+    fail('ERR_QAPLET_UNSUPPORTED', wide
+      ? 'Only SHA-256, SHA-384 and SHA-512 without options are supported'
+      : 'Only SHA-256 without options is supported');
   }
   return {createHash};
 })

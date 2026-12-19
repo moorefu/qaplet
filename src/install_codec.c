@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "installer.h"
+#ifndef QAPLET_GZIP_ONLY
 #include <lzma.h>
+#endif
 #include <third_party/zlib/zlib.h>
 
 enum { GZIP, GUNZIP, XZ };
@@ -10,8 +12,12 @@ struct install_decoder {
   qaplet_runtime *runtime;
   int mode, ended, failed;
   size_t input_left, output_left;
+#ifdef QAPLET_GZIP_ONLY
+  z_stream z;
+#else
   union { z_stream z; lzma_stream x; };
   lzma_allocator allocator;
+#endif
   uint8_t output[BLOCK];
 };
 
@@ -34,8 +40,11 @@ static void deallocate(void *rt, void *p) { js_free_rt(rt, p); }
 
 void install_decoder_close(install_decoder *s) {
   if (!s) return;
+#ifndef QAPLET_GZIP_ONLY
   if (s->mode == XZ) lzma_end(&s->x);
-  else if (s->mode == GZIP) deflateEnd(&s->z);
+  else
+#endif
+  if (s->mode == GZIP) deflateEnd(&s->z);
   else inflateEnd(&s->z);
   js_free_rt(s->runtime->engine, s);
 }
@@ -49,13 +58,18 @@ static install_decoder *codec_open(qaplet_runtime *r, int mode, size_t limit) {
   s->mode = mode;
   s->input_left = MAX_BYTES;
   s->output_left = limit;
+#ifdef QAPLET_GZIP_ONLY
+  if (mode == XZ) { js_free_rt(rt, s); return NULL; }
+#else
   if (mode == XZ) {
     s->allocator = (lzma_allocator){.alloc = allocate, .free = deallocate, .opaque = rt};
     s->x = (lzma_stream)LZMA_STREAM_INIT;
     s->x.allocator = &s->allocator;
     if (lzma_stream_decoder(&s->x, XZ_MEMORY, LZMA_TELL_UNSUPPORTED_CHECK) == LZMA_OK)
       return s;
-  } else {
+  } else
+#endif
+  {
     s->z.opaque = rt;
     s->z.zalloc = z_allocate;
     s->z.zfree = deallocate;
@@ -91,6 +105,7 @@ const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_
   size_t cap = s->output_left < BLOCK ? s->output_left + 1 : BLOCK;
   size_t read = 0, written = 0;
   if (!s->ended && (n || finish)) {
+#ifndef QAPLET_GZIP_ONLY
     if (s->mode == XZ) {
       lzma_stream *x = &s->x;
       x->next_in = bytes;
@@ -106,7 +121,9 @@ const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_
       if (status != LZMA_OK && status != LZMA_STREAM_END)
         return "Invalid or unsupported XZ stream";
       s->ended = status == LZMA_STREAM_END;
-    } else {
+    } else
+#endif
+    {
       z_stream *z = &s->z;
       z->next_in = (uint8_t *)bytes;
       z->avail_in = n;

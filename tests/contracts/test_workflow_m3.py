@@ -17,6 +17,7 @@ NATIVE_ARTIFACT_SUFFIX = '-${{ matrix.target }}' + ARTIFACT_SUFFIX
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 import m3_ci
+import ci_network
 from ci_tiers import NATIVE
 from m3_native_matrix import PROMISE_HOOKS, evaluate
 
@@ -734,11 +735,52 @@ class M3WorkflowContract(unittest.TestCase):
                         else:
                             self.assertIn("steps.download-supply.outcome == 'success'", step['if'])
 
+    def test_network_readback_requires_both_hosts_and_same_attempt(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            kit = root / 'kit'
+            results = root / 'receipts'
+            ident = dict(run='local', attempt='1', commit='a' * 40)
+            with patch.object(ci_network, 'KIT', kit), patch.object(ci_network, 'RESULTS', results), \
+                    patch.object(ci_network, 'identity', return_value=ident), patch.dict(os.environ):
+                manifest = kit / 'manifest.json'
+                ci_network.write(manifest, dict(ident, files={}))
+                digest = os.environ['NETWORK_SHA'] = ci_network.sha(manifest)
+                with self.assertRaisesRegex(ValueError, 'Incomplete supply'):
+                    ci_network.verify()
+                with self.assertRaisesRegex(ValueError, 'Missing Windows trial'):
+                    ci_network.check_windows(dict(ident, manifest=digest, trials={}), digest)
+                with self.assertRaisesRegex(ValueError, 'Windows trial identity'):
+                    ci_network.check_windows(dict(ident, manifest=digest, trials={}), 'b' * 64)
+                with self.assertRaisesRegex(ValueError, 'Excessive probe output'):
+                    ci_network.capture([sys.executable, '-c', 'print("x" * 524288)'])
+                ws = ('ok ws://localhost:31415/ pass\nreject-proof ws://localhost:31416/ pass\n'
+                      'reject-mask ws://localhost:31417/ pass\nok wss://localhost:31418/ pass')
+                ci_network.check_record('network', 'm4_ws_test', {'exit': 0, 'output': ws})
+                for key, output in (('m4_ws_test', 'not ' + ws), ('m4_ws_test', ws.splitlines()[0]),
+                                    ('dns_lookup', 'M4 DNS local lookup: pass skipped')):
+                    for record in ({'exit': 0}, {'exit': 0, 'output': output}):
+                        with self.assertRaises(ValueError, msg=key):
+                            ci_network.check_record('network', key, record)
+                with self.assertRaisesRegex(ValueError, 'Missing profile'):
+                    ci_network.check_receipt('linux-x64', digest, {'profiles': {}})
+                with self.assertRaisesRegex(ValueError, 'Incomplete operation'):
+                    ci_network.check_records(kit / 'combined', {})
+                ident['attempt'] = '2'
+                with self.assertRaisesRegex(ValueError, 'run mismatch'):
+                    ci_network.verify()
+                ident['attempt'] = '1'
+                (kit / 'unexpected').touch()
+                with self.assertRaisesRegex(ValueError, 'Supply bytes'):
+                    ci_network.verify()
+
     def test_native_uploads_keep_lane_node_originals_in_a_disjoint_archive(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         steps = jobs['native']['steps']
-        native, oracle = (step for step in steps
+        network, native, oracle = (step for step in steps
                           if step.get('uses', '').startswith('actions/upload-artifact@'))
+        self.assertEqual(network['with']['path'], 'out/network-results/${{ matrix.target }}/')
+        self.assertEqual(network['with']['name'], 'network-actual' + ARTIFACT_SUFFIX + '-${{ matrix.target }}')
         root = 'out/m3-ci/results'
         lanes = ('package-cache-files', 'module-format-os', 'cjs-root-metadata')
         oracle_roots = [f'{root}/{lane}/oracle/' for lane in lanes]
@@ -922,7 +964,13 @@ class M3WorkflowContract(unittest.TestCase):
                 self.assertEqual(event['if'], "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}")
                 self.assertEqual(event['run'], 'cp "$GITHUB_EVENT_PATH" out/m3-plan/push-event.json')
             else:
-                download, run, upload = job['steps'][2:]
+                download, kit, linux, windows, network, run, upload = job['steps'][2:]
+                for step in (kit, linux, windows, network):
+                    self.assertEqual(step['if'], "${{ needs.m3-plan.outputs.validation_profile == 'qualification' }}")
+                self.assertEqual(network['run'], 'python -B scripts/ci_network.py verify')
+                self.assertEqual(kit['with']['name'], 'network-preview' + ARTIFACT_SUFFIX)
+                for step, host in ((linux, 'linux-x64'), (windows, 'win-x64')):
+                    self.assertEqual(step['with']['name'], 'network-actual' + ARTIFACT_SUFFIX + '-' + host)
                 caller = json.loads((ROOT / '.github/workflows/m0.yml').read_bytes())
                 self.assertEqual(caller['permissions']['actions'], 'read')
                 self.assertEqual(job['permissions'], {'contents': 'read', 'actions': 'read'})
@@ -1068,7 +1116,11 @@ class M3WorkflowContract(unittest.TestCase):
                 self.assertCountEqual(lanes, [*m3_ci.NATIVE_PUBLIC_CASES, 'startup', 'legacy', 'lifecycle', 'mixed',
                                               'oracle', 'numeric-nan-profile', 'commander', 'clack', 'signals-cli',
                                               'm2-c9', 'm2-darwin-c9', 'typed-capabilities'])
-                control, diagnostic = other
+                control, diagnostic, network = other
+                self.assertEqual(network['run'], 'python -B scripts/ci_network.py test')
+                self.assertEqual(network['if'], "${{ needs.m3-plan.outputs.validation_profile == 'qualification' "
+                                 "&& (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}")
+                self.assertEqual(network['env']['NETWORK_SHA'], "${{ needs.supply.outputs.network-sha256 }}")
                 self.assertEqual(control['run'],
                                  'python -B -m unittest discover -s tests/contracts -p test_node_oracle.py -k darwin_process_group')
                 self.assertIn("matrix.target == 'darwin-x64' || matrix.target == 'darwin-arm64'", control['if'])

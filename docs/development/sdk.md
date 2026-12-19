@@ -451,7 +451,12 @@ one ABI 1 snapshot before constructing a frozen JS object. Its nonnegative
 BigInt fields are `engineBytes`, `enginePeakBytes`, `nativeBytes`, `nativePeakBytes`,
 `modules`, `sourceCacheBytes`, `queueDepth` and `queuePeak`. They measure the
 runtime's own counters. Process RSS, mapped file size and external allocations
-are outside this accounting. Both this builtin and `qaplet:events`
+are outside this accounting. The optional network build also reports BigInt
+`networkSockets` (including listeners and closing sockets until owner retirement),
+`tlsSockets` (a subset), and `socketQueuedBytes` (unsent payload, already
+covered by native storage). These JS-only observations do not extend ABI 1.
+A JS close notification may precede retirement on the next owner turn.
+Both this builtin and `qaplet:events`
 reserve module identities from creation, so the minimum module capacity is two.
 The immutable native snapshot belongs to the handle until destroy.
 

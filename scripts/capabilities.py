@@ -114,7 +114,17 @@ def installer_exports():
         yield module, 'default', 'object', '{ ' + members + ' }'
 
 
-def validate(matrix, root=ROOT, *, node_crypto=False, installer=False):
+def crypto_exports(m4):
+    if not m4:
+        return CRYPTO_EXPORTS
+    shape, signature = CRYPTO_EXPORTS['createHash']
+    return {**CRYPTO_EXPORTS, 'createHash': (shape, signature.replace('256`', '${256|384|512}`'))}
+
+
+NETWORK_MODULES = {"node:" + name for name in ("dns", "dns/promises", "net", "tls", "http", "https")}
+
+
+def validate(matrix, root=ROOT, *, node_crypto=False, installer=False, m4=False):
     schema_check(matrix, read(root / 'compat/matrix.schema.json'))
     lock = read(root / 'toolchains/node-oracle.lock.json')
     if matrix['oracle'] != {k: lock[k] for k in ('version', 'flags', 'profile')}:
@@ -140,6 +150,8 @@ def validate(matrix, root=ROOT, *, node_crypto=False, installer=False):
         ids.add(canonical)
         if item['registered'] != (item['provider'] != ''):
             raise ValueError('Registered builtin must have an actual provider')
+        if m4 and item['provider'] == 'network' and canonical in NETWORK_MODULES:
+            continue
         if node_crypto and (item['provider'], canonical) == ('crypto', 'node:crypto'):
             continue
         if item['registered'] and (item['provider'],canonical) not in (('module','node:module'),('events','node:events'),('buffer','node:buffer'),('process','node:process'),('os','node:os'),('path','node:path'),('path','node:path/posix'),('path','node:path/win32'),('url','node:url'),('files','node:fs'),('files','node:fs/promises'),('stream','node:stream'),('stream','node:stream/promises'),('stream','node:tty'),('readline','node:readline'),('readline','node:readline/promises'),('timers','node:timers'),('timers','node:timers/promises'),('performance','node:perf_hooks'),('child_process','node:child_process'),('util','node:util')):
@@ -217,7 +229,7 @@ def validate(matrix, root=ROOT, *, node_crypto=False, installer=False):
     from node_util_types import IMPLEMENTED as util_implemented
     actual.update(util_implemented)
     if node_crypto:
-        actual.update({('node:crypto', k): v for k, v in CRYPTO_EXPORTS.items()})
+        actual.update({('node:crypto', k): v for k, v in crypto_exports(m4).items()})
     if installer:
         factories = read(root / 'src/builtins.json')['installer']
         if {spec['id']: spec['namedExports'] for spec in factories} != {

@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: MIT */
+#if defined(QAPLET_M4_TLS) && !defined(_COSMO_SOURCE)
+#define _COSMO_SOURCE 1
+#endif
 #include "runtime_internal.h"
 #include "node_checkpoints.h"
 #include "node_abort.h"
@@ -6,6 +9,13 @@
 #include "node_timers.h"
 #include "node_warnings.h"
 #include "io_internal.h"
+#ifdef QAPLET_M4_TLS
+#include "tls_client.h"
+#include "net_socket.h"
+#ifdef QAPLET_NET_SOCKET
+#endif
+#endif
+struct qaplet_tls;
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
@@ -156,6 +166,11 @@ static int private_socket(qaplet_runtime *runtime, int fd) {
   }
   return copy;
 }
+#ifdef QAPLET_NET_SOCKET
+int qaplet_net_private_fd_locked(qaplet_runtime *r, int fd) {
+  return private_socket(r, fd);
+}
+#endif
 static int new_socket(qaplet_runtime *runtime) {
   if(!qaplet_native_handles_room_locked(runtime,1)){errno=EMFILE;return -1;}
   int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -244,6 +259,9 @@ void qaplet_wake_locked(qaplet_runtime *runtime) {
 
 void qaplet_loop_shutdown(qaplet_runtime *runtime) {
   if (!runtime->m2_enabled) return;
+#ifdef QAPLET_NET_SOCKET
+  qaplet_net_shutdown(runtime);
+#endif
   qaplet_work_shutdown(runtime);
   qaplet_node_abort_shutdown(runtime);
   qaplet_node_timers_shutdown(runtime);
@@ -521,6 +539,9 @@ static qaplet_code drive_preflight(qaplet_runtime *runtime, uint64_t wait,
 }
 
 int qaplet_loop_referenced_locked(qaplet_runtime *runtime) {
+#ifdef QAPLET_NET_SOCKET
+  if (runtime->net_sockets) return 1;
+#endif
   return runtime->keepalive_tokens || runtime->snapshot.queue_depth ||
       qaplet_work_referenced_locked(runtime) || qaplet_node_files_waiting_closes(runtime) ||
       qaplet_process_referenced_locked(runtime) ||
@@ -529,7 +550,9 @@ int qaplet_loop_referenced_locked(qaplet_runtime *runtime) {
 }
 
 static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous, int entry_only,
-                         qaplet_drive_result *output, qaplet_diagnostic *diagnostic) {
+                         qaplet_drive_result *output, qaplet_diagnostic *diagnostic,
+                         struct qaplet_tls *tls) {
+  (void)tls;
   qaplet_code code = drive_preflight(runtime, wait, output, diagnostic);
   if (code) return qaplet_report(diagnostic, code);
   qaplet_lifecycle state = qaplet_get_lifecycle(runtime);
@@ -544,9 +567,23 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
       continuous ? QAPLET_PUMP_AUTOMATIC : QAPLET_PUMP_MANUAL;
   int before_exit = 0;
   for (;;) {
-    code = qaplet_pump_ready(runtime, &progress, diagnostic, before_exit ? QAPLET_PUMP_CHECKPOINT : mode);
+    uint64_t io_remaining = runtime->m2_limits.pump_io_bytes;
+    code = qaplet_pump_ready(runtime, &progress, diagnostic,
+                             before_exit ? QAPLET_PUMP_CHECKPOINT : mode, &io_remaining);
     progressed |= progress.progressed;
     if (code) { if(qaplet_get_lifecycle(runtime)!=QAPLET_OPEN)qaplet_process_shutdown(runtime); reason = code == QAPLET_EXECUTION_STOPPED ? QAPLET_DRIVE_STOPPED : QAPLET_DRIVE_ERROR; break; }
+#ifdef QAPLET_M4_TLS
+    if (tls) {
+      tls->budget = io_remaining;
+      code = runtime->node_exit_requested ? QAPLET_CANCELLED : qaplet_tls_step(tls);
+      if (code != QAPLET_BUSY) {
+        reason = code ? QAPLET_DRIVE_ERROR : QAPLET_DRIVE_PROGRESS;
+        break;
+      }
+      code = QAPLET_OK;
+      if (!tls->interest) continue;
+    }
+#endif
     if(runtime->node_exit_requested){reason=QAPLET_DRIVE_IDLE;break;}
     if (entry_only && progress.phase == QAPLET_PHASE_DONE) { reason = QAPLET_DRIVE_PROGRESS; break; }
     if (!continuous && progress.progressed) { reason = QAPLET_DRIVE_PROGRESS; break; }
@@ -568,7 +605,7 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
         (runtime->node.application == QAPLET_APP_RUNNING && runtime->node_pending_signals)) {
       pthread_mutex_unlock(&runtime->mutex); continue;
     }
-    int referenced = qaplet_loop_referenced_locked(runtime);
+    int referenced = tls || qaplet_loop_referenced_locked(runtime);
     if (!referenced) {
       reason = progress.phase == QAPLET_PHASE_PENDING ? QAPLET_DRIVE_UNSETTLED_ENTRY : QAPLET_DRIVE_IDLE;
       if (mode != QAPLET_PUMP_AUTOMATIC || !runtime->node_enabled ||
@@ -611,20 +648,58 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
     uint64_t until_deadline = qaplet_execution_wait_locked(runtime, before);
     if (!until_deadline) { pthread_mutex_unlock(&runtime->mutex); continue; }
     if (duration > until_deadline) duration = until_deadline;
+#ifdef QAPLET_M4_TLS
+#ifdef QAPLET_NET_SOCKET
+    uint64_t net_wait = qaplet_net_wait_locked(runtime, before);
+    if (!net_wait) { pthread_mutex_unlock(&runtime->mutex); continue; }
+    if (duration > net_wait) duration = net_wait;
+#endif
+    if (tls) {
+      if (tls->deadline <= before) { pthread_mutex_unlock(&runtime->mutex); continue; }
+      if (duration > tls->deadline - before) duration = tls->deadline - before;
+    }
+#endif
     uint64_t until_resize = qaplet_io_node_resize_wait_locked(runtime, before);
     if (duration > until_resize) duration = until_resize;
     if (duration > 10000000 && qaplet_io_cancel_retry_locked(runtime)) duration = 10000000;
     int timeout = duration == UINT64_MAX ? -1 : duration / 1000000 >= INT_MAX ? INT_MAX :
       (int)(duration / 1000000 + (duration % 1000000 != 0));
-    struct pollfd fd = {runtime->wake_fd[0], POLLIN, 0};
+#ifdef QAPLET_NET_SOCKET
+    struct pollfd local[QAPLET_NET_MAX + 2];
+#else
+    struct pollfd local[2];
+#endif
+    local[0] = (struct pollfd){runtime->wake_fd[0], POLLIN, 0};
     nfds_t fd_count=0;struct pollfd *fds=qaplet_io_poll_locked(runtime,&fd_count);
-    if(!fds){fds=&fd;fd_count=1;}
+    if(!fds){fds=local;fd_count=1;}
+#ifdef QAPLET_M4_TLS
+    if (tls) {
+      /* The I/O pool reserves native_handles + 1 slots. TCP and the
+       * waker already consume handles in that same admission ledger. */
+      if (fds != local && fd_count > runtime->m2_limits.native_handles) {
+        pthread_mutex_unlock(&runtime->mutex);
+        code = QAPLET_RESOURCE_LIMIT;
+        reason = QAPLET_DRIVE_ERROR;
+        break;
+      }
+      fds[fd_count++] = qaplet_tcp_watch(tls->socket, tls->interest);
+    }
+#endif
     increment(&runtime->wait_calls);
     if(runtime->node_enabled && runtime->execution_active)runtime->node_pause_ns=before;
+#ifdef QAPLET_NET_SOCKET
+    int ready = qaplet_net_sleep_locked(runtime, fds, fd_count, timeout);
+    int error = errno;
+#else
     pthread_mutex_unlock(&runtime->mutex);
-    int ready = poll(fds, fd_count, timeout), error = errno;
+    int ready = poll(fds, fd_count, timeout);
+    int error = errno;
     pthread_mutex_lock(&runtime->mutex);
+#endif
     uint64_t after;
+#ifdef QAPLET_M4_TLS
+    if (tls && ready > 0) tls->events = fds[fd_count-1].revents;
+#endif
     int measured=qaplet_clock_locked(runtime,&after);
     if(measured)resume_node_deadline_locked(runtime,after);
     if (measured && !continuous) {
@@ -647,14 +722,20 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
 
 qaplet_code qaplet_run_once(qaplet_runtime *runtime, uint64_t wait,
                            qaplet_drive_result *output, qaplet_diagnostic *diagnostic) {
-  return drive(runtime, wait, 0, 0, output, diagnostic);
+  return drive(runtime, wait, 0, 0, output, diagnostic, NULL);
 }
 qaplet_code qaplet_run(qaplet_runtime *runtime, qaplet_drive_result *output, qaplet_diagnostic *diagnostic) {
-  return drive(runtime, 0, 1, 0, output, diagnostic);
+  return drive(runtime, 0, 1, 0, output, diagnostic, NULL);
 }
 qaplet_code qaplet_drive_entry(qaplet_runtime *runtime, qaplet_drive_result *output, qaplet_diagnostic *diagnostic) {
-  return drive(runtime, 0, 1, 1, output, diagnostic);
+  return drive(runtime, 0, 1, 1, output, diagnostic, NULL);
 }
+#ifdef QAPLET_M4_TLS
+qaplet_code qaplet_tls_drive(qaplet_runtime *r, qaplet_tls *tls) {
+  qaplet_drive_result result = QAPLET_DRIVE_RESULT_INIT;
+  return drive(r, 0, 1, 0, &result, NULL, tls);
+}
+#endif
 qaplet_code qaplet_native_retain(qaplet_runtime *runtime) {
   pthread_mutex_lock(&runtime->mutex);
   qaplet_code code = !runtime->m2_enabled ? QAPLET_UNSUPPORTED :

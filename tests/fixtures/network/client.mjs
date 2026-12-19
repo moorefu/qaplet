@@ -1,0 +1,15 @@
+import { lookup } from 'node:dns/promises';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+const [base, pem] = process.argv.slice(2);
+const rows = await lookup('localhost', {all:true});
+if (!rows.some(row => row.family === 4)) throw new Error('IPv4 localhost unavailable');
+console.log('dns', JSON.stringify(rows));
+const opts = {timeout:5000};
+if (pem) opts.ca = readFileSync(pem, 'utf8');
+const response = await fetch(base + '/hello', opts);
+if (response.status !== 200) throw new Error('HTTP ' + response.status);
+const {message} = await response.json();
+if (message !== 'hello, Qaplet') throw new Error('Response mismatch');
+console.log(message);
+console.log(createHash('sha512').update('abc').digest('hex'));

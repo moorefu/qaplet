@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #define _COSMO_SOURCE 1
 #include "io_internal.h"
+#ifdef QAPLET_M4_TLS
+#include "network.h"
+#endif
 #include "cjs.h"
 #include "node_buffer.h"
 #ifdef QAPLET_NODE_CRYPTO
@@ -153,6 +156,9 @@ static JSValue builtin_modules(JSContext *context) {
 failed:JS_FreeValue(context,array);return JS_EXCEPTION;
 }
 JSValue qaplet_node_builtin_value(qaplet_runtime *r,const char *name) {
+#ifdef QAPLET_M4_TLS
+  if (network_builtin(name)) return network_value(r, name);
+#endif
 #ifdef QAPLET_NODE_CRYPTO
   if (!strcmp(name, "node:crypto")) return qaplet_node_crypto_value(r);
 #endif
@@ -196,6 +202,9 @@ static int initialize_module(JSContext *context,JSModuleDef *module) {
   return JS_SetModulePrivateValue(context,module,object);
 }
 JSModuleDef *qaplet_node_builtin_load(qaplet_runtime *r,const char *name) {
+#ifdef QAPLET_M4_TLS
+  if (network_builtin(name)) return network_load(r, name);
+#endif
 #ifdef QAPLET_NODE_CRYPTO
   if (!strcmp(name, "node:crypto")) return qaplet_node_crypto_load(r, name);
 #endif

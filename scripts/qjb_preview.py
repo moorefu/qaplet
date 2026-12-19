@@ -123,24 +123,49 @@ def add_installer_capabilities(matrix):
           "Windows extraction does not restore POSIX executable bits.", platform="win-x64")
 
 
-def crypto_headers(work, *, installer=False):
+def add_network_capabilities(matrix):
+    import capabilities
+    matrix["identity"]["version"] = "0.3.0-alpha.1"
+    case = "network-client"
+    matrix["cases"].append(dict(id=case, source="tests/fixtures/network/client.mjs",
+                                seam="Opt-in local client, explicit PEM trust, bounded HTTP/1.1"))
+    for module in matrix["builtins"]:
+        key = module["id"]
+        if key not in capabilities.NETWORK_MODULES:
+            continue
+        module.update(registered=True, provider="network")
+        matrix["entries"].append(dict(
+            id="m4-" + key[5:].replace("/", "-"), module=key, dimension="module", path="",
+            modes=["node"], profiles=[matrix["profile"]], platforms=["all"],
+            status="partial", execution="not_run", shape="module", callable=False,
+            declaration="", cases=[case], evidence=[],
+            difference="Experimental network subset. Explicit PEM trust for TLS. Local TCP and HTTP servers only."))
+
+
+def crypto_headers(work, *, installer=False, m4=False):
     """Generate a separate portable capability identity. The SDK stays unchanged."""
     import capabilities
     matrix = json.loads((ROOT / "compat/matrix.json").read_bytes())
     crypto = next(b for b in matrix["builtins"] if b["id"] == "node:crypto")
     crypto.update(registered=True, provider="crypto")
-    for name, (shape, declaration) in capabilities.CRYPTO_EXPORTS.items():
+    exports = capabilities.crypto_exports(m4)
+    for name, (shape, declaration) in exports.items():
         matrix["entries"].append(dict(
             id="crypto-" + name, module="node:crypto", dimension="export", path=name,
             modes=["node"], profiles=["qaplet-node-initial"], platforms=["all"],
             status="partial", execution="not_run", shape=shape, callable=shape == "function",
             declaration=declaration, cases=["crypto-stream", "crypto-vectors", "crypto-subset"], evidence=[],
-            difference="Portable opt-in only. SHA-256, UTF-8 strings, Buffer or Uint8Array input, hex or Buffer output. "
+            difference=("Network build SHA-256/384/512. " if m4 else "Portable opt-in SHA-256. ") +
+                       "UTF-8 strings, Buffer or Uint8Array input, hex or Buffer output. "
                        "Detached views rejected. After digest, TypeError instead of Node Error."))
     if installer:
         add_installer_capabilities(matrix)
+    if m4:
+        from embed_builtins import network_header
+        network_header(work / "network_source.h")
+        add_network_capabilities(matrix)
     raw = json.dumps(matrix, ensure_ascii=True, separators=(",", ":")).encode()
-    generated = capabilities.outputs(capabilities.validate(matrix, node_crypto=True, installer=installer), raw)
+    generated = capabilities.outputs(capabilities.validate(matrix, node_crypto=True, installer=installer, m4=m4), raw)
     (work / "matrix.json").write_bytes(raw)
     for header in ("capabilities_generated.h", "version_generated.h"):
         (work / header).write_bytes(generated["src/" + header].encode())
@@ -155,8 +180,8 @@ def crypto_headers(work, *, installer=False):
     for name in ("node:crypto", "crypto"):
         declarations.extend([
             'declare module "' + name + '" {',
-            '  export const createHash: ' + capabilities.CRYPTO_EXPORTS["createHash"][1] + ';',
-            '  const crypto: ' + capabilities.CRYPTO_EXPORTS["default"][1] + ';',
+            '  export const createHash: ' + exports["createHash"][1] + ';',
+            '  const crypto: ' + exports["default"][1] + ';',
             '  export default crypto;',
             '}',
         ])
@@ -178,8 +203,22 @@ def check_factory(report, logs, compiler, flags, archive, work, env, output, lib
     shutil.copyfile(probe, output / probe.name)
 
 
-def build(output, *, node_crypto=False, check_builtins=False, installer=False):
-    node_crypto = node_crypto or installer
+def link_network_probes(report, logs, compiler, flags, archive, work, env, output, libraries):
+    """Exercise the exact private runtime archive. No probe enters either CLI."""
+    probes = output / "probes"
+    probes.mkdir()
+    for name in ("crypto_provider", "dns_lookup", "dns_work", "tcp_transport", "tcp_client"):
+        target = work / ("test-" + name + ".com")
+        wrappers = ["-Wl,--wrap=getaddrinfo", "-Wl,--wrap=freeaddrinfo"] if name.startswith("dns") else []
+        ape.run(report, logs, "probe-" + name,
+                [compiler, *flags, "-D_COSMO_SOURCE", "-include", "stdbool.h",
+                 ROOT / f"tests/native/{name}.c", "-Wl,-u,qaplet_psa_calloc", archive, *wrappers, *libraries,
+                 "-lm", "-lpthread", "-o", target], 90, work, env)
+        shutil.copy(target, probes / target.name)
+
+
+def build(output, *, node_crypto=False, check_builtins=False, installer=False, m4=False):
+    node_crypto = node_crypto or installer or m4
     if check_builtins and not node_crypto:
         raise ValueError("--check-builtins requires --node-crypto")
     import crypto_sha256
@@ -209,7 +248,13 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False):
                  "-I" + str(engine), "-I" + str(ROOT / "include"), "-I" + str(ROOT / "src"),
                  "-I" + str(ROOT), f"-ffile-prefix-map={ROOT}=qaplet",
                  f"-ffile-prefix-map={engine}=quickjs"]
-        crypto_sha256.inputs()
+        provider = []
+        if m4:
+            import m4_provider
+            options, provider = m4_provider.build(work, cache, tree)
+            flags.extend([*options, "-DQAPLET_M4_TLS", "-DQAPLET_TCP_M2"])
+        else:
+            crypto_sha256.inputs()
         sources = [ROOT / p for p in sdk.RECIPE
                    if p.startswith("src/") and p.endswith(".c") and p != "src/cli.c"]
         sources.extend(engine / name for name in ape.SOURCES)
@@ -217,7 +262,7 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False):
                        ("qjb_build.c", "qjb_pack.c", "qjb_npm.c", "qjb_dependencies.c", "qjb_index.c", "qjb_mount.c", "qjb_app.c", "qjb_verify.c", "crypto_sha256.c"))
         version = []
         if node_crypto:
-            crypto_headers(work, installer=installer)
+            crypto_headers(work, installer=installer, m4=m4)
             shutil.copyfile(work / "node-crypto.d.ts", output / "node-crypto.d.ts")
             shutil.copyfile(work / "matrix.json", output / "matrix.json")
             version = ["-include", str(work / "version_generated.h")]
@@ -233,8 +278,16 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False):
             sources.extend(ROOT / "src" / name for name in
                            ("installer.c", "install_fs.c", "install_codec.c", "install_archive.c"))
             libraries = [str(prefix / "lib" / name) for name in ("libarchive.a", "liblzma.a")]
+        elif m4:
+            flags.append("-DQAPLET_GZIP_ONLY")
+            sources.append(ROOT / "src/install_codec.c")
         vendor = crypto_sha256.VENDOR
-        sources.extend(vendor / name for name in ("sha256.c", "zeroize.c", "notice.c"))
+        if m4:
+            sources.extend(ROOT / "src" / name for name in
+                           ("crypto_provider.c", "tcp_transport.c", "tcp_client.c", "dns_lookup.c",
+                            "dns_work.c", "tls_client.c", "http_response.c", "network.c", "net_socket.c", "tls_memory.c"))
+        else:
+            sources.extend(vendor / name for name in ("sha256.c", "zeroize.c", "notice.c"))
         objects = []
         for path in sources:
             obj = work / (path.stem + ".o")
@@ -245,7 +298,7 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False):
                 extra = version
             if node_crypto and path.name == "node_crypto.c":
                 extra = ["-D_COSMO_SOURCE", "-include", "stdbool.h"]
-            if installer and path.name.startswith("install"):
+            if path.name.startswith("install"):
                 extra = ["-D_COSMO_SOURCE", "-DLIBARCHIVE_STATIC", "-include", "stdbool.h"]
             if path.parent == vendor or path.name in ("crypto_sha256.c", "qjb_verify.c"):
                 extra = ["-D_COSMO_SOURCE", "-include", "stdbool.h"]
@@ -254,6 +307,18 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False):
             objects.append(obj)
         archive = work / "runtime.a"
         ape.run(report, logs, "archive", [tree / "bin/cosmoar", "rcsD", archive, *objects], 120, work, env)
+        libraries.extend(provider)
+        if check_builtins and m4:
+            link_network_probes(report, logs, tree / "bin/cosmocc", flags, archive, work, env, output, libraries)
+        if m4:
+            probe = work / "tls_main.o"
+            ape.run(report, logs, "tls-probe",
+                    [tree / "bin/cosmocc", *flags, "-c", ROOT / "tests/native/tls_client.c", "-o", probe],
+                    180, work, env)
+            ape.link_portable(args, report, logs, tree, helpers, "tls-client",
+                              [probe, archive], output / "tls-client.com", work, env,
+                              libraries=(*libraries, "-lm", "-lpthread"))
+            ape.headers(output / "tls-client.com", ())
         if check_builtins:
             check_factory(report, logs, tree / "bin/cosmocc", flags, archive, work, env, output, libraries)
         for name, options in (("app-host", ["-DQAPLET_PORTABLE_APP"]), ("qaplet", ["-DQAPLET_BUILDER"])):
@@ -279,6 +344,8 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False):
                 shutil.copyfile(maps[0], logs / f"{name}.{arch}.map")
             shutil.copy(binary, output / binary.name)
             print(ape.sha256(binary), binary.name)
+        if m4:
+            m4_provider.inventory(output, logs)
         qjb_embed.embed_tool(output / "qaplet.com", output / "app-host.com", output / "qaplet-one.com")
 
 
@@ -302,6 +369,7 @@ def main():
         producer.add_argument("--check-builtins", action="store_true",
                               help="Link and run the private --node-crypto factory test separately")
         producer.add_argument("-o", "--output", type=Path, required=True, help="New output directory")
+        producer.add_argument("--m4-provider", action="store_true", help="Include experimental network clients, Node crypto and a separate TLS probe")
     compiler = commands.add_parser("compile", help="Embed into the supplied trusted app-host.com")
     compiler.add_argument("package", type=Path)
     compiler.add_argument("--host", type=Path, required=True)
@@ -310,7 +378,7 @@ def main():
     try:
         if args.command == "build":
             build(args.output, node_crypto=args.node_crypto, check_builtins=args.check_builtins,
-                  installer=args.installer)
+                  installer=args.installer, m4=args.m4_provider)
         else:
             compile_app(args.host, args.package, args.output)
     except (OSError, RuntimeError, ValueError, qjb.QjbError, ape.BuildError) as exc:
