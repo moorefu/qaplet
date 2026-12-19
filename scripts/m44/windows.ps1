@@ -117,11 +117,36 @@ function Invoke-PreviewImage($File, $Argv) {
     $child = [Diagnostics.Process]::Start($info)
     try {
         $child.StandardInput.Close()
-        $out = $child.StandardOutput.ReadToEndAsync()
-        $err = $child.StandardError.ReadToEndAsync()
-        if (!$child.WaitForExit(15000)) { $child.Kill($true); if (!$child.WaitForExit(5000)) { throw 'Child termination failed' }; throw 'Trial deadline' }
-        if ($child.ExitCode) { throw "$File failed $($err.Result)" }
-        return $out.Result.Replace("`r`n","`n") -replace "`n\z", ""
+        # Drain both pipes concurrently. One extra byte detects overflow even without EOF.
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $limit = 128KB
+        $stdout = [byte[]]::new($limit + 1)
+        $stderr = [byte[]]::new($limit + 1)
+        $out = $child.StandardOutput.BaseStream.ReadAtLeastAsync($stdout, $stdout.Length, $false).AsTask()
+        $err = $child.StandardError.BaseStream.ReadAtLeastAsync($stderr, $stderr.Length, $false).AsTask()
+        $pending = [Collections.Generic.List[Threading.Tasks.Task]]::new()
+        $pending.Add($out)
+        $pending.Add($err)
+        while ($pending.Count) {
+            $remaining = [Math]::Max(0L, 15000 - $timer.ElapsedMilliseconds)
+            $index = [Threading.Tasks.Task]::WaitAny($pending.ToArray(), [int]$remaining)
+            if ($index -lt 0) { throw 'Trial deadline' }
+            if ($pending[$index].Result -gt $limit) { throw 'Trial image output exceeded 128 KiB per stream' }
+            $pending.RemoveAt($index)
+        }
+        $remaining = [Math]::Max(0L, 15000 - $timer.ElapsedMilliseconds)
+        if (!$child.WaitForExit([int]$remaining)) { throw 'Trial deadline' }
+        $utf8 = [Text.UTF8Encoding]::new($false, $true)
+        $output = $utf8.GetString($stdout, 0, $out.Result)
+        $diagnostic = $utf8.GetString($stderr, 0, $err.Result)
+        if ($child.ExitCode) { throw "$File failed $diagnostic" }
+        return $output.Replace("`r`n","`n") -replace "`n\z", ""
+    } catch {
+        if (!$child.HasExited) {
+            $child.Kill($true)
+            if (!$child.WaitForExit(5000)) { throw 'Child termination failed' }
+        }
+        throw
     } finally { $child.Dispose() }
 }
 function Get-PreviewDigest($File, $CompareSupply) {
