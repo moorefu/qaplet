@@ -746,16 +746,14 @@ class M3WorkflowContract(unittest.TestCase):
                 manifest = kit / 'manifest.json'
                 ci_network.write(manifest, dict(ident, files={}))
                 digest = os.environ['NETWORK_SHA'] = ci_network.sha(manifest)
-                for host in ('linux-x64', 'win-x64'):
-                    with self.assertRaises(FileNotFoundError):
-                        ci_network.verify()
-                    ci_network.write(results / host / 'receipt.json', ci_network.receipt(host, digest))
-                trials = results / 'win-x64/offline.json'
-                ci_network.write(trials, ['loopback-only'])
-                with self.assertRaisesRegex(ValueError, 'trials'):
+                with self.assertRaisesRegex(ValueError, 'Incomplete supply'):
                     ci_network.verify()
-                trials.write_text(json.dumps(ci_network.TRIALS), encoding='utf-8')
-                ci_network.verify()
+                with self.assertRaisesRegex(ValueError, 'Missing Windows trial'):
+                    ci_network.check_windows({'loopback-only': {}})
+                with self.assertRaisesRegex(ValueError, 'Missing profile'):
+                    ci_network.check_receipt('linux-x64', digest, {'profiles': {}})
+                with self.assertRaisesRegex(ValueError, 'Incomplete operation'):
+                    ci_network.check_records(kit / 'combined', {})
                 ident['attempt'] = '2'
                 with self.assertRaisesRegex(ValueError, 'run mismatch'):
                     ci_network.verify()

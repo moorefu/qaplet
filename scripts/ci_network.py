@@ -3,8 +3,9 @@
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -72,6 +73,7 @@ def acquire(cache):
 
 
 def examples(folder, tool, reference=None):
+    actual = {}
     for app, expected in APPS.items():
         with tempfile.TemporaryDirectory(prefix='network input ') as tmp:
             source = Path(tmp) / 'source'
@@ -90,8 +92,11 @@ def examples(folder, tool, reference=None):
         if reference:
             for file in (package, exe):
                 require(sha(file) == sha(reference / file.name), 'Build mismatch ' + file.name)
+        actual[app] = []
         for command in ((tool, 'run', package), (exe,)):
-            require(invoke(*command) == expected, 'Unexpected application result ' + app)
+            actual[app].append(invoke(*command))
+            require(actual[app][-1] == expected, 'Unexpected application result ' + app)
+    return actual
 
 
 def inventory():
@@ -123,7 +128,9 @@ def build():
         shutil.copytree(work / 'm4-provider', dest / 'm4-provider')
     combined = KIT / 'combined'
     examples(combined, combined / 'qaplet-one.com')
-    write(KIT / 'manifest.json', dict(identity(), files=inventory()))
+    files = inventory()
+    validate_files(files)
+    write(KIT / 'manifest.json', dict(identity(), files=files))
     with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
         print('network-sha256=' + sha(KIT / 'manifest.json'), file=output)
 
@@ -134,16 +141,83 @@ def check_supply():
     require(os.environ['NETWORK_SHA'] == digest, 'Network manifest mismatch')
     files = inventory()
     require(json.loads(path.read_bytes()) == dict(identity(), files=files), 'Supply bytes or run mismatch')
+    validate_files(files)
     return digest
 
 
-TRIALS = ['outbound-any', 'loopback-only']
+VERSION = 'qaplet 0.3.0-alpha.1 (Embed SDK ABI 1)'
+PROBES = ('crypto_provider', 'dns_lookup', 'tcp_client', 'tcp_transport')
+SSE = 'SSE line, event, UTF-8, CRLF and callback close passed'
 
 
-def receipt(host, digest):
-    return dict(identity(), host=host, manifest=digest, status='pass', profiles=list(PROFILES),
-                suites=list(SUITES), offline=TRIALS if host == 'win-x64' else [],
-                isolation='pass', examples=list(APPS))
+def validate_files(files):
+    required = {'isolation.com', *(f'combined/{app}.{suffix}' for app in APPS for suffix in ('qjb', 'com'))}
+    for profile in PROFILES:
+        names = ['qaplet-one.com', 'app-host.com', 'tls-client.com', 'matrix.json',
+                 'm4-provider/inventory.json', 'm4-provider/NOTICE', 'm4-provider/sbom.cdx.json',
+                 'm4-provider/m4-tls-candidate.lock.json', 'm4-provider/sources/mbedtls-4.1.2.tar.bz2']
+        names.extend(f'probes/test-{p}.com' for p in (*PROBES, 'dns_work'))
+        names.extend(f'm4-provider/licenses/{p}/{d}LICENSE' for p in ('mbedtls', 'tf-psa-crypto')
+                     for d in ('', 'framework/'))
+        required.update(f'{profile}/{p}' for p in names)
+    require(required <= files.keys(), 'Incomplete supply ' + str(sorted(required - files.keys())))
+    require(files['network/qaplet-one.com'] != files['combined/qaplet-one.com'], 'Repeated CLI')
+    provider = ROOT / 'toolchains/m4-tls-candidate.lock.json'
+    for profile in PROFILES:
+        prefix = profile + '/m4-provider/'
+        require(files[prefix + provider.name] == sha(provider), 'Provider lock mismatch')
+        lock = json.loads(provider.read_bytes())
+        require(files[prefix + 'sources/' + lock['archive']] == lock['sha256'], 'Provider archive mismatch')
+        tracked = json.loads((KIT / prefix / 'inventory.json').read_bytes())['sha256']
+        require({prefix + name: digest for name, digest in tracked.items()} ==
+                {k: v for k, v in files.items() if k.startswith(prefix) and k != prefix + 'inventory.json'},
+                'Incomplete provider materials')
+        matrix = json.loads((KIT / profile / 'matrix.json').read_bytes())
+        active = {x['id']: x['provider'] for x in matrix['builtins'] if x['registered']}
+        for module in ('node:http', 'node:https', 'node:net', 'node:tls'):
+            require(active.get(module) == 'network', 'Missing ' + module)
+        for module in ('qaplet:archive', 'qaplet:compression', 'qaplet:fs'):
+            require(active.get(module) == ('installer' if profile == 'combined' else None),
+                    'Wrong profile ' + profile)
+
+
+def operations(folder):
+    tool = folder / 'qaplet-one.com'
+    yield 'version', [*LOADER, tool, '--version']
+    for name in ('installer/codec', 'network/sse-bounds'):
+        yield name, [*LOADER, tool, 'run', '--compat=node', 'tests/fixtures/' + name + '.mjs']
+    for probe in PROBES:
+        yield probe, [*LOADER, folder / 'probes' / ('test-' + probe + '.com')]
+    yield 'tls', [sys.executable, 'scripts/m4_tls_test.py', folder / 'tls-client.com']
+    for suite in SUITES:
+        yield suite, [sys.executable, 'scripts/' + suite + '.py', tool]
+    if folder.name == 'combined':
+        yield 'isolation', [sys.executable, 'scripts/m44/isolation/run.py', folder, KIT / 'isolation.com']
+
+
+def check_records(folder, records):
+    require(set(records) == {key for key, _ in operations(folder)}, 'Incomplete operation logs')
+    for key, record in records.items():
+        absent = key == 'installer/codec' and folder.name == 'network'
+        require(record['exit'] == int(absent), 'Wrong result for ' + key)
+        expected = {'version': VERSION, 'network/sse-bounds': SSE,
+                    'installer/codec': 'qaplet: code=6 UNSUPPORTED' if absent else 'codec ok'}
+        if key in expected:
+            require(record['output'].strip() == expected[key], 'Unexpected ' + key)
+        if key == 'isolation':
+            for marker in ('concurrent SDK owners', 'pending cancellation ok', 'read ownership ok',
+                           'DNS WorkPool and Loop: pass'):
+                require(marker in record['output'], 'Missing isolation result ' + marker)
+
+
+def check_receipt(host, digest, data):
+    profiles = data['profiles']
+    require(set(profiles) == set(PROFILES), 'Missing profile')
+    for name in PROFILES:
+        check_records(KIT / name, profiles[name])
+    require(data == dict(identity(), host=host, manifest=digest, profiles=profiles,
+                         examples={app: [output, output] for app, output in APPS.items()}),
+            'Bad receipt ' + host)
 
 
 def test():
@@ -151,38 +225,63 @@ def test():
     host = HOSTS[platform.system()]
     require(platform.machine().lower() in ('x86_64', 'amd64') and os.environ['NETWORK_TARGET'] == host,
             'Expected native x64 consumer')
+    profiles = {}
     for profile in PROFILES:
         folder = KIT / profile
-        tool = folder / 'qaplet-one.com'
-        version = subprocess.check_output([*LOADER, tool, '--version'], timeout=20).strip()
-        require(version == b'qaplet 0.3.0-alpha.1 (Embed SDK ABI 1)', 'Unexpected network CLI')
-        for probe in ('crypto_provider', 'dns_lookup', 'tcp_client', 'tcp_transport'):
-            run(*LOADER, folder / 'probes' / ('test-' + probe + '.com'), timeout=40)
-        run(sys.executable, 'scripts/m4_tls_test.py', folder / 'tls-client.com')
-        for suite in SUITES:
-            run(sys.executable, 'scripts/' + suite + '.py', tool)
-    run(sys.executable, 'scripts/m44/isolation/run.py', KIT / 'combined', KIT / 'isolation.com')
+        records = profiles[profile] = {}
+        for name, command in operations(folder):
+            result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    timeout=150, encoding='utf-8', errors='replace')
+            print(profile, name, result.returncode, result.stdout, flush=True)
+            records[name] = {'exit': result.returncode, 'output': result.stdout}
+        check_records(folder, records)
     with tempfile.TemporaryDirectory(prefix='network consumer ') as tmp:
-        examples(Path(tmp), tool, KIT / 'combined')
+        output = examples(Path(tmp), KIT / 'combined/qaplet-one.com', KIT / 'combined')
     root = RESULTS / host
     if host == 'win-x64':
         evidence = root / 'offline.json'
         root.mkdir(exist_ok=True, parents=True)
         run('pwsh', '-NoProfile', '-File', 'scripts/m44/windows.ps1', evidence, timeout=220)
-        require(json.loads(evidence.read_bytes()) == TRIALS, 'Missing active Windows trials')
+        check_windows(json.loads(evidence.read_bytes()))
     require(check_supply() == digest, 'Network supply changed during execution')
-    write(root / 'receipt.json', receipt(host, digest))
+    write(root / 'receipt.json', dict(identity(), host=host, manifest=digest, profiles=profiles, examples=output))
+
+
+def check_windows(data):
+    outside = ['0.0.0.0-126.255.255.255', '128.0.0.0-255.255.255.255',
+               '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff']
+    require(set(data) == {'outbound-any', 'loopback-only'}, 'Missing Windows trial')
+    tool = KIT / 'combined/qaplet-one.com'
+    for mode, row in data.items():
+        require(row['version'] == VERSION and row['cli_sha256'] == sha(tool), 'Wrong trial CLI')
+        offline = mode == 'outbound-any'
+        expected = {'offline': ['offline ok']} if offline else APPS
+        require(set(row['rules']) == {'cli', *expected} and set(row['examples']) == set(expected),
+                'Unexpected Windows images')
+        folder = PureWindowsPath(row['rules']['cli']['program']).parent
+        require(folder.is_absolute() and folder.name.lower() == mode, 'Wrong trial folder')
+        for key, rule in row['rules'].items():
+            name = tool.name if key == 'cli' else key + '.com'
+            require(PureWindowsPath(rule['program']) == folder / name and rule['enabled'] is True
+                    and rule['direction'] == 'Outbound' and rule['action'] == 'Block' and rule['profile'] == 'Any'
+                    and sorted(rule['remote_address']) == sorted(['Any'] if offline else outside),
+                    'Firewall evidence mismatch for ' + key)
+        for name, output in expected.items():
+            result = row['examples'][name]
+            for kind, suffix in [('qjb', '.qjb'), ('ape', '.com')]:
+                digest = result[kind + '_sha256']
+                require(result[kind + '_output'] == output, 'Windows execution mismatch')
+                require(re.fullmatch('[a-f0-9]{64}', digest) and
+                        (offline or digest == sha(tool.parent / (name + suffix))), 'Windows rebuild mismatch')
 
 
 def verify():
     digest = check_supply()
     for host in HOSTS.values():
         path = RESULTS / host / 'receipt.json'
-        require(json.loads(path.read_bytes()) == receipt(host, digest), 'Bad receipt ' + host)
-    trials = RESULTS / 'win-x64/offline.json'
-    require(json.loads(trials.read_bytes()) == TRIALS, 'Wrong Windows trials')
+        check_receipt(host, digest, json.loads(path.read_bytes()))
+    check_windows(json.loads((RESULTS / 'win-x64/offline.json').read_bytes()))
     print('Verified Ubuntu supply, Windows and Linux x64 trials', identity(), digest)
-
 
 if __name__ == '__main__':
     {'build': build, 'test': test, 'verify': verify}[sys.argv[1]]()
