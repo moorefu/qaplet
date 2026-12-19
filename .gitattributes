@@ -39,3 +39,6 @@ examples/onedir-bootstrap/README.md text eol=lf
 tests/fixtures/node-fsync/data.txt text eol=lf
 docs/third-party/installer/* text eol=lf
 examples/install-bootstrap/assets/welcome.txt text eol=lf
+# Network examples are rebuilt from the same bytes by native consumers.
+examples/local-service/index.html text eol=lf
+scripts/m44/isolation/build.sh text eol=lf
