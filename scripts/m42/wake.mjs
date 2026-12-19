@@ -24,4 +24,9 @@ end.on('data', bytes => {
 });
 end.write('!');
 await Promise.all(closed);
-console.log(JSON.stringify({networkSockets, after:sample()}));
+const onClose = sample();
+const start = performance.now();
+// JS close settles first. Native retirements are owner work in later slices.
+while (sample() > 0 && performance.now() - start < 500)
+  await new Promise(done => setTimeout(done, 2));
+console.log(JSON.stringify({networkSockets, onClose, after:sample(), retireMs:performance.now()-start}));
