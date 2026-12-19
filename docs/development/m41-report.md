@@ -51,7 +51,7 @@ flowchart TD
 
 1. Linux poll 与 ae 两种扫描的全部 28 档通过，epoll 的 14 档通过。首批 epoll-run2 和 linux-run2 的 4096 项末项预就绪中位数分别为 0.478、644.757 µs，全部就绪分别为 3623.845、3074.255 µs。该数值不含注册和连接建立。epoll-matrix 是原生 C 对照，不能与 Fat APE 混计。
 2. Windows 双端同进程 256 项通过，512 项及以上在第 510 对时失败。拆出对端后 512 成功，1024 及以上实测接入 1021 个后报告 Too many open files。产品 64 个网络对象限额独立存在。新进程首次并发 65 的七层均成功 64 个、明确拒绝 1 个。连续批次在未等 close 时，基线即使 64 也会失败，Windows 713/1350，Linux 953/1350，不能视为成功样本或直接断言泄漏。
-3. 固定上游 poll-nt.c 的第 321–348 行和实际链接的 sys_poll_nt 都有 63 项分段，后者含 33 ms 的间隔参数。不能据此推断真实挂起时长。Windows 63 项空闲等待 180 ms 时，进程 CPU 未跨计时刻度，64 项消耗 172–188 ms。有界实现回落到未跨刻度。实测末项延迟代价见 ADR。主循环还有唤醒 fd，所以 63 条连接就可能出现忙轮询。原始记录见 poll-obj.txt、idle-*.csv、win-split*。
+3. 固定上游 poll-nt.c 的第 321–348 行和实际链接的 sys_poll_nt 都有 63 项分段，后者含 33 ms 的间隔参数。不能据此推断真实挂起时长。Windows 63 项空闲等待 180 ms 时，进程 CPU 未跨计时刻度，64 项消耗 172–188 ms。有界实现回落到未跨刻度。实测末项延迟代价见 ADR。主循环还有唤醒 fd，所以 63 条连接就可能出现忙轮询。原始记录见 poll-obj.txt、idle-*.csv、win-split*。ARM64 就绪探针以 Ubuntu 构建时的 readiness.sha256 为准，见 rebound、rebind-negative.log 与 rebind-arm64.log。
 4. 原生 TCP 每种长度五轮，以双向半关闭、内容一致和 TCP_NODELAY 为前提。默认 Nagle 配置曾超时。Windows Qaplet 约为直接 socket 吞吐的 79.2–84.8%，Linux 95.3–98.6%。见 native/results。单连接串行回显不代表多路服务器。
 5. 初始 layers 目录 Windows 和 Linux 的 3120 个常规会话通过。另在 be32b773 两端以同一工具和 Node v24.21.0 比较，steady-layers-* 和 steady-bulk-* 共 4428 个常规会话，双方各 2214，均无失败。每组预热一次，重复三次。下表为 1 KiB、并发 16 的端到端结果。SSE 和 WS 每会话 4 条消息，定时器为递归 2 ms 调度的迟到量，包含夹具和调度影响。
 
@@ -76,7 +76,7 @@ Windows 与 Linux 上，WS 中位会话分别为 86.59、81.68 ms，Node 为 7.9
 - 修复 WebSocket 主动关闭的计时器申请失败，销毁一次并同步抛出。对端关闭失败由原 data 错误路径发出同一错误，终态为非干净关闭。清除 connect、secureConnect 和服务端待接入回调。定时器拒绝用工厂注入，真实 WS/WSS 另用外部夹具检查正文、错误握手证明、错误掩码与关闭。
 - 两实例检测让第一个 Runtime 唯一 worker 和操作槽保持占用，第二个 Runtime 完成双记录解析、回调、清账与销毁，再让第一个正常返回。未由此推断并行 TLS 下所有进程共享资源均隔离。
 - 拒绝过期、错误主机名、错误信任链和不适用的 ALPN。保留 TCP 半关闭、TLS WANT、取消、超时、写背压、HTTP Agent 复用、回环服务和关闭测试。DNS 的取消与迟到完成按双重取消和关机夹具检查。
-- 64 条 TCP 在关闭账本基础上增加 13312 B，即 208 B/连接，TLS 约 42.3 kB/连接。都是空闲时增量，不是 RSS 或每连接预算上限。Windows 进程约 10 线程，Linux 4 线程。64 条一起取消至全部 close 的三轮中位数，Windows TCP 2.27 ms、TLS 2.10 ms，Linux 1.83、1.86 ms。
+- 64 条 TCP 在关闭账本基础上增加 13312 B，即 208 B/连接，TLS 约 42.3 kB/连接。都是空闲时增量，不是 RSS 或每连接预算上限。Windows 进程约 10 线程，Linux 4 线程。64 条一起取消至全部 close 的三轮中位数，在去掉采样器主动关闭时多余的 Error 构造后，Windows TCP 1.93 ms、TLS 1.85 ms，Linux 1.89、1.95 ms，见 timed-*.json。原始 final-* 含该构造，旧记录为 Windows 2.27、2.10 ms，Linux 1.83、1.86 ms。
 - Windows 在修正前 62、63、64 条 TCP 的空闲 CPU 中位数约为单核 0%、97%、103%（短窗量化）。新版本对应三档中位数均低于计时刻度。Linux 相同方法均未见高占用。对照 res3-win、res2-linux 和 final。原始快照保留毫秒、线程、RSS、句柄及内存。
 - 另以 1 次预热加 20 轮实测，每轮先建立 64 条，等待全部关闭再开始。21 次关闭快照 Windows 154 个句柄、539275 B 原生，Linux 10 个 fd、517210 B 原生。JS heap 两端各两次下降。未观察到原生账本阶梯增长。未给 QuickJS 新增公开 GC API，堆下降不能作为精确的 GC 次数、暂停时间或无泄漏证明。
 - Linux 连接示例在 ws-fixed、opt2、steady 三个阶段每组各跟踪三次。零超时 ppoll 由 32/32/32 降为 6/5/5 和 6/6/5。traces 保存调用与成功输出。数量变化不外推为吞吐百分比。
