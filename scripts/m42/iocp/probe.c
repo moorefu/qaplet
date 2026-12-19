@@ -221,7 +221,9 @@ static int measure(void) {
     CHECK(!pthread_create(&worker, NULL, delayed, &p));
     int ok = p.control ? qaplet_nt_take(port, LIMIT, &event) : finish(tail, NULL);
     uint64_t end = stamp();
-    CHECK(!pthread_join(worker, NULL));
+    /* A live producer borrows p. Never unwind the stack or close the
+     * port if the join could not prove it has stopped. */
+    if (pthread_join(worker, NULL)) _exit(2);
     CHECK(p.ok && ok == 1 && end >= p.started);
     if (p.control) {
       CHECK(!event.operation && !event.key && !event.bytes && !event.error);

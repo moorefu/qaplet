@@ -31,7 +31,9 @@ def check_case(row, run):
             assert row['binary'] == ('wait-64.com' if n <= 64 else 'wait-4096.com')
             assert len(row['calls']) == len(row['flags']) == run['rounds'] + 1
             assert min(row['calls']) > 0 and min(row['flags']) > 0
-        elif n == 64:
+        elif run['kind'] == 'candidate':
+            assert type(row['usage']['networkSockets']) is int and row['usage']['networkSockets'] == n
+        if not probe and n == 64:
             assert 'socket limit' in row['limit']
         assert len(row['rtt_ns']) == len(row['delay_ns']) == run['rounds'] + 1
         assert row['residual_ns'] == [a-b for a,b in zip(row['rtt_ns'], row['delay_ns'])]
@@ -49,6 +51,8 @@ def main():
     p.add_argument('runs', nargs='+', type=Path)
     args = p.parse_args()
     revision = (args.build/'context.txt').read_text().splitlines()[3]
+    assert revision == '5364e285b85371fcfcae0dedc44fe47f9661920b'
+    assert len(args.runs) == 6
     for line in (args.build/'sources.sha256').read_text().splitlines():
         sha, name = line.split()
         src = args.build/name
@@ -71,6 +75,7 @@ def main():
             assert digest(path/name) == sha
             if kind == 'probe':
                 assert digest(args.build/name) == sha
+        assert set(run['scripts']) == {'matrix.py', 'tail.mjs'}
         for name, sha in run['scripts'].items():
             assert digest(HERE/name) == sha
         cases = run['cases']
@@ -91,7 +96,8 @@ def main():
                     row[f'{key}_{q}_us'] = r.get(key+'_us', {}).get(q)
             row['note'] = r.get('reason') or r.get('limit') or r.get('stderr','').strip()
             rows.append(row)
-    assert seen == set(itertools.product(identities, ['Windows','Linux']))
+    assert seen == set(itertools.product(['baseline', 'candidate', 'probe'], ['Windows', 'Linux']))
+    assert len({entry[2] for entry in identities.values()}) == 1
     with args.output.open('x', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=rows[0])
         writer.writeheader()

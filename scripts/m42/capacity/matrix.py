@@ -73,7 +73,8 @@ def exchange(row, child, listener, stack, target, rounds, cli):
         row['delay_ns'].append(delay)
 
 
-def trial(root, binary, mode, n, rounds, cli):
+def trial(root, binary, mode, n, rounds, kind):
+    cli = kind != 'probe'
     row = dict(count=n, mode=mode, binary=binary.name, status='failed',
                connected=0, delay_ns=[])
     with contextlib.ExitStack() as stack:
@@ -115,7 +116,7 @@ def trial(root, binary, mode, n, rounds, cli):
         return row
     if cli:
         data = json.loads(out)
-        if (data['count'] != n or data['usage'].get('networkSockets', n) != n or
+        if (data['count'] != n or (kind == 'candidate' and data['usage']['networkSockets'] != n) or
                 (n == 64 and 'socket limit' not in data['limit'])):
             raise ValueError('CLI count or rejection mismatch')
         row.update(limit=data['limit'], usage=data['usage'])
@@ -181,7 +182,7 @@ def main():
             elif mode in blocked:
                 row = dict(count=n, mode=mode, status='skip', reason=blocked[mode])
             else:
-                row = trial(root, binary, mode, n, args.rounds, cli)
+                row = trial(root, binary, mode, n, args.rounds, args.kind)
                 if row['status'] == 'EMFILE':
                     blocked[mode] = f"EMFILE at {n}, connected {row['connected']} including waker"
                 if row['status'] == 'failed':
