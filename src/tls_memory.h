@@ -15,6 +15,13 @@
 
 #pragma GCC visibility push(hidden)
 struct qaplet_runtime;
+/* Process-wide PSA allocator charges, including block prefixes. Excludes
+ * TLS/X.509 charges already in each runtime's native storage ledger. */
+typedef struct {
+  size_t live_bytes, peak_bytes;
+} qaplet_provider_memory;
+qaplet_provider_memory qaplet_psa_memory_snapshot(void);
+
 /* Scope a synchronous provider call on the owner thread. Restore the
  * previous owner before yielding to the Loop or calling application code. */
 struct qaplet_runtime *qaplet_tls_memory_swap(struct qaplet_runtime *);

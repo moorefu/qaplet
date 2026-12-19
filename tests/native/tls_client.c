@@ -2,6 +2,7 @@
 /* Local-only APE integration probe. The test owns the listening port and CA. */
 #include "tls_client.h"
 #include "crypto_provider.h"
+#include "tls_memory.h"
 #include "http_response.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +11,94 @@
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "TLS line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
 
+static qaplet_snapshot snapshot(qaplet_runtime *r) {
+  qaplet_snapshot state = QAPLET_SNAPSHOT_INIT;
+  CHECK(!qaplet_get_snapshot(r, &state, NULL));
+  return state;
+}
+
+static void destroy(qaplet_runtime *r) {
+  qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
+  CHECK(!qaplet_close(r, NULL));
+  CHECK(!qaplet_quiesce(r, 3000, &drive, NULL) && drive.reason == QAPLET_DRIVE_QUIESCENT);
+  qaplet_m2_snapshot state = QAPLET_M2_SNAPSHOT_INIT;
+  CHECK(!qaplet_get_m2_snapshot(r, &state, NULL));
+  CHECK(!state.native_handles && !state.reactor_registrations && !state.native_uncertain_handles);
+  CHECK(!qaplet_destroy(r, NULL));
+}
+
+static void *worker(void *unused) {
+  (void)unused;
+  for (int i = 0; i < 256; ++i) {
+    void *p = qaplet_psa_calloc(3, 17);
+    CHECK(p && !((uintptr_t)p % _Alignof(max_align_t)));
+    qaplet_provider_memory m = qaplet_psa_memory_snapshot();
+    CHECK(m.live_bytes >= 51 && m.peak_bytes >= m.live_bytes);
+    qaplet_provider_free(p);
+  }
+  return qaplet_psa_calloc(3, 17);
+}
+
+/* Keep synthetic high water out of the real exchange measurements. */
+static void audit(qaplet_runtime *a, const unsigned char *roots, size_t size) {
+  qaplet_config config = QAPLET_CONFIG_INIT;
+  qaplet_m2_config limits = QAPLET_M2_CONFIG_INIT;
+  qaplet_runtime *b = NULL;
+  CHECK(!qaplet_create_m2(&config, &limits, &b, NULL));
+  size_t base_a = snapshot(a).native_current_bytes, base_b = snapshot(b).native_current_bytes;
+  CHECK(!qaplet_crypto_init());
+  size_t base_psa = qaplet_psa_memory_snapshot().live_bytes;
+  CHECK(!qaplet_tls_calloc(1, 1));
+  CHECK(!qaplet_tls_memory_swap(a));
+  CHECK(!qaplet_psa_calloc(0, 1) && !qaplet_psa_calloc(SIZE_MAX, 2));
+  CHECK(!qaplet_tls_calloc(1, SIZE_MAX));
+  void *shared = qaplet_psa_calloc(3, 17);
+  CHECK(shared && snapshot(a).native_current_bytes == base_a);
+  size_t charge = qaplet_psa_memory_snapshot().live_bytes - base_psa;
+  CHECK(charge > 51);
+  void *local = qaplet_tls_calloc(3, 17);
+  CHECK(local && snapshot(a).native_current_bytes == base_a + charge);
+  CHECK(qaplet_tls_memory_swap(b) == a);
+  pthread_t threads[4];
+  void *blocks[4];
+  for (int i = 0; i < 4; ++i) CHECK(!pthread_create(&threads[i], NULL, worker, NULL));
+  for (int i = 0; i < 4; ++i) CHECK(!pthread_join(threads[i], &blocks[i]) && blocks[i]);
+  qaplet_provider_memory m = qaplet_psa_memory_snapshot();
+  CHECK(m.live_bytes == base_psa + 5 * charge && m.peak_bytes >= m.live_bytes);
+  for (int i = 0; i < 4; ++i) qaplet_provider_free(blocks[i]);
+  qaplet_provider_free(shared);
+  qaplet_provider_free(local);
+  CHECK(qaplet_tls_memory_swap(NULL) == b);
+  CHECK(snapshot(a).native_current_bytes == base_a && snapshot(b).native_current_bytes == base_b);
+  CHECK(qaplet_psa_memory_snapshot().live_bytes == base_psa);
+  CHECK(qaplet_psa_memory_snapshot().peak_bytes >= m.peak_bytes);
+
+  qaplet_tls first = {.runtime=a}, second = {.runtime=b};
+  CHECK(!qaplet_tls_configure(&first, "localhost", roots, size));
+  size_t delta = snapshot(a).native_current_bytes - base_a;
+  CHECK(snapshot(a).native_current_bytes > base_a && snapshot(b).native_current_bytes == base_b);
+  CHECK(!qaplet_tls_configure(&second, "localhost", roots, size));
+  CHECK(snapshot(b).native_current_bytes == base_b + delta);
+  size_t shared_pair = qaplet_psa_memory_snapshot().live_bytes;
+  qaplet_tls_free(&first);
+  CHECK(snapshot(a).native_current_bytes == base_a);
+  CHECK(snapshot(b).native_current_bytes == base_b + delta);
+  qaplet_tls_free(&second);
+  CHECK(snapshot(b).native_current_bytes == base_b);
+  CHECK(qaplet_tls_configure(&second, "localhost", (const unsigned char *)"bad", 4));
+  qaplet_tls_free(&second);
+  CHECK(snapshot(b).native_current_bytes == base_b);
+  CHECK(!qaplet_tls_memory_swap(b));
+  CHECK(!qaplet_tls_calloc(1, snapshot(b).limits.native_storage_bytes));
+  CHECK(qaplet_tls_memory_swap(NULL) == b);
+  CHECK(snapshot(b).termination_reason == QAPLET_MEMORY_LIMIT);
+  CHECK(snapshot(b).native_current_bytes == base_b);
+  destroy(b);
+  CHECK(snapshot(a).native_current_bytes == base_a);
+  printf("charge51=%zu context=%zu configured=%zu psa_init=%zu psa_pair=%zu psa_end=%zu\n",
+         charge, sizeof(first), delta, base_psa, shared_pair, qaplet_psa_memory_snapshot().live_bytes);
+}
+
 static void *stop(void *arg) {
   usleep(120000);
   CHECK(!qaplet_request_stop(arg, NULL));
@@ -17,13 +106,9 @@ static void *stop(void *arg) {
 }
 
 int main(int argc, char **argv) {
-  CHECK(argc == 5 || argc == 6);
+  int memory = argc == 3 && !strcmp(argv[1], "--memory");
+  CHECK(memory || argc == 5 || argc == 6);
   int archive = argc == 6;
-  CHECK(archive == !strcmp(argv[4], "archive"));
-  char *end;
-  long port = strtol(argv[1], &end, 10);
-  CHECK(!*end && port > 0 && port <= 65535);
-  const char *mode = argv[4];
   unsigned char roots[16384];
   static unsigned char reply[65536];
   FILE *file = fopen(argv[2], "rb");
@@ -37,6 +122,16 @@ int main(int argc, char **argv) {
   limits.limits.io_block_bytes = 97;
   limits.limits.pump_io_bytes = archive ? 4096 : 1;
   CHECK(!qaplet_create_m2(&config, &limits, &r, NULL));
+  if (memory) {
+    audit(r, roots, n + 1);
+    destroy(r);
+    return 0;
+  }
+  CHECK(archive == !strcmp(argv[4], "archive"));
+  char *end;
+  long port = strtol(argv[1], &end, 10);
+  CHECK(!*end && port > 0 && port <= 65535);
+  const char *mode = argv[4];
   qaplet_tcp_client client = {0};
   pthread_mutex_lock(&r->mutex);
   client.owner = qaplet_tcp_m2_locked(r);
@@ -52,14 +147,24 @@ int main(int argc, char **argv) {
     .request_len=archive ? (size_t)len : sizeof request-1, .response=reply,
     .capacity=archive ? sizeof reply : !strcmp(mode, "limit") ? 8 : 8192,
     .timeout_ms=!strcmp(mode, "deadline") ? 100 : 3000};
+  qaplet_snapshot before = snapshot(r);
+  size_t psa_before = qaplet_psa_memory_snapshot().live_bytes;
   pthread_t thread;
   int cancel = !strcmp(mode, "cancel");
   if (cancel) CHECK(!pthread_create(&thread, NULL, stop, r));
   qaplet_code code = qaplet_tls_run(r, &client, &x);
   if (cancel) CHECK(!pthread_join(thread, NULL));
-  printf("status=%d tls=%d verify=%u size=%zu read=%u write=%u %s %s\n",
+  qaplet_snapshot after = snapshot(r);
+  qaplet_provider_memory psa = qaplet_psa_memory_snapshot();
+  CHECK(after.native_current_bytes == before.native_current_bytes);
+  CHECK(psa.peak_bytes >= psa.live_bytes);
+  if (!code) CHECK(psa.peak_bytes);
+  printf("status=%d tls=%d verify=%u size=%zu read=%u write=%u %s %s "
+         "native_before=%zu native_end=%zu native_peak=%zu psa_before=%zu psa_end=%zu psa_peak=%zu\n",
          code, x.tls_error, x.verify_flags, x.received, x.read_waits, x.write_waits,
-         x.version ? x.version : "-", x.cipher ? x.cipher : "-");
+         x.version ? x.version : "-", x.cipher ? x.cipher : "-", (size_t)before.native_current_bytes,
+         (size_t)after.native_current_bytes, (size_t)after.native_peak_bytes,
+         psa_before, psa.live_bytes, psa.peak_bytes);
   fflush(stdout);
   CHECK(client.socket.fd == -1);
   int result = 0;
@@ -90,12 +195,6 @@ int main(int argc, char **argv) {
     else if (!strcmp(mode, "cert")) CHECK(code == QAPLET_IO_ERROR && x.verify_flags && x.verify_flags != UINT32_MAX);
     else CHECK(code == QAPLET_IO_ERROR);
   }
-  qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
-  CHECK(!qaplet_close(r, NULL));
-  CHECK(!qaplet_quiesce(r, 3000, &drive, NULL) && drive.reason == QAPLET_DRIVE_QUIESCENT);
-  qaplet_m2_snapshot state = QAPLET_M2_SNAPSHOT_INIT;
-  CHECK(!qaplet_get_m2_snapshot(r, &state, NULL));
-  CHECK(!state.native_handles && !state.reactor_registrations && !state.native_uncertain_handles);
-  CHECK(!qaplet_destroy(r, NULL));
+  destroy(r);
   return result;
 }
