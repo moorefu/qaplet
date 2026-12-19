@@ -9,14 +9,14 @@ The proxy case selects between loopback URLs without making a request.
 Windows PowerShell
 
 ```powershell
-$p = 'D:/Workspace/dairn/qaplet'
+$p = (Get-Location).Path
 python -B scripts/m45/samples/check.py --cache $p/.cache --scan $p/out/m44/eco8-matrix/compatibility.json --tool $p/out/m44/eco8/qaplet-one.com --out $p/out/m45/sample45/win-m44
 ```
 
 Linux with the same supplied CLI and a cached Linux Node oracle
 
 ```sh
-p=/mnt/d/Workspace/dairn/qaplet
+p="$PWD"
 python3 -B scripts/m45/samples/check.py --cache "$p/.cache" \
   --scan "$p/out/m44/eco8-matrix/compatibility.json" \
   --tool "$p/out/m44/eco8/qaplet-one.com" --out "$p/out/m45/sample45/linux-m44"
@@ -42,3 +42,15 @@ are under `runs/<package>/`.
 A caught error can have process exit code zero. The runner exits nonzero
 for any gap, unknown or verification failure. Counts describe only these
 specific calls in source mode and stay separate from the nine app results.
+
+## Replay the same 28 cases in packaged applications
+
+Use the supplied CLI and its independently recorded digest. Add
+`--tool-sha256 HEX --kit /absolute/path/to/new-kit --build` on Ubuntu.
+On Windows supply the same kit and digest, omit `--build`, and choose a
+fresh output directory. Four offline applications group the scenarios by
+locked dependency closure. Each packaged invocation runs in its case
+directory without a source tree. Read `report.json` for separate source,
+QJB and APE outcomes against the Node source control. A gap or unknown
+returns a nonzero status. These are small use cases of 28 additional
+packages, separate from the nine historical applications.

@@ -1,14 +1,16 @@
 # Offline ws interoperability
 
+Set `TOOL` to the absolute path of the supplied M4.5 Network CLI. Run in the checkout with the populated offline cache.
+
 Run from the checkout root with a fresh output directory. Supply the pinned host
 Node executable and an existing Network CLI. The runner uses the M4.3 lock and
 offline archive checks for ws 8.18.3. It needs no installation or build.
 
 ```powershell
-$r = 'D:/Workspace/dairn/qaplet'
+$r = (Get-Location).Path
 python -B scripts/m45/ws/check.py --cache "$r/.cache/m43/npm" `
   --node "$r/.cache/node-oracle/v24.21.0/executables/win-x64/node.exe" `
-  --tool "$r/out/m45/dev3/qaplet-one.com" --out "$r/out/m45/extra-ws/replay"
+  --tool $env:TOOL --out "$r/out/m45/extra-ws/replay"
 ```
 
 Each case runs two processes with a shared ten-second deadline. The server

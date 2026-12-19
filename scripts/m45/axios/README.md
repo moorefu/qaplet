@@ -1,5 +1,7 @@
 # Axios 1.13.2 browser export with Fetch
 
+Set `TOOL` to the absolute path of the supplied M4.5 Network CLI and `CLI_SHA` to its independently recorded SHA-256. Run in the checkout with the populated offline cache.
+
 From the checkout root, use fresh kit and output directories. Pass the primary
 checkout as `root` on each host. The kit contains an unsigned QJB and a compiled
 application produced by the supplied CLI. No native build or download is required.
@@ -7,10 +9,11 @@ application produced by the supplied CLI. No native build or download is require
 On Ubuntu x64 under WSL, create the kit and run all modes.
 
 ```sh
-root=/mnt/d/Workspace/dairn/qaplet
+root="$PWD"
+cli="${TOOL:?set TOOL to the supplied M4.5 CLI}"
 out="$root/out/m45/axpkg45"
 python3 -B scripts/m45/axios/check.py --build \
-  --tool "$root/out/m45/dev2b/qaplet-one.com" --cache "$root/.cache" \
+  --tool "$cli" --tool-sha256 "$CLI_SHA" --cache "$root/.cache" \
   --scan "$root/out/m44/eco8-matrix/compatibility.json" \
   --kit "$out/kit" --out "$out/ubuntu"
 ```
@@ -18,10 +21,10 @@ python3 -B scripts/m45/axios/check.py --build \
 On Windows x64, replay the same files.
 
 ```powershell
-$root = 'D:/Workspace/dairn/qaplet'
+$root = (Get-Location).Path
 $out = "$root/out/m45/axpkg45"
 python -B scripts/m45/axios/check.py `
-  --tool "$root/out/m45/dev2b/qaplet-one.com" --cache "$root/.cache" `
+  --tool $env:TOOL --tool-sha256 $env:CLI_SHA --cache "$root/.cache" `
   --scan "$root/out/m44/eco8-matrix/compatibility.json" `
   --kit "$out/kit" --out "$out/windows"
 ```

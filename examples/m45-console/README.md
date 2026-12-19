@@ -1,5 +1,7 @@
 # Qaplet Web Console
 
+Set `TOOL` to the absolute path of the supplied M4.5 Network CLI. Run in the checkout with the populated offline cache.
+
 Run the Network-profile `console.com` in a private writable directory on Windows,
 or `bash console.com` on Linux. Open the exact `http://127.0.0.1:PORT` printed in
 the terminal. Select **Stop server** to close all tabs' event streams and drain
@@ -23,8 +25,8 @@ entry point, then runs the source tests. Launch that prepared source for
 interactive use. The repository example relies on this preparation step.
 
 ```powershell
-$root = 'D:\Workspace\dairn\qaplet'
-$cli = "$root\out\m44\eco8\qaplet-one.com"
+$root = (Get-Location).Path
+$cli = $env:TOOL
 $out = "$root\out\m45\web45\demo"
 python -B scripts/m45/console/run.py --source-only --tool $cli --cache "$root\.cache\m43\npm" --out $out
 New-Item -ItemType Directory "$out\interactive" | Out-Null
@@ -64,10 +66,11 @@ CLI, pack, inspect, verify portability, compile the application and exercise
 source, QJB and APE. The driver never compiles the runtime.
 
 ```sh
-root=/mnt/d/Workspace/dairn/qaplet
+root="$PWD"
+cli="${TOOL:?set TOOL to the supplied M4.5 CLI}"
 web="$root/out/m45/web45"
 python3 -B scripts/m45/console/run.py --build \
-  --tool "$root/out/m44/eco8/qaplet-one.com" --cache "$root/.cache/m43/npm" \
+  --tool "$cli" --cache "$root/.cache/m43/npm" \
   --artifacts "$web/artifacts" --out "$web/linux"
 ```
 

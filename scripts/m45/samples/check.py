@@ -6,14 +6,33 @@ from pathlib import Path
 import platform
 import shutil
 import sys
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "m44/scan"))
 sys.path.insert(0, str(HERE.parent / "diagnose"))
+sys.path.insert(0, str(HERE.parent))
 from routes import provenance
 from scan import digest, m3, node_oracle, npm, prepare, read, save
 
 SCAN = "71fa8eda59c2c6ec5e51121f8e2fc30f5c91ffa78077c6d9124e5a2fb5e0f49e"
+
+
+def portable(args, project, packages, m3_hash):
+    from application import application
+    name = project.split('/')[-1]
+    work = args.out / 'portable' / name
+    work.mkdir(parents=True)
+    source = work / 'source'
+    shutil.copytree(args.out / name, source)
+    # This application entry and root manifest are ours. Preserve every npm member.
+    (source / 'probe.mjs').replace(source / 'main.mjs')
+    manifest = source / 'package.json'
+    manifest.write_bytes(manifest.read_bytes().replace(b'\r\n', b'\n'))
+    options = SimpleNamespace(kit=args.kit / name, out=work, build=args.build,
+                              tool=args.tool, tool_sha256=args.tool_sha256)
+    return application(options, source, name, dict(closure=packages, m3_lock=m3_hash,
+                       scan=SCAN, cases=digest(HERE / 'matrix.json'), driver=digest(Path(__file__))))
 
 
 def oracle(cache, baseline):
@@ -64,7 +83,11 @@ def main():
     for key in ("cache", "scan", "tool", "out"):
         parser.add_argument("--" + key, type=lambda p: Path(p).resolve(), required=True)
     parser.add_argument("--tool-sha256", type=str.lower, help="defaults to M4.4 eco8")
+    parser.add_argument("--kit", type=lambda path: Path(path).resolve(), help="also exercise QJB and APE")
+    parser.add_argument("--build", action="store_true", help="produce portable kits on Ubuntu")
     args = parser.parse_args()
+    if (args.build and not args.kit) or (args.kit and not args.tool_sha256):
+        parser.error("--build requires --kit and a portable trial requires --tool-sha256")
     if digest(args.scan) != SCAN:
         raise ValueError("Expected original eco8-matrix/compatibility.json")
     baseline = read(args.scan)
@@ -98,6 +121,9 @@ def main():
             raise ValueError("Package closure changed for " + project)
         for file in ("probe.mjs", "load.cjs"):
             shutil.copyfile(HERE / file, source / file)
+        if args.kit:
+            bundle, app, identity = portable(args, project, packages, report['m3_lock_sha256'])
+            report.setdefault('kits', {})[project] = identity
         for name, (mode, expected) in cases.items():
             package = packages["node_modules/" + name]
             if package["name"] != name or mode not in ("cjs", "esm"):
@@ -114,14 +140,24 @@ def main():
             if row["status"] == "gap":
                 stack = row["candidate"]["record"].get("stack", "")
                 row["location"] = provenance(stack, baseline["projects"][project], source)
+            if args.kit:
+                for label, cmd in [('qjb', [args.tool, 'run', bundle, '--']), ('ape', [app])]:
+                    result = observe(folder, label, folder, [*cmd, name, mode], name)
+                    state, why = classify(row['node'], result, expected)
+                    row[label] = dict(status=state, reason=why, result=result)
             print(name, row["status"], row["reason"], flush=True)
     if digest(args.tool) != cli or digest(node) != report["node_sha256"]:
         raise ValueError("Runtime changed during run")
     report["counts"] = {key: sum(r["status"] == key for r in rows.values())
                         for key in ("pass", "gap", "unknown")}
+    if args.kit:
+        report['packaged'] = {mode: {state: sum(row[mode]['status'] == state for row in rows.values())
+                                     for state in report['counts']} for mode in ('qjb', 'ape')}
+        print(report['packaged'])
     save(args.out / "report.json", report)
     print(report["counts"])
-    return int(report["counts"]["pass"] != len(names))
+    return int(any(counts['pass'] != len(names)
+                   for counts in [report['counts'], *report.get('packaged', {}).values()]))
 
 
 if __name__ == "__main__":
