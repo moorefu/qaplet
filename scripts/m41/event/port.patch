@@ -1,0 +1,43 @@
+--- a/libevent-release-2.1.12-stable/evutil.c
++++ b/libevent-release-2.1.12-stable/evutil.c
+@@ -2010,1 +2010,1 @@
+-	if_index = if_nametoindex(cp + 1);
++	if_index = 0; /* Numeric scopes only. */
+--- a/libuv-v1.51.0/src/uv-common.c
++++ b/libuv-v1.51.0/src/uv-common.c
+@@ -292,1 +292,1 @@
+-    addr->sin6_scope_id = if_nametoindex(zone_index);
++    return UV_ENOSYS;
+--- a/libuv-v1.51.0/src/unix/getaddrinfo.c
++++ b/libuv-v1.51.0/src/unix/getaddrinfo.c
+@@ -227,21 +227,1 @@
+-  char ifname_buf[UV_IF_NAMESIZE];
+-  size_t len;
+-
+-  if (buffer == NULL || size == NULL || *size == 0)
+-    return UV_EINVAL;
+-
+-  if (if_indextoname(ifindex, ifname_buf) == NULL)
+-    return UV__ERR(errno);
+-
+-  len = strnlen(ifname_buf, sizeof(ifname_buf));
+-
+-  if (*size <= len) {
+-    *size = len + 1;
+-    return UV_ENOBUFS;
+-  }
+-
+-  memcpy(buffer, ifname_buf, len);
+-  buffer[len] = '\0';
+-  *size = len;
+-
+-  return 0;
++  return UV_ENOSYS;
+--- a/libuv-v1.51.0/src/unix/udp.c
++++ b/libuv-v1.51.0/src/unix/udp.c
+@@ -770,1 +770,1 @@
+-    !defined(__GNU__)
++    !defined(__GNU__) && !defined(__COSMOPOLITAN__)
+@@ -961,1 +961,1 @@
+-    !defined(__GNU__)
++    !defined(__GNU__) && !defined(__COSMOPOLITAN__)

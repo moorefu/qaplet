@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: MIT
+"""Single-process IPv4 loopback fixture shared by both clients."""
+import asyncio
+import base64
+import hashlib
+import ssl
+
+
+def payload(size):
+    return (bytes(range(256)) * ((size + 255) // 256))[:size]
+
+
+def response(data, mime):
+    return (b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: " + mime +
+            b"\r\nContent-Length: %d\r\n\r\n" % len(data) + data)
+
+
+async def websocket(reader, writer, headers, frames):
+    key = next(line.split(b":", 1)[1].strip() for line in headers.splitlines()
+               if line.lower().startswith(b"sec-websocket-key:"))
+    accept = hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest()
+    writer.write(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n"
+                 b"Upgrade: websocket\r\nSec-WebSocket-Accept: " +
+                 base64.b64encode(accept) + b"\r\n\r\n" + frames)
+    await writer.drain()
+    # Only the masked normal-close frame with reason "ok" is expected.
+    if await reader.readexactly(2) != b"\x88\x84":
+        raise ValueError("Unexpected close header")
+    mask = await reader.readexactly(4)
+    data = await reader.readexactly(4)
+    if bytes(x ^ y for x, y in zip(data, mask)) != b"\x03\xe8ok":
+        raise ValueError("Unexpected close payload")
+    writer.write(b"\x88\x04\x03\xe8ok")
+
+
+class Fixture:
+    def __init__(self, layer, size, work):
+        self.layer = layer
+        self.body = payload(size)
+        self.ssl = None
+        if layer == "tls":
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ctx.maximum_version = ssl.TLSVersion.TLSv1_3
+            ctx.set_alpn_protocols(["http/1.1"])
+            ctx.load_cert_chain(work / "leaf.pem", work / "leaf.key")
+            self.ssl = ctx
+        if layer in ("http", "fetch", "file"):
+            self.body = response(self.body, b"application/octet-stream")
+        if layer in ("ws", "sse"):
+            items = [str(i).encode() * size for i in range(4)]
+            if layer == "sse":
+                self.body = response(b"".join(b"data: " + s + b"\n\n" for s in items),
+                                     b"text/event-stream")
+            else:
+                length = bytes([size]) if size < 126 else b"\x7e" + size.to_bytes(2, "big")
+                self.body = b"".join(b"\x81" + length + s for s in items)
+        self.errors = []
+        self.requests = 0
+
+    async def start(self):
+        return await asyncio.start_server(self.serve, "127.0.0.1", 0, backlog=512, ssl=self.ssl)
+
+    async def exchange(self, reader, writer):
+        if self.ssl and writer.get_extra_info("ssl_object").selected_alpn_protocol() != "http/1.1":
+            raise ValueError("Wrong ALPN")
+        if self.layer in ("tcp", "tls"):
+            if await reader.readexactly(1) != b"!":
+                raise ValueError("Missing trigger")
+        else:
+            headers = await reader.readuntil(b"\r\n\r\n")
+            if not headers.startswith(b"GET / HTTP/1.1\r\n"):
+                raise ValueError("Unexpected request")
+            if self.layer == "ws":
+                await websocket(reader, writer, headers, self.body)
+                return
+        writer.write(self.body)
+
+    async def serve(self, reader, writer):
+        self.requests += 1
+        try:
+            await asyncio.wait_for(self.exchange(reader, writer), 10)
+            await writer.drain()
+        except Exception as error:
+            self.errors.append(repr(error))
+        finally:
+            writer.close()

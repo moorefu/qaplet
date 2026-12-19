@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Usage: guest.sh bin-dir toolchain-bin unpacked-guest-dir
+set -euo pipefail
+bin=$(realpath "$1")
+tools=$(realpath "$2")
+guest=$(realpath "$3")
+cd "$(mktemp -d /var/tmp/m41-event-guest.XXXXXX)"
+qemu-system-aarch64 --version
+mkdir -p root/{dev,proc,bin,tmp}
+cp "$guest"/busybox-static_*/usr/bin/busybox root/bin/
+echo '52151e7f322f926b64049cdaa1410dc3ea6485525e0624b05813791c219ae933  root/bin/busybox' | sha256sum -c
+cp "$tools/ape-aarch64.elf" root/ape
+cp "$bin"/*.exe "$bin/sha256" root/
+sha256sum "$guest/Image" root/ape
+ln -s busybox root/bin/sh
+cat > root/init <<'INIT'
+#!/bin/sh
+export PATH=/bin
+busybox mount -t devtmpfs devtmpfs /dev
+busybox mount -t proc proc /proc
+busybox uname -a
+busybox ip link set lo up
+busybox ip addr show lo
+if busybox sha256sum -c sha256; then
+  for f in *.exe; do
+    echo "begin $f"
+    busybox timeout 6 /ape "/$f"
+    echo "exit $f $?"
+  done
+  busybox sha256sum -c sha256 && echo END-VERIFIED
+fi
+busybox poweroff -f
+INIT
+chmod +x root/init root/ape root/bin/busybox
+(cd root; find . | cpio -o -H newc) > initrd
+timeout 50 qemu-system-aarch64 -machine virt-6.2,gic-version=3 -accel tcg \
+  -cpu cortex-a72 -m 768 -smp 2 -nic none -nographic -no-reboot -monitor none \
+  -kernel "$guest/Image" -initrd initrd -append 'console=ttyAMA0 rdinit=/init quiet panic=1' | tee serial
+grep -q END-VERIFIED serial
+for f in minimal raw event uv_poll uv_tcp; do grep -q "exit $f.exe 0" serial; done
+test "$(grep -c 'PASS rounds=3' serial)" = 4
