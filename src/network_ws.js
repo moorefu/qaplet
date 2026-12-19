@@ -182,7 +182,9 @@
             // Retire them first, in order, observing the same watermarks.
             try {
               if (this.#used && !this.#failed) this.#read(Buffer.alloc(0));
-              if (!this.#throttled && !this.#peerClose) this.#socket?.resume();
+              // A replayed Close still needs transport EOF for wasClean.
+              // #read ignores all further frames after the peer Close.
+              if (!this.#throttled) this.#socket?.resume();
             } catch (error) { this.#fail(error); }
           }
         }

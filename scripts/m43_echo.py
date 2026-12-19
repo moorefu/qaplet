@@ -16,7 +16,7 @@ from m4_ws_test import GUID
 SERVER = """
 const server = WebSocket.createServer(peer => {
   peer.onmessage = event => peer.send(event.data);
-  peer.onclose = () => server.close();
+  peer.onclose = event => { console.log(event.wasClean ? 'clean' : 'unclean'); server.close(); };
 });
 server.listen(0, '127.0.0.1', () => console.log(server.address().port));
 """
@@ -48,11 +48,11 @@ def burst(port):
             mask = os.urandom(4)
             small += b"\x82\x81" + mask + bytes([(i & 255) ^ mask[0]])
             expected += bytes([130, 1, i & 255])
-        conn.sendall(small)
+        mask = os.urandom(4)
+        close = b"\x88\x82" + mask + bytes(a ^ b for a, b in zip(mask, b"\x03\xe8"))
+        conn.sendall(small + close)
         if stream.read(len(expected)) != expected:
             raise ValueError("small frame burst")
-        mask = os.urandom(4)
-        conn.sendall(b"\x88\x82" + mask + bytes(a ^ b for a, b in zip(mask, b"\x03\xe8")))
         if stream.read(4) != b"\x88\x02\x03\xe8":
             raise ValueError("missing close reply")
         conn.shutdown(socket.SHUT_WR)
@@ -66,7 +66,7 @@ def main(tool):
         with subprocess.Popen(cmd, cwd=tmp, stdout=subprocess.PIPE) as server:
             try:
                 burst(int(server.stdout.readline()))
-                if server.wait(timeout=6):
+                if server.wait(timeout=6) or server.stdout.read().strip() != b"clean":
                     raise ValueError("echo server failed")
             finally:
                 if server.poll() is None:
