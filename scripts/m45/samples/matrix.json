@@ -1,0 +1,38 @@
+{
+  "eventsource": {
+    "eventsource-parser": ["esm", [["2", "tick", "hello\nworld"]]]
+  },
+  "@clack/prompts": {
+    "fast-string-width": ["esm", [3, 2]],
+    "fast-wrap-ansi": ["esm", "red blue\ngreen"],
+    "sisteransi": ["cjs", ["\u001b[2A", "\u001b[2K"]]
+  },
+  "axios": {
+    "asynckit": ["cjs", [6, 2, 4]],
+    "combined-stream": ["cjs", ["first", "second"]],
+    "form-data": ["cjs", ["multipart/form-data; boundary=sample45", "--sample45\r\nContent-Disposition: form-data; name=\"field\"\r\n\r\nhello\r\n--sample45--\r\n"]],
+    "proxy-from-env": ["cjs", ["", "http://127.0.0.1:8123"]]
+  },
+  "express": {
+    "accepts": ["cjs", ["json", false]],
+    "bytes": ["cjs", [1536, "1MB"]],
+    "content-disposition": ["cjs", ["attachment; filename=\"file name.txt\"", "file name.txt"]],
+    "content-type": ["cjs", ["text/plain", "utf-8", "text/plain; charset=utf-8"]],
+    "cookie": ["cjs", ["one two", "a=x%20y; HttpOnly"]],
+    "encodeurl": ["cjs", "/a%20b/%20/%E4%B8%AD"],
+    "escape-html": ["cjs", "a &lt;b&gt; &amp; &quot;c&quot;"],
+    "etag": ["cjs", ["\"5-qvTGHdzF6KLavt4PO0gs2a6pQ00\"", "W/\"5-qvTGHdzF6KLavt4PO0gs2a6pQ00\""]],
+    "fresh": ["cjs", [true, false]],
+    "http-errors": ["cjs", [404, "missing", true, false]],
+    "iconv-lite": ["cjs", ["636166e9", "café"]],
+    "ipaddr.js": ["cjs", ["loopback", "ipv6", true]],
+    "mime-types": ["cjs", ["application/json", "text/html; charset=utf-8", false]],
+    "ms": ["cjs", [5400000, "2 minutes"]],
+    "path-to-regexp": ["cjs", ["/item/a%20b", "a b", false]],
+    "proxy-addr": ["cjs", ["127.0.0.2", "127.0.0.1"]],
+    "qs": ["cjs", ["1", ["a", "b"], "filter%5Bid%5D=1&tag=a&tag=b"]],
+    "range-parser": ["cjs", ["bytes", [[0, 2], [8, 9]], -1]],
+    "statuses": ["cjs", ["I'm a Teapot", 204, true]],
+    "type-is": ["cjs", ["application/problem+json", false]]
+  }
+}
