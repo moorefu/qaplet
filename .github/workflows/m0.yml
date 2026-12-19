@@ -884,7 +884,7 @@
       "needs": "tier-plan",
       "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_fast == 'true' }}",
       "runs-on": "ubuntu-24.04",
-      "timeout-minutes": "${{ github.repository == 'moorefu/qaplet' && github.event_name == 'push' && github.ref == 'refs/heads/codex/alpha3-rc' && 25 || 10 }}",
+      "timeout-minutes": 10,
       "steps": [
         {
           "uses": "actions/checkout@v7",
@@ -940,14 +940,6 @@
           "if": "${{ steps.reuse.outputs.reused != 'true' }}"
         },
         {
-          "name": "Prepare Installer trial on the dedicated Alpha.3 supply branch only",
-          "env": {
-            "QAPLET_INSTALLER_REQUIRED": "true"
-          },
-          "run": "set -euo pipefail\nif [[ \"$GITHUB_REPOSITORY\" == moorefu/qaplet && \"$GITHUB_EVENT_NAME\" == push && \"$GITHUB_REF\" == refs/heads/codex/alpha3-rc ]]; then\n  python scripts/npm_inputs.py fetch --cache .cache/npm-m3-02 --report out/inputs/npm.json\n  python scripts/ci_preview.py --mode functional --output out/kit\n  python scripts/installer_smoke.py out/kit/qaplet-one.com\n  mkdir out/trial out/example\n  cp examples/commander-transform.mjs out/example/\n  cp out/kit/qaplet-one.com out/trial/qaplet.com\n  cli=out/trial/qaplet.com\n  bash \"$cli\" --version\n  bash \"$cli\" pack out/example --entry commander-transform.mjs --npm commander --npm-cache .cache/npm-m3-02 -o out/trial/commander.qjb\n  bash \"$cli\" verify out/trial/commander.qjb\n  bash \"$cli\" compile out/trial/commander.qjb -o out/trial/my-app.com\n  bash out/trial/my-app.com --version\n  sha256sum out/trial/*\n  wc -c out/trial/*\nfi",
-          "if": "${{ steps.reuse.outputs.reused != 'true' }}"
-        },
-        {
           "name": "Compile and execute current Runtime/ESM/Promise/SDK smoke",
           "run": "python scripts/local_check.py --profile all --output-dir out/fast --report out/fast/check.json",
           "if": "${{ steps.reuse.outputs.reused != 'true' }}"
@@ -971,16 +963,6 @@
             "if-no-files-found": "error",
             "include-hidden-files": true
           }
-        },
-        {
-          "uses": "actions/upload-artifact@v7",
-          "with": {
-            "name": "alpha3-trial-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/trial/",
-            "if-no-files-found": "error",
-            "retention-days": 14
-          },
-          "if": "${{ steps.reuse.outputs.reused != 'true' && github.repository == 'moorefu/qaplet' && github.event_name == 'push' && github.ref == 'refs/heads/codex/alpha3-rc' }}"
         }
       ]
     },
