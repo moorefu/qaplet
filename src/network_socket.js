@@ -166,7 +166,13 @@
       this.#ended = true;
       return this;
     }
-    static { renewIdle = socket => !socket.#closed && bindings.renew(socket.#id); }
+    static {
+      renewIdle = socket => !socket.#closed && bindings.renew(socket.#id);
+      renewIdle.onRetire = (socket, fn) => {
+        const release = socket.#retire;
+        socket.#retire = () => { try { fn(); } finally { release(); } };
+      };
+    }
     pause() { return this.#flow(true); }
     resume() { return this.#flow(false); }
     #flow(paused) {
@@ -188,7 +194,7 @@
         if (this.#id !== undefined) bindings.close(this.#id);
         this.#id = undefined;
       }
-      for (const cb of pending) defer(() => cb(err ?? failure('ERR_SOCKET_CLOSED', 'Socket closed')));
+      for (const cb of pending) defer(() => cb(err || failure('ERR_SOCKET_CLOSED', 'Socket closed')));
       defer(() => {
         try {
           if (err?.code === 'ETIMEDOUT') this.emit('timeout');

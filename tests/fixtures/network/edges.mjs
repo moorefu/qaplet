@@ -152,3 +152,11 @@ for (let i = 0; i < 2; i++) {
   throw new Error('abort reason changed during cleanup');
 }
 activeReader.releaseLock();
+const signalOwner = new AbortController();
+const inFlight = await fetch(url+'/trickle', {...options,signal:signalOwner.signal});
+const inFlightReader = inFlight.body.getReader();
+await inFlightReader.read();
+const waiting = Array.from({length:40}, () => inFlightReader.read().then(() => 'read', err => err));
+signalOwner.abort(false);
+if ((await Promise.all(waiting)).at(-1) !== false) throw new Error('lost pending abort reason');
+inFlightReader.releaseLock();

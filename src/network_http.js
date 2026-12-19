@@ -129,7 +129,7 @@
   }
 
   // Each line may span arbitrary socket reads. Never decode body bytes as text.
-  function parser(req, headerLimit, bodyLimit, incoming = false) {
+  function parser(req, headerLimit, bodyLimit, complete, incoming = false) {
     let state = 'status', msg, line = '', cr = false, remaining = 0;
     let unread;
     let metadata = 0, total = 0, chunkLines = 0;
@@ -243,7 +243,7 @@
           // Keep only the tail of this read, including an empty tail at end.
           limit(data.length - i, 65536, 'paused response bytes');
           unread = data.subarray(i);
-        } else if (state === 'done') req._complete();
+        } else if (state === 'done') complete();
       },
       resume() {
         if (!unread) return;
@@ -256,7 +256,7 @@
         req._checkDeadline();
         if (unread) return;
         check(state === 'eof', 'Premature end of HTTP response');
-        req._complete();
+        complete();
       }
     };
   }
@@ -347,6 +347,11 @@
   }
 
   class ClientRequest extends EventEmitter {
+    #pool;
+    #key;
+    #socket;
+    #stopped = false;
+    get socket() { return this.#socket; }
     constructor(o, callback) {
       super();
       this._options = o;
@@ -419,8 +424,8 @@
       else if (size === null && (finalSize || ['POST', 'PUT', 'PATCH'].includes(this.method)))
         h.set('content-length', finalSize);
       this._length = size === null ? finalSize : +size;
-      this._pool = this._options.agent instanceof Agent ? this._options.agent : null;
-      h.set('connection', this._pool ? 'keep-alive' : 'close');
+      this.#pool = this._options.agent instanceof Agent ? this._options.agent : null;
+      h.set('connection', this.#pool ? 'keep-alive' : 'close');
       let head = this.method + ' ' + this.path + ' HTTP/1.1\r\n';
       for (const [key, value] of h) head += key + ': ' + value + '\r\n';
       limit(head.length + 2, this._headerLimit, 'request headers');
@@ -437,16 +442,16 @@
       this._arm();
       const config = {host, port, timeout: this._timeout || 30000};
       if (secure) Object.assign(config, {ca, servername: servername ?? host});
-      this._reader = parser(this, this._headerLimit, this._responseLimit);
-      if (this._pool && secure && typeof ca !== 'string') throw new TypeError('Agent requires PEM string');
-      this._key = this._pool && JSON.stringify([secure, host, port, config.servername, config.ca, config.timeout]);
-      const idle = this._pool && checkout(this._pool, this._key);
+      this._reader = parser(this, this._headerLimit, this._responseLimit, () => this.#complete());
+      if (this.#pool && secure && typeof ca !== 'string') throw new TypeError('Agent requires PEM string');
+      this.#key = this.#pool && JSON.stringify([secure, host, port, config.servername, config.ca, config.timeout]);
+      const idle = this.#pool && checkout(this.#pool, this.#key);
       this.reusedSocket = !!idle;
       const ready = () => {
         this._ready = true;
         this._flush();
       };
-      const socket = this.socket = idle || (secure ? tls : net).connect(config, ready);
+      const socket = this.#socket = idle || (secure ? tls : net).connect(config, ready);
       this._handlers = [];
       const listen = (ev, fn) => {
         this._handlers.push([ev, fn]);
@@ -491,7 +496,7 @@
             if (callback) callback();
             this._finish();
           } : undefined;
-          const ok = this.socket.write(chunk, receipt);
+          const ok = this.#socket.write(chunk, receipt);
           if (receipt) {
             receipt.callback = callback;
             this._pending.add(receipt);
@@ -578,7 +583,9 @@
         defer(() => callback(error));
       }
     }
-    _stop(success, error) {
+    #stop(success, error) {
+      if (this.#stopped) return;
+      this.#stopped = true;
       this.destroyed = true;
       this._reader = undefined;
       if (!success || this._queue.length)
@@ -586,28 +593,29 @@
       if (this._timer != null) clearTimer(this._timer);
       try { this._options.signal?.removeEventListener('abort', this._abort); }
       catch { /* A foreign signal must not interrupt transport cleanup. */ }
-      if (!success) return this.socket?.destroy();
-      if (this._pool && this.writableFinished && !this._blocked &&
+      if (!success) return this.#socket?.destroy();
+      if (this.#pool && this.writableFinished && !this._blocked &&
           !this._eof && !this.res.headers.upgrade &&
           !/(?:^|,)\s*close\s*(?:,|$)/i.test(this.res.headers.connection || '')) {
         // A failed pool admission must not swallow an already complete response.
         try {
-          for (const [event, fn] of this._handlers) this.socket.off(event, fn);
-          admit(this._pool, this._key, this.socket);
-        } catch { this.socket.destroy(); }
-      } else endSocket(this.socket);
+          for (const [event, fn] of this._handlers) this.#socket.off(event, fn);
+          admit(this.#pool, this.#key, this.#socket);
+        } catch { this.#socket.destroy(); }
+      } else endSocket(this.#socket);
     }
-    _complete() {
+    #complete() {
+      if (this.#stopped) return;
       this._checkDeadline();
       this.res.complete = true;
-      this._stop(true);
+      this.#stop(true);
       this.res.emit('end');
       this.res.emit('close');
       this.emit('close');
     }
     _fail(e) {
       if (this.destroyed) return;
-      this._stop(false, e);
+      this.#stop(false, e);
       this._closed(e);
     }
     _closed(e) {
@@ -623,7 +631,7 @@
     }
     destroy(error) {
       if (!this.destroyed) {
-        this._stop(false, error);
+        this.#stop(false, error);
         defer(() => this._closed(error));
       }
       return this;
@@ -694,12 +702,13 @@
       this.#start();
       this.writableEnded = true;
       this.socket.write(this.#empty ? '' : '0\r\n\r\n', err => {
-        if (!err) {
-          this.writableFinished = true;
-          this.#done();
-          this.emit('finish');
-        }
-        this._close();
+        try {
+          if (err === undefined) {
+            this.writableFinished = true;
+            this.#done();
+            this.emit('finish');
+          }
+        } finally { this._close(); }
       });
       return this;
     }
@@ -716,7 +725,6 @@
       if (idle) endSocket(socket);
       else if (current.response) current.response.close = true;
     };
-    connections.add(retire);
     function reset() {
       const pair = current = {
         socket,
@@ -743,12 +751,14 @@
           if (this !== current || this.destroyed || !this.message.complete || !this.response.writableFinished) return;
           this.destroyed = true;
           this.closed = true;
-          this.message.emit('close');
-          if (this.response.close || !server.listening) endSocket(socket);
-          else { idle = true; reset(); socket.resume(); }
+          try { this.message.emit('close'); }
+          finally {
+            if (this.response.close || !server.listening) endSocket(socket);
+            else { idle = true; reset(); socket.resume(); }
+          }
         }
       };
-      pair._reader = parser(pair, HEADER_LIMIT, BODY_LIMIT, true);
+      pair._reader = parser(pair, HEADER_LIMIT, BODY_LIMIT, () => pair._complete(), true);
     }
     reset();
     socket.on('data', chunk => {
@@ -763,7 +773,7 @@
       if (idle || !current.message?.complete) socket.destroy();
       else if (!current.destroyed) current.response.close = true;
     });
-    socket.on('close', () => {
+    renewIdle.onRetire(socket, () => {
       connections.delete(retire);
       current.destroyed = true;
       current.response?._close();
@@ -776,6 +786,7 @@
         current.message.emit('close');
       }
     });
+    connections.add(retire);
   }
   http.ServerResponse = ServerResponse;
   http.createServer = listener => {
@@ -822,7 +833,8 @@
       this.done = true;
       if (this.failed) error = this.error;
       else {
-        this.failed = arguments.length !== 0;
+        this.failed = arguments.length !== 0 || !!this.signal?.aborted;
+        if (this.signal?.aborted) error = this.signal.reason;
         this.error = error;
       }
       if (this.failed) this.queue.length = this.buffered = 0;
