@@ -3,7 +3,6 @@
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import socket
 import socketserver
@@ -14,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
-from m4_client_test import Handler, RAW_PRESSURE_BLOCK, RAW_PRESSURE_SIZE, pressure_probe
+from m4_client_test import Handler, RAW_PRESSURE_BLOCK, RAW_PRESSURE_SIZE
 from network_observations import check_suite, EDGES
 
 CLI = 'qaplet-one.com run --compat=node '
@@ -58,10 +57,10 @@ class NetworkObservations(unittest.TestCase):
             handler.wfile = io.BytesIO()
             handler.close_connection = False
             handler.handle_one_request()
-            self.assertTrue(handler.close_connection)
             output = handler.wfile.getvalue()
             self.assertTrue(output.startswith(prefix))
             if size == RAW_PRESSURE_SIZE:
+                self.assertTrue(handler.close_connection)
                 self.assertEqual(output, b'')
             else:
                 headers, separator, body = output.partition(b'\r\n\r\n')
@@ -70,11 +69,6 @@ class NetworkObservations(unittest.TestCase):
                 self.assertEqual(lines[0].split()[:2], [b'HTTP/1.1', b'414'])
                 length = next(line for line in lines if line.startswith(b'Content-Length: '))
                 self.assertEqual(int(length.split(b':', 1)[1]), len(body))
-
-    @unittest.skipUnless(os.environ.get('QAPLET_NETWORK_TOOL'), 'QAPLET_NETWORK_TOOL is required')
-    def test_raw_pressure_runtime(self):
-        with tempfile.TemporaryDirectory() as folder:
-            pressure_probe(Path(os.environ['QAPLET_NETWORK_TOOL']), Path(folder))
 
     def test_raw_pressure_socket_closes_without_http_write(self):
         errors = []

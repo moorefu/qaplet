@@ -15,6 +15,7 @@ import time
 
 from m4_tls_test import credentials, BODY
 from network_process import run_child
+from network_observations import PRESSURE_RECEIPT
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW_PRESSURE_SIZE = 64 * 1024
@@ -158,14 +159,6 @@ def invoke(root, exe, *args, ok=True, timeout=20):
     return p.stdout
 
 
-def pressure_probe(tool, root):
-    fixtures = ROOT / 'tests/fixtures/network'
-    with server(root) as base:
-        result = invoke(root, tool, 'run', '--compat=node', fixtures / 'edges.mjs', '--', base)
-        if b'gzip, request body cancellation and transport limits passed' not in result:
-            raise RuntimeError('Missing pressure probe receipt')
-
-
 def expired_leaf(root):
     # Some OpenSSL versions reject negative -days. Sign the same CSR with an
     # explicit past interval and check that expiration is the actual rejection.
@@ -206,7 +199,9 @@ def suite(tool, root):
                 invoke(root, tool, *args, 'untrusted.pem', ok=False)
                 invoke(root, tool, *args[:-1], base.replace('localhost','127.0.0.1'), *ca, ok=False)
             invoke(root, tool, 'run', '--compat=node', ROOT / 'examples/http-client.mjs', '--', base+'/hello', *ca)
-            invoke(root, tool, 'run', '--compat=node', fixtures / 'edges.mjs', '--', base, *ca)
+            edge = invoke(root, tool, 'run', '--compat=node', fixtures / 'edges.mjs', '--', base, *ca)
+            if not ca and PRESSURE_RECEIPT.encode() not in edge:
+                raise RuntimeError('Missing complete pressure probe receipt')
             invoke(root, tool, 'run', '--compat=node', fixtures / 'agent.mjs', '--', base, *ca)
 
     for change in [{'leaf':'expired.pem'}, {'protocol':'h2'}]:
