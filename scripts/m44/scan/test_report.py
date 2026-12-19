@@ -34,6 +34,17 @@ class Scanner(unittest.TestCase):
                                        graph], cwd=self.root, timeout=10)
         return json.loads(raw)
 
+    def test_nested_alias_and_loader_reassignment(self):
+        record = self.graph("""
+function inner() { const Buffer = require('util'); }
+Buffer.from('x');
+""")["files"]["main.mjs"]
+        self.assertFalse(any(u["id"] == "util" and u["path"] == ["from"] for u in record["uses"]))
+        self.assertIn("ambiguous binding: Buffer", {u["expression"] for u in record["unknown"]})
+        record = self.graph("require = customLoader; require('util');")["files"]["main.mjs"]
+        self.assertEqual(record["imports"], [])
+        self.assertIn("shadowed require", {u["expression"] for u in record["unknown"]})
+
     def test_file_wide_collisions_are_unknown(self):
         record = self.graph("""
 fetch(url);

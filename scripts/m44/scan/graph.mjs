@@ -81,17 +81,23 @@ function analyze(file) {
   const refs = new Map(), local = new Set();
   // Bindings are file-wide. A shadowed name cannot reliably identify a builtin.
   const ambiguous = new Map(), collisions = new Map();
-  function declare(pattern) {
+  // Only top-level declarations can establish aliases in the file-wide map.
+  const isGlobalName = name => globals.has(name) || name === 'globalThis';
+  const top = new Set(tree.body.flatMap(statement => {
+    const declaration = statement.declaration ?? statement;
+    return declaration.type === 'VariableDeclaration' ? declaration.declarations : [];
+  }));
+  function declare(pattern, uncertain = false) {
     if (pattern?.type === 'Identifier') {
-      if (local.has(pattern.name)) ambiguous.set(pattern.name, line(pattern));
-      if (globals.has(pattern.name) || pattern.name === 'globalThis')
+      if (uncertain || local.has(pattern.name)) ambiguous.set(pattern.name, line(pattern));
+      if (isGlobalName(pattern.name))
         collisions.set(pattern.name, line(pattern));
       local.add(pattern.name);
     }
-    if (pattern?.type === 'RestElement') declare(pattern.argument);
-    if (pattern?.type === 'ObjectPattern') pattern.properties.forEach(p => declare(p.value ?? p));
-    if (pattern?.type === 'ArrayPattern') pattern.elements.forEach(declare);
-    if (pattern?.type === 'AssignmentPattern') declare(pattern.left);
+    if (pattern?.type === 'RestElement') declare(pattern.argument, uncertain);
+    if (pattern?.type === 'ObjectPattern') pattern.properties.forEach(p => declare(p.value ?? p, uncertain));
+    if (pattern?.type === 'ArrayPattern') pattern.elements.forEach(p => declare(p, uncertain));
+    if (pattern?.type === 'AssignmentPattern') declare(pattern.left, uncertain);
   }
   function lookup(node) {
     if (refs.has(node)) return refs.get(node);
@@ -110,9 +116,12 @@ function analyze(file) {
       return lookup(node.expression ?? node.argument);
   }
   walk(tree, node => {
-    declare(node.id);
+    declare(node.id, node.type === 'VariableDeclarator' && !top.has(node));
+    if (node.type === 'AssignmentExpression') declare(node.left, true);
+    if (node.type === 'UpdateExpression') declare(node.argument, true);
+    if (node.type === 'ForOfStatement' || node.type === 'ForInStatement') declare(node.left, true);
     if (node.type === 'CatchClause') declare(node.param);
-    node.params?.forEach(declare);
+    node.params?.forEach(p => declare(p));
     if (node.type === 'ImportDeclaration') node.specifiers.forEach(spec => declare(spec.local));
   });
   // Complete the conservative declaration pass before attributing any CJS edges.
@@ -163,7 +172,7 @@ function analyze(file) {
     if (!bindings.has(name)) ambiguous.set(name, line);
   }
   for (const [name, line] of ambiguous) {
-    if (bindings.has(name) || globals.has(name) || name === 'globalThis')
+    if (bindings.has(name) || isGlobalName(name))
       unknown.push({line, expression: 'ambiguous binding: ' + name});
   }
   return {imports, uses, unknown};

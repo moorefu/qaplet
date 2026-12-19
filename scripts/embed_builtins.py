@@ -224,7 +224,7 @@ def network_header(dest, root=ROOT):
         parts.append(f'static const char {key}_source[] =\n{literal(data)};')
         parts.append(f'static const builtin_argument {key}_args[] = {{')
         for name in params:
-            kind = 0 if name in ('URL', 'Buffer', 'EventEmitter', 'entropy') else -1
+            kind = 0 if name in ('URL', 'Buffer', 'EventEmitter', 'entropy', 'defer') else -1
             parts.append(f'  {{"{name}", NULL, {kind}}},')
         parts.append('};')
         fields = list(item['modules'])

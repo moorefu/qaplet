@@ -163,16 +163,37 @@ log('owner yielded');
 // A stream-wide budget must also apply across distinct small writes.
 const many = z.createDeflateRaw();
 const output = [];
-let count = 0, observed = false;
+let count = 0, observed = false, repeated = false;
 many.on('data', block => output.push(block));
 await within(new Promise((resolve, reject) => {
   many.once('error', reject);
   many.once('close', resolve);
-  setImmediate(() => { observed = count < 80; });
+  setImmediate(() => {
+    observed = count <= 8;
+    setImmediate(() => { repeated = count <= 16; });
+  });
   for (let i = 0; i < 80; i++) many.write('x', () => { count++; });
   many.end();
 }));
 strictEqual(observed, true);
+strictEqual(repeated, true);
 strictEqual(count, 80);
 strictEqual(z.inflateRawSync(Buffer.concat(output)).toString(), 'x'.repeat(80));
 log('writes yielded');
+
+const cancelled = z.createDeflateRaw();
+const order = [];
+cancelled.resume();
+let writesDone;
+const delivered = new Promise(resolve => { writesDone = resolve; });
+await within(Promise.all([delivered, new Promise((resolve, reject) => {
+  cancelled.once('close', resolve);
+  cancelled.once('error', reject);
+  for (let i = 0; i < 16; i++) cancelled.write('x', () => {
+    order.push(i);
+    if (order.length === 16) writesDone();
+  });
+  cancelled.destroy();
+})]));
+strictEqual(order.join(','), Array.from({length:16}, (_, i) => i).join(','));
+log('ordered destroy');

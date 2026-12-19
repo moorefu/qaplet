@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-(function(compression, Buffer, stream, util, process, crypto, entropy) {
+(function(compression, Buffer, stream, util, process, crypto, entropy, defer) {
   'use strict';
   // This factory is part of the optional Network build. Nothing here owns a socket.
   const {createCodec} = compression;
@@ -199,7 +199,9 @@
           pending = undefined;
           if (op?.ticket) clearImmediate(op.ticket);
           codec.close();
-          if (op) op.done(error ?? new Error('Codec destroyed'));
+          // Earlier synchronous successes are already queued on the stream
+          // checkpoint. Retire this write after them and before close.
+          if (op) defer(() => op.done(error ?? new Error('Codec destroyed')));
           done(error);
         }
       });

@@ -7,6 +7,7 @@
 #include "installer.h"
 #include "node_files.h"
 #include "node_stream.h"
+#include "node_checkpoints.h"
 #include "node_crypto.h"
 
 typedef struct {
@@ -152,6 +153,7 @@ qaplet_code network_init(qaplet_runtime *r) {
       put(c, imports, "net", network_value(r, "node:net")) ||
       put(c, imports, "tls", network_value(r, "node:tls"))) goto fail;
   if (put(c, imports, "entropy", JS_NewCFunction(c, entropy, "entropy", 1)) ||
+      put(c, imports, "defer", qaplet_node_internal_defer(c)) ||
       put(c, imports, "crypto", qaplet_node_crypto_value(r)) ||
       put(c, imports, "stream", qaplet_node_stream_value(r, "node:stream")) ||
       put(c, imports, "util", JS_DupValue(c, r->node_util_value)) ||
