@@ -30,7 +30,7 @@ function check(ok, what) {
   if (!ok) throw new Error(role + ' ' + what);
 }
 check(client || role === 'server', 'role');
-check(immediate || scenario === 'exchange' || large || refused || noProtocol || split, 'scenario');
+check(offer || deflate || immediate || scenario === 'exchange' || large || refused || noProtocol || split, 'scenario');
 
 // Keep the stack even when a failed event callback stops stdout delivery.
 process.on('uncaughtExceptionMonitor', error => {
@@ -250,6 +250,11 @@ if (client) {
     wss.on('error', reject);
     wss.once('connection', (ws, request) => {
       check(!refused && request.url === path, 'target');
+      if (offer || deflate) {
+        check(/(?:^|,)\s*permessage-deflate\s*(?:;|,|$)/i.test(request.headers['sec-websocket-extensions'] || ''),
+              'missing permessage-deflate offer');
+        trace.push('received permessage-deflate offer');
+      }
       if (noProtocol) {
         check(ws.protocol === '' && ws.readyState === WebSocket.OPEN, 'unexpected protocol');
         trace.push('connection');

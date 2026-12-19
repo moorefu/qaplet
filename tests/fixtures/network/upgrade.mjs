@@ -143,7 +143,7 @@ async function serverHead(replay = false) {
 
 // Only send the tail once HTTP has handed off, so even an empty head is
 // deterministic. Queue the tail and FIN before installing the raw reader.
-async function delayedReader(clientSide, head, finishWriting = false) {
+async function delayedReader({clientSide, head, finishWriting, endFirst, discard}) {
   const request = 'GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: example/1\r\n\r\n';
   const packet = Buffer.concat([Buffer.from(clientSide ? switching : request), head]);
   const tail = Buffer.from('after');
@@ -160,12 +160,15 @@ async function delayedReader(clientSide, head, finishWriting = false) {
       checkOwner(msg, socket, received);
       check(received.length <= head.length && received.equals(head.subarray(0, received.length)),
             'unexpected upgrade head prefix');
+      if (endFirst) socket.end();
       if (received.length) socket.unshift(received);
+      if (endFirst) socket.unshift(Buffer.from('prefix'));
       socket.on('error', reject);
       let ended = false;
       socket.once('end', () => {
         ended = true;
-        check(Buffer.concat(raw).equals(Buffer.concat([head, tail])),
+        const prefix = Buffer.from(endFirst ? 'prefix' : '');
+        check(discard ? !raw.length : Buffer.concat(raw).equals(Buffer.concat([prefix, head, tail])),
               'data before EOF on ' + (clientSide ? 'client' : 'server') + ' head=' + head.length);
         socket.end();
       });
@@ -176,7 +179,7 @@ async function delayedReader(clientSide, head, finishWriting = false) {
       });
       if (finishWriting) socket.end();
       peer.end(tail);
-      setTimeout(() => socket.on('data', chunk => raw.push(chunk)), 30);
+      setTimeout(() => discard ? socket.resume() : socket.on('data', chunk => raw.push(chunk)), 30);
     }
     if (clientSide) {
       const req = http.get({host, port, headers, agent:false}, unexpected);
@@ -347,8 +350,10 @@ await serverHead();
 await serverHead(true);
 for (const clientSide of [false, true])
   for (const head of [Buffer.alloc(0), binary]) {
-    await delayedReader(clientSide, head);
-    await delayedReader(clientSide, head, true);
+    await delayedReader({clientSide, head});
+    await delayedReader({clientSide, head, finishWriting:true});
+    await delayedReader({clientSide, head, endFirst:true});
+    await delayedReader({clientSide, head, finishWriting:true, discard:true});
   }
 await corkedWrites();
 if (process.versions.qaplet) {

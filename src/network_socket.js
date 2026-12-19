@@ -103,6 +103,7 @@
     #unread = null;
     #awaitingData = false;
     #headScheduled = false;
+    #explicitFlow = false;
     #readEnd = false;
     #corks = 0;
     #retryFlush = false;
@@ -127,8 +128,8 @@
       // Hold native reads (including EOF) behind the head until it is consumed.
       const previous = this.#unread;
       this.#unread = previous ? Buffer.concat([part, previous]) : from(part);
-      if (!previous && !this.#paused && !this.#awaitingData) {
-        this.#flow(false);
+      if (!previous) {
+        this.#flow(this.#paused);
         this.#scheduleHead();
       }
     }
@@ -148,11 +149,11 @@
     prependListener(event, fn) { super.prependListener(event, fn); return this.#attached(event); }
     prependOnceListener(event, fn) { super.prependOnceListener(event, fn); return this.#attached(event); }
     #scheduleHead() {
-      if (this.#headScheduled || this.#paused || !this.listenerCount('data')) return;
+      if (this.#headScheduled || this.#paused || !(this.#explicitFlow || this.listenerCount('data'))) return;
       this.#headScheduled = true;
       defer(() => {
         this.#headScheduled = false;
-        if (!this.#paused && this.readable && this.#unread && this.listenerCount('data'))
+        if (!this.#paused && this.readable && this.#unread && (this.#explicitFlow || this.listenerCount('data')))
           this.emit('data', this.read());
       });
     }
@@ -347,6 +348,7 @@
       // Pause native reads, including EOF, while Upgrade has no raw consumer.
       renewIdle.handoff = socket => {
         if (!socket.listenerCount('data') && !socket.#closed) {
+          socket.#explicitFlow = false;
           socket.#awaitingData = true;
           socket.#flow(socket.#paused);
         }
@@ -358,8 +360,14 @@
         socket.#retire = () => { try { fn(); } finally { release(); } };
       };
     }
-    pause() { return this.#flow(true); }
+    pause() {
+      this.#explicitFlow = false;
+      return this.#flow(true);
+    }
     resume() {
+      // Resuming without a listener intentionally drains buffered input.
+      // Defer once so a reader attached in this same turn still sees it.
+      this.#explicitFlow = true;
       this.#awaitingData = false;
       this.#flow(false);
       if (this.#unread) this.#scheduleHead();

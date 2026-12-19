@@ -10,6 +10,8 @@ import check
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(check.ROOT / "scripts"))
+from node_oracle import oracle_binary
 from application import application, read
 from run import LOADER, digest, materialize, save
 
@@ -28,6 +30,11 @@ def main():
     parser.add_argument("--tool-sha256", required=True, type=str.lower)
     args = parser.parse_args()
     lock = read(check.ROOT / "toolchains/node-oracle.lock.json")
+    target = {"linux": "linux-x64", "win32": "win-x64"}[sys.platform]
+    cache = args.cache.parents[1] / "node-oracle" / lock["version"]
+    expected, _, node_id = oracle_binary(cache, target, lock)
+    if args.node != expected or digest(args.node) != node_id["sha256"]:
+        raise ValueError("Expected the locked Node Oracle executable")
     version = subprocess.check_output([args.node, "--version"], timeout=10).decode().strip()
     if version != lock["version"]:
         raise ValueError("Expected Node " + lock["version"])
@@ -39,7 +46,7 @@ def main():
     shutil.copyfile(check.FIXTURE, entry)
     bundle, app, identity = application(args, source, "ws", dict(
         fixture=digest(entry), runner=digest(Path(__file__)), trial=digest(Path(check.__file__))))
-    node_hash = digest(args.node)
+    node_hash = node_id["sha256"]
     save(args.out / "inputs.json", dict(platform=sys.platform, identity=identity, packages=packages,
          node=node_hash, node_version=version, perMessageDeflate="offer and negotiate" if args.extensions else False))
 
