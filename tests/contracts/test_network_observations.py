@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Network qualification must reject contradictory or incomplete suite output."""
 import hashlib
+import io
 import json
 from pathlib import Path
 import sys
@@ -44,6 +45,19 @@ class NetworkObservations(unittest.TestCase):
         self.check_mutations('m4_abort_trust_test', abort, [('https:', 'http:'), (' 0 ', ' 20 ')])
         ws = '\n'.join(f'{mode}://localhost:65535/ pass' for mode in ('ok ws', 'reject-proof ws', 'reject-mask ws', 'ok wss'))
         self.check_mutations('m4_ws_test', ws, [('65535', '65536'), ('reject-mask', 'ok'), ('wss', 'ws')])
+
+    def test_raw_pressure_frame_boundary(self):
+        for size, prefix in ((65536, b''), (65537, b'HTTP/1.1 414 ')):
+            handler = object.__new__(Handler)
+            handler.rfile = io.BytesIO(bytes(size))
+            handler.wfile = io.BytesIO()
+            handler.close_connection = False
+            handler.handle_one_request()
+            self.assertTrue(handler.close_connection)
+            output = handler.wfile.getvalue()
+            self.assertTrue(output.startswith(prefix))
+            if size == 65536:
+                self.assertEqual(output, b'')
 
     def test_isolation_relocated_kit(self):
         with tempfile.TemporaryDirectory() as folder:
