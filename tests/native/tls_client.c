@@ -73,6 +73,15 @@ static void audit(qaplet_runtime *a, const unsigned char *roots, size_t size) {
   CHECK(qaplet_psa_memory_snapshot().live_bytes == base_psa);
   CHECK(qaplet_psa_memory_snapshot().peak_bytes >= m.peak_bytes);
 
+  /* Importing the first volatile key grows PSA's process-wide slot table.
+   * Measure its retained cost without TLS or a live key. */
+  unsigned char digest[32];
+  CHECK(!qaplet_crypto_hmac(QAPLET_CRYPTO_SHA256, "a", 1, "b", 1, digest, sizeof digest));
+  size_t warm = qaplet_psa_memory_snapshot().live_bytes;
+  CHECK(warm >= base_psa);
+  CHECK(!qaplet_crypto_hmac(QAPLET_CRYPTO_SHA256, "a", 1, "b", 1, digest, sizeof digest));
+  CHECK(qaplet_psa_memory_snapshot().live_bytes == warm);
+
   qaplet_tls first = {.runtime=a}, second = {.runtime=b};
   CHECK(!qaplet_tls_configure(&first, "localhost", roots, size));
   size_t delta = snapshot(a).native_current_bytes - base_a;
@@ -95,8 +104,10 @@ static void audit(qaplet_runtime *a, const unsigned char *roots, size_t size) {
   CHECK(snapshot(b).native_current_bytes == base_b);
   destroy(b);
   CHECK(snapshot(a).native_current_bytes == base_a);
-  printf("charge51=%zu context=%zu configured=%zu psa_init=%zu psa_pair=%zu psa_end=%zu\n",
-         charge, sizeof(first), delta, base_psa, shared_pair, qaplet_psa_memory_snapshot().live_bytes);
+  size_t end = qaplet_psa_memory_snapshot().live_bytes;
+  CHECK(end == warm);
+  printf("charge51=%zu context=%zu configured=%zu psa_init=%zu psa_warm=%zu psa_pair=%zu psa_end=%zu\n",
+         charge, sizeof(first), delta, base_psa, warm, shared_pair, end);
 }
 
 static void *stop(void *arg) {
@@ -156,14 +167,27 @@ int main(int argc, char **argv) {
   if (cancel) CHECK(!pthread_join(thread, NULL));
   qaplet_snapshot after = snapshot(r);
   qaplet_provider_memory psa = qaplet_psa_memory_snapshot();
-  CHECK(after.native_current_bytes == before.native_current_bytes);
+  size_t expected = before.native_current_bytes;
+  /* A stop observed at a pump checkpoint also retires Loop storage.
+   * Compare that case with a stopped runtime that never used TLS. */
+  if (cancel && r->loop_closed) {
+    qaplet_runtime *control = NULL;
+    qaplet_progress progress = QAPLET_PROGRESS_INIT;
+    CHECK(!qaplet_create_m2(&config, &limits, &control, NULL));
+    CHECK(!qaplet_request_stop(control, NULL));
+    CHECK(qaplet_pump(control, &progress, NULL) == QAPLET_EXECUTION_STOPPED);
+    CHECK(control->loop_closed);
+    expected = snapshot(control).native_current_bytes;
+    destroy(control);
+  }
+  CHECK(after.native_current_bytes == expected);
   CHECK(psa.peak_bytes >= psa.live_bytes);
   if (!code) CHECK(psa.peak_bytes);
   printf("status=%d tls=%d verify=%u size=%zu read=%u write=%u %s %s "
-         "native_before=%zu native_end=%zu native_peak=%zu psa_before=%zu psa_end=%zu psa_peak=%zu\n",
+         "native_before=%zu native_expected=%zu native_end=%zu native_peak=%zu psa_before=%zu psa_end=%zu psa_peak=%zu\n",
          code, x.tls_error, x.verify_flags, x.received, x.read_waits, x.write_waits,
          x.version ? x.version : "-", x.cipher ? x.cipher : "-", (size_t)before.native_current_bytes,
-         (size_t)after.native_current_bytes, (size_t)after.native_peak_bytes,
+         expected, (size_t)after.native_current_bytes, (size_t)after.native_peak_bytes,
          psa_before, psa.live_bytes, psa.peak_bytes);
   fflush(stdout);
   CHECK(client.socket.fd == -1);
