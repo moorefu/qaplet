@@ -55,7 +55,8 @@
     #socket;
     #server;
     #timer;
-    #pending = Buffer.alloc(0);
+    #pending;
+    #used = 0;
     #key;
     #parts = [];
     #size = 0;
@@ -235,7 +236,7 @@
       check(this.#size <= maxMessage && this.#parts.length < 128);
       this.#parts.push(Buffer.from(data));
       if (!fin) return;
-      const body = Buffer.concat(this.#parts);
+      const body = this.#parts.length === 1 ? this.#parts[0] : Buffer.concat(this.#parts);
       const message = this.#opcode === 1 ? decode(body) : body;
       this.#parts = [];
       this.#size = this.#opcode = 0;
@@ -243,14 +244,29 @@
     }
     #read(chunk) {
       if (this.#peerClose || this.#socket.destroyed) return;
-      let bytes = Buffer.concat([this.#pending, chunk]);
+      // Snapshot before callbacks and unmask only in private storage. A partial
+      // frame holds at most its header, mask and payload between socket reads.
+      const end = this.#used + chunk.length;
+      let bytes = this.#pending;
+      if (!bytes || end > bytes.length) {
+        const capacity = Math.max(end, Math.min(maxFrame + 8, this.#used * 2));
+        bytes = Buffer.alloc(capacity);
+        if (this.#used) bytes.set(this.#pending);
+      }
+      bytes.set(chunk, this.#used);
+      let start = 0;
       if (!this.#state) {
-        let i=0;
-        while (i+3 < bytes.length && !(bytes[i] === 13 && bytes[i+1] === 10 &&
+        // Only a delimiter straddling the boundary can start in the old prefix.
+        let i = Math.max(0, this.#used - 3);
+        while (i+3 < end && !(bytes[i] === 13 && bytes[i+1] === 10 &&
               bytes[i+2] === 13 && bytes[i+3] === 10)) ++i;
         check(i + 4 <= 16384);
-        if (i+3 >= bytes.length) { this.#pending = bytes; return; }
-        const proof = headers(bytes.subarray(0,i).toString('latin1'), this.#server, this.#key);
+        if (i+3 >= end) {
+          this.#pending = bytes;
+          this.#used = end;
+          return;
+        }
+        const proof = headers(bytes.toString('latin1', 0, i), this.#server, this.#key);
         if (this.#server) this.#socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n' +
           'Upgrade: websocket\r\nSec-WebSocket-Accept: ' + proof + '\r\n\r\n');
         cancel(this.#timer);
@@ -259,27 +275,35 @@
         this.#accepted = undefined;
         if (accepted) accepted(this);
         else this.#emit('open');
-        bytes = bytes.subarray(i+4);
+        start = i + 4;
       }
-      while (!this.#socket.destroyed && !this.#peerClose && bytes.length >= 2) {
-        const fin = !!(bytes[0]&128), op = bytes[0]&15, mask = !!(bytes[1]&128);
-        let n = bytes[1]&127, pos = 2;
-        check(!(bytes[0]&112) && mask === this.#server && [0,1,2,8,9,10].includes(op));
+      while (!this.#socket.destroyed && !this.#peerClose && end - start >= 2) {
+        const a = bytes[start], b = bytes[start+1];
+        const fin = !!(a&128), op = a&15, mask = !!(b&128);
+        let n = b&127, pos = start + 2;
+        check(!(a&112) && mask === this.#server && [0,1,2,8,9,10].includes(op));
         check(n !== 127 && (op < 8 || (fin && n <= 125)));
         if (n === 126) {
-          if (bytes.length < 4) break;
-          n = bytes[2]*256 + bytes[3];
+          if (end - pos < 2) break;
+          n = bytes[pos]*256 + bytes[pos+1];
           check(n >= 126);
           pos += 2;
         }
         if (mask) pos += 4;
-        if (bytes.length < pos+n) break;
+        if (end < pos+n) break;
         const data = bytes.subarray(pos, pos+n);
         if (mask) for (let i=0; i<n; i++) data[i] ^= bytes[pos-4+i%4];
         this.#received(op, fin, data);
-        bytes = bytes.subarray(pos+n);
+        start = pos + n;
       }
-      if (!this.#socket.destroyed) this.#pending = Buffer.from(bytes);
+      if (this.#socket.destroyed) return;
+      this.#used = this.#peerClose ? 0 : end - start;
+      if (!this.#used) this.#pending = undefined;
+      else if (bytes.length > maxFrame + 8) this.#pending = Buffer.from(bytes.subarray(start, end));
+      else {
+        if (start) bytes.copyWithin(0, start, end);
+        this.#pending = bytes;
+      }
     }
   }
   return {WebSocket};
