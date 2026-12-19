@@ -9,6 +9,9 @@
 #ifdef QAPLET_M4_TLS
 #include "tls_client.h"
 #include "net_socket.h"
+#ifdef QAPLET_NET_SOCKET
+#include "net_wait.h"
+#endif
 #endif
 struct qaplet_tls;
 #include <limits.h>
@@ -684,7 +687,12 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
     increment(&runtime->wait_calls);
     if(runtime->node_enabled && runtime->execution_active)runtime->node_pause_ns=before;
     pthread_mutex_unlock(&runtime->mutex);
-    int ready = poll(fds, fd_count, timeout), error = errno;
+#ifdef QAPLET_NET_SOCKET
+    int ready = qaplet_net_wait(fds, fd_count, timeout);
+#else
+    int ready = poll(fds, fd_count, timeout);
+#endif
+    int error = errno;
     pthread_mutex_lock(&runtime->mutex);
     uint64_t after;
 #ifdef QAPLET_M4_TLS
