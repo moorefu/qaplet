@@ -295,13 +295,18 @@
 
   // Explicit opt-in only. Never reuse across origins, TLS identities or CA sets.
   // No pipelining. An idle peer that sends any bytes is retired.
+  let checkout, admit;
   class Agent {
+    static {
+      checkout = (agent, key) => agent.#take(key);
+      admit = (agent, key, socket) => agent.#release(key, socket);
+    }
     #idle = [];
     #limit;
     constructor({keepAlive = false, maxFreeSockets = 2} = {}) {
       this.#limit = keepAlive ? limit(maxFreeSockets, 8, 'idle sockets') : 0;
     }
-    take(key) {
+    #take(key) {
       const entry = this.#idle.find(item => item.key === key && !item.socket.destroyed);
       if (!entry) return;
       entry.detach();
@@ -310,7 +315,7 @@
       } catch { /* Retire an unusable lease and let connect establish a fresh one. */ }
       entry.socket.destroy();
     }
-    release(key, socket) {
+    #release(key, socket) {
       if (socket.destroyed || this.#idle.length >= this.#limit) return endSocket(socket);
       const evict = () => { detach(); socket.destroy(); };
       const retire = () => { detach(); endSocket(socket); };
@@ -435,7 +440,7 @@
       this._reader = parser(this, this._headerLimit, this._responseLimit);
       if (this._pool && secure && typeof ca !== 'string') throw new TypeError('Agent requires PEM string');
       this._key = this._pool && JSON.stringify([secure, host, port, config.servername, config.ca, config.timeout]);
-      const idle = this._pool?.take(this._key);
+      const idle = this._pool && checkout(this._pool, this._key);
       this.reusedSocket = !!idle;
       const ready = () => {
         this._ready = true;
@@ -588,7 +593,7 @@
         // A failed pool admission must not swallow an already complete response.
         try {
           for (const [event, fn] of this._handlers) this.socket.off(event, fn);
-          this._pool.release(this._key, this.socket);
+          admit(this._pool, this._key, this.socket);
         } catch { this.socket.destroy(); }
       } else endSocket(this.socket);
     }
@@ -798,9 +803,12 @@
     finish(error) {
       if (this.done) return;
       this.done = true;
-      this.failed = arguments.length !== 0;
-      this.error = error;
-      if (this.failed) this.queue.length = 0;
+      if (this.failed) error = this.error;
+      else {
+        this.failed = arguments.length !== 0;
+        this.error = error;
+      }
+      if (this.failed) this.queue.length = this.buffered = 0;
       for (const {resolve, reject} of this.pending)
         if (this.failed) reject(error);
         else resolve({done: true, value: undefined});

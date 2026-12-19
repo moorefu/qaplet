@@ -140,3 +140,15 @@ for (let i = 0; i < 2; i++) {
   throw new Error('aborted stream changed to EOF');
 }
 cancelledReader.releaseLock();
+const liveAbort = new AbortController();
+const active = await fetch(url+'/trickle', {...options,signal:liveAbort.signal});
+await until(() => active.body.buffered && !active.body.done);
+const activeReader = active.body.getReader();
+liveAbort.abort(false);
+for (let i = 0; i < 2; i++) {
+  if (i) await until(() => active.body.done);
+  try { await activeReader.read(); }
+  catch (err) { if (err === false) continue; throw err; }
+  throw new Error('abort reason changed during cleanup');
+}
+activeReader.releaseLock();
