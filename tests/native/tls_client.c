@@ -73,6 +73,15 @@ static void audit(qaplet_runtime *a, const unsigned char *roots, size_t size) {
   CHECK(qaplet_psa_memory_snapshot().live_bytes == base_psa);
   CHECK(qaplet_psa_memory_snapshot().peak_bytes >= m.peak_bytes);
 
+  /* Importing the first volatile key grows PSA's process-wide slot table.
+   * Measure its retained cost without TLS or a live key. */
+  unsigned char digest[32];
+  CHECK(!qaplet_crypto_hmac(QAPLET_CRYPTO_SHA256, "a", 1, "b", 1, digest, sizeof digest));
+  size_t warm = qaplet_psa_memory_snapshot().live_bytes;
+  CHECK(warm >= base_psa);
+  CHECK(!qaplet_crypto_hmac(QAPLET_CRYPTO_SHA256, "a", 1, "b", 1, digest, sizeof digest));
+  CHECK(qaplet_psa_memory_snapshot().live_bytes == warm);
+
   qaplet_tls first = {.runtime=a}, second = {.runtime=b};
   CHECK(!qaplet_tls_configure(&first, "localhost", roots, size));
   size_t delta = snapshot(a).native_current_bytes - base_a;
@@ -95,8 +104,10 @@ static void audit(qaplet_runtime *a, const unsigned char *roots, size_t size) {
   CHECK(snapshot(b).native_current_bytes == base_b);
   destroy(b);
   CHECK(snapshot(a).native_current_bytes == base_a);
-  printf("charge51=%zu context=%zu configured=%zu psa_init=%zu psa_pair=%zu psa_end=%zu\n",
-         charge, sizeof(first), delta, base_psa, shared_pair, qaplet_psa_memory_snapshot().live_bytes);
+  size_t end = qaplet_psa_memory_snapshot().live_bytes;
+  CHECK(end == warm);
+  printf("charge51=%zu context=%zu configured=%zu psa_init=%zu psa_warm=%zu psa_pair=%zu psa_end=%zu\n",
+         charge, sizeof(first), delta, base_psa, warm, shared_pair, end);
 }
 
 static void *stop(void *arg) {
