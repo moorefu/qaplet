@@ -74,6 +74,19 @@ class NetworkObservations(unittest.TestCase):
             with self.assertRaises(OSError):
                 handler.handle()
 
+    def test_profile_images(self):
+        import ci_network as ci
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ci, 'KIT', Path(tmp)):
+            files = {f'{name}/qaplet-one.com': 'a' * 64 for name in ci.PROFILES}
+            ci.write(ci.KIT / 'manifest.json', dict(files=files))
+            network = [('version', [ci.KIT / 'network/qaplet-one.com'])]
+            combined = [('version', [ci.KIT / 'combined/qaplet-one.com'])]
+            records = {'version': dict(exit=0, output=ci.VERSION, images=ci.inputs(network[0][1], files))}
+            with patch.object(ci, 'operations', return_value=network):
+                ci.check_records(ci.KIT / 'network', records)
+            with patch.object(ci, 'operations', return_value=combined), self.assertRaisesRegex(ValueError, 'Wrong image'):
+                ci.check_records(ci.KIT / 'combined', records)
+
     def test_http_executions(self):
         ownership = FIXTURE + 'read-ownership.mjs 0 0.1 read ownership ok'
         lines = [ownership, FIXTURE + 'clone-event.mjs 0 0.2 request and event ok']
@@ -81,6 +94,7 @@ class NetworkObservations(unittest.TestCase):
         dns = 'dns [{"address":"127.0.0.1","family":4}]'
         refused = ' 1 0.3 ' + dns + ' qaplet: code=7 TLS handshake or certificate verification failed'
         for url in ('http://127.0.0.1:1234', 'https://localhost:1235', 'https://localhost:1236'):
+            lines.append('Transport ' + {'1234': 'plain', '1235': 'TLSv1_2', '1236': 'TLSv1_3'}[url[-4:]])
             ca = ' issuer.pem' if url.startswith('https:') else ''
             lines.append(client + url + ca + ' 0 0.1 ' + dns + '\nhello, Qaplet\n' + hashlib.sha512(b'abc').hexdigest())
             if ca:
@@ -92,7 +106,9 @@ class NetworkObservations(unittest.TestCase):
                           FIXTURE + 'agent.mjs -- ' + url + ca + ' 0 0.1 agent, concurrent verbs and chunked upload ok'])
         for port, change in enumerate(({'leaf': 'expired.pem'}, {'protocol': 'h2'}), 1237):
             lines.extend([f'Rejecting {change}', client + f'https://localhost:{port} issuer.pem' + refused])
+        check_suite('m4_client_test', '\n'.join(lines).replace(':1236', ':1235'), None, 'network')
         self.check_mutations('m4_client_test', '\n'.join(lines), [
+            ('Transport TLSv1_3', 'Transport TLSv1_2'),
             (ownership + '\n', ''), (ownership, ownership + '\n' + ownership), ('untrusted.pem 1', 'untrusted.pem 0'),
             ('1235/hello', '1236/hello'), ('1234 0', '1234 10'), ('hello, Qaplet\n', 'hello, Qaplet\nfailure\n'),
             ('/trickle HTTP timeout', '/trickle success'), ('expired.pem', 'issuer.pem'), ('HTTP 200', 'HTTP 500'),
@@ -117,6 +133,9 @@ class NetworkObservations(unittest.TestCase):
         add(3, 'truncated localhost issuer', 30, suite=aes)
         add(3, 'deadline localhost issuer', 17, flags=4294967295)
         add(3, 'cancel localhost issuer', 23, flags=4294967295)
+        for case in lines[8:10]:
+            self.check_mutations('tls', '\n'.join(lines), [
+                (case, case.replace('read=900', 'read=0')), (case, case.replace('write=500', 'write=0'))])
         self.check_mutations('tls', '\n'.join(lines), [
             ('status=0', 'status=10'), ('verify=4', 'verify=0'), ('native_end=5', 'native_end=6'),
             ('CHACHA20', 'AES'), ('psa_peak=4', 'psa_peak=1'), ('size=85', 'size=0'), ('write=500', 'write=0'),

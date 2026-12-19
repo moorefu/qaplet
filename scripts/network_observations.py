@@ -94,21 +94,15 @@ def _http(lines, root):
     _invoke(lines, fixture + 'read-ownership.mjs', 'read ownership ok')
     _invoke(lines, fixture + 'clone-event.mjs', 'request and event ok')
     v4, v6 = '{"address":"127.0.0.1","family":4}', '{"address":"::1","family":6}'
-    dns = 'dns ' + lines[0].partition(' dns ')[2]
+    dns = 'dns ' + lines[1].partition(' dns ')[2]
     _require(dns in (f'dns [{v4}]', f'dns [{v6},{v4}]', f'dns [{v4},{v6}]'), 'Invalid localhost DNS')
     success = dns + '\nhello, Qaplet\n' + hashlib.sha512(b'abc').hexdigest()
     refusal = dns + ' qaplet: code=7 TLS handshake or certificate verification failed'
     client = fixture + 'client.mjs -- '
-    endpoints = set()
-
-    def endpoint(scheme):
+    for protocol in ('plain', 'TLSv1_2', 'TLSv1_3'):
+        _require(lines.popleft() == 'Transport ' + protocol, 'Wrong HTTP transport')
+        scheme = HTTP if protocol == 'plain' else HTTPS
         base = scheme + _port(lines[0], client + scheme)
-        _require(base not in endpoints, 'Repeated HTTP endpoint')
-        endpoints.add(base)
-        return base
-
-    for scheme in (HTTP, HTTPS, HTTPS):
-        base = endpoint(scheme)
         ca = ' issuer.pem' if scheme == HTTPS else ''
         _invoke(lines, client + base + ca, success)
         if ca:
@@ -124,7 +118,7 @@ def _http(lines, root):
         _require(lines.popleft() == 'Rejecting ' + change, 'Missing HTTP refusal ' + change)
         if 'h2' in change and root[1:2] == ':':
             _disconnect(lines, 'ConnectionResetError')
-        _invoke(lines, client + endpoint(HTTPS) + ' issuer.pem', refusal, 1)
+        _invoke(lines, client + HTTPS + _port(lines[0], client + HTTPS) + ' issuer.pem', refusal, 1)
 
 
 def _tls(lines):
@@ -143,7 +137,8 @@ def _tls(lines):
         _require(match, 'Unexpected TLS case ' + args)
         read, write, before, expected, end, peak, psa, live, high = map(int, match.groups())
         _require(0 < end == expected <= before <= peak and (before == end or args.startswith('cancel '))
-                 and high >= max(psa, live) and (status or (high and read > size and write > len(REQUEST) + 1)),
+                 and high >= max(psa, live) and
+                 (negotiated == '- -' or (high and read > max(size, len(REPLY)) and write > len(REQUEST) + 1)),
                  'Inconsistent TLS counters ' + args)
 
     for version, suite in ((2, aes12), (3, aes13)):
