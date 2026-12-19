@@ -14,6 +14,7 @@ const save = ['D8', 'D9', 'D10'].includes(layer);
 const hash = ['D7', 'D9', 'D10'].includes(layer);
 const now = () => performance.now();
 
+let operation;
 function discard(add) {
   return new Promise((resolve, reject) => {
     function receive(stream) {
@@ -24,11 +25,13 @@ function discard(add) {
       stream.on('close', () => { if (!ended) reject(new Error('premature close')); });
     }
     if (layer === 'D5') {
+      operation = 'http';
       http.get({host, port, agent:false, maxBodySize:size}, res => {
         receive(res);
         if (res.statusCode !== 200) reject(new Error('HTTP ' + res.statusCode));
       }).on('error', reject);
     } else {
+      operation = ca ? 'tls' : 'tcp';
       const socket = ca
         ? tls.connect({host, port, ca, servername:'localhost', ALPNProtocols:['http/1.1']})
         : net.connect({host, port});
@@ -53,6 +56,7 @@ async function transfer(index) {
       const fd = save ? openSync('body-' + index, 'wx', 0o600) : undefined;
       try {
         const url = (ca ? 'https://localhost' : 'http://' + host) + ':' + port + '/';
+        operation = 'fetch';
         const res = await fetch(url, {ca, redirect:'error', maxBodySize:size});
         if (res.status !== 200 || (ca && res.headers.get('content-encoding') !== 'gzip'))
           throw new Error('unexpected fetch response ' + res.status);
@@ -106,4 +110,4 @@ if (process.argv[7] === 'usage') {
   usage = {};
   for (const [name, n] of Object.entries(resourceUsage())) usage[name] = Number(n);
 }
-console.log(JSON.stringify({elapsed, samples, lag, usage, features:[ca !== undefined, save, hash]}));
+console.log(JSON.stringify({elapsed, samples, lag, usage, operation, features:[ca !== undefined, save, hash]}));

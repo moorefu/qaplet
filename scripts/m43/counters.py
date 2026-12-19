@@ -10,7 +10,13 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from m42.profile import inject
+from m42.profile import inject, FIELDS
+
+
+def check_snapshot(row):
+    if (not isinstance(row, dict) or set(row) != set(FIELDS) or
+            any(type(n) is not int or n < 0 for n in row.values())):
+        raise ValueError("invalid M42 counter schema")
 
 
 def read(directory, workload):
@@ -24,6 +30,8 @@ def read(directory, workload):
         counters = [json.loads(s[4:]) for s in rec["stderr"].splitlines() if s.startswith("M42 ")]
         if rec["exit"] or rec["problems"] or rec["server_errors"] or not counters:
             raise ValueError(f"invalid sample in {directory}")
+        for snapshot in counters:
+            check_snapshot(snapshot)
         batches = [json.loads(s) for s in rec["stdout"].splitlines() if s]
         if ([(b["count"], b["iteration"], b["warmup"]) for b in batches] != expected or
                 any(len(b["samples"]) != b["count"] or any("error" in sample for sample in b["samples"])
@@ -50,6 +58,10 @@ def identity(directory, profile):
     commit = (profile / "source.txt").read_text().strip()
     if not re.fullmatch("[0-9a-f]{40}", commit):
         raise ValueError("invalid source identity")
+    bindings = json.loads(Path(__file__).with_name("observed-profiles.json").read_bytes())
+    observed = [meta["qaplet_sha256"], hashlib.sha256((profile / "instrumented.json").read_bytes()).hexdigest()]
+    if bindings.get(commit) != observed:
+        raise ValueError("unrecognized build and instrumentation pair")
     raw = subprocess.check_output(["git", "show", commit + ":src/net_socket.c"], cwd=ROOT).decode()
     pair = [hashlib.sha256(data.encode()).hexdigest() for data in (raw, inject("net_socket.c", raw))]
     if hashes.pop("net_socket.c") != pair or len(hashes) != 6:

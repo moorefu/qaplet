@@ -43,6 +43,13 @@ check(observed === event && event instanceof Event && event.data === data &&
       event.origin === 'https://localhost' && event.lastEventId === '17' &&
       event.source === null && event.ports.length === 0, 'message fields');
 rejects(() => new MessageEvent('message', {ports:[{}]}), 'ports');
+let reads = 0;
+new MessageEvent('message', {
+  get origin() { ++reads; return 'https://localhost'; },
+  get ports() { ++reads; return []; },
+  get lastEventId() { ++reads; return '18'; }
+});
+check(reads === 3, 'repeated event option access');
 // Buffered network input keeps its original cancellation policy even after EOF.
 const http = await import('node:http');
 const server = http.createServer((req, res) => res.end('incoming'));

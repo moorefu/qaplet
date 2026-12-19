@@ -22,6 +22,7 @@ sys.path[:0] = [str(ROOT / "scripts/m41/layers"), str(ROOT / "scripts")]
 from fixture import Fixture, payload
 from run import WINDOWS, distribution, invoke, locked_node
 from m4_tls_test import credentials
+from m43.counters import check_snapshot
 
 MIB = 1 << 20
 UNIT = payload(MIB)
@@ -86,6 +87,9 @@ def validate(batch, layer, size, count, expected, work):
     samples = batch["samples"]
     if len(samples) != count or not 0 < batch["elapsed"] < math.inf:
         raise ValueError("invalid batch")
+    operation = {"D3": "tcp", "D4": "tls", "D5": "http"}.get(layer, "fetch")
+    if layer in JS and batch["operation"] != operation:
+        raise ValueError("client operation mismatch")
     if layer in JS and batch["features"] != [layer in TLS, layer in FILES, layer in HASH]:
         raise ValueError("client/server layer mismatch")
     if layer in JS and (not batch["lag"] or any(not 0 <= t < math.inf for t in batch["lag"])):
@@ -194,9 +198,20 @@ async def measure(args, root, name, command, layer, case, iteration, expected, r
             validate(batch, layer, size, count, expected, work)
             if args.process_cost:
                 row.update(process=stats, usage=batch.get("usage"))
+                if name not in ("native", "node"):
+                    usage = row["usage"]
+                    if not isinstance(usage, dict):
+                        raise ValueError("missing usage")
+                    for key in ("engineBytes", "nativeBytes"):
+                        value, peak = usage[key], usage[key[:-5] + "PeakBytes"]
+                        if type(value) is not int or type(peak) is not int or not 0 <= value <= peak:
+                            raise ValueError("invalid runtime memory")
                 if layer in FILES:
                     row["writeSyncCalls"] = sum(s["writes"] for s in batch["samples"])
             profiles = [json.loads(s[4:]) for s in stderr.splitlines() if s.startswith("M42 ")]
+            for profile in profiles:
+                check_snapshot(profile)
+            row["instrumentation"] = "measured" if profiles else "not available"
             if profiles:
                 row["profile"] = profiles[-1]
             if not issues:
