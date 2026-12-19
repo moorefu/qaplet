@@ -10,7 +10,9 @@ const [role, scenario, port] = process.argv.slice(2);
 const host = '127.0.0.1';
 const path = '/interop';
 const protocol = 'echo.v1';
-const options = {perMessageDeflate:false, maxPayload:4096};
+const large = scenario === 'large-binary';
+const largeSize = 70 * 1024;
+const options = {perMessageDeflate:false, maxPayload:large ? largeSize : 4096};
 const client = role === 'client';
 const remote = client ? 'server' : 'client';
 const immediate = scenario === 'close';
@@ -26,7 +28,7 @@ function check(ok, what) {
   if (!ok) throw new Error(role + ' ' + what);
 }
 check(client || role === 'server', 'role');
-check(immediate || scenario === 'exchange' || refused || noProtocol || split, 'scenario');
+check(immediate || scenario === 'exchange' || large || refused || noProtocol || split, 'scenario');
 
 // Keep the stack even when a failed event callback stops stdout delivery.
 process.on('uncaughtExceptionMonitor', error => {
@@ -184,7 +186,40 @@ function splitFrame(ws, resolve, reject) {
   else start();
 }
 
-const connected = split ? splitFrame : exchange;
+function largeBinary(ws, resolve, reject) {
+  // One uncompressed FIN frame per direction, using the 64-bit length field.
+  function payload(sender) {
+    const data = Buffer.alloc(largeSize);
+    for (let i = 0; i < data.length; ++i) data[i] = (i ^ (i >>> 8) ^ sender.charCodeAt(0)) & 255;
+    return data;
+  }
+  let received = false;
+  ws.on('error', reject);
+  ws.on('message', (data, isBinary) => {
+    check(!received && isBinary && Buffer.isBuffer(data) && data.equals(payload(remote)),
+          'large binary bytes');
+    received = true;
+    trace.push('binary ' + data.length);
+    if (client) ws.close(code, reason);
+    else ws.send(payload(role));
+  });
+  ws.on('close', (status, detail) => {
+    check(received && ws.readyState === WebSocket.CLOSED && status === code &&
+          Buffer.isBuffer(detail) && detail.toString() === reason, 'large close ' + status);
+    trace.push('close ' + status);
+    resolve();
+  });
+  function start() {
+    check(ws.protocol === protocol && ws.readyState === WebSocket.OPEN &&
+          ws.extensions === '', 'negotiation');
+    trace.push('open');
+    if (client) ws.send(payload(role));
+  }
+  if (client) ws.once('open', start);
+  else start();
+}
+
+const connected = large ? largeBinary : split ? splitFrame : exchange;
 if (client) {
   check(/^[1-9]\d{0,4}$/.test(port) && Number(port) <= 65535, 'port');
   await new Promise((resolve, reject) => {
