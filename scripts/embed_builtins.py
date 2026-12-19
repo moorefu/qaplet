@@ -229,7 +229,7 @@ def network_header(dest, root=ROOT):
         parts.append('};')
         fields = list(item['modules'])
         if key == 'http':
-            fields.extend(['fetch', 'Headers', 'Request', 'Response'])
+            fields.extend(['fetch', 'Headers', 'Request', 'Response', 'EventSource'])
         parts.append(f'static const char *const {key}_fields[] = {{' +
                      ', '.join(map(json.dumps, fields)) + '};')
         parts.append(f'static const builtin_factory {key}_spec = {{\n'
