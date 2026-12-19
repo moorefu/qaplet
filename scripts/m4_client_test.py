@@ -9,12 +9,12 @@ import os
 from pathlib import Path
 import shutil
 import ssl
-import subprocess
 import tempfile
 import threading
 import time
 
 from m4_tls_test import credentials, BODY
+from network_process import run_child
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -136,7 +136,7 @@ def server(work, version=None, files=None, *, leaf='leaf.pem', protocol='http/1.
 def invoke(root, exe, *args, ok=True, timeout=20):
     cmd = [] if os.name == 'nt' else ['/bin/bash']
     start = time.monotonic()
-    p = subprocess.run([*cmd, str(exe), *args], cwd=root, capture_output=True, timeout=timeout)
+    p = run_child([*cmd, str(exe), *args], cwd=root, timeout=timeout)
     print(exe.name, *args, p.returncode, round(time.monotonic()-start, 3),
           p.stdout.decode(errors='replace').strip(), p.stderr.decode(errors='replace').strip(), flush=True)
     if (ok and p.returncode) or (not ok and p.returncode != 1):
@@ -150,9 +150,9 @@ def invoke(root, exe, *args, ok=True, timeout=20):
 def suite(tool, root):
     credentials(root)
     # Same verified issuer, key, hostname and usage, with a validity period in the past.
-    subprocess.run(['openssl', 'x509', '-req', '-in', 'leaf.csr', '-CA', 'issuer.pem',
-                    '-CAkey', 'issuer.key', '-set_serial', '2', '-out', 'expired.pem',
-                    '-days', '-1', '-extfile', 'ext'], cwd=root, check=True, capture_output=True)
+    run_child(['openssl', 'x509', '-req', '-in', 'leaf.csr', '-CA', 'issuer.pem',
+               '-CAkey', 'issuer.key', '-set_serial', '2', '-out', 'expired.pem',
+               '-days', '-1', '-extfile', 'ext'], cwd=root, check=True, timeout=20)
     fixtures = ROOT / 'tests/fixtures/network'
     for name, receipt in [('read-ownership', b'read ownership ok'), ('clone-event', b'request and event ok')]:
         result = invoke(root, tool, 'run', '--compat=node', fixtures / (name + '.mjs'))
@@ -160,6 +160,7 @@ def suite(tool, root):
             raise RuntimeError('Missing receipt for ' + name)
     for version in [None, ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3]:
         with server(root, version) as base:
+            print('Transport', version.name if version else 'plain', flush=True)
             ca = ['issuer.pem'] if version else []
             args = ['run', '--compat=node', fixtures / 'client.mjs', '--', base]
             data = invoke(root, tool, *args, *ca)

@@ -7,10 +7,11 @@ import hashlib
 import os
 import socket
 import ssl
-import subprocess
 import tempfile
 import threading
 import time
+
+from network_process import run_child
 
 REQUEST = b"GET /hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
 BODY = b'{"message":"hello, Qaplet"}'
@@ -19,7 +20,7 @@ REPLY = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % 
 
 def credentials(root):
     def run(*args):
-        subprocess.run(["openssl", *args], cwd=root, check=True, capture_output=True)
+        run_child(["openssl", *args], cwd=root, check=True, timeout=20)
     key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"]
     for name in ["issuer", "untrusted"]:
         run("req", "-x509", *key, "-keyout", name + ".key", "-out", name + ".pem",
@@ -83,9 +84,9 @@ def exercise(root, exe, version, mode, name="localhost", issuer="issuer", chacha
         thread = threading.Thread(target=serve)
         thread.start()
         cmd = [str(exe)] if os.name == "nt" else ["/bin/bash", str(exe)]
-        proc = subprocess.run([*cmd, str(port), issuer + ".pem", name, mode,
-                               *([digest] if digest else [])],
-                              cwd=root, capture_output=True, timeout=10)
+        proc = run_child([*cmd, str(port), issuer + ".pem", name, mode,
+                          *([digest] if digest else [])],
+                         cwd=root, timeout=10)
         thread.join(6)
     print(version.name, mode, name, issuer, proc.stdout.split(b"\n")[0], flush=True)
     # This private APE uses the Cosmopolitan CRT directly. On Windows the
