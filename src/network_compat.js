@@ -91,12 +91,38 @@
   }
 
   const wrap = Buffer.from;
-  crypto.randomBytes = function randomBytes(size) {
-    if (arguments.length !== 1 || typeof size !== 'number') throw new TypeError('Expected size only');
-    if (!Number.isInteger(size) || size < 0 || size > 4096) throw new RangeError('Random byte limit');
+  const isInteger = Number.isInteger;
+  const U8 = Uint8Array, typed = Object.getPrototypeOf(U8.prototype);
+  const readView = key => Function.prototype.call.bind(Object.getOwnPropertyDescriptor(typed, key).get);
+  const viewTag = readView(Symbol.toStringTag), viewLength = readView('length');
+  const copyBytes = Function.prototype.call.bind(U8.prototype.set);
+  const entropyLimit = 4096;
+  function randomBlock(size) {
     const result = new Backing(size);
     if (size) entropy(result);
-    return wrap(result);
+    return result;
+  }
+  crypto.randomBytes = function randomBytes(size) {
+    if (arguments.length !== 1 || typeof size !== 'number') throw new TypeError('Expected size only');
+    if (!isInteger(size) || size < 0 || size > entropyLimit) throw new RangeError('Random byte limit');
+    return wrap(randomBlock(size));
+  };
+  crypto.randomFillSync = function randomFillSync(buffer, offset = 0, size) {
+    if (arguments.length > 3 || viewTag(buffer) !== 'Uint8Array')
+      throw new TypeError('Expected a Buffer or Uint8Array and optional offset and size');
+    const length = viewLength(buffer);
+    if (typeof offset !== 'number' || (size !== undefined && typeof size !== 'number'))
+      throw new TypeError('Expected numeric offset and size');
+    if (size === undefined) size = length - offset;
+    if (!isInteger(offset) || offset < 0 || !isInteger(size) || size < 0 ||
+        size > 2 * entropyLimit || size > length - offset)
+      throw new RangeError('Random fill range');
+    // Stage both blocks before mutation so provider failure leaves the view untouched.
+    const first = new U8(randomBlock(size > entropyLimit ? entropyLimit : size));
+    const second = size > entropyLimit ? new U8(randomBlock(size - entropyLimit)) : null;
+    copyBytes(buffer, first, offset);
+    if (second) copyBytes(buffer, second, offset + entropyLimit);
+    return buffer;
   };
   Buffer.compare = function compare(left, right) {
     if (!(left instanceof Uint8Array) || !(right instanceof Uint8Array))

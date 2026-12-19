@@ -5,7 +5,7 @@
 #if defined(QAPLET_M4_TLS) && defined(QAPLET_PSA_PROVIDER) && \
     defined(QAPLET_NODE_CRYPTO) && defined(QAPLET_TCP_M2)
 #define WIDE_HASHES 1
-#define HASH_LABEL "SHA-2"
+#define HASH_LABEL "Hash"
 #else
 #define WIDE_HASHES 0
 #define HASH_LABEL "SHA-256"
@@ -33,7 +33,7 @@ static JSValue start(JSContext *c, JSValueConst self, int argc, JSValueConst *ar
     if (!WIDE_HASHES || !JS_IsString(argv[0]))
       return JS_ThrowTypeError(c, "Invalid hash width");
     if (JS_ToInt32(c, &bits, argv[0])) return JS_EXCEPTION;
-    if (bits != 384 && bits != 512)
+    if (bits != 160 && bits != 384 && bits != 512)
       return JS_ThrowTypeError(c, "Invalid hash width");
   }
   JSValue token = JS_NewObjectProtoClass(c, JS_NULL, hash_class);
@@ -116,7 +116,8 @@ static int initialize(JSContext *c, JSModuleDef *m) {
     }
   }
 #ifdef QAPLET_M4_TLS
-  if (qaplet_node_builtin_set_export(c, m, value, "randomBytes") < 0) {
+  if (qaplet_node_builtin_set_export(c, m, value, "randomBytes") < 0 ||
+      qaplet_node_builtin_set_export(c, m, value, "randomFillSync") < 0) {
     JS_FreeValue(c, value);
     return -1;
   }
@@ -130,7 +131,8 @@ JSModuleDef *qaplet_node_crypto_load(qaplet_runtime *r, const char *name) {
   for (size_t i = 0; i < crypto_factory.export_count; ++i)
     if (JS_AddModuleExport(r->context, m, crypto_factory.exports[i]) < 0) return NULL;
 #ifdef QAPLET_M4_TLS
-  if (JS_AddModuleExport(r->context, m, "randomBytes") < 0) return NULL;
+  if (JS_AddModuleExport(r->context, m, "randomBytes") < 0 ||
+      JS_AddModuleExport(r->context, m, "randomFillSync") < 0) return NULL;
 #endif
   if (JS_AddModuleExport(r->context, m, "default") < 0) return NULL;
   return m;
