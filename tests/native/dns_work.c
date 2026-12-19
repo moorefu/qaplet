@@ -338,6 +338,13 @@ int main(void) {
   uint64_t rejected = 0;
   CHECK(lookup(runtime, "::1", 6, callback, &rejected) == QAPLET_RESOURCE_LIMIT && !rejected);
   ledger(runtime, 2);
+  /* A full worker and queue in one Runtime cannot reserve or strand a
+   * second Runtime's operation slots or prevent independent teardown. */
+  qaplet_runtime *other = create(1, 0);
+  ledger(other, 0);
+  CHECK(qaplet_native_work_prepare(other) == QAPLET_OK);
+  finish(other);
+  ledger(runtime, 2);
   expected_cancel_frees = frees; /* The queued request never ran. */
   qaplet_native_work_cancel(runtime, id);
   qaplet_native_work_cancel(runtime, id);

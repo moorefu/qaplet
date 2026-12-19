@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: MIT */
+#if defined(QAPLET_M4_TLS) && !defined(_COSMO_SOURCE)
+#define _COSMO_SOURCE 1
+#endif
 #include "runtime_internal.h"
 #include "node_checkpoints.h"
 #include "node_abort.h"
