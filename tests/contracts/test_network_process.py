@@ -65,6 +65,41 @@ sys.exit(7)
         self.assertEqual(proc.stdout, b'\xff' * 131072)
         self.assertEqual(proc.stderr, b'\xfe' * 131072)
 
+    def test_nested_child_at_combined_limit(self):
+        script = """
+import subprocess, sys
+sys.path.insert(0, 'scripts')
+from network_process import run_child
+child = ("import os, sys; os.write(1, b'x' * 131072); "
+         "os.write(2, b'y' * 131072); sys.exit(7)")
+try:
+    run_child([sys.executable, '-c', child], cwd='.', timeout=4, check=True)
+except subprocess.CalledProcessError as error:
+    print(error.returncode, error.stdout == b'x' * 131072, error.stderr == b'y' * 131072)
+"""
+        result = capture([sys.executable, '-c', script], timeout=7)
+        self.assertEqual(result['exit'], 0, result['output'])
+        self.assertEqual(result['output'].strip(), '7 True True')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux nested child reaping')
+    def test_nested_deadline_reaps_child_after_pipe_eof(self):
+        script = """
+import os, subprocess, sys
+sys.path.insert(0, 'scripts')
+from network_process import run_child
+child = "import os, time; os.close(1); os.close(2); time.sleep(10)"
+try:
+    run_child([sys.executable, '-c', child], cwd='.', timeout=1)
+except subprocess.TimeoutExpired:
+    try:
+        os.waitpid(-1, os.WNOHANG)
+    except ChildProcessError:
+        print('reaped')
+"""
+        result = capture([sys.executable, '-c', script], timeout=5)
+        self.assertEqual(result['exit'], 0, result['output'])
+        self.assertEqual(result['output'].strip(), 'reaped')
+
     def test_nested_child_exceeds_combined_limit_before_exit(self):
         # Keep the outer probe quiet so only the inner supervisor can catch this.
         script = """
@@ -106,6 +141,15 @@ except ValueError as error:
             self.assertLess(time.monotonic() - start, timeout + 3)
             with socket.socket() as listener:
                 listener.bind(('127.0.0.1', int(port.read_text(encoding='ascii'))))
+
+    def test_outer_deadline_stops_nested_worker(self):
+        suite = """
+import os, sys
+sys.path.insert(0, 'scripts')
+from network_process import run_child
+run_child([sys.executable, '-c', os.environ['PROBE_WORKER']], cwd='.', timeout=10)
+"""
+        self.assert_worker_stopped([sys.executable, '-c', suite], 1)
 
     def test_exited_parent_leaves_inherited_pipe(self):
         leader = ("import os, subprocess, sys; "
