@@ -7,20 +7,26 @@ consumed identical bytes through 512. No release, endurance or other host claim.
 
 | Live TCP | APE cap | Linux p50 / p95 µs | Windows p50 / p95 µs | Linux close + retire ms | Windows close + retire ms |
 |---:|---:|---:|---:|---:|---:|
-|64|64|543 / 651|591 / 826|0.84 + 2.71|0.85 + 8.79|
-|128|256|390 / 608|642 / 897|1.60 + 2.87|1.57 + 2.14|
-|256|256|452 / 738|619 / 975|3.49 + 2.58|3.18 + 20.13|
-|512|512|592 / 802|738 / 907|6.57 + 4.71|6.71 + 22.76|
-|1024|4096|1109 / 1539|—|13.09 + 12.95|—|
-|4096|4096|2365 / 2921|—|85.24 + 52.34|—|
+|64|64|317 / 449|523 / 658|0.80 + 2.50|0.76 + 4.62|
+|128|256|352 / 485|505 / 794|1.53 + 2.86|1.65 + 11.52|
+|256|256|331 / 402|558 / 705|2.90 + 2.60|3.09 + 13.07|
+|512|512|368 / 586|806 / 1153|6.38 + 4.91|7.03 + 15.75|
+|1024|4096|673 / 910|—|14.22 + 10.98|—|
+|4096|4096|1191 / 1704|—|81.49 + 50.52|—|
 
 Sequential numeric connects, auto backend, one sparse echo on the last
 socket at a time. Peer wall RTT includes TCP, scheduling and JS. Three warmups
-then 21 samples, nearest-rank p95. Compiles overlapped some trials. These
+then 21 samples, nearest-rank p95. Some host runs overlapped. These
 short samples cannot establish a speedup or all-active throughput. Child CPU
 during each 500 ms idle sample was below counter resolution. At 4096, opening
-took 1533 ms. Peer accepts matched networkSockets throughout the table.
-Each full profile rejected one extra connection with RangeError: socket limit.
+took 1355 ms. Peer accepts matched networkSockets throughout the table.
+At all seven full-profile points the extra connect failed with an actual
+`RangeError` whose message was exactly `socket limit`. A pass verifies this
+observable rejection. The socket count check and TCP resource failures share
+that message in [socket_open](../../src/net_socket.c). The public snapshot
+cannot rule out native handle or reactor registration exhaustion, so the
+report records `rejectionCause` as `unproven`. Below cap the fixture skips
+the extra attempt and records a null cause.
 All JS closes settled with the full census still present. Subsequent 2 ms
 timer checks observed zero sockets and queued bytes. The last two columns
 separate those intervals. Held minus retired nativeBytes was 216 B/socket,
@@ -48,8 +54,10 @@ excluding engine heap, retained pools, OS memory and stack arrays.
 
 ## Local evidence and replay
 
-Under `out/m43/capacity`, read `summary.json` in `{linux,windows}-64`,
-`final-{linux,windows}-{256,512}` and `large-linux-4096`. Negative controls
+Under `out/m43/capacity`, read `summary.json` in
+`strict-linux-{64,256,512,4096}` and `strict2-windows-{64,256,512}`.
+The initial sandboxed `strict-windows-64` timed out with zero accepts and
+is excluded. Windows reruns ran outside the sandbox. Earlier negative controls
 are `control-{linux,windows}-256`, `{linux,windows}-256` and `final-linux-4096`.
 The successful APE SHA-256 values are
 
