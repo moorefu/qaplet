@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {randomBytes} from 'node:crypto';
-import {METHODS} from 'node:http';
+import {METHODS, STATUS_CODES} from 'node:http';
 import a from 'node:assert';
 import strict, {strictEqual} from 'node:assert/strict';
 import * as z from 'node:zlib';
@@ -204,4 +204,7 @@ strictEqual(decoder.write(firstBytes.subarray(1, 6)), '\ufeff');
 firstBytes.fill(0);
 strictEqual(decoder.end(new Uint8Array([0x98, 0x80])), '\u{1f600}');
 strictEqual(decoder.end(Buffer.from([0xe2, 0x82])), '\ufffd');
-strictEqual(decoder.end(Buffer.from('ok')), 'ok');
+strictEqual(decoder.end(Buffer.from('ok')), 'ok');strictEqual(STATUS_CODES[101], 'Switching Protocols');
+strictEqual(STATUS_CODES[400], 'Bad Request');
+strictEqual(STATUS_CODES[503], 'Service Unavailable');
+strictEqual(STATUS_CODES[599], undefined);
