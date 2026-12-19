@@ -164,9 +164,10 @@ async function delayedReader({clientSide, head, finishWriting, endFirst, discard
       if (received.length) socket.unshift(received);
       if (endFirst) socket.unshift(Buffer.from('prefix'));
       socket.on('error', reject);
-      let ended = false;
+      let ended = false, resumed = false;
       socket.once('end', () => {
         ended = true;
+        if (discard) check(resumed, 'EOF before delayed resume');
         const prefix = Buffer.from(endFirst ? 'prefix' : '');
         check(discard ? !raw.length : Buffer.concat(raw).equals(Buffer.concat([prefix, head, tail])),
               'data before EOF on ' + (clientSide ? 'client' : 'server') + ' head=' + head.length);
@@ -179,7 +180,12 @@ async function delayedReader({clientSide, head, finishWriting, endFirst, discard
       });
       if (finishWriting) socket.end();
       peer.end(tail);
-      setTimeout(() => discard ? socket.resume() : socket.on('data', chunk => raw.push(chunk)), 30);
+      setTimeout(() => {
+        if (discard) {
+          resumed = true;
+          socket.resume();
+        } else socket.on('data', chunk => raw.push(chunk));
+      }, 30);
     }
     if (clientSide) {
       const req = http.get({host, port, headers, agent:false}, unexpected);

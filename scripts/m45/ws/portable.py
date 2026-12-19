@@ -11,7 +11,7 @@ import check
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(check.ROOT / "scripts"))
-from node_oracle import oracle_binary
+from node_oracle import measured_host, oracle_binary, require_native_host
 from application import application, read
 from run import LOADER, digest, materialize, save
 
@@ -31,6 +31,7 @@ def main():
     args = parser.parse_args()
     lock = read(check.ROOT / "toolchains/node-oracle.lock.json")
     target = {"linux": "linux-x64", "win32": "win-x64"}[sys.platform]
+    require_native_host(measured_host(), target)
     cache = args.cache.parents[1] / "node-oracle" / lock["version"]
     expected, _, node_id = oracle_binary(cache, target, lock)
     if args.node != expected or digest(args.node) != node_id["sha256"]:
