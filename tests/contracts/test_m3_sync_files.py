@@ -17,6 +17,7 @@ from input_fixtures import oracle_supplier_fixture
 from m3_native_matrix import (Originals, TARGETS, catalog, collect_oracle, recorded_path,
                               replay_target_oracle)
 import m3_sync_files
+import sdk
 from m3_sync_files import preflight_capture
 from workflow_support import identity, write_json
 
@@ -31,6 +32,19 @@ class SyncFileCatalog(unittest.TestCase):
                 self.assertEqual(case['source'], f'tests/fixtures/node-fs/{stem}.mjs')
                 self.assertEqual(case['route']['cases'], [case_id])
                 self.assertEqual(set(case['applicable']), set(TARGETS))
+
+    def test_fsync_requires_real_oracle_side_effects_on_every_native_target(self):
+        case = catalog()['cases']['fsync']
+        self.assertEqual(set(case['applicable']), set(TARGETS))
+        self.assertEqual(case['source'], 'tests/fixtures/node-fsync/main.mjs')
+        self.assertEqual(case['route'], {'suite': m3_sync_files.SUITE, 'cases': ['fsync']})
+
+        suite = ROOT / m3_sync_files.SUITE
+        fixtures = json.loads(suite.read_bytes())['cases']
+        self.assertEqual(next(c for c in fixtures if c['id'] == 'fsync')['files'], ['qaplet-fsync.tmp'])
+        for spec in fixtures:
+            source = (suite.parent / spec['fixture']).resolve().relative_to(ROOT).as_posix()
+            self.assertEqual(sdk.RECIPE.count(source), 1, source)
 
     def test_windows_flags_are_native_and_unsupported_extensions_are_product_only(self):
         inventory = catalog()['cases']
@@ -153,16 +167,17 @@ class SyncFileCatalog(unittest.TestCase):
                     derived_options.write_bytes(proper)
                     option_row['fixture'] = identity(derived_options)
 
+                    numeric = next(row for row in receipt['cases'] if row['id'] == '26-numeric-flags')
                     outside = root / (target + '.mjs')
                     outside.write_bytes(expected.read_bytes())
                     with self.assertRaisesRegex(ValueError, 'redirected'):
                         replay(Originals([f'{expected}={outside}']))
                     expected.write_bytes(expected.read_bytes().replace(b'append:8}', b'append:9}', 1))
-                    receipt['cases'][-1]['fixture'] = identity(expected)
+                    numeric['fixture'] = identity(expected)
                     with self.assertRaisesRegex(ValueError, 'differs from its fixed derivation'):
                         replay(Originals([]))
                     expected.write_bytes(outside.read_bytes() + b' ')
-                    receipt['cases'][-1]['fixture'] = identity(expected)
+                    numeric['fixture'] = identity(expected)
                     with self.assertRaisesRegex(ValueError, 'byte length'):
                         replay(Originals([]))
         self.assertEqual(source.read_bytes(), original)

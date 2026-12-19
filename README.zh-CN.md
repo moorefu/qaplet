@@ -2,6 +2,14 @@
 
 [English](README.md) · 简体中文
 
+## [开发者体验预览 · v0.2.0-alpha.2](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.2)
+
+[下载开发包](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.2/qaplet-0.2.0-alpha.2.zip) · [SHA256SUMS](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.2/SHA256SUMS)
+
+单文件工具支持从本地源码和锁定输入离线生成应用。解压后执行 `./qaplet.com verify commander.qjb`。Linux 需启用 IPv4 回环并先运行 `chmod +x *.com`。
+
+[Alpha.3 开发构建](docs/development/embedded-builtins.md) 可选启用 Node 模式的增量 SHA-256。覆盖 UTF-8 字符串、Buffer、Uint8Array 输入和十六进制或 Buffer 输出。已发行开发包与默认 SDK 未启用此能力。
+
 ## Portable Application Preview · [v0.2.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.1)
 
 [qaplet-0.2.0-alpha.1.zip](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.1/qaplet-0.2.0-alpha.1.zip) · [SHA256SUMS](https://github.com/moorefu/qaplet/releases/download/v0.2.0-alpha.1/SHA256SUMS) · [离线构建与部署](docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md)

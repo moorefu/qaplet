@@ -2,6 +2,7 @@
 """Build hosts on Ubuntu or embed a trusted QJB on Windows or Linux."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -17,7 +18,6 @@ def npm_header(cache, dest):
     """Turn the verified M3 originals into a bounded offline lookup table."""
     import gzip
     import io
-    import json
     import tarfile
     import npm_inputs
     from qjb_zip import validate_path
@@ -82,7 +82,107 @@ def template_header(host, dest):
                     f"{{{len(data)}, {offset}, {count}, {{{{{digest}}}}}}};\n", encoding="ascii")
 
 
-def build(output):
+def add_installer_capabilities(matrix):
+    import capabilities
+
+    modules = {
+        "qaplet:fs": ("fs", "Local host paths only. File replacement is separate from directory sync. "
+                      "Recursive copy requires a fresh destination."),
+        "qaplet:compression": ("codec", "Synchronous gzip and gunzip, XZ decode only. "
+                               "Output limited to 256 MiB. File output requires a new destination."),
+        "qaplet:archive": ("archive", "Restricted ZIP, TAR, tar.gz and tar.xz. Extraction requires a trusted "
+                           "SHA-256 and a new directory. TAR symlinks require explicit opt-in."),
+    }
+
+    def entry(module, dimension, path, shape, difference, *, declaration="", platform="all", status="partial"):
+        case = "installer-" + modules[module][0]
+        matrix["entries"].append(dict(
+            id="-".join(filter(None, (case, dimension, path))), module=module, dimension=dimension, path=path,
+            modes=["node"], profiles=[matrix["profile"]], platforms=[platform], status=status,
+            execution="not_run", shape=shape, callable=shape == "function", declaration=declaration,
+            cases=[case], evidence=[], difference=difference))
+
+    for module, (fixture, limits) in modules.items():
+        matrix["builtins"].append(dict(id=module, bare=False, registered=True, provider="installer"))
+        matrix["cases"].append(dict(id="installer-" + fixture, source=f"tests/fixtures/installer/{fixture}.mjs",
+                                    seam=limits))
+        entry(module, "module", "", "module", "Installer only. Node-mode ESM import by exact name. " + limits)
+    for module, name, shape, declaration in capabilities.installer_exports():
+        entry(module, "export", name, shape, modules[module][1], declaration=declaration)
+    entry("qaplet:fs", "platform", "syncDirectorySync", "profile",
+          "Windows directory sync throws ENOTSUP.", platform="win-x64", status="unsupported")
+    entry("qaplet:fs", "platform", "symlinkSync", "profile",
+          "Windows file links only. Without Developer Mode or privilege, creation can fail with EPERM. "
+          "This also limits cpSync when copying links.", platform="win-x64")
+    entry("qaplet:fs", "platform", "chmodSync", "profile",
+          "Windows cannot preserve full POSIX mode bits.", platform="win-x64")
+    entry("qaplet:archive", "platform", "extractSync.allowSymlinks", "profile",
+          "Windows can inspect permitted TAR links but cannot extract symlinks.",
+          platform="win-x64", status="unsupported")
+    entry("qaplet:archive", "platform", "extractSync.mode", "profile",
+          "Windows extraction does not restore POSIX executable bits.", platform="win-x64")
+
+
+def crypto_headers(work, *, installer=False):
+    """Generate a separate portable capability identity. The SDK stays unchanged."""
+    import capabilities
+    matrix = json.loads((ROOT / "compat/matrix.json").read_bytes())
+    matrix["identity"]["version"] = "0.2.0-alpha.3-dev"
+    crypto = next(b for b in matrix["builtins"] if b["id"] == "node:crypto")
+    crypto.update(registered=True, provider="crypto")
+    for name, (shape, declaration) in capabilities.CRYPTO_EXPORTS.items():
+        matrix["entries"].append(dict(
+            id="crypto-" + name, module="node:crypto", dimension="export", path=name,
+            modes=["node"], profiles=["qaplet-node-initial"], platforms=["all"],
+            status="partial", execution="not_run", shape=shape, callable=shape == "function",
+            declaration=declaration, cases=["crypto-stream", "crypto-vectors", "crypto-subset"], evidence=[],
+            difference="Portable opt-in only. SHA-256, UTF-8 strings, Buffer or Uint8Array input, hex or Buffer output. "
+                       "Detached views rejected. After digest, TypeError instead of Node Error."))
+    if installer:
+        add_installer_capabilities(matrix)
+    raw = json.dumps(matrix, ensure_ascii=True, separators=(",", ":")).encode()
+    generated = capabilities.outputs(capabilities.validate(matrix, node_crypto=True, installer=installer), raw)
+    (work / "matrix.json").write_bytes(raw)
+    for header in ("capabilities_generated.h", "version_generated.h"):
+        (work / header).write_bytes(generated["src/" + header].encode())
+    declarations = [
+        "// Opt-in portable build. Include types/node-buffer.d.ts.",
+        "interface QapletSHA256 {",
+        '  update(data: string | Uint8Array, encoding?: "utf8" | "utf-8"): this;',
+        '  digest(): QapletBuffer;',
+        '  digest(encoding: "hex"): string;',
+        "}",
+    ]
+    for name in ("node:crypto", "crypto"):
+        declarations.extend([
+            'declare module "' + name + '" {',
+            '  export const createHash: ' + capabilities.CRYPTO_EXPORTS["createHash"][1] + ';',
+            '  const crypto: ' + capabilities.CRYPTO_EXPORTS["default"][1] + ';',
+            '  export default crypto;',
+            '}',
+        ])
+    (work / "node-crypto.d.ts").write_bytes(("\n".join(declarations) + "\n").encode())
+    from embed_builtins import generate
+    generate(check=True)
+
+
+def check_factory(report, logs, compiler, flags, archive, work, env, output, libraries):
+    """Link the fault-injection fixture only into a separate test executable."""
+    probe = work / "builtin-factory.com"
+    ape.run(report, logs, "factory-test-link",
+            [compiler, *flags, "-D_COSMO_SOURCE", "-include", "stdbool.h",
+             ROOT / "tests/native/builtin_factory.c", archive,
+             "-Wl,--wrap=js_mallocz", "-Wl,--wrap=js_free_rt",
+             "-Wl,--wrap=JS_NewArrayBufferCopy",
+             *libraries, "-lm", "-lpthread", "-o", probe], 90, work, env)
+    ape.run(report, logs, "factory-test", ["/bin/bash", probe], 30, work, env)
+    shutil.copyfile(probe, output / probe.name)
+
+
+def build(output, *, node_crypto=False, check_builtins=False, installer=False):
+    node_crypto = node_crypto or installer
+    if check_builtins and not node_crypto:
+        raise ValueError("--check-builtins requires --node-crypto")
     import crypto_sha256
     import sdk
     from workflow_support import workspace
@@ -116,12 +216,38 @@ def build(output):
         sources.extend(engine / name for name in ape.SOURCES)
         sources.extend(ROOT / "src" / name for name in
                        ("qjb_build.c", "qjb_pack.c", "qjb_npm.c", "qjb_dependencies.c", "qjb_index.c", "qjb_mount.c", "qjb_app.c", "qjb_verify.c", "crypto_sha256.c"))
+        version = []
+        if node_crypto:
+            crypto_headers(work, installer=installer)
+            shutil.copyfile(work / "node-crypto.d.ts", output / "node-crypto.d.ts")
+            shutil.copyfile(work / "matrix.json", output / "matrix.json")
+            version = ["-include", str(work / "version_generated.h")]
+            flags.extend(["-DQAPLET_NODE_CRYPTO", "-I" + str(work)])
+            sources.append(ROOT / "src/node_crypto.c")
+        libraries = []
+        if installer:
+            import installer_deps
+            prefix = work / "installer"
+            manifest = installer_deps.prepare(cache, prefix)
+            (logs / "installer.json").write_text(json.dumps(manifest, indent=2) + "\n")
+            flags.extend(["-DQAPLET_INSTALLER", "-I" + str(prefix / "include")])
+            sources.extend(ROOT / "src" / name for name in
+                           ("installer.c", "install_fs.c", "install_codec.c", "install_archive.c"))
+            libraries = [str(prefix / "lib" / name) for name in ("libarchive.a", "liblzma.a")]
         vendor = crypto_sha256.VENDOR
         sources.extend(vendor / name for name in ("sha256.c", "zeroize.c", "notice.c"))
         objects = []
         for path in sources:
             obj = work / (path.stem + ".o")
             extra = ["-D_COSMO_SOURCE", "-I" + str(work)] if path.name == "qjb_npm.c" else []
+            if node_crypto and path.name == "capabilities.c":
+                extra = ["-include", str(work / "capabilities_generated.h")]
+            if node_crypto and path.name == "node_process.c":
+                extra = version
+            if node_crypto and path.name == "node_crypto.c":
+                extra = ["-D_COSMO_SOURCE", "-include", "stdbool.h"]
+            if installer and path.name.startswith("install"):
+                extra = ["-D_COSMO_SOURCE", "-DLIBARCHIVE_STATIC", "-include", "stdbool.h"]
             if path.parent == vendor or path.name in ("crypto_sha256.c", "qjb_verify.c"):
                 extra = ["-D_COSMO_SOURCE", "-include", "stdbool.h"]
             ape.run(report, logs, "compile-" + path.stem,
@@ -129,6 +255,8 @@ def build(output):
             objects.append(obj)
         archive = work / "runtime.a"
         ape.run(report, logs, "archive", [tree / "bin/cosmoar", "rcsD", archive, *objects], 120, work, env)
+        if check_builtins:
+            check_factory(report, logs, tree / "bin/cosmocc", flags, archive, work, env, output, libraries)
         for name, options in (("app-host", ["-DQAPLET_PORTABLE_APP"]), ("qaplet", ["-DQAPLET_BUILDER"])):
             if name == "qaplet":
                 template_header(output / "app-host.com", work / "qjb_template.h")
@@ -137,13 +265,13 @@ def build(output):
             binary = work / (name + ".com")
             ape.run(report, logs, "cli-" + name,
                     [tree / "bin/cosmocc", "-Os", "-DQAPLET_CLI_CONSOLE_BOOTSTRAP", "-DQAPLET_PORTABLE",
-                     *options, "-I" + str(ROOT / "include"), "-c", ROOT / "src/cli.c", "-o", obj],
+                     *version, *options, "-I" + str(ROOT / "include"), "-c", ROOT / "src/cli.c", "-o", obj],
                     90, work, env)
             link_tmp = work / (name + "-link")
             link_tmp.mkdir()
             ape.link_portable(args, report, logs, tree, helpers, name, [obj, archive], binary, work,
                               dict(env, TMPDIR=str(link_tmp)),
-                              libraries=("-Wl,--wrap=WinMain", "-lm", "-lpthread"))
+                              libraries=("-Wl,--wrap=WinMain", *libraries, "-lm", "-lpthread"))
             ape.headers(binary, ())
             for arch, suffix in (("x86_64", "*.com.dbg.map"), ("aarch64", "*.aarch64.elf.map")):
                 maps = list(link_tmp.glob(suffix))
@@ -170,6 +298,10 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     if (ROOT / "src/qjb_app.c").is_file():
         producer = commands.add_parser("build", help="Build both hosts with pinned inputs from .cache")
+        producer.add_argument("--installer", action="store_true", help="Include installer modules and Node crypto")
+        producer.add_argument("--node-crypto", action="store_true", help="Build the Alpha.3 SHA-256 experiment")
+        producer.add_argument("--check-builtins", action="store_true",
+                              help="Link and run the private --node-crypto factory test separately")
         producer.add_argument("-o", "--output", type=Path, required=True, help="New output directory")
     compiler = commands.add_parser("compile", help="Embed into the supplied trusted app-host.com")
     compiler.add_argument("package", type=Path)
@@ -178,7 +310,8 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "build":
-            build(args.output)
+            build(args.output, node_crypto=args.node_crypto, check_builtins=args.check_builtins,
+                  installer=args.installer)
         else:
             compile_app(args.host, args.package, args.output)
     except (OSError, RuntimeError, ValueError, qjb.QjbError, ape.BuildError) as exc:

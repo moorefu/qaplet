@@ -1,0 +1,116 @@
+Qaplet optional Installer | Cosmopolitan 5.1.0 zlib
+==================================================
+
+Provider         cosmocc-5.1.0.zip, asset 880037446
+SHA-256          5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69
+Release          https://github.com/jart/cosmopolitan/releases/tag/5.1.0
+Source reference 3b5cef4ad7a0c6b5e7517491d97eaeae9565278c
+
+The Installer uses the Cosmopolitan adaptation of zlib in libcosmo.a.
+Keep zlib-LICENSE.txt and LICENSE.chromium.txt with this notice. They
+reproduce third_party/zlib/LICENSE and LICENSE.chromium from the release
+source reference. The header and license identify 1.2.11. The linked
+credit below identifies 1.2.13. The two Chromium references name Google
+Inc. and Google LLC respectively and date from 2015. The linked credit
+dates from 2017. These records identify the provider and preserve its
+attributions. The exact source revision of the prebuilt code is unproven.
+
+Selected notices from the linked executables
+--------------------------------------------
+
+Cosmopolitan
+Copyright 2026 Justin Alexander Roberts Tunney
+
+Permission to use, copy, modify, and/or distribute this software for
+any purpose with or without fee is hereby granted, provided that the
+above copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL
+WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL
+DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR
+PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+
+zlib 1.2.13 (zlib License)
+Copyright 1995-2022 Jean-loup Gailly and Mark Adler
+Invented 1990 Phillip Walter Katz
+
+Chromium (BSD-3 License)
+Copyright 2017 The Chromium Authors
+
+Additional notices from the provider's zlib headers
+--------------------------------------------------
+These are the copyright blocks in the pinned include/third_party/zlib
+directory. Some belong to internal headers. Their inclusion here does
+not imply that the Installer compiled each header or used each feature.
+
+include/third_party/zlib/adler32_simd.inc
+
+/* adler32_simd.h
+ *
+ * Copyright 2017 The Chromium Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the Chromium source repository LICENSE file.
+ */
+
+include/third_party/zlib/chunkcopy.inc
+
+/* chunkcopy.h -- fast chunk copy and set operations
+ * Copyright (C) 2017 ARM, Inc.
+ * Copyright 2017 The Chromium Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the Chromium source repository LICENSE file.
+ */
+
+include/third_party/zlib/crc32_simd.inc
+
+/* crc32_simd.c
+ *
+ * Copyright 2017 The Chromium Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the Chromium source repository LICENSE file.
+ */
+
+include/third_party/zlib/gz/gzguts.inc
+
+/* gzguts.h -- zlib internal header definitions for gz* operations
+ * Copyright (C) 2004, 2005, 2010, 2011, 2012, 2013, 2016 Mark Adler
+ * For conditions of distribution and use, see copyright notice in zlib.h
+ */
+
+include/third_party/zlib/inffast_chunk.internal.h
+
+/* inffast_chunk.h -- header to use inffast_chunk.c
+ * Copyright (C) 1995-2003, 2010 Mark Adler
+ * Copyright (C) 2017 ARM, Inc.
+ * Copyright 2023 The Chromium Authors
+ * For conditions of distribution and use, see copyright notice in zlib.h
+ */
+
+include/third_party/zlib/inftrees.internal.h
+
+/* inftrees.h -- header to use inftrees.c
+ * Copyright (C) 1995-2005, 2010 Mark Adler
+ * For conditions of distribution and use, see copyright notice in zlib.h
+ */
+
+include/third_party/zlib/insert_string.inc
+
+/* insert_string.h
+ *
+ * Copyright 2019 The Chromium Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the Chromium source repository LICENSE file.
+ */
+
+include/third_party/zlib/slide_hash_simd.inc
+
+/* slide_hash_simd.h
+ *
+ * Copyright 2022 The Chromium Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the Chromium source repository LICENSE file.
+ */

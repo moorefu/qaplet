@@ -8,6 +8,7 @@
 #include "libc/nt/struct/byhandlefileinformation.h"
 #include "libc/fmt/wintime.internal.h"
 /* Exact locked thunks: files.h itself duplicates the SID authority tag. */
+extern bool32 FlushFileBuffers(int64_t);
 extern bool32 GetFileInformationByHandle(int64_t,struct NtByHandleFileInformation *);
 extern bool32 SetFileTime(int64_t,const struct NtFileTime *,const struct NtFileTime *,const struct NtFileTime *);
 #include "libc/nt/memory.h"
@@ -45,6 +46,9 @@ static int windows_error(file_error_origin *origin){
   __winerr();
   if(origin)*origin=(file_error_origin){.windows_error=raw,.observed=1,.windows_access_denied=raw==5};
   return errno;
+}
+static int windows_sync(file_record *f, file_error_origin *origin) {
+  return FlushFileBuffers(f->handle) ? 0 : windows_error(origin);
 }
 static int windows_status_error(NtStatus status,file_error_origin *origin){
   SetLastError(RtlNtStatusToDosError(status));
@@ -223,6 +227,7 @@ static file_error_origin windows_error_source(int error,file_error_origin origin
 static void reset_windows_open_error(void){}
 static file_error_origin windows_open_error(int error,file_error_origin origin){(void)error;return origin;}
 static int windows_error(file_error_origin *native){(void)native;return ENOSYS;}
+static int windows_sync(file_record *f,file_error_origin *origin){(void)f;(void)origin;return ENOSYS;}
 static int windows_extent(file_record *f,int64_t *size,file_error_origin *native){(void)f;(void)size;(void)native;errno=ENOSYS;return -1;}
 static int windows_stat(file_record *f,struct stat *st,file_error_origin *native){(void)f;(void)st;(void)native;errno=ENOSYS;return -1;}
 static int windows_open(qaplet_runtime *r,file_record *f,const char *path,unsigned mode,file_error_origin *native){(void)r;(void)f;(void)path;(void)mode;(void)native;errno=ENOSYS;return -1;}

@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef QAPLET_INSTALLER_H
+#define QAPLET_INSTALLER_H
+#include "runtime_internal.h"
+enum { INSTALL_TREE_LIMIT = 12000 };
+char *install_local_path(JSContext *, JSValueConst, int, size_t);
+int installer_index(const char *);
+qaplet_code installer_register(qaplet_runtime *);
+qaplet_code installer_init(qaplet_runtime *);
+void installer_release(qaplet_runtime *);
+JSModuleDef *installer_load(qaplet_runtime *, const char *);
+qaplet_code install_fs_init(qaplet_runtime *);
+qaplet_code install_codec_init(qaplet_runtime *);
+void install_fs_shutdown(qaplet_runtime *);
+typedef struct install_decoder install_decoder;
+install_decoder *install_decoder_open(qaplet_runtime *, int, size_t);
+const char *install_decoder_step(install_decoder *, const uint8_t *, size_t, int,
+                                 size_t *, const uint8_t **, size_t *, int *);
+void install_decoder_close(install_decoder *);
+#endif

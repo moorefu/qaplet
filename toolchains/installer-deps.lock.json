@@ -1,0 +1,22 @@
+{
+  "schema": "qaplet.installer-deps.v1",
+  "cosmocc_lock_sha256": "84398f056272acdbc2ab1159de0ae8213541a7efd6a8379c93fde85b0e1051bd",
+  "libarchive": {
+    "version": "3.8.11",
+    "url": "https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.gz",
+    "size_bytes": 9341028,
+    "sha256": "900fe9fc7237c2b04f090f3c3648de8fe597525771f5035016537ce2d667d12b"
+  },
+  "xz": {
+    "version": "5.8.5",
+    "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz",
+    "size_bytes": 3086994,
+    "sha256": "7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789"
+  },
+  "libraries": {
+    "lib/libarchive.a": "f55623afa770d987a48fa7b935c0327e31dd43e96bee57fc974bc3f621c7a6af",
+    "lib/.aarch64/libarchive.a": "2873294da22a16656cb2e3c4dc74500f3dce2ea6dc2c711bf07b44c2189f01cb",
+    "lib/liblzma.a": "642384cb5d97824bc12bddde9645d0bc62f87a0cbc918dc646f0d882164a62a2",
+    "lib/.aarch64/liblzma.a": "96e601ed79dfadf3f020519146dd9fb8ebc216540882a9a0ec080351944251f8"
+  }
+}

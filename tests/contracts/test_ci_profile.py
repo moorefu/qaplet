@@ -259,9 +259,27 @@ class Profile(unittest.TestCase):
             self.args.changed_paths.write_text(json.dumps([PREVIEW, path]), encoding="utf-8")
             mixed = ci_tiers.plan(self.args)
             self.assertTrue(mixed["run_full"] and mixed["run_crypto"])
-        for path in ("src/runtime.c", "src/modules.c", "src/cli.c", "src/node_files.c", "scripts/qjb_preview.py"):
+        for path in ("src/runtime.c", "src/modules.c", "src/cli.c", "src/node_files.c"):
             self.assertFalse(self.select(path, "pull_request")["run_crypto"], path)
         self.assertTrue(self.replay_plan(PREVIEW)["run_crypto"])
+
+    def test_installer_requires_both_consumers_and_verified_supply(self):
+        for path in ("src/install_archive.c", "scripts/qjb_preview.py", "scripts/capabilities.py",
+                     "scripts/installer_smoke.py", "tests/fixtures/node-fsync/data.txt",
+                     "examples/onedir-bootstrap/main.mjs", "toolchains/installer-deps.lock.json"):
+            plan = self.select(path, "pull_request")
+            self.assertTrue(plan["run_crypto"] and plan["run_installer"], path)
+            self.assertIn("engine", plan["m3_groups"].split(","))
+            targets = {row["target"] for row in plan["m3_matrix"]["include"]}
+            self.assertTrue({"linux-x64", "win-x64"} <= targets)
+            self.assertFalse(self.select(path, "push")["run_installer"])
+        for path in ("src/cli.c", "src/node_crypto.js", "README.md"):
+            self.assertFalse(self.select(path, "pull_request")["run_installer"])
+        plan = self.select("toolchains/installer-deps.lock.json", "pull_request")
+        self.assertEqual(plan["validation_profile"], "qualification")
+        jobs = self.jobs(plan)
+        with self.assertRaisesRegex(ValueError, "Missing Installer supply"):
+            self.gate(jobs)
 
     def targeted_evidence(self, plan, jobs):
         directory = self.args.event_json.parent / plan["plan_id"][:12]

@@ -29,7 +29,8 @@ enum file_operation {FILE_OPEN=0,FILE_READ=1,FILE_WRITE=2,FILE_CLOSE=3,
   FILE_STAT=16,FILE_LSTAT=17,FILE_MKDIR=18,FILE_RENAME=19,FILE_UNLINK=20,FILE_ACCESS=21,FILE_EXISTS=22,
   FILE_READDIR=23,FILE_MKDIR_RECURSIVE=24,FILE_RM=25,FILE_REALPATH=26,FILE_METADATA_ASYNC=27,
   FILE_STREAM_READ=28,FILE_STREAM_WRITE=29,FILE_STREAM_CLOSE=30,
-  FILE_IS_RESOURCE=31,FILE_RESOURCE_READ=32,FILE_RESOURCE_LIST=33,FILE_RESOURCE_STAT=34,FILE_RESOURCE_EXISTS=35,FILE_RESOURCE_OPEN=36};
+  FILE_IS_RESOURCE=31,FILE_RESOURCE_READ=32,FILE_RESOURCE_LIST=33,FILE_RESOURCE_STAT=34,FILE_RESOURCE_EXISTS=35,FILE_RESOURCE_OPEN=36,
+  FILE_FSYNC=37,FILE_FSYNC_ASYNC=38};
 typedef struct {
   uint32_t windows_error;
   int32_t ntstatus;
@@ -342,6 +343,20 @@ static int continue_io(qaplet_runtime *r,qaplet_work_context *work){
 
 static void transfer(qaplet_runtime *r,qaplet_work_context *work,file_io_request *request,unsigned char *data){
   file_record *f=request->file;
+  if (request->operation == FILE_FSYNC) {
+    request->origin = FILE_ERROR_ADAPTER;
+    if (f->uncertain) request->error = EBADF;
+    else if (f->resource) request->error = EROFS;
+    else {
+      request->origin = FILE_ERROR_NATIVE;
+      if (f->windows_flags) request->error = windows_sync(f, &request->origin);
+      else if (fsync(f->fd)) {
+        request->error = errno;
+        request->origin = windows_error_source(request->error, request->origin);
+      }
+    }
+    return;
+  }
   int writing=request->operation==FILE_WRITE;
   file_error_origin origin=FILE_ERROR_NATIVE;
   int64_t position=request->position;
@@ -393,6 +408,7 @@ static void transfer(qaplet_runtime *r,qaplet_work_context *work,file_io_request
 }
 
 static const char *file_syscall(int operation){
+  if(operation==FILE_FSYNC)return "fsync";
   if(operation==FILE_CLOSE)return "close";
   if(operation==FILE_STAT_ASYNC)return "fstat";
   return operation==FILE_READ ? "read" : "write";
@@ -439,7 +455,7 @@ static int file_io_result(qaplet_runtime *r,void *payload,JSValueConst destinati
     args[1]=file_stat_fields(c,(const void *)(request+1));
     if(JS_IsException(args[1]))return -1;
   }
-  if(request->operation!=FILE_CLOSE && request->operation!=FILE_STAT_ASYNC &&
+  if(request->operation!=FILE_CLOSE && request->operation!=FILE_FSYNC && request->operation!=FILE_STAT_ASYNC &&
      (JS_IsNull(args[0]) || (request->stream && request->transferred)))
     args[1]=JS_NewInt64(c,request->transferred);
   return 0;
@@ -909,10 +925,11 @@ static JSValue perform(JSContext *c,JSValueConst self,int argc,JSValueConst *arg
     return JS_NewInt32(c,file->token);
   }
   int32_t token;if(JS_ToInt32(c,&token,argv[1]))return JS_EXCEPTION;
-  int asynchronous=op>=FILE_READ_ASYNC;
+  int asynchronous=op>=FILE_READ_ASYNC && op!=FILE_FSYNC;
   int operation=asynchronous && op!=FILE_STAT_ASYNC ? op-FILE_READ_ASYNC+FILE_READ : op;
   int stream=op==FILE_STREAM_READ || op==FILE_STREAM_WRITE;
-  if(stream)operation=op==FILE_STREAM_READ ? FILE_READ : FILE_WRITE;
+  if(op==FILE_FSYNC_ASYNC)operation=FILE_FSYNC;
+  else if(stream)operation=op==FILE_STREAM_READ ? FILE_READ : FILE_WRITE;
   else if(op==FILE_STREAM_CLOSE)operation=FILE_CLOSE;
   const char *syscall=op==FILE_REMAINING ? (JS_ToBool(c,argv[2]) ? "read" : "fstat") : file_syscall(operation);
   file_record *f=find(s,token);if(!f)return os_error(c,EBADF,syscall,JS_UNDEFINED,FILE_ERROR_ADAPTER);
@@ -1015,7 +1032,7 @@ void qaplet_node_files_release(qaplet_runtime *r){qaplet_node_files_shutdown(r);
 JSValue qaplet_node_files_value(qaplet_runtime *r,const char *name){
   return JS_GetPropertyStr(r->context,r->node_files_value,!strcmp(name,"node:fs/promises") ? "promises" : "fs");
 }
-static const char *const names[]={"openSync","readSync","writeSync","closeSync","readFileSync","writeFileSync","appendFileSync",
+static const char *const names[]={"openSync","readSync","writeSync","closeSync","fsync","fsyncSync","readFileSync","writeFileSync","appendFileSync",
   "open","read","write","close","readFile","writeFile","appendFile","createReadStream","createWriteStream","ReadStream","WriteStream","promises",
   "stat","lstat","statSync","lstatSync","Stats","mkdir","mkdirSync","rename","renameSync","unlink","unlinkSync","access",
   "accessSync","existsSync","constants","readdir","readdirSync","Dirent","rm","rmSync","realpath","realpathSync",NULL};

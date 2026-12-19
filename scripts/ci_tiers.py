@@ -186,7 +186,7 @@ M3_GROUPS = ("engine", "modules", "files", "buffer-stream", "process", "terminal
 M3_TARGETS = ("linux-x64", "win-x64", "darwin-x64", "darwin-arm64", "linux-arm64")
 SDK_PLAN_ARGS = " --validation-profile \"${{ needs.tier-plan.outputs.validation_profile }}\" --plan-id \"${{ needs.tier-plan.outputs.plan_id }}\""
 PROFILE_OUTPUTS = ("validation_profile", "scope", "policy_version")
-M3_OUTPUTS = PROFILE_OUTPUTS + ("run_crypto", "plan_id", "m3_mode", "m3_matrix", "m3_groups")
+M3_OUTPUTS = PROFILE_OUTPUTS + ("run_crypto", "run_installer", "plan_id", "m3_mode", "m3_matrix", "m3_groups")
 TIER_OUTPUTS = PROFILE_OUTPUTS + ("m3_mode", "tier", "run_fast", "run_cross", "run_full", "run_cli", "write_cache",
                 "native_matrix", "cache_key", "workflow_scope", "plan_id")
 WINDOWS_PATHS = {"tests/native/sdk_process_winchild.c", "scripts/m2_process_pe.py",
@@ -346,9 +346,7 @@ def node_groups(path):
     return set()
 
 
-# The CI branch carries no product preview registration. A product that
-# opts in must also supply its builder, fixtures and exact launch contract.
-from ci_preview import INPUTS as CRYPTO_INPUTS, NATIVE as CRYPTO_NATIVE
+from ci_preview import INPUTS as CRYPTO_INPUTS, NATIVE as CRYPTO_NATIVE, installer_input
 
 
 def classify(paths):
@@ -519,6 +517,12 @@ def decision(args, event, commit, retained_base=None):
         risk, scopes, windows_only = 3, dict.fromkeys(scopes, True), False
         risks.append("added, deleted, renamed, type changed or empty diff")
         groups.update(("sdk", "engine"))
+    installer = (name == "pull_request" and any(map(installer_input, sensitive))) or (
+        manual and event["inputs"].get("tier") == "qualification")
+    if installer:
+        scopes["m0"] = True
+        groups.update(("engine", "applications"))
+        windows_only = False
     if replay:
         scopes["m0"] = True
         risk, windows_only = 3, False
@@ -619,7 +623,8 @@ def decision(args, event, commit, retained_base=None):
     result = {**policy,
             "inputs_sha256": {"toolchains/qaplet.lock.json": lock_digest,
                               **{path: identity(ROOT / path)["sha256"] for path in workflows if (ROOT / path).is_file()}}, "schema_version": 1, "report_kind": "ci-tier-plan", "status": "pass",
-            "run_crypto": name == "pull_request" and bool((CRYPTO_INPUTS | CRYPTO_NATIVE).intersection(paths)),
+            "run_installer": installer,
+            "run_crypto": installer or (name == "pull_request" and bool((CRYPTO_INPUTS | CRYPTO_NATIVE).intersection(paths))),
             "diff_base": base, "imported_paths": imported, "execution_profile": profile,
             "validation_level": ("Release" if tag or mode == "extended" else "Qualification" if all_native
                                  else "Integration" if tier == "integration" else "Development"),
@@ -1111,6 +1116,10 @@ def m3_gate(args):
             replay = results["pr-replay"].get("outputs", {})
             require(replay.get("plan_id") == selection["plan_id"] and replay.get("mode") == mode,
                     "Missing strict PR replay for this plan and mode")
+        if selection["run_installer"]:
+            require(selection["run_crypto"] and re.fullmatch(
+                "[0-9a-f]{64}", results["supply"].get("outputs", {}).get("installer-sha256", "")),
+                "Missing Installer supply")
         if selection["run_crypto"]:
             require(re.fullmatch("[0-9a-f]{64}", results["supply"].get("outputs", {}).get("crypto-sha256", "")),
                     "Missing opt-in crypto supply")

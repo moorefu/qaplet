@@ -13,8 +13,15 @@ def runtime_preview_tree(root):
     from input_lock import MANIFESTS, RECIPE_PATHS
     import capabilities
 
-    raw = (ROOT / "compat/matrix.json").read_bytes().replace(
-        b'"version": "0.2.0-alpha.2"', b'"version": "0.1.0-alpha.1"', 1)
+    # Reconstruct only the historical projection. The published digest below
+    # still covers every byte, including order and formatting of the old rows.
+    matrix = json.loads((ROOT / "compat/matrix.json").read_bytes())
+    matrix["identity"]["version"] = "0.1.0-alpha.1"
+    later_cases = {"crypto-stream", "crypto-vectors", "crypto-subset", "fsync"}
+    later_entries = {"sync-fsyncSync", "sync-fsync", "sync-FileHandle.prototype.sync"}
+    matrix["cases"] = [case for case in matrix["cases"] if case["id"] not in later_cases]
+    matrix["entries"] = [row for row in matrix["entries"] if row["id"] not in later_entries]
+    raw = (json.dumps(matrix, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     if hashlib.sha256(raw).hexdigest() != MATRIX_SHA256:
         raise ValueError("Expected the original v0.1.0-alpha.1 matrix")
     (root / "compat").mkdir(parents=True)
@@ -27,4 +34,25 @@ def runtime_preview_tree(root):
     for name in files:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, root / name)
-    capabilities.generate(root=root)
+    # Recreate the original three export tables only inside the synthetic
+    # checkout. Both initial generation and check_source use the real reader.
+    import node_files_types as fs
+    from unittest.mock import patch
+    generate = capabilities.generate
+
+    def headers(check=False):
+        with patch.dict(fs.METHODS), patch.dict(fs.FILE_HANDLE), patch.dict(fs.IMPLEMENTED):
+            for name in ("fsyncSync", "fsync"):
+                del fs.METHODS[name]
+                del fs.IMPLEMENTED["node:fs", name]
+            del fs.FILE_HANDLE["sync"]
+            del fs.IMPLEMENTED["node:fs/promises", "FileHandle.prototype.sync"]
+            generate(check=check, root=root)
+            names = capabilities.outputs(matrix, raw)
+        hashes = {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in names}
+        if hashlib.sha256(json.dumps(hashes, sort_keys=True).encode("ascii")).hexdigest() != (
+                "8c0a238f1f945c2a06ef5d4405af19a6b1b67a12a85cbeb56d01e3ca8c96d4a3"):
+            raise ValueError("Historical Runtime Preview output drift")
+
+    headers()
+    return headers

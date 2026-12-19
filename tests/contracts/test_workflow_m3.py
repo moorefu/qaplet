@@ -602,10 +602,15 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertNotIn('continue-on-error', step)
         failure, = (s for s in supplier['steps'] if s.get('if') == '${{ failure() }}')
         self.assertEqual(failure['with']['path'].splitlines(), ['out/m3-ci/', '!out/m3-ci/preview/**/*.com',
-                                                             '!out/m3-ci/supply/app-host.com'])
+                                                             '!out/m3-ci/supply/app-host.com',
+                                                             '!out/m3-ci/supply/installer.com'])
+        self.assertEqual(step['env']['QAPLET_INSTALLER_REQUIRED'], '${{ needs.m3-plan.outputs.run_installer }}')
+        self.assertEqual(supplier['outputs']['installer-sha256'], '${{ steps.crypto.outputs.installer-sha256 }}')
         self.assertEqual(supplier['outputs']['crypto-sha256'], '${{ steps.crypto.outputs.sha256 }}')
         for name, command in (('native', ' --lane startup '), ('targeted', ' groups --groups ')):
             run, = (s for s in jobs[name]['steps'] if command in s.get('run', ''))
+            self.assertEqual(run['env']['QAPLET_INSTALLER_REQUIRED'], '${{ needs.m3-plan.outputs.run_installer }}')
+            self.assertEqual(run['env']['QAPLET_INSTALLER_SHA256'], '${{ needs.supply.outputs.installer-sha256 }}')
             self.assertEqual(run['env']['QAPLET_CRYPTO_REQUIRED'], '${{ needs.m3-plan.outputs.run_crypto }}')
             self.assertEqual(run['env']['QAPLET_CRYPTO_SHA256'], '${{ needs.supply.outputs.crypto-sha256 }}')
 
@@ -901,7 +906,7 @@ class M3WorkflowContract(unittest.TestCase):
         jobs = workflow['jobs']
         self.assertEqual(jobs['m3-plan']['outputs'], {
             key: '${{ steps.plan.outputs.' + key + ' }}' for key in (
-                'm3_mode', 'm3_groups', 'm3_matrix', 'plan_id', 'run_crypto', 'validation_profile', 'scope', 'policy_version')
+                'm3_mode', 'm3_groups', 'm3_matrix', 'plan_id', 'run_crypto', 'run_installer', 'validation_profile', 'scope', 'policy_version')
         })
         for step_id, command, env in (
             ('plan', 'plan --event-name "$CI_EVENT_NAME" --event-json "$GITHUB_EVENT_PATH" --ref "$CI_REF"',

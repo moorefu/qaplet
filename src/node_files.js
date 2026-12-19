@@ -10,7 +10,8 @@
     MKDIR=18, RENAME=19, UNLINK=20, ACCESS=21, EXISTS=22, READDIR=23,
     MKDIR_RECURSIVE=24, RM=25, REALPATH=26, METADATA_ASYNC=27,
     STREAM_READ=28, STREAM_WRITE=29, STREAM_CLOSE=30,
-    IS_RESOURCE=31, RESOURCE_READ=32, RESOURCE_LIST=33, RESOURCE_STAT=34, RESOURCE_EXISTS=35, RESOURCE_OPEN=36;
+    IS_RESOURCE=31, RESOURCE_READ=32, RESOURCE_LIST=33, RESOURCE_STAT=34, RESOURCE_EXISTS=35, RESOURCE_OPEN=36,
+    FSYNC=37, FSYNC_ASYNC=38;
   const {apply,construct}=Reflect;
   const {getPrototypeOf:getProto,getOwnPropertyDescriptor:desc,defineProperty:define,setPrototypeOf}=Object;
   const U8=Uint8Array, AB=ArrayBuffer, DV=DataView, isView=AB.isView;
@@ -119,6 +120,12 @@
       if(error?.code!=='ERR_QAPLET_LIMIT')throw error;
       nextTick(callback,error);
     }
+  }
+  function fsyncSync(n){native(FSYNC,fd(n));}
+  function fsync(n,callback){
+    n=fd(n);
+    if(typeof callback!=='function')type();
+    asyncIO(error=>callback(error),FSYNC_ASYNC,n);
   }
   function closeSync(n){native(CLOSE,fd(n));}
   function asyncIO(callback,operation,n,...args){
@@ -331,6 +338,11 @@
     }
     createReadStream(options){return new ReadStream(undefined,{__proto__:null,...options,fd:this});}
     createWriteStream(options){return new WriteStream(undefined,{__proto__:null,...options,fd:this});}
+    sync(){
+      return this.#run('fsync',(n,done,retire)=>fsync(n,error=>{
+        try{done(error);}finally{retire();}
+      }));
+    }
     close(){return this.#close();}
     #close(streamOwned=false){
       if(this.#closing)return this.#closing.result(streamOwned);
@@ -1063,7 +1075,7 @@
     readdir(p,o){return promiseCall(readdir,[p,o]);},
     realpath(p,o){return promiseCall(realpath,[p,o]);},
     rm(p,o){return promiseCall(rm,[p,o]);}};
-  const fs={open,read,write,close,readFile,writeFile,appendFile,openSync,readSync,writeSync,closeSync,readFileSync,writeFileSync,appendFileSync,
+  const fs={open,read,write,close,readFile,writeFile,appendFile,openSync,readSync,writeSync,closeSync,fsync,fsyncSync,readFileSync,writeFileSync,appendFileSync,
     stat,lstat,statSync,lstatSync,Stats,mkdir,mkdirSync,rename,renameSync,unlink,unlinkSync,rm,rmSync,access,accessSync,existsSync,constants,readdir,readdirSync,Dirent,realpath,realpathSync,
     createReadStream,createWriteStream,ReadStream,WriteStream,
     get promises(){return promises;}};

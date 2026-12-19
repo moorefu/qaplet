@@ -446,7 +446,12 @@ The factory copies the strings and native
 directory base; later buffer edits and process `chdir` do not change them.
 NULL/zero cwd captures the native OS cwd; an explicit cwd must name an absolute
 native directory. Paths reject NUL and invalid UTF-8. `qaplet:runtime` exports
-the primitive cwd and a frozen argv array. Both this builtin and `qaplet:events`
+the primitive cwd, a frozen argv array and `resourceUsage()`. Each call copies
+one ABI 1 snapshot before constructing a frozen JS object. Its nonnegative
+BigInt fields are `engineBytes`, `enginePeakBytes`, `nativeBytes`, `nativePeakBytes`,
+`modules`, `sourceCacheBytes`, `queueDepth` and `queuePeak`. They measure the
+runtime's own counters. Process RSS, mapped file size and external allocations
+are outside this accounting. Both this builtin and `qaplet:events`
 reserve module identities from creation, so the minimum module capacity is two.
 The immutable native snapshot belongs to the handle until destroy.
 

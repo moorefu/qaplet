@@ -28,3 +28,7 @@ common和本轴的快照进入packet；另一轴审查结论和aggregate材料�
 `python3 scripts/review_packet.py verify --packet out/reviews/RUN/standards` 重核材料摘要、成员清单和audience边界。先验证，再向fresh reviewer提供该目录。上下文以packet中的快照为准；当前工作目录文件可能已变化。聚合报告留给两轴返回之后的整合步骤。
 
 此工具检查文件完整性与显式分类，不认证外部作者、不推断自然语言中隐藏的另一轴结论；分类和公共材料的选择由派发者审核。原code-review技能要求的 Standards/Spec 范围、Fowler基线及每轴报告长度保持不变。
+
+## 内嵌标准库审查
+
+按 [ADR 0014](../adr/0014-embedded-builtins.md) 复核 Minimal Native Core、JavaScript First、Composable Primitives 和 Single File by Default。Standards 轴核实原生必要性、复用、私有服务、失败清理、计量与可回滚性。Spec 轴核实公开行为、矩阵、平台差异、离线单文件和 ABI。实测、模拟、推演和未运行分别标出。没有新绑定时可将无关项标为不适用。
