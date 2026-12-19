@@ -169,8 +169,8 @@ await within(new Promise((resolve, reject) => {
   many.once('error', reject);
   many.once('close', resolve);
   setImmediate(() => {
-    observed = count <= 8;
-    setImmediate(() => { repeated = count <= 16; });
+    observed = count <= 4;
+    setImmediate(() => { repeated = count <= 8; });
   });
   for (let i = 0; i < 80; i++) many.write('x', () => { count++; });
   many.end();

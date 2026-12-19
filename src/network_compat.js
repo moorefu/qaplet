@@ -5,7 +5,7 @@
   const {createCodec} = compression;
   const {Duplex} = stream;
   const {setImmediate, clearImmediate} = globalThis;
-  const {ArrayBuffer: Backing} = globalThis;
+  const {ArrayBuffer: Backing, Error: CodecError} = globalThis;
   const wrap = Buffer.from;
   crypto.randomBytes = function randomBytes(size) {
     if (arguments.length !== 1 || typeof size !== 'number') throw new TypeError('Expected size only');
@@ -201,7 +201,10 @@
           codec.close();
           // Earlier synchronous successes are already queued on the stream
           // checkpoint. Retire this write after them and before close.
-          if (op) defer(() => op.done(error ?? new Error('Codec destroyed')));
+          if (op) {
+            const reason = error ?? new CodecError('Codec destroyed');
+            defer(() => op.done(reason));
+          }
           done(error);
         }
       });

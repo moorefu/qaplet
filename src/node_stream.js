@@ -408,8 +408,11 @@
         if (!synchronous) this.#finishCallbacks(this.#state.errored);
         this.#fail(this.#state.errored);
       }
-      if (this.#state.destroyed) this.#abandonQueued();
-      else this.#maybeFinish();
+      if (!this.#state.destroyed) this.#maybeFinish();
+      // A synchronous batch already owns callbacks ahead of the queued
+      // failures and end callback. Let its last delivery abandon the tail.
+      else if (!synchronous || this.#pendingCallbacks === this.#queue.length)
+        this.#abandonQueued();
     }
 
     #maybeFinish() {
