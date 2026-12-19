@@ -34,7 +34,24 @@ app.onError((error, c) => c.json({error: 'internal error'}, 500));
 
 async function* events() {
   yield 'id: 1\ndata: ready\n\n';
-  await new Promise(resolve => setTimeout(resolve, 500));
+  if (key) {
+    // The test client initiates shutdown only after reading the first frame.
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        server.removeListener('draining', ready);
+        reject(new Error('Timed out waiting for shutdown'));
+      }, 5000);
+      function ready() {
+        clearTimeout(timeout);
+        resolve();
+      }
+      server.once('draining', ready);
+    });
+    if (server.listening) throw new Error('Listener still active');
+    console.log('draining');
+  } else {
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
   yield 'id: 2\ndata: done\n\n';
 }
 app.get('/events', () => streamResponse(events(), {
@@ -47,6 +64,7 @@ if (key) {
   app.post('/shutdown', c => {
     if (c.req.header('x-shutdown-key') !== key) return c.notFound();
     stop();
+    server.emit('draining');
     return c.json({draining: true});
   });
 }

@@ -12,10 +12,11 @@ The listener starts draining after 30 seconds.
   413 before dispatch, subject to the runtime parser's own limits.
 - `GET /error` exercises Hono's 500 handler. Unmatched routes return JSON 404.
   Middleware adds `x-service: qaplet` to Hono responses.
-- `GET /events` sends two frames 500 ms apart. Passing a nonempty first argument
-  enables `POST /shutdown` with that value in `x-shutdown-key` for the local test.
-  The test requests shutdown after reading the first event, checks the second
-  event and EOF, and waits for the close callback and a clean process exit.
+- `GET /events` normally sends two frames 500 ms apart. A nonempty first argument
+  enables test mode and authorizes `POST /shutdown` with that value in
+  `x-shutdown-key`. The test reads the first frame before requesting shutdown.
+  The second frame waits up to five seconds for the request to stop the listener.
+  The test checks the frame, EOF, drain and close order, and clean process exit.
 
 [adapter.mjs](adapter.mjs) accepts a Web Request handler returning a Response
 or a promise of one. It uses a fixed loopback origin and leaves connection
@@ -32,7 +33,9 @@ It validates the original Hono 4.10.8 archive against the
 into each run's source directory. Use a new output directory per run and a new
 artifact directory per build. Set `ROOT` to the physical main workspace.
 
-On Ubuntu with the supplied Network CLI, build once and check all three modes.
+On Ubuntu the supplied Network CLI packs the service, inspects the QJB
+(`inspect.log` contains JSON), verifies portability and compiles the APE.
+The driver then checks all three modes.
 
 ```sh
 ROOT=/mnt/d/Workspace/dairn/qaplet

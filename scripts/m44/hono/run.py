@@ -116,7 +116,8 @@ def trial(directory, command, cwd, results):
                 time.sleep(.025)
             exercise(int(ready[1]), key, results)
             check(proc.wait(timeout=5) == 0, ('exit', proc.returncode))
-            check(output.read_bytes().splitlines()[1:] == [b'closed'], 'close callback')
+            check(output.read_bytes().splitlines()[1:] == [b'draining', b'closed'],
+                  'SSE must drain before the close callback')
             check(not errors.read_bytes(), errors.read_bytes())
             results.append('closed')
         finally:
@@ -136,8 +137,8 @@ def main(args):
         check(sys.platform == 'linux' and platform.freedesktop_os_release()['ID'] == 'ubuntu',
               'Build only on Ubuntu')
         artifacts.mkdir(parents=True)
-        for command in [('pack', 'source', '-o', bundle), ('verify', bundle, '--portable'),
-                        ('compile', bundle, '-o', app)]:
+        for command in [('pack', 'source', '-o', bundle), ('inspect', bundle, '--json'),
+                        ('verify', bundle, '--portable'), ('compile', bundle, '-o', app)]:
             with (out / (command[0] + '.log')).open('wb') as log:
                 subprocess.run([*LOADER, args.tool, *command], cwd=out, check=True, timeout=30,
                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
