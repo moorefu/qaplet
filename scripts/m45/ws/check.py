@@ -41,7 +41,7 @@ def wait_port(folder, server, deadline):
     raise RuntimeError("Server exited or missed readiness deadline")
 
 
-def trial(folder, scenario, server_cmd, client_cmd):
+def trial(folder, scenario, server_cmd, client_cmd, control):
     folder.mkdir()
     shutil.copyfile(FIXTURE, folder / FIXTURE.name)
     processes = {}
@@ -65,9 +65,16 @@ def trial(folder, scenario, server_cmd, client_cmd):
     records = {}
     for role, process in processes.items():
         expected = f"{role} {scenario} passed\n".encode()
+        events = role + ".events.json"
+        events_ok = (folder / events).is_file()
+        if folder != control:
+            events_ok = (events_ok and (control / events).is_file() and
+                         (folder / events).read_bytes() == (control / events).read_bytes())
         records[role] = dict(command=process.args, exit=process.returncode,
+                             events_ok=events_ok,
                              output_ok=(folder / (role + ".stdout")).read_bytes() == expected)
-    passed = failure is None and all(row["output_ok"] for row in records.values())
+    passed = failure is None and all(row["output_ok"] and row["events_ok"]
+                                     for row in records.values())
     save(folder / "result.json", dict(processes=records, failure=failure, passed=passed))
     return passed
 
@@ -85,14 +92,23 @@ def main():
     node = [str(args.node), "--no-addons", FIXTURE.name]
     cli = [*LOADER, str(args.tool), "run", "--compat=node", FIXTURE.name, "--"]
     results = {}
-    for scenario in ("exchange", "close"):
+    unsupported = {}
+    for scenario in ("exchange", "close", "reject-path", "reject-protocol", "partial-to-client",
+                     "partial-to-server", "truncated-to-client", "truncated-to-server"):
+        control = source / (scenario + "-node-control")
         for name, server, client in (("node-control", node, node),
                                      ("cli-client", node, cli),
                                      ("cli-server", cli, node)):
             label = scenario + "-" + name
-            results[label] = trial(source / label, scenario, server, client)
-            print(label, "passed" if results[label] else "FAILED", flush=True)
+            folder = source / label
+            results[label] = trial(folder, scenario, server, client, control)
+            status = "passed" if results[label] else "FAILED"
+            if not results[label] and (folder / "unsupported").is_file():
+                unsupported[label] = (folder / "unsupported").read_text().strip()
+                status = "UNSUPPORTED " + unsupported[label]
+            print(label, status, flush=True)
     save(args.out / "summary.json", results)
+    save(args.out / "unsupported.json", unsupported)
     return int(not all(results.values()))
 
 
