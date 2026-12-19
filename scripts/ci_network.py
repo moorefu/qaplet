@@ -9,7 +9,9 @@ import re
 import shutil
 import subprocess
 import sys
+import signal
 import tempfile
+import threading
 import uuid
 
 from workflow_support import workspace
@@ -199,22 +201,57 @@ def operations(folder):
     yield 'isolation', [sys.executable, 'scripts/m44/isolation/run.py', folder, KIT / 'isolation.com']
 
 
-MARKERS = {
-    'crypto_provider': ('crypto provider vectors passed',),
-    'dns_lookup': ('M4 DNS local lookup: pass',),
-    'tcp_client': ('M4.1 DNS to TCP client: pass',),
-    'tcp_transport': ('M4 TCP loopback: pass',),
-    'tls': ('TLSv1_2 ok', 'TLSv1_3 ok', 'cert wrong.invalid', 'cert localhost untrusted',
-            'TLSv1_3 deadline', 'TLSv1_3 cancel'),
-    'm4_socket_test': ('echo 127.0.0.1 131091',),
-    'm4_client_test': ('read ownership ok', 'hello, Qaplet', 'TLS handshake or certificate verification failed'),
-    'm4_ws_test': ('ok ws://', 'reject-proof ws://', 'reject-mask ws://', 'ok wss://'),
-    'm43_echo': ('ten 65528-byte binary frames, 2049 short frames and close passed',),
-    'm43_trust_test': ('TLS trust checks passed',),
-    'm4_abort_trust_test': ('abort and trust passed',),
-    'isolation': ('concurrent SDK owners', 'pending cancellation ok', 'read ownership ok',
-                  'DNS WorkPool and Loop: pass'),
+EXACT = {
+    'version': VERSION, 'network/sse-bounds': SSE, 'installer/codec': 'codec ok',
+    'installer/fs': 'fs registered', 'installer/archive': 'archive registered',
+    'crypto_provider': 'crypto provider vectors passed',
+    'dns_lookup': 'M4 DNS local lookup: pass',
+    'tcp_client': 'M4.1 DNS to TCP client: pass',
+    'tcp_transport': 'M4 TCP loopback: pass',
+    'm43_echo': 'ten 65528-byte binary frames, 2049 short frames and close passed',
 }
+
+
+def check_suite(key, output):
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    if key == 'm4_ws_test':
+        expected = ('ok ws', 'reject-proof ws', 'reject-mask ws', 'ok wss')
+        require(len(lines) == len(expected) and all(
+            re.fullmatch(prefix + r'://localhost:[1-9]\d{0,4}/ pass', line)
+            for line, prefix in zip(lines, expected)), 'Invalid WebSocket results')
+    elif key == 'tls':
+        cases = []
+        for line in lines:
+            match = re.fullmatch(r"TLSv1_([23]) (\w+) ([\w.]+) (\w+) b'status=(\d+) tls=-?\d+ verify=\d+ .+'", line)
+            require(match, 'Bad TLS observation')
+            cases.append(' '.join(match.groups()))
+        required = [f'{v} {case}' for v in (2, 3) for case in (
+            'ok localhost issuer 0', 'cert wrong.invalid issuer 30', 'cert localhost untrusted 30')]
+        required.append('2 ok localhost issuer 0')
+        required.extend('3 ' + mode + ' localhost issuer ' + code for mode, code in (
+            ('alpn', '30'), ('limit', '24'), ('truncated', '30'), ('deadline', '17'), ('cancel', '23')))
+        require(cases == required, 'Incomplete TLS suite')
+    elif key == 'm4_client_test':
+        for line in ('hello, Qaplet', 'gzip, request body cancellation and transport limits passed',
+                     'small queue pressure, ordered callbacks and buffered abort passed'):
+            require(lines.count(line) == 3, 'Unexpected HTTP result ' + line)
+        require(sum(line.endswith('qaplet: code=7 TLS handshake or certificate verification failed')
+                    for line in lines) == 6, 'Unexpected TLS refusals')
+    else:
+        expected = {
+            'm4_socket_test': ['echo 127.0.0.1 131091', 'echo ::1 131091'],
+            'm43_trust_test': ['TLS trust checks passed'],
+            'm4_abort_trust_test': ['abort and trust passed'],
+            'isolation': ['M4.4 concurrent SDK owners, GC, heap limit, cancellation and late retirement: pass',
+                          'M4 DNS WorkPool and Loop: pass', 'read ownership ok', 'pending cancellation ok'],
+        }[key]
+        if key == 'isolation':
+            require(len(lines) == 8 and all(re.fullmatch(r'.+\.com [0-9a-f]{64}', line)
+                                           for line in lines[::2]), 'Bad isolation inputs')
+            lines = lines[1::2]
+        require(len(lines) == len(expected) and all(
+            re.fullmatch(r'[\w-]+\.com .*?0 [0-9.]+ ' + re.escape(value), line)
+            for line, value in zip(lines, expected)), 'Wrong observations ' + key)
 
 
 def check_record(profile, key, record):
@@ -222,13 +259,42 @@ def check_record(profile, key, record):
             isinstance(record['output'], str) and 0 < len(record['output']) <= 262144, 'Invalid record ' + key)
     absent = key.startswith('installer/') and profile == 'network'
     require(record['exit'] == int(absent), 'Wrong result for ' + key)
-    exact = {'version': VERSION, 'network/sse-bounds': SSE, 'installer/codec': 'codec ok',
-             'installer/fs': 'fs registered', 'installer/archive': 'archive registered'}
-    if key in exact:
-        expected = 'qaplet: code=6 UNSUPPORTED' if absent else exact[key]
+    if key in EXACT:
+        expected = 'qaplet: code=6 UNSUPPORTED' if absent else EXACT[key]
         require(record['output'].strip() == expected, 'Unexpected ' + key)
     else:
-        require(all(m in record['output'] for m in MARKERS[key]), 'Missing result ' + key)
+        check_suite(key, record['output'])
+
+
+def capture(command, timeout=150):
+    # Drain only up to the cap and one sentinel byte. A full pipe applies
+    # backpressure until the owner terminates the process group.
+    limit = 262144
+    options = {} if os.name == 'nt' else {'start_new_session': True}
+    with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          **options) as child:
+        data = bytearray()
+        reader = threading.Thread(target=lambda: data.extend(child.stdout.read(limit + 1)), daemon=True)
+        reader.start()
+        try:
+            reader.join(timeout)
+            require(not reader.is_alive(), 'Probe timed out')
+            require(len(data) <= limit, 'Excessive probe output')
+            code = child.wait(timeout=5)
+        finally:
+            if child.poll() is None:
+                if os.name == 'nt':
+                    kill = Path(os.environ['SystemRoot']) / 'System32/taskkill.exe'
+                    try:
+                        subprocess.run([kill, '/PID', str(child.pid), '/T', '/F'], timeout=10)
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                else:
+                    os.killpg(child.pid, signal.SIGKILL)
+                child.wait(timeout=10)
+            reader.join(5)
+        return dict(exit=code, output=data.decode('utf-8', errors='replace'))
 
 
 def check_records(folder, records):
@@ -265,14 +331,8 @@ def test():
         folder = KIT / profile
         records = profiles[profile] = {}
         for name, command in operations(folder):
-            with tempfile.TemporaryFile() as log:
-                result = subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=150)
-                log.seek(0)
-                raw = log.read(262145)
-                require(len(raw) <= 262144, 'Excessive output ' + name)
-                output = raw.decode('utf-8', errors='replace')
-            print(profile, name, result.returncode, output, flush=True)
-            records[name] = {'exit': result.returncode, 'output': output}
+            record = records[name] = capture(command)
+            print(profile, name, record['exit'], record['output'], flush=True)
         check_records(folder, records)
     with tempfile.TemporaryDirectory(prefix='network consumer ') as tmp:
         output = examples(Path(tmp), KIT / 'combined/qaplet-one.com', KIT / 'combined')
@@ -283,7 +343,7 @@ def test():
         cmd = ['pwsh', '-NoProfile', '-File', 'scripts/m44/windows.ps1', '-Evidence', evidence]
         env = dict(os.environ, NETWORK_TRIAL_ID=uuid.uuid4().hex)
         try:
-            subprocess.run(cmd, check=True, env=env, timeout=300)
+            subprocess.run(cmd, check=True, env=env)
         finally:
             subprocess.run([*cmd, '-CleanupOnly'], check=True, env=env, timeout=60)
     require(check_supply() == digest, 'Network supply changed during execution')

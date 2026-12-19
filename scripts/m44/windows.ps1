@@ -36,6 +36,8 @@ function Remove-PreviewRules {
             $failed += "$($rule.Name) $($_.Exception.Message)"
         }
     }
+    $left = @(Get-NetFirewallRule -PolicyStore ActiveStore | Where-Object { $names.Values -ccontains $_.Name })
+    if ($left.Count) { throw 'Active trial rules remain' }
     if ($failed.Count) { throw ($failed -join [Environment]::NewLine) }
 }
 if ($CleanupOnly) {
@@ -57,6 +59,7 @@ function Invoke-PreviewPhase($Phase, $DeadlineMs) {
         $remaining = $DeadlineMs - $clock.ElapsedMilliseconds
         if ($remaining -le 0 -or !$process.WaitForExit([int]$remaining)) {
             $process.Kill($true)
+            if (!$process.WaitForExit(5000)) { throw "$Phase termination not confirmed" }
             throw "Windows trial deadline exceeded during $Phase"
         }
         if ($process.ExitCode) { throw "$Phase failed with exit code $($process.ExitCode)" }
@@ -116,7 +119,7 @@ function Invoke-PreviewImage($File, $Argv) {
         $child.StandardInput.Close()
         $out = $child.StandardOutput.ReadToEndAsync()
         $err = $child.StandardError.ReadToEndAsync()
-        if (!$child.WaitForExit(15000)) { $child.Kill($true); throw 'Trial deadline' }
+        if (!$child.WaitForExit(15000)) { $child.Kill($true); if (!$child.WaitForExit(5000)) { throw 'Child termination failed' }; throw 'Trial deadline' }
         if ($child.ExitCode) { throw "$File failed $($err.Result)" }
         return $out.Result.Replace("`r`n","`n") -replace "`n\z", ""
     } finally { $child.Dispose() }

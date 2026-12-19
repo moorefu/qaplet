@@ -752,12 +752,16 @@ class M3WorkflowContract(unittest.TestCase):
                     ci_network.check_windows(dict(ident, manifest=digest, trials={}), digest)
                 with self.assertRaisesRegex(ValueError, 'Windows trial identity'):
                     ci_network.check_windows(dict(ident, manifest=digest, trials={}), 'b' * 64)
-                for key, markers in ci_network.MARKERS.items():
-                    record = {'exit': 0, 'output': '\\n'.join(markers)}
-                    ci_network.check_record('combined', key, record)
-                    for bad in ({'exit': 0}, dict(record, output='wrong')):
+                with self.assertRaisesRegex(ValueError, 'Excessive probe output'):
+                    ci_network.capture([sys.executable, '-c', 'print("x" * 524288)'])
+                ws = ('ok ws://localhost:31415/ pass\nreject-proof ws://localhost:31416/ pass\n'
+                      'reject-mask ws://localhost:31417/ pass\nok wss://localhost:31418/ pass')
+                ci_network.check_record('network', 'm4_ws_test', {'exit': 0, 'output': ws})
+                for key, output in (('m4_ws_test', 'not ' + ws), ('m4_ws_test', ws.splitlines()[0]),
+                                    ('dns_lookup', 'M4 DNS local lookup: pass skipped')):
+                    for record in ({'exit': 0}, {'exit': 0, 'output': output}):
                         with self.assertRaises(ValueError, msg=key):
-                            ci_network.check_record('combined', key, bad)
+                            ci_network.check_record('network', key, record)
                 with self.assertRaisesRegex(ValueError, 'Missing profile'):
                     ci_network.check_receipt('linux-x64', digest, {'profiles': {}})
                 with self.assertRaisesRegex(ValueError, 'Incomplete operation'):
