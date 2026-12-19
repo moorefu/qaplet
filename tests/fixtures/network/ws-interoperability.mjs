@@ -12,7 +12,9 @@ const path = '/interop';
 const protocol = 'echo.v1';
 const large = scenario === 'large-binary';
 const largeSize = 70 * 1024;
-const options = {perMessageDeflate:false, maxPayload:large ? largeSize : 4096};
+const offer = scenario === 'declined-offer';
+const deflate = scenario === 'negotiated-deflate';
+const options = {perMessageDeflate:deflate || (offer && role === 'client'), maxPayload:large ? largeSize : 4096};
 const client = role === 'client';
 const remote = client ? 'server' : 'client';
 const immediate = scenario === 'close';
@@ -84,6 +86,8 @@ function exchange(ws, resolve, reject) {
 
   function start() {
     check(ws.protocol === protocol && ws.readyState === WebSocket.OPEN, 'negotiation');
+    check(ws.extensions === (deflate ? 'permessage-deflate' : ''), 'unexpected extension ' + ws.extensions);
+    if (offer || deflate) trace.push('extensions ' + ws.extensions);
     trace.push('open');
     if (immediate) {
       if (!client) ws.close(code, reason);

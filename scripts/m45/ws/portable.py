@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Compare packaged ws endpoints with Node on loopback, with compression disabled."""
+"""Compare packaged ws endpoints with Node on loopback. Probe extensions separately."""
 import argparse
 from pathlib import Path
 import shutil
@@ -24,6 +24,7 @@ def main():
         parser.add_argument("--" + name, type=lambda s: Path(s).resolve(), required=True)
     parser.add_argument("--build", action="store_true",
                         help="create a new kit on Ubuntu, otherwise verify and replay it")
+    parser.add_argument("--extensions", action="store_true", help="separate offer and compression negotiation probes")
     args = parser.parse_args()
     lock = read(check.ROOT / "toolchains/node-oracle.lock.json")
     version = subprocess.check_output([args.node, "--version"], timeout=10).decode().strip()
@@ -39,7 +40,7 @@ def main():
         fixture=digest(entry), runner=digest(Path(__file__)), trial=digest(Path(check.__file__))))
     node_hash = digest(args.node)
     save(args.out / "inputs.json", dict(platform=sys.platform, identity=identity, packages=packages,
-         node=node_hash, node_version=version, perMessageDeflate=False))
+         node=node_hash, node_version=version, perMessageDeflate="offer and negotiate" if args.extensions else False))
 
     # Resolve Node's original ws next to the entry, outside each trial's working directory.
     node = [str(args.node), "--no-addons", str(entry)]
@@ -47,9 +48,12 @@ def main():
     ape = [*LOADER, str(app)]
     results = {}
     unsupported = {}
-    for scenario in SCENARIOS:
+    scenarios = ("declined-offer", "negotiated-deflate") if args.extensions else SCENARIOS
+    cli = [*LOADER, str(args.tool), "run", "--compat=node", str(entry), "--"]
+    for scenario in scenarios:
         control = args.out / (scenario + "-node-control")
         for name, server, client in (("node-control", node, node),
+                                     ("source-client", node, cli), ("source-server", cli, node),
                                      ("qjb-client", node, qjb), ("qjb-server", qjb, node),
                                      ("ape-client", node, ape), ("ape-server", ape, node)):
             label = scenario + "-" + name
