@@ -77,6 +77,7 @@
     url.hash = '';
     return url;
   }
+  const serverMethods = ['DELETE', 'GET', 'HEAD', 'PATCH', 'POST', 'PUT'];
   function methodOf(value) {
     const method = String(value).toUpperCase();
     if (!token.test(method) || ['CONNECT', 'TRACE', 'TRACK'].includes(method))
@@ -168,8 +169,8 @@
       switch (state) {
         case 'status': {
           if (incoming) {
-            const request = /^(GET|HEAD|POST|PUT|PATCH|DELETE) (\/[\x21-\x7e]*) HTTP\/1\.1$/.exec(s);
-            check(request && !request[2].includes('#'), 'Invalid request line');
+            const request = /^([A-Z]+) (\/[\x21-\x7e]*) HTTP\/1\.1$/.exec(s);
+            check(request && serverMethods.includes(request[1]) && !request[2].includes('#'), 'Invalid request line');
             msg = new IncomingMessage(req.socket);
             msg.method = request[1];
             msg.url = request[2];
@@ -651,7 +652,7 @@
   const http = client('http:'), https = client('https:');
 
   // Reflect only the request methods accepted by the local server parser.
-  http.METHODS = ['DELETE', 'GET', 'HEAD', 'PATCH', 'POST', 'PUT'];
+  http.METHODS = serverMethods.slice();
 
   // Local service subset. One in-flight request per socket, no pipelining.
   class ServerResponse extends EventEmitter {

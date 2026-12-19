@@ -71,3 +71,36 @@ await new Promise((resolve, reject) => {
 });
 strictEqual(z.inflateRawSync(Buffer.concat(chunks)).toString(), 'firstsecond');
 log('sync flush ok');
+
+// The decoder must stop producing when there is no consumer, then resume.
+const body = Buffer.alloc(1200000, 65);
+const wire = z.deflateRawSync(body);
+const slow = z.createInflateRaw();
+let bytes = 0;
+await pipeline(source([wire]), slow, new Writable({highWaterMark:1,
+  write(chunk, _, next) {
+    bytes += chunk.length;
+    setTimeout(next, 1);
+  }
+}));
+strictEqual(bytes, body.length);
+for (const stalled of [false, true]) {
+  const ctrl = new AbortController();
+  const stream = z.createInflateRaw({signal:ctrl.signal});
+  let failure;
+  const closed = new Promise(resolve => {
+    stream.on('error', err => { failure = err; });
+    stream.once('close', resolve);
+  });
+  if (stalled) {
+    stream.write(wire);
+    await new Promise(resolve => setTimeout(resolve, 25));
+    strictEqual(stream.readableLength > 0, true);
+    strictEqual(stream.readableLength <= stream.readableHighWaterMark + 32768, true);
+  }
+  ctrl.abort();
+  await closed;
+  strictEqual(failure?.name, 'AbortError');
+  strictEqual(stream.destroyed, true);
+}
+log('pressure and abort ok');

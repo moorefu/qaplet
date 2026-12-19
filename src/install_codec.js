@@ -42,12 +42,12 @@
       checkSignal(signal);
       if (token === null) throw new Error('Codec closed');
     }
-    function run(input, emit, finish) {
+    function* steps(input, finish) {
       if (busy) throw new Error('Codec busy');
       if (token === null) throw new Error('Codec closed');
       busy = true;
       try {
-        if (typeof emit !== 'function') throw new TypeError('Expected output callback');
+        if (finish !== null && typeof finish !== 'boolean') throw new TypeError('Invalid action');
         // Fix the span before invoking user code, even for resizable buffers.
         const length = size(input);
         const view = new Uint8Array(backing(input), start(input), length);
@@ -57,7 +57,7 @@
           const {read, data, done} = process(token, view, offset, finish);
           offset += read;
           if (data !== null) {
-            emit(from(data));
+            yield from(data);
             check();
           }
           if (done) break;
@@ -70,7 +70,20 @@
         if (finish) dispose();
       }
     }
+    function run(input, emit, finish) {
+      if (typeof emit !== 'function') {
+        if (!busy) dispose();
+        throw new TypeError('Expected output callback');
+      }
+      try {
+        for (const data of steps(input, finish)) emit(data);
+      } catch (error) {
+        if (!busy) dispose();
+        throw error;
+      }
+    }
     return {
+      steps,
       process(chunk, emit) { run(chunk, emit, false); },
       flush(emit) { run(empty, emit, null); },
       finish(emit) { run(empty, emit, true); },

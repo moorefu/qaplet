@@ -173,7 +173,7 @@ static const builtin_factory install_fs_factory = {
   "qaplet:fs", "<qaplet:fs>", install_fs_source, sizeof install_fs_source - 1,
   install_fs_args, 9, install_fs_exports, 9
 };
-/* src/install_codec.js | 4857 bytes | f366279d250c68b622fb64d021c0f14441fac7598526e38575db3044147b02c4 */
+/* src/install_codec.js | 5214 bytes | f75f23e6779adcf81d78332b2f78c1ad39f3a0f8b1732899c37733624babbbc5 */
 static const char install_codec_source[] =
   "// SPDX-License-Identifier: MIT\012"
   "((create, process, close, fs, Buffer) => {\012"
@@ -219,12 +219,12 @@ static const char install_codec_source[] =
   "      checkSignal(signal);\012"
   "      if (token === null) throw new Error('Codec closed');\012"
   "    }\012"
-  "    function run(input, emit, finish) {\012"
+  "    function* steps(input, finish) {\012"
   "      if (busy) throw new Error('Codec busy');\012"
   "      if (token === null) throw new Error('Codec closed');\012"
   "      busy = true;\012"
   "      try {\012"
-  "        if (typeof emit !== 'function') throw new TypeError('Expected output callback');\012"
+  "        if (finish !== null && typeof finish !== 'boolean') throw new TypeError('Invalid action');\012"
   "        // Fix the span before invoking user code, even for resizable buffers.\012"
   "        const length = size(input);\012"
   "        const view = new Uint8Array(backing(input), start(input), length);\012"
@@ -234,7 +234,7 @@ static const char install_codec_source[] =
   "          const {read, data, done} = process(token, view, offset, finish);\012"
   "          offset += read;\012"
   "          if (data !== null) {\012"
-  "            emit(from(data));\012"
+  "            yield from(data);\012"
   "            check();\012"
   "          }\012"
   "          if (done) break;\012"
@@ -247,7 +247,20 @@ static const char install_codec_source[] =
   "        if (finish) dispose();\012"
   "      }\012"
   "    }\012"
+  "    function run(input, emit, finish) {\012"
+  "      if (typeof emit !== 'function') {\012"
+  "        if (!busy) dispose();\012"
+  "        throw new TypeError('Expected output callback');\012"
+  "      }\012"
+  "      try {\012"
+  "        for (const data of steps(input, finish)) emit(data);\012"
+  "      } catch (error) {\012"
+  "        if (!busy) dispose();\012"
+  "        throw error;\012"
+  "      }\012"
+  "    }\012"
   "    return {\012"
+  "      steps,\012"
   "      process(chunk, emit) { run(chunk, emit, false); },\012"
   "      flush(emit) { run(empty, emit, null); },\012"
   "      finish(emit) { run(empty, emit, true); },\012"

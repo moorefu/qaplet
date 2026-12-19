@@ -119,20 +119,19 @@
   }
   const querystring = {parse, decode:parse, stringify, encode:stringify, escape, unescape};
 
-  // Bound both total output and the burst consumed by one Transform write.
   // Never silently accept options that change the encoded wire format.
-  function open(mode, options = {}) {
+  function open(mode, options = {}, signal) {
     if (!options || typeof options !== 'object') throw new TypeError('Expected codec options');
     for (const key of Object.keys(options)) {
       if (key !== 'maxOutputLength' && key !== 'signal')
         throw new TypeError('Unsupported zlib option: ' + key);
     }
-    return createCodec(mode, {maxOutputBytes:options.maxOutputLength, signal:options.signal});
+    return createCodec(mode, {maxOutputBytes:options.maxOutputLength, signal});
   }
   function sync(mode, input, options) {
     const bytes = typeof input === 'string' ? Buffer.from(input) : input;
     if (!(bytes instanceof Uint8Array)) throw new TypeError('Expected string or Uint8Array');
-    const codec = open(mode, options);
+    const codec = open(mode, options, options?.signal);
     const out = [];
     const emit = chunk => out.push(chunk);
     try {
@@ -142,29 +141,54 @@
     } finally { codec.close(); }
   }
   function transform(mode, options) {
-    const codec = open(mode, options);
     const marker = Buffer.alloc(0);
-    function step(chunk, cb) {
+    const signal = options?.signal;
+    const codec = open(mode, options, signal);
+    // One outstanding Transform write owns one iterator. Each next() borrows
+    // the input only during a synchronous native step. Pause at readable HWM.
+    let pending;
+    function pump(owner) {
+      const op = pending;
+      if (!op || op.active) return;
+      op.active = true;
       let error;
-      let bytes = 0;
-      const emit = data => {
-        bytes += data.length;
-        if (bytes > 1024 * 1024) throw new RangeError('Codec output burst limit');
-        this.push(data);
-      };
       try {
-        if (chunk === null) codec.finish(emit);
-        else if (chunk === marker) codec.flush(emit);
-        else codec.process(chunk, emit);
+        while (!owner.destroyed) {
+          const {value, done} = op.cursor.next();
+          if (done) break;
+          if (!owner.push(value) && !owner.destroyed) {
+            op.active = false;
+            return;
+          }
+        }
       } catch (e) { error = e; }
-      cb(error);
+      if (op !== pending) return;
+      pending = undefined;
+      op.done(error);
+    }
+    function start(owner, chunk, done) {
+      const action = chunk === null ? true : chunk === marker ? null : false;
+      pending = {cursor:codec.steps(chunk ?? marker, action), done, active:false};
+      pump(owner);
     }
     try {
       const result = new Transform({
-        transform(chunk, encoding, done) { step.call(this, chunk, done); },
-        flush(done) { step.call(this, null, done); },
-        destroy(error, done) { codec.close(); done(error); }
+        signal,
+        transform(chunk, encoding, done) { start(this, chunk, done); },
+        flush(done) { start(this, null, done); },
+        destroy(error, done) {
+          const op = pending;
+          pending = undefined;
+          codec.close();
+          if (op) op.done(error ?? new Error('Codec destroyed'));
+          done(error);
+        }
       });
+      const read = result._read;
+      result._read = function(size) {
+        if (pending) pump(this);
+        else read.call(this, size);
+      };
       if (mode === 'gzip' || mode === 'deflate' || mode === 'deflateRaw') {
         result.flush = (kind, callback) => {
           if (kind !== 2) throw new RangeError('Only explicit Z_SYNC_FLUSH supported');
