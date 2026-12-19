@@ -31,7 +31,7 @@ def check_case(row, run):
             assert row['binary'] == ('wait-64.com' if n <= 64 else 'wait-4096.com')
             assert len(row['calls']) == len(row['flags']) == run['rounds'] + 1
             assert min(row['calls']) > 0 and min(row['flags']) > 0
-        elif run['kind'] == 'candidate':
+        elif run['kind'] == 'candidate' or 'networkSockets' in row['usage']:
             assert type(row['usage']['networkSockets']) is int and row['usage']['networkSockets'] == n
         if not probe and n == 64:
             assert 'socket limit' in row['limit']
@@ -53,7 +53,10 @@ def main():
     revision = (args.build/'context.txt').read_text().splitlines()[3]
     assert revision == '5364e285b85371fcfcae0dedc44fe47f9661920b'
     assert len(args.runs) == 6
-    for line in (args.build/'sources.sha256').read_text().splitlines():
+    sources = (args.build/'sources.sha256').read_text().splitlines()
+    assert sorted(line.split()[1] for line in sources) == sorted([
+        'net_socket.c', 'net_socket.h', 'tcp_transport.c', 'net_wait.h', 'net_backend.h'])
+    for line in sources:
         sha, name = line.split()
         src = args.build/name
         assert digest(src) == sha and src.read_bytes() == subprocess.check_output(
@@ -71,7 +74,12 @@ def main():
                  'candidate':['poll','default',native]}[kind]
         identity = (run['sha256'], run['scripts'], run['rounds'])
         assert identities.setdefault(kind, identity) == identity
+        if kind == 'probe':
+            assert set(run['sha256']) == {'wait-64.com', 'wait-4096.com'}
+        else:
+            assert len(run['sha256']) == 1
         for name, sha in run['sha256'].items():
+            assert name and name == Path(name).name
             assert digest(path/name) == sha
             if kind == 'probe':
                 assert digest(args.build/name) == sha
@@ -83,6 +91,8 @@ def main():
             itertools.product(COUNTS, modes))
         print(path, Counter(r['status'] for r in cases))
         for r in cases:
+            if r['status'] != 'skip':
+                assert r['binary'] in run['sha256']
             check_case(r, run)
             if r['status'] == 'skip' and kind == 'probe':
                 assert any(c['mode'] == r['mode'] and c['count'] < r['count']

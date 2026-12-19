@@ -116,7 +116,11 @@ def trial(root, binary, mode, n, rounds, kind):
         return row
     if cli:
         data = json.loads(out)
-        if (data['count'] != n or (kind == 'candidate' and data['usage']['networkSockets'] != n) or
+        usage = data['usage']
+        if kind == 'candidate' or 'networkSockets' in usage:
+            if type(usage['networkSockets']) is not int or usage['networkSockets'] != n:
+                raise ValueError('wrong network socket census')
+        if (data['count'] != n or
                 (n == 64 and 'socket limit' not in data['limit'])):
             raise ValueError('CLI count or rejection mismatch')
         row.update(limit=data['limit'], usage=data['usage'])

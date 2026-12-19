@@ -6,24 +6,46 @@ import json
 from pathlib import Path
 
 
+COMMON = set(('gc_calls gc_ns promise_alloc job_pops backing_attempts backing_bytes '
+              'engine_malloc_bytes socket_js js_socket read_copy write_copy '
+              'tls_reads tls_writes tcp_send tcp_recv buffer_alloc buffer_adopt').split())
+WAITS = {'poll_calls', 'epoll_waits', 'epoll_updates', 'wsa_waits'}
+
+
 def report(root):
     meta = json.loads((root/'meta.json').read_bytes())
     rows = json.loads((root/'summary.json').read_bytes())
+    args = meta['args']
+    expected = {(layer, size) for layer in args['layers'] for size in args['sizes']}
+    groups = [(r['layer'], r['size'], r['count']) for r in rows if r['runtime'] == 'qaplet']
+    if not expected or len(groups) != len(set(groups)) or set(groups) != {
+            (*key, count) for key in expected for count in args['counts']}:
+        raise ValueError(f"incomplete summary in {root}")
     for line in (root/'raw.jsonl').read_text(encoding='utf-8').splitlines():
         raw = json.loads(line)
         if raw['runtime'] != 'qaplet':
             continue
+        key = (raw['layer'], raw['size'])
+        if key not in expected:
+            raise ValueError(f"duplicate or unexpected raw group {key}")
+        expected.remove(key)
         samples = [json.loads(s[4:]) for s in raw['stderr'].splitlines() if s.startswith('M42 ')]
         selected = [r for r in rows if r['runtime'] == 'qaplet' and
                     (r['layer'], r['size']) == (raw['layer'], raw['size'])]
         if raw['exit'] or not samples or not selected or any(
                 r['problems'] or r['failed'] or not r['ok'] for r in selected):
             raise ValueError(f"Missing or failed measurement in {root}")
+        for sample in samples:
+            if (set(sample) not in (COMMON, COMMON | WAITS) or
+                    any(type(n) is not int or n < 0 for n in sample.values())):
+                raise ValueError(f"invalid sample in {root}")
         # GC may run during teardown. Snapshots are cumulative, not additive.
         yield dict(run=root.name, sha256=meta['qaplet_sha256'], layer=raw['layer'],
                    size=raw['size'], measured=sum(r['ok'] for r in selected),
                    lag_p95_ms_by_count=json.dumps({r['count']: r['lag_ms']['p95'] for r in selected}),
                    **samples[-1])
+    if expected:
+        raise ValueError(f"missing raw groups {expected}")
 
 
 def main():
