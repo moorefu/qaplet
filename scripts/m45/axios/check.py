@@ -152,7 +152,7 @@ def main():
     node, lock = prepare(args, source)
     bundle, app, identity = application(args, source)
     results = {}
-    report = dict(platform=platform.platform(), machine=platform.machine(), identity=identity,
+    report = dict(identity_verified=False, platform=platform.platform(), machine=platform.machine(), identity=identity,
                   node=digest(node), version=lock["version"], flags=lock["flags"], results=results)
     with tempfile.TemporaryDirectory(dir=args.out) as tmp:
         keys = Path(tmp)
@@ -181,6 +181,8 @@ def main():
     if (digest(node), digest(args.tool), digest(bundle), digest(app)) != (
             report["node"], identity["cli"], identity["qjb"], identity["ape"]):
         raise ValueError("Runtime or application changed during replay")
+    report["identity_verified"] = True
+    save(args.out / "report.json", report)
     return int(not all(result["passed"] for result in results.values()))
 
 

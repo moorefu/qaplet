@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import time
+from threading import Timer
 
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLE = ROOT / 'examples/m45-console'
@@ -102,7 +103,10 @@ def exercise(port, results, state, restart):
         size = int(response.getheader('x-sample-bytes'))
         check(size == stats['sampleBytes'] and response.status == 200, 'sample headers')
         parts = []
-        while chunk := response.read1():
+        remaining = size
+        while chunk := response.read1(remaining + 1):
+            remaining -= len(chunk)
+            check(remaining >= 0, 'excess sample bytes')
             parts.append(chunk)
         check(len(parts) > 1 and sum(map(len, parts)) == size and
               b''.join(parts) == (EXAMPLE / 'sample.csv').read_bytes(), 'sample download')
@@ -115,8 +119,8 @@ def exercise(port, results, state, restart):
               'event headers')
 
         def snapshot():
-            line = stream.readline()
-            check(line.startswith(b'data: ') and stream.readline() == b'\n', line)
+            line = stream.readline(16385)
+            check(len(line) <= 16384 and line.startswith(b'data: ') and stream.readline(2) == b'\n', line)
             return json.loads(line[6:])
 
         first = snapshot()
@@ -127,7 +131,8 @@ def exercise(port, results, state, restart):
         check(update['settings'] == saved and snapshot()['uptimeMs'] > update['uptimeMs']
               >= first['uptimeMs'], 'SSE')
         check(expect('/shutdown', method='POST', fields=headers) == {'draining': True}, 'stop')
-        check(stream.read().endswith(b'event: closed\ndata: {}\n\n'), 'SSE drain')
+        tail = stream.read(65537)
+        check(len(tail) <= 65536 and tail.endswith(b'event: closed\ndata: {}\n\n'), 'SSE drain')
         results.append('live updates and EOF')
 
 
@@ -139,6 +144,9 @@ def trial(directory, command, results, restart=False):
     with output.open('wb') as stdout, errors.open('wb') as stderr:
         proc = subprocess.Popen([*LOADER, *command], cwd=directory, stdin=subprocess.DEVNULL,
                                 stdout=stdout, stderr=stderr)
+        # Socket inactivity deadlines alone cannot stop an endless active SSE.
+        watchdog = Timer(35, proc.kill)
+        watchdog.start()
         try:
             deadline = time.monotonic() + 10
             while True:
@@ -154,6 +162,8 @@ def trial(directory, command, results, restart=False):
             check(not errors.read_bytes(), errors.read_bytes())
             results.append('closed')
         finally:
+            watchdog.cancel()
+            watchdog.join()
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()

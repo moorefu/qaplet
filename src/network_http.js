@@ -1198,7 +1198,7 @@
 
   async function requestBytes(request, deadline) {
     const {body, signal} = request;
-    const reason = () => abortReason(signal) ?? failure('Request aborted', 'ABORT_ERR');
+    const reason = () => abortReason(signal);
     if (!body || body.locked || body.used) {
       if (signal?.aborted) throw reason();
       return body ? request._consume() : null;
@@ -1243,7 +1243,7 @@
       headers.set('accept-encoding', compression?.createCodec ? 'gzip' : 'identity');
 
     for (let count = 0; ; count++) {
-      if (signal?.aborted) throw abortReason(signal) ?? failure('Request aborted', 'ABORT_ERR');
+      if (signal?.aborted) throw abortReason(signal);
       const response = await new Promise((resolve, reject) => {
         const transport = url.protocol === 'https:' ? https : http;
         const req = transport.request(url, {method, headers, signal, timeout, ca, maxBodySize, maxHeaderSize});
