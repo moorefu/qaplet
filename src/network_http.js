@@ -434,10 +434,11 @@
       this._queue.push({chunk: Buffer.from(head + '\r\n', 'latin1')});
       defer(() => {
         if (this.destroyed) return;
-        try { this._connect(); } catch (e) { this._fail(e); }
+        try { this.#connect(); } catch (e) { this._fail(e); }
       });
     }
-    _connect() {
+    #connect() {
+      if (this.#stopped || this.#socket) return;
       const {host, port, secure, ca, servername} = this._options;
       this._arm();
       const config = {host, port, timeout: this._timeout || 30000};
@@ -764,8 +765,9 @@
     socket.on('data', chunk => {
       if (current.destroyed) return;
       idle = false;
-      try { current._reader.push(chunk); }
-      catch (err) { current.destroy(err); }
+      const pair = current;
+      try { pair._reader.push(chunk); }
+      catch (err) { pair.destroy(err); }
     });
     socket.on('drain', () => current.response?.emit('drain'));
     socket.on('error', err => server.emit('clientError', err, socket));
@@ -776,14 +778,18 @@
     renewIdle.onRetire(socket, () => {
       connections.delete(retire);
       current.destroyed = true;
-      current.response?._close();
-      if (current.message && !current.closed) {
-        if (!current.message.complete) {
-          current.message.aborted = true;
-          current.message.emit('aborted');
+      const message = current.closed ? null : current.message;
+      current.closed = true;
+      try { current.response?._close(); }
+      finally {
+        if (message) {
+          try {
+            if (!message.complete) {
+              message.aborted = true;
+              message.emit('aborted');
+            }
+          } finally { message.emit('close'); }
         }
-        current.closed = true;
-        current.message.emit('close');
       }
     });
     connections.add(retire);
@@ -851,7 +857,7 @@
       if (this.signal?.aborted) {
         this.queue.length = this.buffered = 0;
         this.failed = true;
-        this.error = this.signal.reason ?? failure('Request aborted', 'ABORT_ERR');
+        this.error = this.signal.reason;
         throw this.error;
       }
       if (this.queue.length) {

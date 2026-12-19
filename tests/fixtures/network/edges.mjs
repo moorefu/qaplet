@@ -160,3 +160,13 @@ const waiting = Array.from({length:40}, () => inFlightReader.read().then(() => '
 signalOwner.abort(false);
 if ((await Promise.all(waiting)).at(-1) !== false) throw new Error('lost pending abort reason');
 inFlightReader.releaseLock();
+const nullAbort = new AbortController();
+const waitingBody = await fetch(url+'/trickle', {...options, signal:nullAbort.signal});
+const pendingReader = waitingBody.body.getReader();
+await pendingReader.read();
+const reads = Array.from({length:40}, () => pendingReader.read().then(() => 'read', e => e));
+nullAbort.abort(null);
+reads.push(pendingReader.read().then(() => 'read', e => e));
+const results = await Promise.all(reads);
+if (results.at(-1) !== null || results.at(-2) !== null) throw new Error('null abort reason lost');
+pendingReader.releaseLock();
