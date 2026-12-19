@@ -231,7 +231,7 @@ def network_header(dest, root=ROOT):
         if key == 'ws':
             fields.append('WebSocket')
         if key == 'http':
-            fields.extend(['fetch', 'Headers', 'Request', 'Response', 'EventSource'])
+            fields.extend(['fetch', 'Headers', 'Request', 'Response', 'EventSource', 'MessageEvent'])
         parts.append(f'static const char *const {key}_fields[] = {{' +
                      ', '.join(map(json.dumps, fields)) + '};')
         parts.append(f'static const builtin_factory {key}_spec = {{\n'

@@ -981,6 +981,16 @@
         this[key] = init[key] ?? old?.[key];
       if (init.rejectUnauthorized === false) throw new TypeError('TLS verification required');
     }
+    clone() {
+      // Request inputs currently materialize as a bounded single chunk.
+      // Never share a mutable queue or tee a live response stream.
+      const body = this.body;
+      if (body && (body.used || body.locked || !body.done || body.failed || body.queue.length > 1))
+        throw new TypeError('Cannot clone consumed, locked or streaming body');
+      const copy = new Request(this, body ? {body: body.queue[0] ?? Buffer.alloc(0)} : {});
+      if (ArrayBuffer.isView(this.ca)) copy.ca = bytes(this.ca);
+      return copy;
+    }
   }
 
   const emptyStatus = status => [204, 205, 304].includes(status);
@@ -1142,6 +1152,30 @@
     }
   }
 
+  // Data-only events for EventTarget consumers. No transferable ports.
+  class MessageEvent extends Event {
+    #data;
+    #origin;
+    #lastEventId;
+    constructor(type, init = {}) {
+      if (!arguments.length) throw new TypeError('Event type required');
+      super(type, init);
+      if (init?.source != null || (init?.ports !== undefined &&
+          (!Array.isArray(init.ports) || init.ports.length)))
+        throw new TypeError('Message sources and ports unsupported');
+      this.#data = init?.data ?? null;
+      this.#origin = init?.origin === undefined ? '' : String(init.origin);
+      this.#lastEventId = init?.lastEventId === undefined ? '' : String(init.lastEventId);
+    }
+    get data() { return this.#data; }
+    get origin() { return this.#origin; }
+    get lastEventId() { return this.#lastEventId; }
+    get source() { return null; }
+    get ports() { return emptyPorts; }
+    get [Symbol.toStringTag]() { return 'MessageEvent'; }
+  }
+  const emptyPorts = Object.freeze([]);
+
   // Single-session SSE. Keep partial UTF-8 as bytes until the line boundary.
   // The caller owns reconnection policy, including any Last-Event-ID.
   class EventSource extends EventEmitter {
@@ -1243,5 +1277,5 @@
     }
   }
 
-  return {http, https, fetch, Headers, Request, Response, EventSource};
+  return {http, https, fetch, Headers, Request, Response, EventSource, MessageEvent};
 })
