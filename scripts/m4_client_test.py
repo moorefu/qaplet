@@ -17,8 +17,8 @@ from m4_tls_test import credentials, BODY
 from network_process import run_child
 
 ROOT = Path(__file__).resolve().parents[1]
-RAW_PRESSURE_BLOCK = bytes(64 * 1024)
-RAW_PRESSURE_BLOCK = bytes(65536)
+RAW_PRESSURE_SIZE = 64 * 1024
+RAW_PRESSURE_BLOCK = bytes(RAW_PRESSURE_SIZE)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

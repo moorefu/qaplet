@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
-from m4_client_test import Handler, RAW_PRESSURE_BLOCK
+from m4_client_test import Handler, RAW_PRESSURE_BLOCK, RAW_PRESSURE_SIZE
 from network_observations import check_suite, EDGES
 
 CLI = 'qaplet-one.com run --compat=node '
@@ -60,7 +60,7 @@ class NetworkObservations(unittest.TestCase):
             self.assertTrue(handler.close_connection)
             output = handler.wfile.getvalue()
             self.assertTrue(output.startswith(prefix))
-            if size == 65536:
+            if size == RAW_PRESSURE_SIZE:
                 self.assertEqual(output, b'')
             else:
                 lines = output.split(b'\r\n')
@@ -113,11 +113,12 @@ class NetworkObservations(unittest.TestCase):
     def test_raw_pressure_block_is_not_an_http_exchange(self):
         handler = object.__new__(Handler)
         with patch('http.server.BaseHTTPRequestHandler.parse_request', side_effect=BrokenPipeError) as parse:
-            handler.raw_requestline = bytes(65536)
+            handler.raw_requestline = bytes(RAW_PRESSURE_SIZE)
             self.assertFalse(handler.parse_request())
             self.assertTrue(handler.close_connection)
             parse.assert_not_called()
-            for other in (bytes(65535), bytes(65535) + b'x', bytes(65536) + b'x',
+            for other in (bytes(RAW_PRESSURE_SIZE - 1), bytes(RAW_PRESSURE_SIZE - 1) + b'x',
+                          bytes(RAW_PRESSURE_SIZE) + b'x',
                           b'GET / HTTP/1.1\r\n', b'bad'):
                 handler.raw_requestline = other
                 with self.assertRaises(BrokenPipeError):
