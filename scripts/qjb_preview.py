@@ -127,7 +127,6 @@ def crypto_headers(work, *, installer=False):
     """Generate a separate portable capability identity. The SDK stays unchanged."""
     import capabilities
     matrix = json.loads((ROOT / "compat/matrix.json").read_bytes())
-    matrix["identity"]["version"] = "0.2.0-alpha.3-dev"
     crypto = next(b for b in matrix["builtins"] if b["id"] == "node:crypto")
     crypto.update(registered=True, provider="crypto")
     for name, (shape, declaration) in capabilities.CRYPTO_EXPORTS.items():

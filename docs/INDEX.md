@@ -7,7 +7,7 @@
 
 ## 当前路线
 
-- [v0.2.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.1) 已完成 Commander 外部 QJB 与独立 APE 交付。基于 `v0.2.0-alpha.1` 开发 `v0.2.0-alpha.2` 的资源读取、原生 CLI 与跨平台应用生成。同步收尾 `v0.1.0` 稳定版。
+- [v0.2.0-alpha.1](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.1) 已完成 Commander 外部 QJB 与独立 APE 交付。[v0.2.0-alpha.2](https://github.com/moorefu/qaplet/releases/tag/v0.2.0-alpha.2) 已发布资源读取、原生 CLI 与跨平台应用生成能力。当前准备 [v0.2.0-alpha.3 离线安装器候选](releases/v0.2.0-alpha.3/RELEASE-NOTES.md)。同步收尾 `v0.1.0` 稳定版。
 - [CI 执行分级 v2](plans/qaplet-ci-execution-profile-v2.md) 的 [P0 托管结果](reviews/qaplet-ci-p0-hosted.md)和[本地实测、历史失败](reviews/qaplet-ci-execution-profile-v2-validation.md)分别记录开发、集成和完整候选。入口见 [CI 与证据工具](development/ci.md)。
 - [发行路线图](plans/qaplet-release-roadmap.md)列出已发布版本、后续范围和验收条件。[S0 基线与集成记录](plans/qaplet-release-roadmap.md#s0)保留早期基线，C 与 P0 已合入 main。[联合实施提示词](plans/qaplet-ci-and-release-pstack-agent-prompt.md)记录原分工。
 - [M3.1 / M3.2 依赖升级](plans/qaplet-m3-dependency-upgrade-plan.md) 的 [B 验收](reviews/qaplet-m31-full-validation.md) 和 [C 验收](reviews/qaplet-m32-full-validation.md) 已完成。C 使用 Cosmopolitan 5.1.0 重发资产 `880037446` 和 QuickJS `1cbb32a0`，Embed SDK ABI 1。

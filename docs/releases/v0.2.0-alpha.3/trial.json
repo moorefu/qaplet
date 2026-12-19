@@ -1,0 +1,24 @@
+{
+  "source_commit": "f5709bffa49abe02c3ea55d94abcb2d07b34f29f",
+  "version": "0.2.0-alpha.3",
+  "run_id": 50435689961,
+  "artifact_id": 17288785175,
+  "archive": {
+    "size_bytes": 7633884,
+    "sha256": "5cb96c07362864aef9d783b80505b3aa64a123cab65d7f80ebeb77f3e5e20df6"
+  },
+  "files": {
+    "qaplet.com": {
+      "size_bytes": 8996225,
+      "sha256": "482444a4047461504d42e9f25745855385762077ca051c2fdb0065b266ad5124"
+    },
+    "commander.qjb": {
+      "size_bytes": 214113,
+      "sha256": "9d4e346f2d29530016bb921aadb95ea6471a20fd0c540d836932a1e08ecc015b"
+    },
+    "my-app.com": {
+      "size_bytes": 6724951,
+      "sha256": "62d72073cb74465267c4c028572890b0fdcca0ae2d2e32bc1826630ac649c627"
+    }
+  }
+}

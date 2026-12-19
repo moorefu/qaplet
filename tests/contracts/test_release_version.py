@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ALPHA = "0.1.0-alpha.1"
 PORTABLE = "0.2.0-alpha.1"
 DX = "0.2.0-alpha.2"
+INSTALLER = "0.2.0-alpha.3"
 
 
 def copy_scripts(root):
@@ -120,7 +121,7 @@ class RuntimeVersionContract(unittest.TestCase):
         matrix = (supplied / "sdk/compat/matrix.json").read_bytes()
         original = json.loads(matrix)["identity"]["version"]
         self.assertEqual(manifest["version"], original)
-        self.assertIn(original, ("0.1.0", ALPHA, PORTABLE, DX))
+        self.assertIn(original, ("0.1.0", ALPHA, PORTABLE, DX, INSTALLER))
         selected = self.check(ROOT)
         if original == selected["version"]:
             check_package(producer, supplied)
@@ -188,11 +189,14 @@ class RuntimeVersionContract(unittest.TestCase):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             from release_version import check_documents, check_source
             facts = check_source()
-        self.assertEqual(facts["version"], DX)
+        self.assertEqual(facts["version"], INSTALLER)
         releases = ROOT / "docs/releases"
+        notes = (releases / ("v" + INSTALLER) / "RELEASE-NOTES.md").read_text(encoding="utf-8")
+        self.assertTrue(notes.startswith(f"# Qaplet v{INSTALLER} · Offline Installer Preview\n"))
+        self.assertIn(f"`{facts['cli_version_contract'].rstrip()}`", notes)
         notes = (releases / ("v" + DX) / "RELEASE-NOTES.md").read_text(encoding="utf-8")
         self.assertTrue(notes.startswith(f"# Qaplet v{DX} · Developer Experience Preview\n"))
-        self.assertIn(f"`{facts['cli_version_contract'].rstrip()}`", notes)
+        self.assertIn(f"`qaplet {DX} (Embed SDK ABI 1)`", notes)
         previous = (releases / ("v" + PORTABLE) / "RELEASE-NOTES.md").read_text(encoding="utf-8")
         self.assertTrue(previous.startswith(f"# Qaplet v{PORTABLE} · Portable Application Preview\n"))
         self.assertIn(f"`qaplet {PORTABLE} (Embed SDK ABI 1)`", previous)
