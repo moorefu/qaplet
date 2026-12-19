@@ -139,7 +139,7 @@ def add_network_capabilities(matrix):
             modes=["node"], profiles=[matrix["profile"]], platforms=["all"],
             status="partial", execution="not_run", shape="module", callable=False,
             declaration="", cases=[case], evidence=[],
-            difference="Experimental network client subset. Explicit PEM trust for TLS. No server APIs."))
+            difference="Experimental network subset. Explicit PEM trust for TLS. Local TCP and HTTP servers only."))
 
 
 def crypto_headers(work, *, installer=False, m4=False):

@@ -65,6 +65,7 @@
     #queued = 0;
     #writes = 0;
     #pongs = 0;
+    #throttled = false;
     #failed = false;
     #closeFlushed = false;
     #ended = false;
@@ -173,11 +174,27 @@
       if (mask) { out.set(mask,pos); pos += 4; }
       for (let i=0; i<n; ++i) out[pos+i] = mask ? payload[i]^mask[i%4] : payload[i];
       this.#socket.write(out, err => {
-        if (opcode < 8) { this.#queued -= n; --this.#writes; }
+        if (opcode < 8) {
+          this.#queued -= n;
+          if (!--this.#writes && this.#throttled && !err) {
+            this.#throttled = false;
+            this.#socket?.resume();
+          }
+        }
         if (opcode === 10) --this.#pongs;
         if (opcode === 8 && !err) this.#closeFlushed = true;
       });
-      if (opcode < 8) { this.#queued += n; ++this.#writes; }
+      if (opcode < 8) {
+        this.#queued += n;
+        ++this.#writes;
+        // One receive can complete a partial frame and deliver another.
+        // Stop accepting server input well before the hard message cap.
+        // Resume at the actual receipt barrier, not on write submission.
+        if (this.#server && !this.#throttled && (this.#queued >= 65536 || this.#writes >= 512)) {
+          this.#throttled = true;
+          this.#socket.pause();
+        }
+      }
       if (opcode === 10) ++this.#pongs;
     }
     send(data) {

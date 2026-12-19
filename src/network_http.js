@@ -813,12 +813,19 @@
   const resolved = Promise.resolve.bind(Promise);
   const rejected = Promise.reject.bind(Promise);
   class BodyStream {
+    #incoming;
     constructor(source) {
+      this.#incoming = !!source;
       this.source = source;
       this.queue = [];
       this.pending = [];
       this.buffered = 0;
       this.locked = this.used = this.done = false;
+    }
+    snapshot() {
+      if (this.#incoming || this.used || this.locked || !this.done || this.failed || this.queue.length > 1)
+        throw new TypeError('Cannot clone consumed, locked or streaming body');
+      return this.queue[0] ?? Buffer.alloc(0);
     }
     push(chunk) {
       if (this.done || !chunk.length) return;
@@ -985,9 +992,7 @@
       // Request inputs currently materialize as a bounded single chunk.
       // Never share a mutable queue or tee a live response stream.
       const body = this.body;
-      if (body && (body.used || body.locked || !body.done || body.failed || body.queue.length > 1))
-        throw new TypeError('Cannot clone consumed, locked or streaming body');
-      const copy = new Request(this, body ? {body: body.queue[0] ?? Buffer.alloc(0)} : {});
+      const copy = new Request(this, body ? {body: body.snapshot()} : {});
       if (ArrayBuffer.isView(this.ca)) copy.ca = bytes(this.ca);
       return copy;
     }
