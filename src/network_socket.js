@@ -6,6 +6,7 @@
   const now = performance.now.bind(performance);
   const from = Buffer.from.bind(Buffer);
   const limit = 65536;
+  const receiptWater = 2048, receiptLimit = 4096;
 
   function failure(code, reason) {
     return Object.assign(new Error(String(reason)), {code});
@@ -36,6 +37,7 @@
     #pending = [];
     #callbacks = [];
     #bytes = 0;
+    #blocked = false;
     #started = false;
     constructor() {
       super();
@@ -97,8 +99,10 @@
         } else if (event === 'drain' || event === 'flushed') {
           const pending = this.#callbacks;
           this.#callbacks = [];
+          const drain = this.#blocked;
+          this.#blocked = false;
           for (const cb of pending) cb();
-          if (event === 'drain' || pending.length >= 2048) this.emit('drain');
+          if (drain && !this.#blocked && !this.#closed) this.emit('drain');
         }
       };
       defer(() => {
@@ -123,21 +127,23 @@
     }
     write(data, callback) {
       if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Invalid callback');
-      if (callback && this.#callbacks.length >= 4096) throw new RangeError('TCP callback queue full');
+      if (callback && this.#callbacks.length >= receiptLimit) throw new RangeError('TCP callback queue full');
       if (this.#closed || this.#ended || !this.#started) throw new Error('Socket not writable');
       const bytes = from(data);
-      if (!bytes.length && !callback) return this.#callbacks.length < 2048;
+      if (!bytes.length && !callback) return !this.#blocked;
       if (this.connecting) {
         if (bytes.length + this.#bytes > limit) throw new RangeError('TCP preconnect queue full');
         if (bytes.length) this.#pending.push(bytes);
         if (callback) this.#callbacks.push(callback);
         this.#bytes += bytes.length;
-        return this.#bytes < limit && this.#callbacks.length < 2048;
+        this.#blocked ||= this.#bytes >= limit || this.#callbacks.length >= receiptWater;
+        return !this.#blocked;
       }
       const dataBuffer = bytes.length ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) : null;
       const ok = bindings.write(this.#id, dataBuffer, !!callback);
       if (callback) this.#callbacks.push(callback);
-      return ok && this.#callbacks.length < 2048;
+      this.#blocked ||= !ok || this.#callbacks.length >= receiptWater;
+      return !this.#blocked;
     }
     end(data) {
       if (data !== undefined) this.write(data);
@@ -145,6 +151,7 @@
       this.#ended = true;
       return this;
     }
+    _renewIdle() { return !this.#closed && bindings.renew(this.#id); }
     pause() { return this.#flow(true); }
     resume() { return this.#flow(false); }
     #flow(paused) {

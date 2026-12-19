@@ -288,7 +288,10 @@
       const entry = this.#idle.find(item => item.key === key && !item.socket.destroyed);
       if (!entry) return;
       entry.detach();
-      return entry.socket;
+      try {
+        if (entry.socket._renewIdle()) return entry.socket;
+      } catch { /* Retire an unusable lease and let connect establish a fresh one. */ }
+      entry.socket.destroy();
     }
     release(key, socket) {
       if (socket.destroyed || this.#idle.length >= this.#limit) return endSocket(socket);
@@ -656,9 +659,11 @@
     async _read() {
       this.used = true;
       if (this.error) throw this.error;
+      if (this.done && !this.queue.length) return {done: true, value: undefined};
       if (this.signal?.aborted) {
         this.queue.length = this.buffered = 0;
-        throw this.signal.reason ?? failure('Request aborted', 'ABORT_ERR');
+        this.error = this.signal.reason ?? failure('Request aborted', 'ABORT_ERR');
+        throw this.error;
       }
       if (this.queue.length) {
         const value = this.queue.shift();
@@ -669,7 +674,6 @@
         }
         return {done: false, value};
       }
-      if (this.done) return {done: true, value: undefined};
       limit(this.pending.length + 1, 64, 'pending reads');
       return new Promise((resolve, reject) => this.pending.push({resolve, reject}));
     }

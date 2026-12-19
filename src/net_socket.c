@@ -25,7 +25,7 @@ typedef struct qaplet_net_socket {
   uint64_t deadline, idle_ns;
   packet *head, *tail;
   size_t queued;
-  int connected, paused, ending, eof, closing, drain, receipt, prefer_read, notified;
+  int last_receipt, connected, paused, ending, eof, closing, drain, receipt, prefer_read, notified;
   operation retry;
   short want, events;
   const char *error;
@@ -202,11 +202,21 @@ static JSValue socket_write(JSContext *ctx, JSValueConst self, int argc, JSValue
   return JS_NewBool(ctx, !s->drain);
 }
 
-enum { END, CLOSE, PAUSE };
+enum { END, CLOSE, PAUSE, RENEW };
 static JSValue control(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a, int action) {
   (void)self;
   stream *s = lookup(ctx, argc, a);
   if (!s) return JS_UNDEFINED;
+  if (action == RENEW) {
+    qaplet_runtime *r = JS_GetContextOpaque(ctx);
+    uint64_t now;
+    pthread_mutex_lock(&r->mutex);
+    int valid = s->connected && !s->closing && !s->error && !s->eof && !s->ending &&
+                qaplet_clock_locked(r, &now) && now < s->deadline;
+    if (valid) s->deadline = now > UINT64_MAX - s->idle_ns ? UINT64_MAX : now + s->idle_ns;
+    pthread_mutex_unlock(&r->mutex);
+    return JS_NewBool(ctx, valid);
+  }
   if (action == CLOSE) {
     s->closing = 1;
     s->error = NULL;
@@ -219,6 +229,7 @@ int qaplet_network_bind_socket(JSContext *ctx, JSValueConst bindings) {
   static const JSCFunctionListEntry methods[] = {
     JS_CFUNC_DEF("open", 7, socket_open),
     JS_CFUNC_DEF("write", 3, socket_write),
+    JS_CFUNC_MAGIC_DEF("renew", 1, control, RENEW),
     JS_CFUNC_MAGIC_DEF("end", 1, control, END),
     JS_CFUNC_MAGIC_DEF("close", 1, control, CLOSE),
     JS_CFUNC_MAGIC_DEF("pause", 2, control, PAUSE),
@@ -419,10 +430,16 @@ qaplet_code qaplet_net_handoff(qaplet_runtime *r, uint64_t *budget) {
   if (s->eof && s->client.socket.write_shutdown) s->closing = 1;
   if (!s->closing && now >= s->deadline) s->error = "ETIMEDOUT";
   if (!s->closing && !s->error) {
-    if (s->connected && s->receipt && !s->queued) {
+    /* A chain of empty writes must let ready transport work make progress. */
+    if (s->connected && s->receipt && !s->queued &&
+        !(s->last_receipt && (s->events & (interest(s) | POLLERR | POLLHUP)))) {
       s->receipt = 0;
+      s->last_receipt = 1;
       event = "flushed";
-    } else event = step(r, s, now, budget, buffer, &received);
+    } else {
+      s->last_receipt = 0;
+      event = step(r, s, now, budget, buffer, &received);
+    }
   }
   const char *error = s->error;
   if (error) {

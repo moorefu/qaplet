@@ -62,11 +62,20 @@ if (!pem) {
 console.log('gzip, request body cancellation and transport limits passed');
 import http from 'node:http';
 const tiny = await fetch(url+'/tiny', options);
-await new Promise(resolve => setTimeout(resolve, 80));
+async function until(condition) {
+  const end = performance.now() + 3000;
+  while (!condition()) {
+    if (performance.now() >= end) throw new Error('Body state timeout');
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+// White-box barriers distinguish pressure and transport EOF from timing luck.
+await until(() => tiny.body.paused);
+if (tiny.body.queue.length !== 4096) throw new Error('fragment watermark');
 if ((await tiny.text()) !== 'y'.repeat(9000)) throw new Error('tiny chunks');
 const abort = new AbortController();
 const buffered = await fetch(url+'/hello', {...options,signal:abort.signal});
-await new Promise(resolve => setTimeout(resolve, 60));
+await until(() => buffered.body.done && buffered.body.buffered > 0);
 abort.abort();
 let failed = false;
 try { await buffered.text(); } catch { failed = true; }
@@ -98,3 +107,25 @@ if (!pem) await new Promise((resolve, reject) => {
   send();
 });
 console.log('small queue pressure, ordered callbacks and buffered abort passed');
+const terminal = new AbortController();
+const reader = (await fetch(url+'/hello',{...options,signal:terminal.signal})).body.getReader();
+while (!(await reader.read()).done) {}
+terminal.abort();
+if (!(await reader.read()).done) throw new Error('lost EOF');
+reader.releaseLock();
+if (!pem) await new Promise((resolve, reject) => {
+  const s = connect({host:'127.0.0.1', port:Number(new URL(url).port), timeout:2000});
+  s.on('error', reject);
+  let callbacks = 0;
+  function fill() {
+    while (s.write('', () => {
+      if (++callbacks === 1) fill();
+    })) {}
+  }
+  fill();
+  s.once('drain', () => {
+    s.destroy();
+    if (callbacks !== 4096) reject(new Error('stale drain'));
+    else resolve();
+  });
+});
