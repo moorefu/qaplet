@@ -13,7 +13,7 @@ import tempfile
 import uuid
 
 from network_observations import check_suite
-from network_process import capture
+from network_process import capture, run_child
 from workflow_support import workspace
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,7 +88,8 @@ def examples(folder, tool, reference=None):
                 shutil.copytree(ROOT / 'examples/local-service', source)
             package, exe = folder / (app + '.qjb'), folder / (app + '.com')
             def invoke(*args):
-                return subprocess.check_output([*LOADER, *args], cwd=folder, timeout=25).decode().splitlines()
+                result = run_child([*LOADER, *args], cwd=folder, timeout=25, check=True)
+                return result.stdout.decode().splitlines()
             invoke(tool, 'pack', source, '-o', package)
             require(json.loads('\n'.join(invoke(tool, 'inspect', package, '--json'))), 'Empty inspection')
             invoke(tool, 'verify', package, '--portable')
