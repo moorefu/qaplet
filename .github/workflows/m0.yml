@@ -1174,6 +1174,53 @@
       "uses": "./.github/workflows/svc-scm.yml",
       "needs": "tier-plan",
       "if": "${{ !needs.tier-plan.outputs.feedback_run && fromJSON(needs.tier-plan.outputs.workflow_scope).svc_scm }}"
+    },
+    "alpha3-trial-supply": {
+      "name": "Produce reviewed Alpha.3 offline trial bytes",
+      "if": "${{ github.repository == 'moorefu/qaplet' && github.event_name == 'push' && github.ref == 'refs/heads/codex/alpha3-rc' }}",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 25,
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "name": "Acquire locked compiler",
+          "env": {
+            "GH_TOKEN": "${{ github.token }}"
+          },
+          "run": "python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/inputs/toolchain.json"
+        },
+        {
+          "name": "Verify fixed sources and build the Installer tool",
+          "env": {
+            "QAPLET_INSTALLER_REQUIRED": "true"
+          },
+          "run": "set -euo pipefail\nmake quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/inputs\npython scripts/npm_inputs.py fetch --cache .cache/npm-m3-02 --report out/inputs/npm.json\npython scripts/ci_preview.py --mode functional --output out/kit\npython scripts/installer_smoke.py out/kit/qaplet-one.com"
+        },
+        {
+          "name": "Generate the three trial files and record identities",
+          "run": "set -euo pipefail\nmkdir out/trial out/example\ncp examples/commander-transform.mjs out/example/\ncp out/kit/qaplet-one.com out/trial/qaplet.com\ncli=out/trial/qaplet.com\nbash \"$cli\" --version\nbash \"$cli\" pack out/example --entry commander-transform.mjs --npm commander --npm-cache .cache/npm-m3-02 -o out/trial/commander.qjb\nbash \"$cli\" verify out/trial/commander.qjb\nbash \"$cli\" compile out/trial/commander.qjb -o out/trial/my-app.com\nbash out/trial/my-app.com --version\nsha256sum out/trial/*\nwc -c out/trial/*"
+        },
+        {
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "alpha3-trial-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/trial/",
+            "if-no-files-found": "error",
+            "retention-days": 14
+          }
+        }
+      ]
     }
   }
 }
