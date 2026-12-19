@@ -104,16 +104,25 @@ async function pooled() {
 
 // Split the final CRLF across writes. The head belongs only to the upgrade
 // callback, and the next read belongs only to the raw socket.
-async function serverHead() {
+async function serverHead(replay = false) {
   const server = http.createServer(unexpected);
-  let retained, raw = '';
+  let retained;
+  const raw = [];
   server.on('upgrade', (req, socket, head) => {
     checkOwner(req, socket, head);
     check(head.equals(binary), 'server binary head');
     retained = head;
-    socket.on('data', data => { raw += data.toString(); });
     socket.on('end', () => socket.end());
-    socket.write(switching);
+    function attach() {
+      socket.on('data', data => raw.push(data));
+      socket.write(switching);
+    }
+    if (replay) {
+      socket.unshift(head);
+      // Miss the initial replay turn. Only allow the client to send more
+      // bytes once the new owner has installed its listener.
+      setTimeout(attach, 10);
+    } else attach();
   });
   const port = await listen(server);
   await new Promise((resolve, reject) => {
@@ -126,7 +135,52 @@ async function serverHead() {
     client.on('close', resolve);
   });
   await close(server);
-  check(raw === 'after' && retained.equals(binary), 'head retained or replayed');
+  const tail = Buffer.from('after');
+  const expected = replay ? Buffer.concat([binary, tail]) : tail;
+  check(retained.equals(binary) && Buffer.concat(raw).equals(expected),
+        replay ? 'delayed head replay order' : 'head retained or replayed');
+}
+
+// A's receipt is the only path to uncork B. Qaplet also has a hard native
+// queue limit, so exercise a rejected first uncork and a subsequent write.
+async function corkedWrites(retry = false) {
+  const received = [], receipts = [];
+  const server = net.createServer(socket => {
+    socket.on('data', chunk => received.push(chunk));
+  });
+  const port = await listen(server);
+  const first = Buffer.alloc(retry ? 1048576 : 1, 65);
+  await new Promise((resolve, reject) => {
+    const client = net.connect({host, port}, () => {
+      client.write(first, err => {
+        if (err) return reject(err);
+        receipts.push('A');
+        check(client.writableLength === (retry ? 2 : 1), 'corked byte count');
+        client.uncork();
+      });
+      client.cork();
+      const last = name => err => {
+        if (err) return reject(err);
+        receipts.push(name);
+        if (name === (retry ? 'C' : 'B')) client.end();
+      };
+      client.write('B', last('B'));
+      if (retry) {
+        let error;
+        try { client.uncork(); } catch (err) { error = err; }
+        check(error instanceof RangeError && error.message === 'socket queue limit',
+              'expected failed uncork');
+        client.write('C', last('C'));
+      }
+    });
+    const timer = setTimeout(() => reject(new Error('stalled write receipts ' + receipts)), 3000);
+    client.on('error', reject);
+    client.on('close', () => { clearTimeout(timer); resolve(); });
+  });
+  await close(server);
+  const tail = retry ? 'BC' : 'B';
+  check(receipts.join('') === 'A' + tail, 'write receipt order ' + receipts);
+  check(Buffer.concat(received).equals(Buffer.concat([first, Buffer.from(tail)])), 'corked wire order');
 }
 
 async function cancelled(mode) {
@@ -164,5 +218,8 @@ async function cancelled(mode) {
 
 await pooled();
 await serverHead();
+await serverHead(true);
+await corkedWrites();
+if (process.versions.qaplet) await corkedWrites(true);
 for (const mode of ['abort', 'timeout', 'unhandled', 'framing']) await cancelled(mode);
 console.log('HTTP upgrade ownership passed');

@@ -113,6 +113,7 @@
     read() {
       const data = this.#unread;
       this.#unread = null;
+      if (data && !this.#paused) this.#flow(false);
       return data;
     }
     unshift(data) {
@@ -120,24 +121,41 @@
       const part = from(data);
       if (!part.length) return;
       if (part.length + (this.#unread?.length ?? 0) > limit) throw new RangeError('Read queue limit');
-      this.#unread = this.#unread ? Buffer.concat([part, this.#unread]) : from(part);
-      // A new parser can install its listeners synchronously after handoff.
-      defer(() => this.#drainHead());
+      // Hold native reads (including EOF) behind the head until it is consumed.
+      const previous = this.#unread;
+      this.#unread = previous ? Buffer.concat([part, previous]) : from(part);
+      if (!previous && !this.#paused) {
+        this.#flow(false);
+        defer(() => this.#drainHead());
+      }
     }
+    #attached(event) {
+      if (event === 'data' && this.#unread && !this.#paused) defer(() => this.#drainHead());
+      return this;
+    }
+    on(event, fn) { super.on(event, fn); return this.#attached(event); }
+    addListener(event, fn) { return this.on(event, fn); }
+    once(event, fn) { super.once(event, fn); return this.#attached(event); }
+    prependListener(event, fn) { super.prependListener(event, fn); return this.#attached(event); }
+    prependOnceListener(event, fn) { super.prependOnceListener(event, fn); return this.#attached(event); }
     #drainHead() {
       if (!this.#paused && this.readable && this.#unread && this.listenerCount('data'))
         this.emit('data', this.read());
     }
     cork() { this.#corks++; }
     uncork() {
-      if (this.#corks && !--this.#corks && !this.connecting && !this.#closed) this.#flush();
+      if (!this.#corks) return;
+      // Keep the final cork on admission failure so later writes cannot pass it.
+      if (this.#corks === 1 && !this.connecting && !this.#closed) this.#flush();
+      this.#corks--;
     }
     #flush() {
       if (this.#bytes) {
         const ok = bindings.write(this.#id, Buffer.concat(this.#pending).buffer, true);
         this.#blocked ||= !ok;
         this.#queued += this.#bytes;
-      } else if (this.#callbacks.length) bindings.write(this.#id, null, true);
+      } else if (this.#callbacks.length > this.#submitted) bindings.write(this.#id, null, true);
+      this.#submitted = this.#callbacks.length;
       this.#pending = [];
       this.#bytes = 0;
     }
@@ -148,6 +166,8 @@
     #ended = false;
     #pending = [];
     #callbacks = [];
+    // Only this prefix is covered by the next native flush receipt.
+    #submitted = 0;
     #bytes = 0;
     #blocked = false;
     #started = false;
@@ -220,7 +240,7 @@
         try {
           if (!this.#corks) this.#flush();
           if (this.#ended) bindings.end(this.#id);
-          if (this.#paused) bindings.pause(this.#id, true);
+          if (this.#paused || this.#unread) bindings.pause(this.#id, true);
         } catch (err) { this.destroy(err); return; }
         this.emit(type);
       } else if (event === 'data') {
@@ -234,11 +254,10 @@
         if (!this.#closed && !this.#ended && !allowHalfOpen) this.end();
       } else if (event === 'drain' || event === 'flushed') {
         this.#queued = 0;
-        if (this.#bytes) return;
-        const pending = this.#callbacks;
-        this.#callbacks = [];
-        const drain = this.#blocked;
-        this.#blocked = false;
+        const pending = this.#callbacks.splice(0, this.#submitted);
+        this.#submitted = 0;
+        const drain = this.#blocked && !this.#bytes && !this.#callbacks.length;
+        if (drain) this.#blocked = false;
         for (const cb of pending) cb();
         if (drain && !this.#blocked && !this.#closed) this.emit('drain');
       }
@@ -276,7 +295,10 @@
       const ok = bindings.write(this.#id, size ? apply(storage, bytes, []) : null,
                                 true, apply(offsetOf, bytes, []), size);
       this.#queued += size;
-      if (callback) this.#callbacks.push(callback);
+      if (callback) {
+        this.#callbacks.push(callback);
+        this.#submitted++;
+      }
       this.#blocked ||= !ok || this.#callbacks.length >= receiptWater;
       return !this.#blocked;
     }
@@ -304,13 +326,14 @@
     }
     #flow(paused) {
       this.#paused = paused;
-      if (this.#id !== undefined && !this.connecting) bindings.pause(this.#id, paused);
+      if (this.#id !== undefined && !this.connecting) bindings.pause(this.#id, paused || !!this.#unread);
       return this;
     }
     destroy(err) {
       if (this.#closed) return this;
       this.#closed = true;
-      this.#bytes = this.#queued = this.#corks = 0;
+      this.#bytes = this.#queued = this.#corks = this.#submitted = 0;
+      this.#unread = null;
       this.connecting = false;
       this.#pending = [];
       const pending = this.#callbacks;
