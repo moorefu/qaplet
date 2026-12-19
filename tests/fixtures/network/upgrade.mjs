@@ -143,7 +143,7 @@ async function serverHead(replay = false) {
 
 // Only send the tail once HTTP has handed off, so even an empty head is
 // deterministic. Queue the tail and FIN before installing the raw reader.
-async function delayedReader(clientSide, head) {
+async function delayedReader(clientSide, head, finishWriting = false) {
   const request = 'GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: example/1\r\n\r\n';
   const packet = Buffer.concat([Buffer.from(clientSide ? switching : request), head]);
   const tail = Buffer.from('after');
@@ -158,7 +158,8 @@ async function delayedReader(clientSide, head) {
     const timer = setTimeout(() => reject(new Error('stalled delayed reader')), 3000);
     function upgraded(msg, socket, received) {
       checkOwner(msg, socket, received);
-      check(received.equals(head), 'unexpected upgrade head');
+      check(received.length <= head.length && received.equals(head.subarray(0, received.length)),
+            'unexpected upgrade head prefix');
       if (received.length) socket.unshift(received);
       socket.on('error', reject);
       let ended = false;
@@ -173,6 +174,7 @@ async function delayedReader(clientSide, head) {
         check(ended, 'close without EOF');
         resolve();
       });
+      if (finishWriting) socket.end();
       peer.end(tail);
       setTimeout(() => socket.on('data', chunk => raw.push(chunk)), 30);
     }
@@ -261,6 +263,26 @@ async function drainRetry() {
   check(Buffer.concat(received).equals(Buffer.concat([first, Buffer.from('BCD')])), 'drain retry order');
 }
 
+async function splitCork() {
+  const chunk = Buffer.alloc(40 * 1024, 0x5a);
+  const received = [];
+  const server = net.createServer(socket => socket.on('data', value => received.push(value)));
+  const port = await listen(server);
+  await new Promise((resolve, reject) => {
+    const socket = net.connect({host, port}, () => {
+      socket.cork();
+      check(socket.write(chunk), 'early pressure');
+      check(!socket.write(chunk), 'missed combined pressure');
+      socket.once('drain', () => socket.end());
+      socket.uncork();
+    });
+    socket.on('error', reject);
+    socket.once('close', resolve);
+  });
+  await close(server);
+  check(Buffer.concat(received).equals(Buffer.concat([chunk, chunk])), 'split cork bytes');
+}
+
 async function largeCork() {
   const payload = Buffer.alloc(70 * 1024, 42);
   const expected = Buffer.concat([Buffer.from('A'), payload, Buffer.from('C')]);
@@ -324,11 +346,15 @@ await pooled();
 await serverHead();
 await serverHead(true);
 for (const clientSide of [false, true])
-  for (const head of [Buffer.alloc(0), binary]) await delayedReader(clientSide, head);
+  for (const head of [Buffer.alloc(0), binary]) {
+    await delayedReader(clientSide, head);
+    await delayedReader(clientSide, head, true);
+  }
 await corkedWrites();
 if (process.versions.qaplet) {
   await corkedWrites(true);
   await drainRetry();
+  await splitCork();
 }
 await largeCork();
 for (const mode of ['abort', 'timeout', 'unhandled', 'framing']) await cancelled(mode);

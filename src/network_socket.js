@@ -265,7 +265,12 @@
         } catch (err) { this.destroy(err); return; }
         this.emit(type);
       } else if (event === 'data') {
-        this.emit('data', from(data));
+        if (this.#awaitingData) {
+          // After local FIN, a peer may send either EOF or a final payload.
+          // Preserve one native block and pause before the next read or EOF.
+          this.#unread = from(data);
+          this.#flow(this.#paused);
+        } else this.emit('data', from(data));
       } else if (event === 'close') {
         this.#id = undefined;
         this.destroy();
@@ -313,7 +318,7 @@
           if (size) this.#pending.push(from(new U8(apply(storage, bytes, []), apply(offsetOf, bytes, []), size)));
           if (callback) this.#callbacks.push(callback);
           this.#bytes += size;
-          this.#blocked ||= this.#bytes >= limit || this.#callbacks.length >= receiptWater;
+          this.#blocked ||= this.#bytes + this.#queued >= limit || this.#callbacks.length >= receiptWater;
           return !this.#blocked;
         }
       }
@@ -333,11 +338,8 @@
       if (this.#corks) { this.#corks = 1; this.uncork(); }
       if (!this.#closed && !this.#ended && !this.connecting) bindings.end(this.#id);
       this.#ended = true;
-      // A rejected handshake can end without ever installing a reader.
-      if (this.#awaitingData && !this.#unread && !this.#paused) {
-        this.#awaitingData = false;
-        this.#flow(false);
-      }
+      // A rejected handshake can finish on EOF with no data listener.
+      if (this.#awaitingData) this.#flow(this.#paused);
       return this;
     }
     static {
@@ -366,7 +368,7 @@
     #flow(paused) {
       this.#paused = paused;
       if (this.#id !== undefined && !this.connecting)
-        bindings.pause(this.#id, paused || this.#awaitingData || !!this.#unread);
+        bindings.pause(this.#id, paused || (this.#awaitingData && !this.#ended) || !!this.#unread);
       return this;
     }
     destroy(err) {

@@ -101,6 +101,7 @@ def main():
     for name in ("cache", "scan", "tool", "kit", "out"):
         parser.add_argument("--" + name, required=True, type=lambda p: Path(p).resolve())
     parser.add_argument("--build", action="store_true", help="create the application kit on Ubuntu")
+    parser.add_argument("--tool-sha256", required=True, type=str.lower)
     args = parser.parse_args()
     args.out.mkdir(parents=True)
     source = args.out / "source"

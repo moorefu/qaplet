@@ -110,7 +110,7 @@ def exercise(port, results, state, restart):
                 check(chunk == fixture.read(len(chunk)), 'sample contents')
                 count += 1
             check(count > 1 and not fixture.read(1), 'sample delivery')
-        results.append(['sample chunks', count, size])
+        results.append(['sample client reads', count, size])
 
     with closing(HTTPConnection(HOST, port, timeout=6)) as client:
         client.request('GET', '/events')

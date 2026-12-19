@@ -25,6 +25,7 @@ def main():
     parser.add_argument("--build", action="store_true",
                         help="create a new kit on Ubuntu, otherwise verify and replay it")
     parser.add_argument("--extensions", action="store_true", help="separate offer and compression negotiation probes")
+    parser.add_argument("--tool-sha256", required=True, type=str.lower)
     args = parser.parse_args()
     lock = read(check.ROOT / "toolchains/node-oracle.lock.json")
     version = subprocess.check_output([args.node, "--version"], timeout=10).decode().strip()

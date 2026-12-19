@@ -18,7 +18,7 @@ def application(args, source, name, provenance):
     bundle, app = args.kit / f"{name}.qjb", args.kit / f"{name}.com"
     manifest = args.kit / "identity.json"
     supplied = digest(args.tool)
-    if supplied != getattr(args, 'tool_sha256', supplied):
+    if supplied != args.tool_sha256:
         raise ValueError('Unexpected CLI before packaging')
 
     def stage(name, *argv):
