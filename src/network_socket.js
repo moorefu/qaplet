@@ -32,6 +32,7 @@
     #paused = false;
     #ended = false;
     #pending = [];
+    #callbacks = [];
     #bytes = 0;
     #started = false;
     constructor() {
@@ -64,7 +65,8 @@
         this.#signal = signal;
         this.#abort = () => this.destroy(failure('ABORT_ERR', 'Connection aborted'));
         if (signal.aborted) { defer(this.#abort); return this; }
-        signal.addEventListener('abort', this.#abort, {once:true});
+        try { signal.addEventListener('abort', this.#abort, {once:true}); }
+        catch (error) { this.destroy(); throw error; }
       }
       const deadline = now() + timeout;
       const done = (event, data) => {
@@ -75,7 +77,7 @@
         } else if (event === 'connect') {
           this.connecting = false;
           try {
-            if (this.#bytes) bindings.write(this.#id, from(Buffer.concat(this.#pending)).buffer);
+            if (this.#bytes) bindings.write(this.#id, Buffer.concat(this.#pending).buffer, !!this.#callbacks.length);
             this.#pending = [];
             this.#bytes = 0;
             if (this.#ended) bindings.end(this.#id);
@@ -90,7 +92,12 @@
         } else if (event === 'end') {
           this.emit('end');
           if (!this.destroyed && !this.#ended && !o.allowHalfOpen) this.end();
-        } else if (event === 'drain') this.emit('drain');
+        } else if (event === 'drain' || event === 'flushed') {
+          const pending = this.#callbacks;
+          this.#callbacks = [];
+          for (const cb of pending) cb();
+          if (event === 'drain') this.emit('drain');
+        }
       };
       defer(() => {
         if (this.destroyed) return;
@@ -110,17 +117,25 @@
       }).catch(err => this.destroy(err));
       return this;
     }
-    write(data) {
+    write(data, callback) {
+      if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Invalid callback');
+      if (callback && this.#callbacks.length >= 4096) throw new RangeError('TCP callback queue full');
       if (this.destroyed || this.#ended || !this.#started) throw new Error('Socket not writable');
       const bytes = from(data);
-      if (!bytes.length) return true;
+      if (!bytes.length) {
+        if (callback) defer(callback);
+        return true;
+      }
       if (this.connecting) {
         if (bytes.length + this.#bytes > limit) throw new RangeError('TCP preconnect queue full');
         this.#pending.push(bytes);
+        if (callback) this.#callbacks.push(callback);
         this.#bytes += bytes.length;
         return true;
       }
-      return bindings.write(this.#id, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+      const ok = bindings.write(this.#id, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), !!callback);
+      if (callback) this.#callbacks.push(callback);
+      return ok;
     }
     end(data) {
       if (data !== undefined) this.write(data);
@@ -140,10 +155,16 @@
       this.destroyed = true;
       this.connecting = false;
       this.#pending = [];
-      this.#signal?.removeEventListener('abort', this.#abort);
-      this.#cancel?.abort();
-      if (this.#id !== undefined) bindings.close(this.#id);
-      this.#id = undefined;
+      const pending = this.#callbacks;
+      this.#callbacks = [];
+      try { this.#signal?.removeEventListener('abort', this.#abort); }
+      catch (cleanup) { err ??= cleanup; }
+      try { this.#cancel?.abort(); }
+      finally {
+        if (this.#id !== undefined) bindings.close(this.#id);
+        this.#id = undefined;
+      }
+      for (const cb of pending) defer(() => cb(err ?? failure('ERR_SOCKET_CLOSED', 'Socket closed')));
       defer(() => {
         if (err?.code === 'ETIMEDOUT') this.emit('timeout');
         if (err) this.emit('error', err);

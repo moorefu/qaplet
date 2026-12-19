@@ -114,6 +114,13 @@ def installer_exports():
         yield module, 'default', 'object', '{ ' + members + ' }'
 
 
+def crypto_exports(m4):
+    if not m4:
+        return CRYPTO_EXPORTS
+    shape, signature = CRYPTO_EXPORTS['createHash']
+    return {**CRYPTO_EXPORTS, 'createHash': (shape, signature.replace('256`', '${256|384|512}`'))}
+
+
 NETWORK_MODULES = {"node:" + name for name in ("dns", "dns/promises", "net", "tls", "http", "https")}
 
 
@@ -222,7 +229,7 @@ def validate(matrix, root=ROOT, *, node_crypto=False, installer=False, m4=False)
     from node_util_types import IMPLEMENTED as util_implemented
     actual.update(util_implemented)
     if node_crypto:
-        actual.update({('node:crypto', k): v for k, v in CRYPTO_EXPORTS.items()})
+        actual.update({('node:crypto', k): v for k, v in crypto_exports(m4).items()})
     if installer:
         factories = read(root / 'src/builtins.json')['installer']
         if {spec['id']: spec['namedExports'] for spec in factories} != {

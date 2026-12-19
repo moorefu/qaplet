@@ -7,6 +7,7 @@
   const token = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
   const invalidValue = /[^\t\x20-\x7e\x80-\xff]/;
   const defer = fn => Promise.resolve().then(fn);
+  const now = performance.now.bind(performance);
   const timer = globalThis.setTimeout, clearTimer = globalThis.clearTimeout;
 
   function failure(message, code = 'ERR_HTTP_INVALID_RESPONSE') {
@@ -94,8 +95,23 @@
       this.complete = false;
       this.aborted = false;
     }
-    pause() { this.socket.pause(); return this; }
-    resume() { this.socket.resume(); return this; }
+    pause() {
+      if (this.req && !this.req.destroyed && !this._paused) {
+        this._paused = true;
+        this.socket.pause();
+      }
+      return this;
+    }
+    resume() {
+      if (this._paused && !this.req.destroyed) {
+        this._paused = false;
+        try {
+          this.req._reader.resume();
+          if (!this._paused && !this.req.destroyed) this.socket.resume();
+        } catch (e) { this.req._fail(e); }
+      }
+      return this;
+    }
     destroy(error) { this.req.destroy(error); return this; }
   }
 
@@ -115,6 +131,7 @@
   // Each line may span arbitrary socket reads. Never decode body bytes as text.
   function parser(req, headerLimit, bodyLimit) {
     let state = 'status', msg, line = '', cr = false, remaining = 0;
+    let unread;
     let metadata = 0, total = 0, chunkLines = 0;
     function headersDone() {
       const h = msg.headers, status = msg.statusCode;
@@ -173,8 +190,10 @@
     }
     return {
       push(data) {
+        req._checkDeadline();
+        check(!unread, 'Unexpected data while paused');
         let i = 0;
-        while (i < data.length && !req.destroyed) {
+        while (i < data.length && !req.destroyed && !msg?._paused) {
           check(state !== 'done', 'Unexpected bytes after HTTP response');
           if (state === 'fixed' || state === 'chunk' || state === 'eof') {
             const n = state === 'eof' ? data.length - i : Math.min(remaining, data.length - i);
@@ -202,9 +221,23 @@
             line += String.fromCharCode(c);
           }
         }
-        if (state === 'done' && !req.destroyed) req._complete();
+        if (req.destroyed) return;
+        if (msg?._paused) {
+          // Keep only the tail of this read, including an empty tail at end.
+          limit(data.length - i, 65536, 'paused response bytes');
+          unread = data.subarray(i);
+        } else if (state === 'done') req._complete();
+      },
+      resume() {
+        if (!unread) return;
+        const data = unread;
+        unread = undefined;
+        this.push(data);
+        if (req._eof && !req.destroyed) this.end();
       },
       end() {
+        req._checkDeadline();
+        if (unread) return;
         check(state === 'eof', 'Premature end of HTTP response');
         req._complete();
       }
@@ -231,6 +264,58 @@
     return {...o, secure, host, port, path, headers, method: methodOf(o.method ?? 'GET')};
   }
 
+  // Let TLS send close_notify, but don't wait indefinitely for peer EOF.
+  function endSocket(socket) {
+    if (socket.destroyed) return;
+    try {
+      const fallback = timer(() => socket.destroy(), 1000);
+      socket.once('close', () => clearTimer(fallback));
+      socket.once('error', () => socket.destroy());
+      socket.end();
+      socket.resume();
+    } catch { socket.destroy(); }
+  }
+
+  // Explicit opt-in only. Never reuse across origins, TLS identities or CA sets.
+  // No pipelining. An idle peer that sends any bytes is retired.
+  class Agent {
+    #idle = [];
+    #limit;
+    constructor({keepAlive = false, maxFreeSockets = 2} = {}) {
+      this.#limit = keepAlive ? limit(maxFreeSockets, 8, 'idle sockets') : 0;
+    }
+    take(key) {
+      const entry = this.#idle.find(item => item.key === key && !item.socket.destroyed);
+      if (!entry) return;
+      entry.detach();
+      return entry.socket;
+    }
+    release(key, socket) {
+      if (socket.destroyed || this.#idle.length >= this.#limit) return endSocket(socket);
+      const evict = () => { detach(); socket.destroy(); };
+      const retire = () => { detach(); endSocket(socket); };
+      const events = ['close', 'data', 'error'];
+      const lease = timer(retire, 1000);
+      const detach = () => {
+        clearTimer(lease);
+        const index = this.#idle.findIndex(item => item.socket === socket);
+        if (index !== -1) this.#idle.splice(index, 1);
+        socket.off('end', retire);
+        for (const event of events) socket.off(event, evict);
+      };
+      this.#idle.push({key, socket, detach});
+      socket.on('end', retire);
+      for (const event of events) socket.on(event, evict);
+      socket.resume();
+    }
+    destroy() {
+      for (const item of this.#idle.slice()) {
+        item.detach();
+        item.socket.destroy();
+      }
+    }
+  }
+
   class ClientRequest extends EventEmitter {
     constructor(o, callback) {
       super();
@@ -242,6 +327,7 @@
       this._limit = Math.min(this._responseLimit, BODY_LIMIT);
       this._headerLimit = limit(o.maxHeaderSize ?? HEADER_LIMIT, HEADER_LIMIT, 'header limit');
       this._queue = [];
+      this._pending = new Set();
       this._written = 0;
       this._queued = 0;
       this.destroyed = this.headersSent = this.writableEnded = false;
@@ -271,13 +357,27 @@
     setTimeout(ms, fn) {
       this._timeout = limit(ms, 2147483647, 'timeout');
       if (fn) this.once('timeout', fn);
-      if (this.headersSent && !this.destroyed) this._arm();
+      if (this.headersSent && !this.destroyed) {
+        this._deadline = ms ? now() + ms : undefined;
+        this._arm();
+      }
       return this;
+    }
+    _checkDeadline() {
+      if (this._deadline === undefined) return 0;
+      const remaining = Math.ceil(this._deadline - now());
+      if (remaining <= 0) throw failure('HTTP timeout', 'ETIMEDOUT');
+      return remaining;
     }
     _arm() {
       if (this._timer != null) clearTimer(this._timer);
-      if (this._timeout && timer && clearTimer)
-        this._timer = timer(() => this._fail(failure('HTTP timeout', 'ETIMEDOUT')), this._timeout);
+      const remaining = this._checkDeadline();
+      if (remaining && timer && clearTimer)
+        this._timer = timer(() => {
+          if (this.destroyed) return;
+          try { this._arm(); } catch (e) { this._fail(e); }
+        }, remaining);
+      return remaining;
     }
     _start(finalSize) {
       const h = this._headers;
@@ -289,52 +389,84 @@
       else if (size === null && (finalSize || ['POST', 'PUT', 'PATCH'].includes(this.method)))
         h.set('content-length', finalSize);
       this._length = size === null ? finalSize : +size;
-      h.set('connection', 'close');
+      this._pool = this._options.agent instanceof Agent ? this._options.agent : null;
+      h.set('connection', this._pool ? 'keep-alive' : 'close');
       let head = this.method + ' ' + this.path + ' HTTP/1.1\r\n';
       for (const [key, value] of h) head += key + ': ' + value + '\r\n';
       limit(head.length + 2, this._headerLimit, 'request headers');
+      if (this._timeout) this._deadline ??= now() + this._timeout;
       this.headersSent = true;
-      this._queue.push(Buffer.from(head + '\r\n', 'latin1'));
+      this._queue.push({chunk: Buffer.from(head + '\r\n', 'latin1')});
       defer(() => {
         if (this.destroyed) return;
         try { this._connect(); } catch (e) { this._fail(e); }
       });
     }
     _connect() {
-      const {host, port, signal, secure, ca, servername} = this._options;
-      const config = {host, port, signal, timeout: this._timeout};
+      const {host, port, secure, ca, servername} = this._options;
+      const config = {host, port, timeout: this._arm()};
       if (secure) Object.assign(config, {ca, servername: servername ?? host});
-      const reader = parser(this, this._headerLimit, this._responseLimit);
-      this._arm();
-      const socket = this.socket = (secure ? tls : net).connect(config, () => {
+      this._reader = parser(this, this._headerLimit, this._responseLimit);
+      if (this._pool && secure && typeof ca !== 'string') throw new TypeError('Agent requires PEM string');
+      this._key = this._pool && JSON.stringify([secure, host, port, config.servername, config.ca]);
+      const idle = this._pool?.take(this._key);
+      this.reusedSocket = !!idle;
+      const ready = () => {
         this._ready = true;
         this._flush();
-      });
-      socket.on('error', e => this._fail(e));
-      socket.on('timeout', () => this._fail(failure('HTTP timeout', 'ETIMEDOUT')));
-      socket.on('drain', () => {
+      };
+      const socket = this.socket = idle || (secure ? tls : net).connect(config, ready);
+      this._handlers = [];
+      const listen = (ev, fn) => {
+        this._handlers.push([ev, fn]);
+        socket.on(ev, fn);
+      };
+      listen('error', e => this._fail(e));
+      listen('timeout', () => this._fail(failure('HTTP timeout', 'ETIMEDOUT')));
+      listen('drain', () => {
         this._blocked = false;
-        this._flush();
+        if (this.destroyed) this._finish();
+        else this._flush();
       });
-      socket.on('data', data => {
+      listen('data', data => {
         if (this.destroyed) return;
-        try { this._arm(); reader.push(data); } catch (e) { this._fail(e); }
+        try { this._reader.push(data); } catch (e) { this._fail(e); }
       });
-      socket.on('end', () => {
+      listen('end', () => {
         if (this.destroyed) return;
-        try { reader.end(); } catch (e) { this._fail(e); }
+        this._eof = true;
+        try { this._reader.end(); } catch (e) { this._fail(e); }
       });
-      socket.on('close', () => {
+      listen('close', () => {
         if (!this.destroyed) this._fail(failure('Premature socket close', 'ECONNRESET'));
       });
       this.emit('socket', socket);
+      if (idle) ready();
     }
     _flush() {
       if (!this._ready || this._blocked || this.destroyed) return;
       try {
         while (this._queue.length) {
-          const chunk = this._queue.shift();
-          if (!this.socket.write(chunk)) {
+          this._checkDeadline();
+          const {chunk, callback, final} = this._queue[0];
+          const receipt = callback || final ? error => {
+            if (!this._pending.has(receipt)) return;
+            if (error) {
+              if (this.destroyed) this._failWrites(error);
+              else this._fail(error);
+              return;
+            }
+            this._pending.delete(receipt);
+            if (callback) callback();
+            this._finish();
+          } : undefined;
+          const ok = this.socket.write(chunk, receipt);
+          if (receipt) {
+            receipt.callback = callback;
+            this._pending.add(receipt);
+          }
+          this._queue.shift();
+          if (!ok) {
             this._blocked = true;
             return;
           }
@@ -344,30 +476,48 @@
           this._needDrain = false;
           this.emit('drain');
         }
-        if (this.writableEnded && !this.writableFinished) {
-          this.writableFinished = true;
-          this.emit('finish');
-        }
+        this._finish();
       } catch (e) { this._fail(e); }
     }
-    _send(data, last) {
+    _finish() {
+      if (!this.writableEnded || this.writableFinished || this._writeError ||
+          this._queue.length || this._pending.size || this._blocked) return;
+      this.writableFinished = true;
+      this.emit('finish');
+    }
+    _send(data, last, callback) {
       if (this.destroyed || this.writableEnded) throw failure('Request closed', 'ERR_STREAM_WRITE_AFTER_END');
+      if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Invalid callback');
       const n = limit(this._written + data.length, this._limit, 'request body');
+      const chunked = this.headersSent ? this._chunked :
+        this.hasHeader('transfer-encoding') || !last && !this.hasHeader('content-length');
+      // Reserve the entire write, including its framing, before changing request state.
+      const pieces = Math.ceil(data.length / 32768) + (data.length && chunked ? 2 : 0) +
+        (last && chunked ? 1 : 0) + (!data.length && !last && callback ? 1 : 0);
+      limit(this._queue.length + (this.headersSent ? 0 : 1) + pieces, 32768, 'pending request chunks');
       if (!this.headersSent) this._start(last ? n : undefined);
       if (this._length !== undefined && (n > this._length || last && n !== this._length)) {
-        this.destroy(failure('Content-Length mismatch', 'ERR_HTTP_CONTENT_LENGTH_MISMATCH'));
+        const error = failure('Content-Length mismatch', 'ERR_HTTP_CONTENT_LENGTH_MISMATCH');
+        this.destroy(error);
+        if (callback) defer(() => callback(error));
         return false;
       }
-      limit(this._queue.length, 32768, 'pending request chunks');
       this._written = n;
       this._queued += data.length;
       if (data.length) {
-        if (this._chunked) this._queue.push(Buffer.from(data.length.toString(16) + '\r\n'));
+        if (chunked) this._queue.push({chunk: Buffer.from(data.length.toString(16) + '\r\n')});
         for (let offset = 0; offset < data.length; offset += 32768)
-          this._queue.push(data.subarray(offset, offset + 32768));
-        if (this._chunked) this._queue.push(Buffer.from('\r\n'));
-      }
-      if (last && this._chunked) this._queue.push(Buffer.from('0\r\n\r\n'));
+          this._queue.push({chunk: data.subarray(offset, offset + 32768)});
+        if (chunked) this._queue.push({chunk: Buffer.from('\r\n')});
+      } else if (!last && callback) this._queue.push({chunk: data});
+      if (last && chunked) this._queue.push({chunk: Buffer.from('0\r\n\r\n')});
+      const tail = this._queue[this._queue.length - 1];
+      if (last) {
+        this._endCallback = callback;
+        if (callback) this.once('finish', callback);
+      } else if (callback) tail.callback = callback;
+      // A later end() may add no bytes to a fixed-length request.
+      if (tail && (last || n === this._length)) tail.final = true;
       this.writableEnded = last;
       this._flush();
       if (this._blocked || this._queued >= 65536) this._needDrain = true;
@@ -375,34 +525,55 @@
     }
     write(data, encoding, fn) {
       if (typeof encoding === 'function') { fn = encoding; encoding = undefined; }
-      const ok = this._send(bytes(data, encoding), false);
-      if (fn) defer(fn);
-      return ok;
+      return this._send(bytes(data, encoding), false, fn);
     }
     end(data, encoding, fn) {
       if (typeof data === 'function') { fn = data; data = undefined; }
       if (typeof encoding === 'function') { fn = encoding; encoding = undefined; }
-      if (fn) this.once('finish', fn);
-      this._send(data == null ? Buffer.alloc(0) : bytes(data, encoding), true);
+      this._send(data == null ? Buffer.alloc(0) : bytes(data, encoding), true, fn);
       return this;
     }
-    _stop() {
-      this.destroyed = true;
+    _failWrites(error) {
+      // Set iteration preserves submission order. Ignore late socket receipts.
+      this._writeError = error;
+      const reject = ({callback}) => { if (callback) defer(() => callback(error)); };
+      this._pending.forEach(reject);
+      this._pending.clear();
+      this._queue.forEach(reject);
       this._queue.length = 0;
+      const callback = this._endCallback;
+      if (callback && !this.writableFinished) {
+        this.off('finish', callback);
+        defer(() => callback(error));
+      }
+    }
+    _stop(success, error) {
+      this.destroyed = true;
+      this._reader = undefined;
+      if (!success || this._queue.length)
+        this._failWrites(error ?? failure('Request closed', 'ERR_STREAM_DESTROYED'));
       if (this._timer != null) clearTimer(this._timer);
-      this._options.signal?.removeEventListener('abort', this._abort);
-      this.socket?.destroy();
+      try { this._options.signal?.removeEventListener('abort', this._abort); }
+      catch { /* A foreign signal must not interrupt transport cleanup. */ }
+      if (!success) return this.socket?.destroy();
+      if (this._pool && this.writableFinished && !this._blocked &&
+          !this._eof && !this.res.headers.upgrade &&
+          !/(?:^|,)\s*close\s*(?:,|$)/i.test(this.res.headers.connection || '')) {
+        for (const [event, fn] of this._handlers) this.socket.off(event, fn);
+        this._pool.release(this._key, this.socket);
+      } else endSocket(this.socket);
     }
     _complete() {
+      this._checkDeadline();
       this.res.complete = true;
-      this._stop();
+      this._stop(true);
       this.res.emit('end');
       this.res.emit('close');
       this.emit('close');
     }
     _fail(e) {
       if (this.destroyed) return;
-      this._stop();
+      this._stop(false, e);
       this._closed(e);
     }
     _closed(e) {
@@ -418,7 +589,7 @@
     }
     destroy(error) {
       if (!this.destroyed) {
-        this._stop();
+        this._stop(false, error);
         defer(() => this._closed(error));
       }
       return this;
@@ -432,7 +603,7 @@
       return new ClientRequest(optionsFor(protocol, input, options), callback);
     }
     function get(...args) { return request(...args).end(); }
-    return {request, get, ClientRequest, IncomingMessage, maxHeaderSize: HEADER_LIMIT};
+    return {request, get, Agent, ClientRequest, IncomingMessage, maxHeaderSize: HEADER_LIMIT};
   }
   const http = client('http:'), https = client('https:');
 
@@ -640,6 +811,7 @@
   async function fetch(input, init) {
     const request = new Request(input, init);
     const {headers, signal, timeout, ca, maxBodySize, maxHeaderSize} = request;
+    const deadline = timeout ? now() + limit(timeout, 2147483647, 'timeout') : undefined;
     const max = limit(request.maxRedirects ?? 20, 20, 'redirect limit');
     let url = endpoint(request.url), method = request.method;
     let data = request.body ? await request._consume() : null;
@@ -653,6 +825,7 @@
       const response = await new Promise((resolve, reject) => {
         const transport = url.protocol === 'https:' ? https : http;
         const req = transport.request(url, {method, headers, signal, timeout, ca, maxBodySize, maxHeaderSize});
+        req._deadline = deadline;
         req.on('error', reject);
         req.once('response', msg => {
           try {

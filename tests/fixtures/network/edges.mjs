@@ -10,10 +10,12 @@ for (const p of ['/chunk','/gzip','/to']) {
   console.log('pass', p);
 }
 for (const [path, overrides] of [
-  ['/invalid', {}], ['/slow', {timeout:60}], ['/hello', {maxBodySize:2}],
+  ['/trickle', {timeout:300}], ['/invalid', {}], ['/slow', {timeout:60}], ['/hello', {maxBodySize:2}],
   ['/hello', {signal:AbortSignal.abort()}]
 ]) {
   try { await (await fetch(url+path, {...options,...overrides})).text(); }
-  catch (e) { console.log('rejected', path, e.message); continue; }
+  catch (e) {
+    if (['/slow','/trickle'].includes(path) && e.code !== 'ETIMEDOUT') throw e;
+    console.log('rejected', path, e.message); continue; }
   throw new Error('Unexpected success ' + path);
 }

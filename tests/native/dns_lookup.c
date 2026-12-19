@@ -3,7 +3,9 @@
 #include <errno.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#ifdef __GLIBC__
 #include <nss.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,8 +84,10 @@ static void lookup(const char *name, int family, int expected, const char *addre
 }
 
 int main(void) {
+#ifdef __GLIBC__
   /* Only this test process uses the Ubuntu hosts file, with no DNS fallback. */
   CHECK(!__nss_configure_lookup("hosts", "files"));
+#endif
   qaplet_dns_request request;
   CHECK(qaplet_dns_prepare(&request, NULL, 1, 0) == QAPLET_INVALID_ARGUMENT);
   CHECK(qaplet_dns_prepare(&request, "", 0, 0) == QAPLET_INVALID_ARGUMENT);

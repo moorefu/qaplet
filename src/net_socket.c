@@ -25,7 +25,7 @@ typedef struct qaplet_net_socket {
   uint64_t deadline;
   packet *head, *tail;
   size_t queued;
-  int connected, paused, ending, eof, closing, drain, prefer_read, notified;
+  int connected, paused, ending, eof, closing, drain, receipt, prefer_read, notified;
   operation retry;
   short want, events;
   const char *error;
@@ -47,9 +47,7 @@ static void dispose(qaplet_runtime *r, stream *s) {
   pthread_mutex_unlock(&r->mutex);
   while (s->head) pop_packet(r, s);
   if (s->tls) {
-    mbedtls_ssl_free(&s->tls->ssl);
-    mbedtls_ssl_config_free(&s->tls->config);
-    mbedtls_x509_crt_free(&s->tls->roots);
+    qaplet_tls_free(s->tls);
     qaplet_native_free(r, s->tls, sizeof(*s->tls));
   }
   JS_FreeValue(r->context, s->callback);
@@ -123,9 +121,6 @@ static JSValue socket_open(JSContext *ctx, JSValueConst self, int argc, JSValueC
       if (!t) { dispose(r, s); result = JS_ThrowOutOfMemory(ctx); goto done; }
       t->runtime = r;
       t->socket = &s->client.socket;
-      mbedtls_ssl_init(&t->ssl);
-      mbedtls_ssl_config_init(&t->config);
-      mbedtls_x509_crt_init(&t->roots);
       if (qaplet_tls_configure(t, host, (const unsigned char *)ca, ca_len + 1))
         s->error = "TLS configuration failed";
     }
@@ -172,6 +167,7 @@ static JSValue socket_write(JSContext *ctx, JSValueConst self, int argc, JSValue
   packet *tail = s->tail;
   if (tail && n <= tail->capacity - tail->length &&
       !(tail == s->head && s->retry == WRITE_DATA)) {
+    if (argc > 2 && JS_ToBool(ctx, a[2])) s->receipt = 1;
     memcpy(tail->bytes + tail->length, bytes, n);
     tail->length += n;
     s->queued += n;
@@ -187,6 +183,7 @@ static JSValue socket_write(JSContext *ctx, JSValueConst self, int argc, JSValue
   pthread_mutex_unlock(&r->mutex);
   if (code) return JS_ThrowRangeError(ctx, "socket storage limit");
   if (!p) return JS_ThrowOutOfMemory(ctx);
+  if (argc > 2 && JS_ToBool(ctx, a[2])) s->receipt = 1;
   memcpy(p->bytes, bytes, n);
   p->length = n;
   p->capacity = capacity;
@@ -214,7 +211,7 @@ static JSValue control(JSContext *ctx, JSValueConst self, int argc, JSValueConst
 int qaplet_network_bind_socket(JSContext *ctx, JSValueConst bindings) {
   static const JSCFunctionListEntry methods[] = {
     JS_CFUNC_DEF("open", 6, socket_open),
-    JS_CFUNC_DEF("write", 2, socket_write),
+    JS_CFUNC_DEF("write", 3, socket_write),
     JS_CFUNC_MAGIC_DEF("end", 1, control, END),
     JS_CFUNC_MAGIC_DEF("close", 1, control, CLOSE),
     JS_CFUNC_MAGIC_DEF("pause", 2, control, PAUSE),
@@ -337,10 +334,10 @@ static const char *step(qaplet_runtime *r, stream *s, uint64_t *budget,
     uint64_t start = *budget < BLOCK ? *budget : BLOCK;
     t->budget = start;
     int rc;
-    if (op == HANDSHAKE) rc = mbedtls_ssl_handshake(&t->ssl);
-    else if (op == WRITE_DATA) rc = mbedtls_ssl_write(&t->ssl, p->bytes + p->offset, n);
-    else if (op == NOTIFY) rc = mbedtls_ssl_close_notify(&t->ssl);
-    else rc = mbedtls_ssl_read(&t->ssl, buf, n);
+    if (op == HANDSHAKE) rc = qaplet_tls_handshake(t);
+    else if (op == WRITE_DATA) rc = qaplet_tls_write(t, p->bytes + p->offset, n);
+    else if (op == NOTIFY) rc = qaplet_tls_notify(t);
+    else rc = qaplet_tls_read(t, buf, n);
     *budget -= start - t->budget;
     if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
       if (op != READ_DATA || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
@@ -350,7 +347,7 @@ static const char *step(qaplet_runtime *r, stream *s, uint64_t *budget,
       return NULL;
     }
     if (op == HANDSHAKE) {
-      if (rc || mbedtls_ssl_get_verify_result(&t->ssl)) {
+      if (rc) {
         s->error = "TLS handshake or certificate verification failed";
         return NULL;
       }
@@ -385,7 +382,11 @@ static const char *step(qaplet_runtime *r, stream *s, uint64_t *budget,
     p->offset += done;
     s->queued -= done;
     if (p->offset == p->length) pop_packet(r, s);
-    if (s->drain && !s->queued) { s->drain = 0; return "drain"; }
+    if (!s->queued && (s->drain || s->receipt)) {
+      const char *event = s->drain ? "drain" : "flushed";
+      s->drain = s->receipt = 0;
+      return event;
+    }
   }
   return NULL;
 }

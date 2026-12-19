@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "tls_client.h"
 #include "crypto_provider.h"
+#include "tls_memory.h"
 #include <errno.h>
 #include <string.h>
 
@@ -33,9 +34,8 @@ static int receive(void *state, unsigned char *buf, size_t size) {
   return transport(state, buf, NULL, size);
 }
 
-int qaplet_tls_configure(qaplet_tls *t, const char *hostname,
-                         const unsigned char *roots, size_t roots_len) {
-  if (qaplet_crypto_init()) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+static int configure(qaplet_tls *t, const char *hostname,
+                     const unsigned char *roots, size_t roots_len) {
   int rc = mbedtls_x509_crt_parse(&t->roots, roots, roots_len);
   if (rc) return rc;
   rc = mbedtls_ssl_config_defaults(&t->config, MBEDTLS_SSL_IS_CLIENT,
@@ -52,6 +52,57 @@ int qaplet_tls_configure(qaplet_tls *t, const char *hostname,
   if (rc) return rc;
   rc = mbedtls_ssl_set_hostname(&t->ssl, hostname);
   if (!rc) mbedtls_ssl_set_bio(&t->ssl, t, transmit, receive, NULL);
+  return rc;
+}
+
+int qaplet_tls_configure(qaplet_tls *t, const char *hostname,
+                         const unsigned char *roots, size_t roots_len) {
+  int init = qaplet_crypto_init();
+  qaplet_runtime *previous = qaplet_tls_memory_swap(t->runtime);
+  mbedtls_ssl_init(&t->ssl);
+  mbedtls_ssl_config_init(&t->config);
+  mbedtls_x509_crt_init(&t->roots);
+  int rc = init ? MBEDTLS_ERR_SSL_INTERNAL_ERROR : configure(t, hostname, roots, roots_len);
+  qaplet_tls_memory_swap(previous);
+  return rc;
+}
+
+void qaplet_tls_free(qaplet_tls *t) {
+  qaplet_runtime *previous = qaplet_tls_memory_swap(t->runtime);
+  mbedtls_ssl_free(&t->ssl);
+  mbedtls_ssl_config_free(&t->config);
+  mbedtls_x509_crt_free(&t->roots);
+  qaplet_tls_memory_swap(previous);
+}
+
+int qaplet_tls_handshake(qaplet_tls *t) {
+  qaplet_runtime *previous = qaplet_tls_memory_swap(t->runtime);
+  int rc = mbedtls_ssl_handshake(&t->ssl);
+  qaplet_tls_memory_swap(previous);
+  if (rc) return rc;
+  if (mbedtls_ssl_get_verify_result(&t->ssl)) return MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+  const char *alpn = mbedtls_ssl_get_alpn_protocol(&t->ssl);
+  return alpn && !strcmp(alpn, protocols[0]) ? 0 : MBEDTLS_ERR_SSL_NO_APPLICATION_PROTOCOL;
+}
+
+int qaplet_tls_read(qaplet_tls *t, unsigned char *buf, size_t len) {
+  qaplet_runtime *previous = qaplet_tls_memory_swap(t->runtime);
+  int rc = mbedtls_ssl_read(&t->ssl, buf, len);
+  qaplet_tls_memory_swap(previous);
+  return rc;
+}
+
+int qaplet_tls_write(qaplet_tls *t, const unsigned char *buf, size_t len) {
+  qaplet_runtime *previous = qaplet_tls_memory_swap(t->runtime);
+  int rc = mbedtls_ssl_write(&t->ssl, buf, len);
+  qaplet_tls_memory_swap(previous);
+  return rc;
+}
+
+int qaplet_tls_notify(qaplet_tls *t) {
+  qaplet_runtime *previous = qaplet_tls_memory_swap(t->runtime);
+  int rc = mbedtls_ssl_close_notify(&t->ssl);
+  qaplet_tls_memory_swap(previous);
   return rc;
 }
 
@@ -89,11 +140,8 @@ qaplet_code qaplet_tls_step(qaplet_tls *t) {
       return QAPLET_BUSY;
     }
     case TLS_HANDSHAKE:
-      rc = mbedtls_ssl_handshake(&t->ssl);
+      rc = qaplet_tls_handshake(t);
       if (!rc) {
-        const char *alpn = mbedtls_ssl_get_alpn_protocol(&t->ssl);
-        if (mbedtls_ssl_get_verify_result(&t->ssl) || !alpn || strcmp(alpn, "http/1.1"))
-          return QAPLET_IO_ERROR;
         x->version = mbedtls_ssl_get_version(&t->ssl);
         x->cipher = mbedtls_ssl_get_ciphersuite(&t->ssl);
         t->phase = TLS_SEND;
@@ -101,7 +149,7 @@ qaplet_code qaplet_tls_step(qaplet_tls *t) {
       }
       break;
     case TLS_SEND:
-      rc = mbedtls_ssl_write(&t->ssl, x->request + t->sent, x->request_len - t->sent);
+      rc = qaplet_tls_write(t, x->request + t->sent, x->request_len - t->sent);
       if (rc > 0) {
         t->sent += (size_t)rc;
         if (t->sent == x->request_len) t->phase = TLS_RECEIVE;
@@ -110,7 +158,7 @@ qaplet_code qaplet_tls_step(qaplet_tls *t) {
       break;
     case TLS_RECEIVE: {
       size_t room = x->capacity - x->received;
-      rc = mbedtls_ssl_read(&t->ssl, room ? x->response + x->received : &t->extra, room ? room : 1);
+      rc = qaplet_tls_read(t, room ? x->response + x->received : &t->extra, room ? room : 1);
       if (rc > 0) {
         if (!room) return QAPLET_RESOURCE_LIMIT;
         x->received += (size_t)rc;
@@ -126,7 +174,7 @@ qaplet_code qaplet_tls_step(qaplet_tls *t) {
       break; /* Raw TCP EOF without close_notify is truncation. */
     }
     case TLS_NOTIFY:
-      rc = mbedtls_ssl_close_notify(&t->ssl);
+      rc = qaplet_tls_notify(t);
       if (!rc) return QAPLET_OK;
       break;
     default:
@@ -156,23 +204,21 @@ qaplet_code qaplet_tls_run(qaplet_runtime *r, qaplet_tcp_client *client, qaplet_
   x->tls_error = 0;
   x->received = x->read_waits = x->write_waits = x->verify_flags = 0;
   x->version = x->cipher = NULL;
-  mbedtls_ssl_init(&t.ssl);
-  mbedtls_ssl_config_init(&t.config);
-  mbedtls_x509_crt_init(&t.roots);
   pthread_mutex_lock(&r->mutex);
   uint64_t now;
   if (!qaplet_clock_locked(r, &now) || now > UINT64_MAX - x->timeout_ms * 1000000)
     code = QAPLET_IO_ERROR;
   else t.deadline = now + x->timeout_ms * 1000000;
   pthread_mutex_unlock(&r->mutex);
-  if (!code && (x->tls_error = qaplet_tls_configure(&t, x->hostname, x->roots, x->roots_len))) code = QAPLET_IO_ERROR;
   if (!code) {
-    code = qaplet_tls_drive(r, &t);
-    x->verify_flags = mbedtls_ssl_get_verify_result(&t.ssl);
+    x->tls_error = qaplet_tls_configure(&t, x->hostname, x->roots, x->roots_len);
+    if (x->tls_error) code = QAPLET_IO_ERROR;
+    else {
+      code = qaplet_tls_drive(r, &t);
+      x->verify_flags = mbedtls_ssl_get_verify_result(&t.ssl);
+    }
+    qaplet_tls_free(&t);
   }
-  mbedtls_ssl_free(&t.ssl);
-  mbedtls_ssl_config_free(&t.config);
-  mbedtls_x509_crt_free(&t.roots);
   pthread_mutex_lock(&r->mutex);
   /* Linearize success under the same lock as stop and the final clock
    * observation, including time spent sending the closing notification. */

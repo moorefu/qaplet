@@ -25,8 +25,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_POST(self):
+        data = bytearray()
+        if self.headers.get('Transfer-Encoding') == 'chunked':
+            while True:
+                n = int(self.rfile.readline(64), 16)
+                data.extend(self.rfile.read(n))
+                if self.rfile.read(2) != b'\r\n':
+                    raise ValueError('bad delimiter')
+                if not n:
+                    break
+        else:
+            data.extend(self.rfile.read(int(self.headers.get('Content-Length', '0'))))
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_PATCH = do_DELETE = do_PUT = do_POST
+
+    def do_HEAD(self):
+        self.send_response(200)
+        self.send_header('Content-Length', '123')
+        self.end_headers()
+
     def do_GET(self):
         path = self.server.files.get(self.path)
+        if self.path == '/trickle':
+            self.send_response(200)
+            self.send_header('Content-Length', '30')
+            self.end_headers()
+            try:
+                for _ in range(30):
+                    self.wfile.write(b'x')
+                    time.sleep(.025)
+            except OSError:
+                pass  # The client aborts after its absolute deadline.
+            return
         if self.path == '/slow':
             time.sleep(.4)
             return
@@ -50,7 +85,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header('Content-Encoding', 'gzip')
             data = gzip.compress(data)
         self.send_header('Content-Length', str(path.stat().st_size if path else len(data)))
-        self.send_header('Connection', 'close')
+        if self.path != '/pool':
+            self.send_header('Connection', 'close')
+        self.send_header('X-Client-Port', str(self.client_address[1]))
         self.end_headers()
         if path:
             with path.open('rb') as source:
@@ -60,15 +97,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def server(work, version=None, files=None):
+def server(work, version=None, files=None, *, leaf='leaf.pem', protocol='http/1.1'):
     with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as srv:
         srv.files = files or {}
         names = []
         if version:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.minimum_version = ctx.maximum_version = version
-            ctx.load_cert_chain(work / 'leaf.pem', work / 'leaf.key')
-            ctx.set_alpn_protocols(['http/1.1'])
+            ctx.load_cert_chain(work / leaf, work / 'leaf.key')
+            ctx.set_alpn_protocols([protocol])
             ctx.set_servername_callback(lambda conn, host, sslctx: names.append(host))
             srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
         thread = threading.Thread(target=srv.serve_forever, args=(.05,))
@@ -88,15 +125,20 @@ def invoke(root, exe, *args, ok=True, timeout=20):
     p = subprocess.run([*cmd, str(exe), *args], cwd=root, capture_output=True, timeout=timeout)
     print(exe.name, *args, p.returncode, round(time.monotonic()-start, 3),
           p.stdout.decode(errors='replace').strip(), p.stderr.decode(errors='replace').strip(), flush=True)
-    if (p.returncode == 0) != ok:
+    if (ok and p.returncode) or (not ok and p.returncode != 1):
         raise RuntimeError('Unexpected client exit ' + str(p.returncode))
-    if not ok and b"TLS handshake or certificate verification failed" not in p.stderr:
+    if not ok and (b"TLS handshake or certificate verification failed" not in p.stderr or
+                   b"hello, Qaplet" in p.stdout):
         raise RuntimeError("Wrong TLS failure")
     return p.stdout
 
 
 def suite(tool, root):
     credentials(root)
+    # Same verified issuer, key, hostname and usage, with a validity period in the past.
+    subprocess.run(['openssl', 'x509', '-req', '-in', 'leaf.csr', '-CA', 'issuer.pem',
+                    '-CAkey', 'issuer.key', '-set_serial', '2', '-out', 'expired.pem',
+                    '-days', '-1', '-extfile', 'ext'], cwd=root, check=True, capture_output=True)
     fixtures = ROOT / 'tests/fixtures/network'
     for version in [None, ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3]:
         with server(root, version) as base:
@@ -110,6 +152,12 @@ def suite(tool, root):
                 invoke(root, tool, *args[:-1], base.replace('localhost','127.0.0.1'), *ca, ok=False)
             invoke(root, tool, 'run', '--compat=node', ROOT / 'examples/http-client.mjs', '--', base+'/hello', *ca)
             invoke(root, tool, 'run', '--compat=node', fixtures / 'edges.mjs', '--', base, *ca)
+            invoke(root, tool, 'run', '--compat=node', fixtures / 'agent.mjs', '--', base, *ca)
+
+    for change in [{'leaf':'expired.pem'}, {'protocol':'h2'}]:
+        with server(root, ssl.TLSVersion.TLSv1_3, **change) as base:
+            print('Rejecting', change, flush=True)
+            invoke(root, tool, 'run', '--compat=node', fixtures / 'client.mjs', '--', base, 'issuer.pem', ok=False)
 
 
 if __name__ == '__main__':

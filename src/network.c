@@ -3,9 +3,8 @@
 #include "net_socket.h"
 #include "dns_work.h"
 #include <string.h>
-#ifdef QAPLET_INSTALLER
 #include "installer.h"
-#endif
+#include "node_files.h"
 
 typedef struct {
   const char *id;
@@ -96,7 +95,11 @@ qaplet_code network_init(qaplet_runtime *r) {
 #ifdef QAPLET_INSTALLER
   JSValue codec = JS_DupValue(c, r->installer[installer_index("qaplet:compression")].value);
 #else
-  JSValue codec = JS_NewObjectProto(c, JS_NULL);
+  if (install_codec_init(r) ||
+      put(c, imports, "fs", qaplet_node_files_value(r, "node:fs"))) goto fail;
+  builtin_slot private_codec = {0};
+  JSValue codec = builtin_acquire(c, &private_codec, &install_codec_factory, imports);
+  builtin_release(c, &private_codec);
 #endif
   if (put(c, imports, "compression", codec) ||
       put(c, imports, "URL", JS_GetPropertyStr(c, r->node_url_value, "URL")) ||
