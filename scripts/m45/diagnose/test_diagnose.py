@@ -29,7 +29,7 @@ class Diagnostics(unittest.TestCase):
             source = Path(tmp).resolve()
             file = source / "node_modules/pkg/a.js"
             file.parent.mkdir(parents=True)
-            file.write_text("first\nsecond\n")
+            file.write_text("first\nsecond\n", encoding="utf-8")
             for path in (file.as_uri(), str(file)):
                 stack = f"    at fn ({path}:2:5)"
                 result = provenance(stack, project, source)
