@@ -58,6 +58,47 @@
     #id;
     #retire;
     #closed = false;
+    #unread = null;
+    #readEnd = false;
+    #corks = 0;
+    #queued = 0;
+    get readable() { return !this.#closed && !this.#readEnd; }
+    get writable() { return this.#started && !this.#closed && !this.#ended; }
+    get writableLength() { return this.#bytes + this.#queued; }
+    get _writableState() { return {length:this.writableLength, needDrain:this.#blocked}; }
+    get _readableState() { return {endEmitted:this.#readEnd}; }
+    isPaused() { return this.#paused; }
+    read() {
+      const data = this.#unread;
+      this.#unread = null;
+      return data;
+    }
+    unshift(data) {
+      if (!this.readable) throw new Error('Socket not readable');
+      const part = from(data);
+      if (!part.length) return;
+      if (part.length + (this.#unread?.length ?? 0) > limit) throw new RangeError('Read queue limit');
+      this.#unread = this.#unread ? Buffer.concat([part, this.#unread]) : from(part);
+      // A new parser can install its listeners synchronously after handoff.
+      defer(() => this.#drainHead());
+    }
+    #drainHead() {
+      if (!this.#paused && this.readable && this.#unread && this.listenerCount('data'))
+        this.emit('data', this.read());
+    }
+    cork() { this.#corks++; }
+    uncork() {
+      if (this.#corks && !--this.#corks && !this.connecting && !this.#closed) this.#flush();
+    }
+    #flush() {
+      if (this.#bytes) {
+        const ok = bindings.write(this.#id, Buffer.concat(this.#pending).buffer, true);
+        this.#blocked ||= !ok;
+        this.#queued += this.#bytes;
+      } else if (this.#callbacks.length) bindings.write(this.#id, null, true);
+      this.#pending = [];
+      this.#bytes = 0;
+    }
     get destroyed() { return this.#closed; }
     #signal;
     #abort;
@@ -131,10 +172,7 @@
       } else if (event === 'connect') {
         this.connecting = false;
         try {
-          if (this.#bytes) bindings.write(this.#id, Buffer.concat(this.#pending).buffer, !!this.#callbacks.length);
-          else if (this.#callbacks.length) bindings.write(this.#id, null, true);
-          this.#pending = [];
-          this.#bytes = 0;
+          if (!this.#corks) this.#flush();
           if (this.#ended) bindings.end(this.#id);
           if (this.#paused) bindings.pause(this.#id, true);
         } catch (err) { this.destroy(err); return; }
@@ -145,9 +183,12 @@
         this.#id = undefined;
         this.destroy();
       } else if (event === 'end') {
+        this.#readEnd = true;
         this.emit('end');
         if (!this.#closed && !this.#ended && !allowHalfOpen) this.end();
       } else if (event === 'drain' || event === 'flushed') {
+        this.#queued = 0;
+        if (this.#bytes) return;
         const pending = this.#callbacks;
         this.#callbacks = [];
         const drain = this.#blocked;
@@ -171,7 +212,7 @@
       if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Invalid callback');
       if (callback && this.#callbacks.length >= receiptLimit) throw new RangeError('TCP callback queue full');
       if (this.#closed || this.#ended || !this.#started) throw new Error('Socket not writable');
-      if (this.connecting) {
+      if (this.connecting || this.#corks) {
         // A preconnect write crosses turns. Retain a snapshot even for ArrayBuffer.
         const bytes = from(data);
         if (!bytes.length && !callback) return !this.#blocked;
@@ -187,13 +228,15 @@
       const size = apply(lengthOf, bytes, []);
       if (!size && !callback) return !this.#blocked;
       const ok = bindings.write(this.#id, size ? apply(storage, bytes, []) : null,
-                                !!callback, apply(offsetOf, bytes, []), size);
+                                true, apply(offsetOf, bytes, []), size);
+      this.#queued += size;
       if (callback) this.#callbacks.push(callback);
       this.#blocked ||= !ok || this.#callbacks.length >= receiptWater;
       return !this.#blocked;
     }
     end(data) {
       if (data !== undefined) this.write(data);
+      if (this.#corks) { this.#corks = 1; this.uncork(); }
       if (!this.#closed && !this.#ended && !this.connecting) bindings.end(this.#id);
       this.#ended = true;
       return this;
@@ -206,7 +249,11 @@
       };
     }
     pause() { return this.#flow(true); }
-    resume() { return this.#flow(false); }
+    resume() {
+      this.#flow(false);
+      if (this.#unread) defer(() => this.#drainHead());
+      return this;
+    }
     #flow(paused) {
       this.#paused = paused;
       if (this.#id !== undefined && !this.connecting) bindings.pause(this.#id, paused);
@@ -215,6 +262,7 @@
     destroy(err) {
       if (this.#closed) return this;
       this.#closed = true;
+      this.#bytes = this.#queued = this.#corks = 0;
       this.connecting = false;
       this.#pending = [];
       const pending = this.#callbacks;
