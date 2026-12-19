@@ -12,12 +12,18 @@ if (secure) Object.assign(options, {servername:'localhost', ca:readFileSync('iss
                                     ALPNProtocols:['http/1.1']});
 const sleep = ms => new Promise(done => setTimeout(done,ms));
 const active = [];
+let unexpected;
+function checkLive() {
+  if (unexpected) throw unexpected;
+}
 async function measure(phase, round, extra={}) {
+  checkLive();
   const start = Date.now();
   const stats = resourceUsage();
   const values = {};
   for (const k of Object.keys(stats)) values[k] = Number(stats[k]);
   await sleep(240);
+  checkLive();
   console.log(JSON.stringify({phase,mode,round,start,end:Date.now(),count:active.length,...values,...extra}));
 }
 function open() {
@@ -25,10 +31,16 @@ function open() {
     const controller = new AbortController();
     const config = {...options,signal:controller.signal};
     const socket = secure ? tls.connect(config) : net.connect(config);
-    const closed = new Promise(done => socket.on('close',done));
-    socket.on('error',err => {
-      if (!controller.signal.aborted) reject(err);
-    });
+    function premature(err) {
+      if (controller.signal.aborted) return;
+      unexpected ??= err;
+      reject(err);
+    }
+    const closed = new Promise(done => socket.on('close',() => {
+      premature(Error('premature close'));
+      done();
+    }));
+    socket.on('error',premature);
     socket.on(secure?'secureConnect':'connect',() => {
       active.push({controller,closed});
       resolve();
@@ -42,6 +54,7 @@ for (let r=-1; r<Number(repeats); ++r) {
     while (active.length < n) await open();
     await measure('hold',r);
   }
+  checkLive();
   const begin = performance.now();
   const all = active.splice(0);
   for (const item of all) item.controller.abort();
