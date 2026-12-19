@@ -83,7 +83,8 @@ def trial(tool, root, cap, n, mode):
     if (data['before']['networkSockets'] == data['after']['networkSockets'] == 0
             and data['held']['networkSockets'] == row['accepted'] == n
             and data['after']['socketQueuedBytes'] == 0
-            and ('socket limit' in data['rejection']) == (n == cap)):
+            and data['rejection'] == ('RangeError: socket limit' if n == cap else '')
+            and data['rejectionCause'] == ('unproven' if n == cap else None)):
         row.update(status='pass', usage=data)
     return row
 

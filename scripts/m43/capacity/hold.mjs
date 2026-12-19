@@ -35,9 +35,17 @@ const start = performance.now();
 while (active.length < count) await open();
 const connectMs = performance.now() - start;
 let rejection = '';
+let rejectionCause = null;
 if (count === cap) {
-  try { await open(); } catch (error) { rejection = String(error); }
-  if (!rejection.includes('socket limit')) throw Error('expected socket limit, got ' + rejection);
+  try {
+    await open();
+  } catch (error) {
+    if (!(error instanceof RangeError) || error.message !== 'socket limit') throw error;
+    rejection = String(error);
+    // resourceUsage() exposes neither native handle nor registration headroom.
+    rejectionCause = 'unproven';
+  }
+  if (!rejection) throw Error('extra connection succeeded');
 }
 const held = snapshot();
 if (held.networkSockets !== count || active.length !== count) throw Error('wrong census');
@@ -62,4 +70,4 @@ while (resourceUsage().networkSockets && performance.now() - retireStart < 2000)
   await new Promise(done => setTimeout(done, 2));
 const after = snapshot();
 const retireMs = performance.now() - retireStart;
-console.log(JSON.stringify({before, held, onClose, after, rejection, connectMs, closeMs, retireMs}));
+console.log(JSON.stringify({before, held, onClose, after, rejection, rejectionCause, connectMs, closeMs, retireMs}));
