@@ -63,6 +63,12 @@ def observe(folder, runtime, source, command, name):
     return result
 
 
+def verify_packaged_artifacts(tool, bundle, app, identity):
+    for key, path in (("cli", tool), ("qjb", bundle), ("ape", app)):
+        if digest(path) != identity[key]:
+            raise ValueError("Packaged artifact changed: " + key)
+
+
 def classify(node, candidate, expected):
     # JSON comparison keeps booleans distinct from 0 and 1.
     control = node.get("record", {})
@@ -146,6 +152,8 @@ def main():
                     state, why = classify(row['node'], result, expected)
                     row[label] = dict(status=state, reason=why, result=result)
             print(name, row["status"], row["reason"], flush=True)
+        if args.kit:
+            verify_packaged_artifacts(args.tool, bundle, app, identity)
     if digest(args.tool) != cli or digest(node) != report["node_sha256"]:
         raise ValueError("Runtime changed during run")
     report["counts"] = {key: sum(r["status"] == key for r in rows.values())
