@@ -649,6 +649,7 @@
       try {
         this.#detach();
         if (!this.listenerCount('upgrade')) return socket.destroy();
+        renewIdle.handoff(socket);
         socket.emit('agentRemove');
         if (!this.emit('upgrade', message, socket, head)) socket.destroy();
       } catch (error) {
@@ -907,6 +908,7 @@
         socket.off('drain', onDrain);
         socket.off('error', onError);
         socket.off('end', onEnd);
+        renewIdle.handoff(socket);
         if (!server.emit('upgrade', upgrade.message, socket, upgrade.head)) socket.destroy();
       } catch (error) {
         socket.destroy();

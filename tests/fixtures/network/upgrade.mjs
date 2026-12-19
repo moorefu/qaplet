@@ -141,6 +141,54 @@ async function serverHead(replay = false) {
         replay ? 'delayed head replay order' : 'head retained or replayed');
 }
 
+// Only send the tail once HTTP has handed off, so even an empty head is
+// deterministic. Queue the tail and FIN before installing the raw reader.
+async function delayedReader(clientSide, head) {
+  const request = 'GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: example/1\r\n\r\n';
+  const packet = Buffer.concat([Buffer.from(clientSide ? switching : request), head]);
+  const tail = Buffer.from('after');
+  const raw = [];
+  let peer;
+  const server = clientSide ? net.createServer(socket => {
+    peer = socket;
+    socket.once('data', () => socket.write(packet));
+  }) : http.createServer(unexpected);
+  const port = await listen(server);
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('stalled delayed reader')), 3000);
+    function upgraded(msg, socket, received) {
+      checkOwner(msg, socket, received);
+      check(received.equals(head), 'unexpected upgrade head');
+      if (received.length) socket.unshift(received);
+      socket.on('error', reject);
+      let ended = false;
+      socket.once('end', () => {
+        ended = true;
+        check(Buffer.concat(raw).equals(Buffer.concat([head, tail])),
+              'data before EOF on ' + (clientSide ? 'client' : 'server') + ' head=' + head.length);
+        socket.end();
+      });
+      socket.once('close', () => {
+        clearTimeout(timer);
+        check(ended, 'close without EOF');
+        resolve();
+      });
+      peer.end(tail);
+      setTimeout(() => socket.on('data', chunk => raw.push(chunk)), 30);
+    }
+    if (clientSide) {
+      const req = http.get({host, port, headers, agent:false}, unexpected);
+      req.on('error', reject);
+      req.once('upgrade', upgraded);
+    } else {
+      server.once('upgrade', upgraded);
+      peer = net.connect({host, port}, () => peer.write(packet));
+      peer.on('error', reject);
+    }
+  });
+  await close(server);
+}
+
 // A's receipt is the only path to uncork B. Qaplet also has a hard native
 // queue limit, so exercise a rejected first uncork and a subsequent write.
 async function corkedWrites(retry = false) {
@@ -183,6 +231,62 @@ async function corkedWrites(retry = false) {
   check(Buffer.concat(received).equals(Buffer.concat([first, Buffer.from(tail)])), 'corked wire order');
 }
 
+// No write callbacks can rescue this batch. Only drain may retry uncork.
+async function drainRetry() {
+  const first = Buffer.alloc(1048576, 65);
+  const received = [];
+  const server = net.createServer(socket => socket.on('data', chunk => received.push(chunk)));
+  const port = await listen(server);
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('stalled uncork retry')), 3000);
+    const client = net.connect({host, port}, () => {
+      check(!client.write(first), 'expected backpressure');
+      client.cork();
+      client.write('B');
+      let error;
+      try { client.uncork(); } catch (err) { error = err; }
+      check(error instanceof RangeError && error.message === 'socket queue limit',
+            'expected failed callback-free uncork');
+      client.write('C');
+      client.once('drain', () => {
+        check(client.writableLength === 2, 'lost retained batch');
+        client.uncork();
+        client.end('D');
+      });
+    });
+    client.on('error', reject);
+    client.once('close', () => { clearTimeout(timer); resolve(); });
+  });
+  await close(server);
+  check(Buffer.concat(received).equals(Buffer.concat([first, Buffer.from('BCD')])), 'drain retry order');
+}
+
+async function largeCork() {
+  const payload = Buffer.alloc(70 * 1024, 42);
+  const expected = Buffer.concat([Buffer.from('A'), payload, Buffer.from('C')]);
+  const received = [], receipts = [];
+  const server = net.createServer(socket => socket.on('data', chunk => received.push(chunk)));
+  const port = await listen(server);
+  await new Promise((resolve, reject) => {
+    const client = net.connect({host, port}, () => {
+      const receipt = name => err => err ? reject(err) : receipts.push(name);
+      client.cork();
+      client.write('A', receipt('A'));
+      const ok = client.write(payload, receipt('B'));
+      if (process.versions.qaplet) check(!ok, 'large write ignored backpressure');
+      if (process.versions.qaplet) payload.fill(0);
+      client.write('C', receipt('C'));
+      client.uncork();
+      client.end();
+    });
+    client.on('error', reject);
+    client.once('close', resolve);
+  });
+  await close(server);
+  check(receipts.join('') === 'ABC', 'large write receipt order');
+  check(Buffer.concat(received).equals(expected), 'large corked wire order');
+}
+
 async function cancelled(mode) {
   const abort = new AbortController();
   const server = net.createServer(socket => {
@@ -219,7 +323,13 @@ async function cancelled(mode) {
 await pooled();
 await serverHead();
 await serverHead(true);
+for (const clientSide of [false, true])
+  for (const head of [Buffer.alloc(0), binary]) await delayedReader(clientSide, head);
 await corkedWrites();
-if (process.versions.qaplet) await corkedWrites(true);
+if (process.versions.qaplet) {
+  await corkedWrites(true);
+  await drainRetry();
+}
+await largeCork();
 for (const mode of ['abort', 'timeout', 'unhandled', 'framing']) await cancelled(mode);
 console.log('HTTP upgrade ownership passed');
