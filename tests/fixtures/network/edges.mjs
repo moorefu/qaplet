@@ -107,7 +107,6 @@ if (!pem) await new Promise((resolve, reject) => {
   send();
 });
 console.log('small queue pressure, ordered callbacks and buffered abort passed');
-console.log('pressure boundary 64KiB passed');
 const terminal = new AbortController();
 const reader = (await fetch(url+'/hello',{...options,signal:terminal.signal})).body.getReader();
 while (!(await reader.read()).done) {}
@@ -130,6 +129,7 @@ if (!pem) await new Promise((resolve, reject) => {
     else resolve();
   });
 });
+console.log('pressure boundary 64KiB passed');
 const falsy = new AbortController();
 const retained = await fetch(url+'/hello', {...options,signal:falsy.signal});
 await until(() => retained.body.done && retained.body.buffered > 0);
