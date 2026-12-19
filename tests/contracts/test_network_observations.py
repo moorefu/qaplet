@@ -91,7 +91,7 @@ class NetworkObservations(unittest.TestCase):
     def _serve_one(server, errors):
         try:
             server.handle_request()
-        except BaseException as error:
+        except Exception as error:
             errors.append(error)
 
     def test_isolation_relocated_kit(self):

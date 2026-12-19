@@ -9,6 +9,7 @@ CLI = 'qaplet-one.com run --compat=node '
 FIXTURES = 'tests/fixtures/network/'
 HTTP = 'http://127.0.0.1:'
 HTTPS = 'https://localhost:'
+PRESSURE_BOUNDARY_RECEIPT = 'pressure boundary 64KiB passed'
 EDGES = """pass /chunk
 pass /gzip
 pass /to
@@ -18,9 +19,7 @@ rejected /slow HTTP timeout
 rejected /hello Invalid or excessive response length
 rejected /hello This operation was aborted
 gzip, request body cancellation and transport limits passed
-    small queue pressure, ordered callbacks and buffered abort passed
-pressure boundary 64KiB passed"""
-PRESSURE_BOUNDARY_RECEIPT = 'pressure boundary 64KiB passed'
+small queue pressure, ordered callbacks and buffered abort passed""" + '\n' + PRESSURE_BOUNDARY_RECEIPT
 
 
 def _require(ok, message):
