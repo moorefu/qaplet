@@ -5,7 +5,91 @@
   const {createCodec} = compression;
   const {Duplex} = stream;
   const {setImmediate, clearImmediate} = globalThis;
-  const {ArrayBuffer: Backing, Error: CodecError} = globalThis;
+  const {ArrayBuffer: Backing, Error: RuntimeError} = globalThis;
+
+  // Patch 0013 selects the cutoff by function identity and emits text only.
+  // Names and paths are unescaped. These locations are for diagnostics, and
+  // cannot recover receivers, function objects or the origin of eval code.
+  class CallSite {
+    #text;
+    #name;
+    #file;
+    #line;
+    #column;
+    #native;
+    constructor(text) {
+      this.#text = text;
+      const start = text.indexOf(' (');
+      const name = start < 0 ? text : text.slice(0, start);
+      this.#name = name === '<anonymous>' ? null : name;
+      const location = start < 0 || !text.endsWith(')') ? '' : text.slice(start + 2, -1);
+      const position = /:(\d+):(\d+)$/.exec(location);
+      this.#native = location === 'native';
+      this.#file = position ? location.slice(0, position.index) : (this.#native ? null : location || null);
+      this.#line = position ? Number(position[1]) : null;
+      this.#column = position ? Number(position[2]) : null;
+    }
+    getFileName() { return this.#file; }
+    getLineNumber() { return this.#line; }
+    getColumnNumber() { return this.#column; }
+    getFunctionName() { return this.#name; }
+    isNative() { return this.#native; }
+    isEval() { return this.#file === '<input>'; }
+    getEvalOrigin() { return undefined; }
+    getThis() { return undefined; }
+    toString() { return this.#text; }
+  }
+
+  const capture = RuntimeError.captureStackTrace;
+  const {defineProperty, isExtensible} = Object;
+  let formatting = false;
+  const {captureStackTrace} = {
+    captureStackTrace(target, cutoff) {
+      if (!isExtensible(target)) throw new TypeError('Stack trace target must be extensible');
+      const limit = RuntimeError.stackTraceLimit;
+      const trace = {};
+      capture(trace, typeof cutoff === 'function' ? cutoff : captureStackTrace);
+      // Keep the QuickJS string format. Limit at capture, format at first read.
+      let value;
+      let pending = typeof limit === 'number';
+      if (pending) {
+        const text = trace.stack;
+        let end = 0;
+        for (let i = 1; i <= limit && end < text.length; ++i) {
+          end = text.indexOf('\n', end) + 1;
+          if (!end) break;
+        }
+        value = text.slice(0, end);
+      }
+      defineProperty(target, 'stack', {
+        configurable:true, enumerable:false,
+        get() {
+          if (!pending || formatting) return value;
+          formatting = true;
+          try {
+            const prepare = RuntimeError.prepareStackTrace;
+            if (typeof prepare === 'function') {
+              const sites = [];
+              for (const line of value.split('\n')) {
+                if (line.startsWith('    at ')) sites.push(new CallSite(line.slice(7)));
+              }
+              value = Reflect.apply(prepare, RuntimeError, [target, sites]);
+            }
+            pending = false;
+            return value;
+          } finally {
+            formatting = false;
+          }
+        },
+        set(replacement) { pending = false; value = replacement; }
+      });
+    }
+  };
+  if (typeof capture === 'function') {
+    RuntimeError.stackTraceLimit = 10;
+    RuntimeError.captureStackTrace = captureStackTrace;
+  }
+
   const wrap = Buffer.from;
   crypto.randomBytes = function randomBytes(size) {
     if (arguments.length !== 1 || typeof size !== 'number') throw new TypeError('Expected size only');
@@ -202,7 +286,7 @@
           // Earlier synchronous successes are already queued on the stream
           // checkpoint. Retire this write after them and before close.
           if (op) {
-            const reason = error ?? new CodecError('Codec destroyed');
+            const reason = error ?? new RuntimeError('Codec destroyed');
             defer(() => op.done(reason));
           }
           done(error);
