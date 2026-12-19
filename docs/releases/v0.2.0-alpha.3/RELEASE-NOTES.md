@@ -106,11 +106,11 @@ Read `current`, `previous` and the relative `path` from each JSON result. After 
 查看各次 JSON 输出的 `current`、`previous` 和相对路径 `path`。升级后 `health` 应显示 3008.6。回滚选中 3006.23，切换后再次选中 3008.6。这两步都会复查已安装的文件，无需原始归档。所有操作均可使用任一启动方式。
 
 - `health` checks key launchers, Python layout and the version marker. It does not rehash every installed byte or test daemon readiness. The example never starts Salt, installs services, changes system paths or migrates `box/config`.
-- After interruption or ambiguous I/O, run `./bootstrap.com status box` first. Run `./bootstrap.com health box` only if `current` is set. These leave pending intent intact. If a first install never committed, there is no selection to check. Run `./bootstrap.com recover box` to check any committed version and clear pending intent. Retry an uncommitted first install with the original archive. Stop on `MANUAL_REPAIR_REQUIRED` or invalid state. Preserve the journal, lock and managed files for inspection.
+- After interruption or ambiguous I/O, run `./bootstrap.com status box` first. Run `./bootstrap.com health box` only if `current` is set. These leave pending intent intact. If a first install never committed, there is no selection to check. Run `./bootstrap.com recover box` to clear pending intent. It checks the committed selection only when resolving a pending operation. Use `health` to check an existing selection independently. Retry an uncommitted first install with the original archive. Stop on `MANUAL_REPAIR_REQUIRED` or invalid state. Preserve the journal, lock and managed files for inspection.
 - Recovery covers process interruption. Power loss can still lose data. Windows reports `DIRECTORY_SYNC_ENOTSUP`. Unreferenced directories may consume disk space and are never pruned automatically.
 
 - `health` 检查关键启动文件、Python 布局和版本标记，不会重新计算所有已安装文件的摘要，也不能说明服务已就绪。示例不会启动 Salt、安装服务、修改系统路径或迁移 `box/config`。
-- 进程中断或 I/O 结果不明时，先运行 `./bootstrap.com status box`。仅当 `current` 非空时才运行 `./bootstrap.com health box`。这两条命令会保留待处理记录。若首次安装尚未提交，则没有可检查的当前版本。运行 `./bootstrap.com recover box` 检查已有的已提交版本并清除待处理记录。首次安装未提交时，可用原始归档重试。遇到 `MANUAL_REPAIR_REQUIRED` 或无效状态时，请停止并保留日志、锁和受管文件以便检查。
+- 进程中断或 I/O 结果不明时，先运行 `./bootstrap.com status box`。仅当 `current` 非空时才运行 `./bootstrap.com health box`。这两条命令会保留待处理记录。若首次安装尚未提交，则没有可检查的当前版本。运行 `./bootstrap.com recover box` 清除待处理记录。它仅在处理待办操作时检查已提交的版本。要单独检查当前版本，请使用 `health`。首次安装未提交时，可用原始归档重试。遇到 `MANUAL_REPAIR_REQUIRED` 或无效状态时，请停止并保留日志、锁和受管文件以便检查。
 - 恢复机制针对进程中断，断电仍可能导致数据丢失。Windows 会报告 `DIRECTORY_SYNC_ENOTSUP`。不再引用的目录可能占用磁盘空间，示例不会自动清理。
 
 ## Limits / 限制
