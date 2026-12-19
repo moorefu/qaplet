@@ -67,9 +67,15 @@ async function trust() {
   });
 }
 
-async function cancellation() {
-  for (const kind of ['socket', 'http']) {
+async function cancellation(throws) {
+  const failure = Error('throwing reason getter');
+  function guarded() {
     const controller = stopped();
+    if (throws) Object.defineProperty(controller.signal, 'reason', {get() { throw failure; }});
+    return controller;
+  }
+  for (const kind of ['socket', 'http']) {
+    const controller = guarded();
     const {signal} = controller;
     const target = kind === 'socket' ? net.connect({...connection, signal})
       : http.get(base + '/slow', {signal, timeout:3000});
@@ -85,7 +91,7 @@ async function cancellation() {
     check(events.join() === 'ABORT_ERR,close', kind + ' terminal events');
   }
 
-  const controller = stopped();
+  const controller = guarded();
   const response = await fetch(base + '/trickle', {signal:controller.signal, timeout:3000});
   const reader = response.body.getReader();
   await reader.read();
@@ -94,16 +100,16 @@ async function cancellation() {
   await Promise.resolve();
   await Promise.resolve();
   reader.releaseLock(); // A suppressed abort leaves reads pending and the lock held.
-  check((await Promise.all(waiting)).at(-1) === false, 'pending read reason');
+  check((await Promise.all(waiting)).at(-1) === (throws ? failure : false), 'pending read reason');
 
-  const upload = stopped();
+  const upload = guarded();
   const upstream = await fetch(base + '/trickle', {timeout:3000});
   const pending = fetch(base, {method:'POST', body:upstream.body, signal:upload.signal, timeout:3000});
   const reason = Error('cancel upload');
   upload.abort(reason);
   const rejected = rejection(pending);
   await delay(0);
-  check(!upstream.body.locked && await rejected === reason, 'upload cancellation');
+  check(!upstream.body.locked && await rejected === (throws ? failure : reason), 'upload cancellation');
 }
 
 async function admission() {
@@ -136,7 +142,8 @@ async function admission() {
   }
 }
 
-await cancellation();
+await cancellation(false);
+await cancellation(true);
 await admission();
 await trust();
 for (let i = 0; i < 300 && resourceUsage().networkSockets !== before.networkSockets; ++i)

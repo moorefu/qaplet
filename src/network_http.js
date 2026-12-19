@@ -14,6 +14,12 @@
   function failure(message, code = 'ERR_HTTP_INVALID_RESPONSE') {
     return Object.assign(new Error(message), {code});
   }
+  // A caller-defined getter may throw. Always retire the underlying operation
+  // and settle pending readers, preserving the thrown value as the reason.
+  function abortReason(signal) {
+    try { return signal?.reason; }
+    catch (error) { return error; }
+  }
   function check(ok, message = 'Invalid HTTP framing') {
     if (!ok) throw failure(message);
   }
@@ -376,7 +382,7 @@
       if (signal != null) this.#unlisten = observeAbort(signal, () => {
         const e = failure('Request aborted', 'ABORT_ERR');
         e.name = 'AbortError';
-        e.cause = signal.reason;
+        e.cause = abortReason(signal);
         this.destroy(e);
       });
     }
@@ -856,7 +862,7 @@
       if (this.failed) error = this.error;
       else {
         this.failed = arguments.length !== 0 || !!this.signal?.aborted;
-        if (this.signal?.aborted) error = this.signal.reason;
+        if (this.signal?.aborted) error = abortReason(this.signal);
         this.error = error;
       }
       if (this.failed) this.queue.length = this.buffered = 0;
@@ -873,7 +879,7 @@
       if (this.signal?.aborted) {
         this.queue.length = this.buffered = 0;
         this.failed = true;
-        this.error = this.signal.reason;
+        this.error = abortReason(this.signal);
         throw this.error;
       }
       if (this.queue.length) {
@@ -1078,7 +1084,7 @@
 
   async function requestBytes(request, deadline) {
     const {body, signal} = request;
-    const reason = () => signal?.reason ?? failure('Request aborted', 'ABORT_ERR');
+    const reason = () => abortReason(signal) ?? failure('Request aborted', 'ABORT_ERR');
     if (!body || body.locked || body.used) {
       if (signal?.aborted) throw reason();
       return body ? request._consume() : null;
@@ -1123,7 +1129,7 @@
       headers.set('accept-encoding', compression?.createCodec ? 'gzip' : 'identity');
 
     for (let count = 0; ; count++) {
-      if (signal?.aborted) throw signal.reason ?? failure('Request aborted', 'ABORT_ERR');
+      if (signal?.aborted) throw abortReason(signal) ?? failure('Request aborted', 'ABORT_ERR');
       const response = await new Promise((resolve, reject) => {
         const transport = url.protocol === 'https:' ? https : http;
         const req = transport.request(url, {method, headers, signal, timeout, ca, maxBodySize, maxHeaderSize});
