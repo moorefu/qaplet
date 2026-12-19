@@ -129,7 +129,6 @@ if (!pem) await new Promise((resolve, reject) => {
     else resolve();
   });
 });
-console.log('pressure boundary 64KiB passed');
 const falsy = new AbortController();
 const retained = await fetch(url+'/hello', {...options,signal:falsy.signal});
 await until(() => retained.body.done && retained.body.buffered > 0);
@@ -171,3 +170,4 @@ reads.push(pendingReader.read().then(() => 'read', e => e));
 const results = await Promise.all(reads);
 if (results.at(-1) !== null || results.at(-2) !== null) throw new Error('null abort reason lost');
 pendingReader.releaseLock();
+if (!pem) console.log('pressure boundary 64KiB passed');
