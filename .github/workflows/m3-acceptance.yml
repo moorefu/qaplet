@@ -100,7 +100,8 @@
         "installer-sha256": "${{ steps.crypto.outputs.installer-sha256 }}",
         "crypto-sha256": "${{ steps.crypto.outputs.sha256 }}",
         "npm-artifact-id": "${{ steps.upload-npm.outputs.artifact-id }}",
-        "lineage-sha256": "${{ steps.seal.outputs.lineage-sha256 }}"
+        "lineage-sha256": "${{ steps.seal.outputs.lineage-sha256 }}",
+        "network-sha256": "${{ steps.network.outputs.network-sha256 }}"
       },
       "steps": [
         {
@@ -422,6 +423,22 @@
             "if-no-files-found": "error",
             "retention-days": 7,
             "include-hidden-files": true
+          }
+        },
+        {
+          "name": "Build Network and Network + Installer from the locked supply",
+          "id": "network",
+          "if": "${{ needs.m3-plan.outputs.validation_profile == 'qualification' }}",
+          "run": "python -B scripts/ci_network.py build"
+        },
+        {
+          "if": "${{ needs.m3-plan.outputs.validation_profile == 'qualification' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "network-preview-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/network/",
+            "if-no-files-found": "error",
+            "retention-days": 7
           }
         }
       ]
@@ -1004,6 +1021,34 @@
           "run": "python scripts/m3_ci.py run --lane product-cli --supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} --output out/m3-ci/results/product-cli"
         },
         {
+          "if": "${{ needs.m3-plan.outputs.validation_profile == 'qualification' && (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "name": "network-preview-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/network"
+          }
+        },
+        {
+          "name": "Verify both network profiles on x64 and run the hosted Windows offline trial",
+          "if": "${{ needs.m3-plan.outputs.validation_profile == 'qualification' && (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}",
+          "env": {
+            "NETWORK_SHA": "${{ needs.supply.outputs.network-sha256 }}",
+            "NETWORK_TARGET": "${{ matrix.target }}",
+            "TRIAL_ENVIRONMENT": "${{ runner.environment }}"
+          },
+          "run": "python -B scripts/ci_network.py test"
+        },
+        {
+          "if": "${{ needs.m3-plan.outputs.validation_profile == 'qualification' && (matrix.target == 'linux-x64' || matrix.target == 'win-x64') }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "network-actual-${{ github.sha }}-${{ github.run_attempt }}-${{ matrix.target }}",
+            "path": "out/network-results/${{ matrix.target }}/",
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        },
+        {
           "if": "${{ always() }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
@@ -1379,6 +1424,38 @@
             "path": "out/m3-summaries",
             "merge-multiple": false
           }
+        },
+        {
+          "if": "${{ needs.m3-plan.outputs.validation_profile == 'qualification' }}",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "name": "network-preview-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/network"
+          }
+        },
+        {
+          "if": "${{ needs.m3-plan.outputs.validation_profile == 'qualification' }}",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "name": "network-actual-${{ github.sha }}-${{ github.run_attempt }}-linux-x64",
+            "path": "out/network-results/linux-x64"
+          }
+        },
+        {
+          "if": "${{ needs.m3-plan.outputs.validation_profile == 'qualification' }}",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "name": "network-actual-${{ github.sha }}-${{ github.run_attempt }}-win-x64",
+            "path": "out/network-results/win-x64"
+          }
+        },
+        {
+          "name": "Verify the actual network consumers against the same Ubuntu manifest",
+          "if": "${{ needs.m3-plan.outputs.validation_profile == 'qualification' }}",
+          "env": {
+            "NETWORK_SHA": "${{ needs.supply.outputs.network-sha256 }}"
+          },
+          "run": "python -B scripts/ci_network.py verify"
         },
         {
           "id": "gate",
