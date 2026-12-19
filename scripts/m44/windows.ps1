@@ -1,9 +1,78 @@
 # SPDX-License-Identifier: MIT
 # Run only on the disposable Windows verifier after manifest validation.
-param([Parameter(Mandatory)][string] $Evidence)
+param(
+    [string] $Evidence,
+    [switch] $CleanupOnly,
+    [switch] $TrialWorker
+)
+$clock = [Diagnostics.Stopwatch]::StartNew()
 $ErrorActionPreference = 'Stop'
 if ($env:TRIAL_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') {
     throw 'Ephemeral hosted Windows runner required'
+}
+$trialId = $env:NETWORK_TRIAL_ID
+if ($trialId -cnotmatch '\A[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}\z') {
+    throw 'Expected NETWORK_TRIAL_ID from uuid4().hex'
+}
+$plans = [ordered]@{
+    'outbound-any' = @('offline')
+    'loopback-only' = @('connected-local', 'local-service')
+}
+
+# Derive every name before creation. A retry needs no state from the failed process.
+$names = @{}
+foreach ($mode in $plans.Keys) {
+    foreach ($key in @('cli') + $plans[$mode]) {
+        $names["$mode-$key"] = "Qaplet-$trialId-$mode-$key"
+    }
+}
+function Remove-PreviewRules {
+    $failed = @()
+    $owned = Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object { $names.Values -ccontains $_.Name }
+    foreach ($rule in $owned) {
+        try {
+            Remove-NetFirewallRule -PolicyStore PersistentStore -Name $rule.Name
+        } catch {
+            $failed += "$($rule.Name) $($_.Exception.Message)"
+        }
+    }
+    if ($failed.Count) { throw ($failed -join [Environment]::NewLine) }
+}
+if ($CleanupOnly) {
+    Remove-PreviewRules
+    return
+}
+if (!$Evidence) { throw 'Evidence path required' }
+
+# Bound blocking firewall calls and pipe reads as well as the individual image waits.
+function Invoke-PreviewPhase($Phase, $DeadlineMs) {
+    $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = $PWD.Path
+    foreach ($arg in '-NoProfile', '-NonInteractive', '-File', $PSCommandPath, '-Evidence', $Evidence, $Phase) {
+        $info.ArgumentList.Add($arg)
+    }
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $remaining = $DeadlineMs - $clock.ElapsedMilliseconds
+        if ($remaining -le 0 -or !$process.WaitForExit([int]$remaining)) {
+            $process.Kill($true)
+            throw "Windows trial deadline exceeded during $Phase"
+        }
+        if ($process.ExitCode) { throw "$Phase failed with exit code $($process.ExitCode)" }
+    } finally {
+        $process.Dispose()
+    }
+}
+if (!$TrialWorker) {
+    # Reserve the final 30 seconds for cleanup if the worker cannot run its finally.
+    try {
+        Invoke-PreviewPhase '-TrialWorker' 150000
+    } catch {
+        Invoke-PreviewPhase '-CleanupOnly' 180000
+        throw
+    }
+    return
 }
 $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
 if ($profiles.Count -ne 3 -or @($profiles | Where-Object Enabled -ne True).Count) {
@@ -11,15 +80,12 @@ if ($profiles.Count -ne 3 -or @($profiles | Where-Object Enabled -ne True).Count
 }
 $supply = (Resolve-Path 'out/network/combined').Path
 $root = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ("Preview offline " + [guid]::NewGuid()))).FullName
-$rules = [Collections.Generic.List[string]]::new()
 $outside = @('0.0.0.0-126.255.255.255', '128.0.0.0-255.255.255.255', '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
-function Protect-PreviewImage($File, $Ranges) {
+function Protect-PreviewImage($File, $Ranges, $Name) {
     $File = (Get-Item -LiteralPath $File).FullName
-    $name = 'Qaplet-' + [guid]::NewGuid()
-    $null = New-NetFirewallRule -Name $name -DisplayName $name -Program $File -Profile Any -Enabled True `
+    $null = New-NetFirewallRule -Name $Name -DisplayName $Name -Program $File -Profile Any -Enabled True `
         -Direction Outbound -Action Block -RemoteAddress $Ranges
-    $rules.Add($name)
-    $rule = Get-NetFirewallRule -PolicyStore ActiveStore -Name $name
+    $rule = Get-NetFirewallRule -PolicyStore ActiveStore -Name $Name
     $filter = $rule | Get-NetFirewallApplicationFilter
     $addresses = @(($rule | Get-NetFirewallAddressFilter).RemoteAddress)
     if ($rule.Direction -ne 'Outbound' -or $rule.Action -ne 'Block' -or $rule.Enabled -ne 'True' -or
@@ -96,25 +162,23 @@ $expected = [ordered]@{
 }
 $done = @{}
 try {
-    foreach ($mode in 'outbound-any','loopback-only') {
+    foreach ($mode in $plans.Keys) {
         if ($mode -eq 'outbound-any') {
             $ranges = @('Any')
-            $apps = @('offline')
         } else {
             $ranges = $outside
-            $apps = @('connected-local','local-service')
         }
         $work = (New-Item -ItemType Directory -Path (Join-Path $root $mode)).FullName
         $cli = Join-Path $work 'qaplet-one.com'
         Copy-Item -LiteralPath "$supply/qaplet-one.com" -Destination $cli
         $trial = @{ cli_sha256 = Get-PreviewDigest $cli $true; rules = @{}; examples = @{} }
-        $trial.rules.cli = Protect-PreviewImage $cli $ranges
+        $trial.rules.cli = Protect-PreviewImage $cli $ranges $names["$mode-cli"]
         $trial.version = Invoke-PreviewImage $cli @('--version')
         if ($trial.version -cne 'qaplet 0.3.0-alpha.1 (Embed SDK ABI 1)') { throw 'Wrong ABI' }
-        foreach ($app in $apps) {
+        foreach ($app in $plans[$mode]) {
             $result = New-PreviewPackage $app
             $image = Join-Path $work "$app.com"
-            $trial.rules[$app] = Protect-PreviewImage $image $ranges
+            $trial.rules[$app] = Protect-PreviewImage $image $ranges $names["$mode-$app"]
             $qjb = Invoke-PreviewImage $cli @('run',"$app.qjb")
             $ape = Invoke-PreviewImage $image @()
             if ($qjb -cne $expected[$app] -or $ape -cne $expected[$app]) { throw "$mode $app result" }
@@ -125,7 +189,13 @@ try {
         $done[$mode] = $trial
     }
 } finally {
-    foreach ($name in $rules) { Remove-NetFirewallRule -Name $name }
+    Remove-PreviewRules
 }
 
-$done | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $Evidence -Encoding utf8NoBOM
+[ordered]@{
+    commit = $env:GITHUB_SHA
+    run = $env:GITHUB_RUN_ID
+    attempt = $env:GITHUB_RUN_ATTEMPT
+    manifest = $env:NETWORK_SHA
+    trials = $done
+} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $Evidence -Encoding utf8NoBOM
