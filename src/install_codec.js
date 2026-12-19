@@ -42,41 +42,41 @@
       checkSignal(signal);
       if (token === null) throw new Error('Codec closed');
     }
-    function* steps(input, finish) {
+    function* steps(input, action) {
       if (busy) throw new Error('Codec busy');
       if (token === null) throw new Error('Codec closed');
       busy = true;
       try {
-        if (finish !== null && typeof finish !== 'boolean') throw new TypeError('Invalid action');
+        if (action !== 'write' && action !== 'flush' && action !== 'finish')
+          throw new TypeError('Invalid codec action');
         // Fix the span before invoking user code, even for resizable buffers.
         const length = size(input);
         const view = new Uint8Array(backing(input), start(input), length);
         let offset = 0;
         do {
           check();
-          const {read, data, done} = process(token, view, offset, finish);
+          const {read, data, done} = process(token, view, offset,
+            action === 'flush' ? null : action === 'finish');
           offset += read;
-          if (data !== null) {
-            yield from(data);
-            check();
-          }
+          yield data === null ? null : from(data);
+          check();
           if (done) break;
-        } while (finish !== false || offset < length);
+        } while (action !== 'write' || offset < length);
       } catch (error) {
         dispose();
         throw error;
       } finally {
         busy = false;
-        if (finish) dispose();
+        if (action === 'finish') dispose();
       }
     }
-    function run(input, emit, finish) {
+    function run(input, emit, action) {
       if (typeof emit !== 'function') {
         if (!busy) dispose();
         throw new TypeError('Expected output callback');
       }
       try {
-        for (const data of steps(input, finish)) emit(data);
+        for (const data of steps(input, action)) if (data !== null) emit(data);
       } catch (error) {
         if (!busy) dispose();
         throw error;
@@ -84,9 +84,9 @@
     }
     return {
       steps,
-      process(chunk, emit) { run(chunk, emit, false); },
-      flush(emit) { run(empty, emit, null); },
-      finish(emit) { run(empty, emit, true); },
+      process(chunk, emit) { run(chunk, emit, 'write'); },
+      flush(emit) { run(empty, emit, 'flush'); },
+      finish(emit) { run(empty, emit, 'finish'); },
       close: dispose
     };
   }

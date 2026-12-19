@@ -3,7 +3,8 @@
   'use strict';
   // This factory is part of the optional Network build. Nothing here owns a socket.
   const {createCodec} = compression;
-  const {Transform} = stream;
+  const {Duplex} = stream;
+  const {setImmediate, clearImmediate} = globalThis;
   const {ArrayBuffer: Backing} = globalThis;
   const wrap = Buffer.from;
   crypto.randomBytes = function randomBytes(size) {
@@ -144,18 +145,35 @@
     const marker = Buffer.alloc(0);
     const signal = options?.signal;
     const codec = open(mode, options, signal);
-    // One outstanding Transform write owns one iterator. Each next() borrows
+    // Duplex provides just one demand gate. A Transform would park the
+    // write again if a final block exactly filled the readable queue.
+    // One outstanding write owns one iterator. Each next() borrows
     // the input only during a synchronous native step. Pause at readable HWM.
     let pending;
     function pump(owner) {
       const op = pending;
-      if (!op || op.active) return;
+      if (!op || op.active || op.ticket) return;
       op.active = true;
       let error;
       try {
         while (!owner.destroyed) {
+          // At most eight native steps per turn, even for an eager reader.
+          if (op.steps === 8) {
+            op.active = false;
+            op.ticket = setImmediate(() => {
+              op.ticket = undefined;
+              op.steps = 0;
+              if (pending === op) pump(owner);
+            });
+            return;
+          }
+          op.steps++;
           const {value, done} = op.cursor.next();
-          if (done) break;
+          if (done) {
+            if (op.final) owner.push(null);
+            break;
+          }
+          if (value === null) continue;
           if (!owner.push(value) && !owner.destroyed) {
             op.active = false;
             return;
@@ -167,28 +185,25 @@
       op.done(error);
     }
     function start(owner, chunk, done) {
-      const action = chunk === null ? true : chunk === marker ? null : false;
-      pending = {cursor:codec.steps(chunk ?? marker, action), done, active:false};
+      const action = chunk === null ? 'finish' : chunk === marker ? 'flush' : 'write';
+      pending = {steps:0, cursor:codec.steps(chunk ?? marker, action), done, active:false, final:chunk === null};
       pump(owner);
     }
     try {
-      const result = new Transform({
+      const result = new Duplex({
         signal,
-        transform(chunk, encoding, done) { start(this, chunk, done); },
-        flush(done) { start(this, null, done); },
+        read() { pump(this); },
+        write(chunk, encoding, done) { start(this, chunk, done); },
+        final(done) { start(this, null, done); },
         destroy(error, done) {
           const op = pending;
           pending = undefined;
+          if (op?.ticket) clearImmediate(op.ticket);
           codec.close();
           if (op) op.done(error ?? new Error('Codec destroyed'));
           done(error);
         }
       });
-      const read = result._read;
-      result._read = function(size) {
-        if (pending) pump(this);
-        else read.call(this, size);
-      };
       if (mode === 'gzip' || mode === 'deflate' || mode === 'deflateRaw') {
         result.flush = (kind, callback) => {
           if (kind !== 2) throw new RangeError('Only explicit Z_SYNC_FLUSH supported');

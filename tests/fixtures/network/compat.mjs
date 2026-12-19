@@ -104,3 +104,42 @@ for (const stalled of [false, true]) {
   strictEqual(stream.destroyed, true);
 }
 log('pressure and abort ok');
+
+// Drain exactly one readable watermark before allowing the writer to end.
+const exact = z.createInflateRaw();
+const span = exact.readableHighWaterMark;
+const payload = Buffer.alloc(span, 72);
+const receipt = new Promise((resolve, reject) => {
+  exact.once('error', reject);
+  exact.write(z.deflateRawSync(payload), e => e ? reject(e) : resolve());
+});
+await new Promise(resolve => setTimeout(resolve, 20));
+strictEqual(exact.readableLength, span);
+strictEqual(Buffer.compare(exact.read(span), payload), 0);
+let watchdog;
+try {
+  await Promise.race([receipt, new Promise((_, reject) => {
+    watchdog = setTimeout(() => reject(Error('write did not retire after drain')), 1500);
+  })]);
+} finally { clearTimeout(watchdog); }
+exact.end();
+exact.resume();
+log('exact drain ok');
+
+const fast = z.createInflateRaw();
+let scheduled = false, sawTurn = false, sent = 0;
+fast.on('data', data => {
+  sent += data.length;
+  if (!scheduled) {
+    scheduled = true;
+    setImmediate(() => { sawTurn = sent < body.length; });
+  }
+});
+await new Promise((resolve, reject) => {
+  fast.once('error', reject);
+  fast.once('end', resolve);
+  fast.end(wire);
+});
+strictEqual(sent, body.length);
+strictEqual(sawTurn, true);
+log('owner yielded');
