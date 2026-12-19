@@ -16,7 +16,7 @@ Windows x64 核对输入和产物摘要后直接运行相同 QJB 和 APE。
 | express 5.1.0 | 65 | 回环监听、参数路由和自请求 | debug/src/node.js:18 调用 `util.deprecate` 失败，未监听 |
 | undici 7.16.0 | 1 | request 和读取正文 | dispatcher/client.js:3 加载 `node:assert` 被拒 |
 
-优先评估通用 Request 克隆和 MessageEvent。前者须明确已读、已锁定的流和分支生命周期，后者须兼容 EventTarget 分发。其余项目只定位到早期阻塞点。通过导入也需要另验真实收发与退出。没有修改包源码、注入垫片或改变运行时。单次启动计时仅供诊断，不作吞吐、耐久或发行支持结论。
+首轮 fd30152d 的结论是优先评估通用 Request 克隆和 MessageEvent。前者须明确已读、已锁定的流和分支生命周期，后者须兼容 EventTarget 分发。其余项目只定位到早期阻塞点。通过导入也需要另验真实收发与退出。没有修改包源码、注入垫片或改变运行时。单次启动计时仅供诊断，不作吞吐、耐久或发行支持结论。
 
 ## 输入
 
@@ -57,3 +57,15 @@ python -B scripts/m43/npm/run.py --tool "$R/out/m43/kit/qaplet-one.com" --cache 
 ```
 
 [回环服务](../../scripts/m41/layers/fixture.py) 检查 GET 和连接次数。每个子进程限时 10 秒，要求退出码为零、标准输出逐字节匹配、对端无错误。失败或阻塞使总退出码为 1，本次两端均为 1。先看 `summary.json` 区分失败和未执行（null），再查各项目命令记录、stdout、stderr 和 `*-peer.json`。源码失败后另跑动态导入记录 trace，仅用于定位，不计作通过。产物目录的 `identity.json` 绑定 CLI、锁、脚本、探针、QJB 和 APE 的 SHA-256。报告目录的 `meta.json` 记录宿主、命令和可选 Node 摘要。
+
+## 后续开发版
+
+33e5d865 对应 dev1，7df3eb7a 对应 m43final，两端独立执行的三种形态均有相同的三个成功项。Ky GET 输出 `qaplet`，Hono 进程内路由输出 `200 hello qaplet`，eventsource 收到 `00,11,22,33` 后关闭。其余四项仍失败，整体运行器正确返回 1。均未修改 npm 包源码。Ky 禁用重试属于通用配置。Hono 未测试平台适配器。后三个可用项目不代表项目全部功能兼容。
+
+| Network 可选构建 | 支持范围与差异 |
+|---|---|
+| Request.clone | 复制未消费未锁定的物化请求体及 Headers，保留已有 signal 的取消传播，没有构造独立从属信号。拒绝传入的网络流。没有 Response.clone、tee 或 BYOB 合同。 |
+| MessageEvent | 继承 Event，支持 EventTarget、data、origin、lastEventId。不支持 transferable ports 或非空 source。内置 EventSource、WebSocket 的现有回调对象合同未改。 |
+| tls.createCABundle | 每次由应用选择完整根集合，参见 [0019](../adr/0019-application-tls-trust.md)。没有系统根自动注入。 |
+
+复跑时把两个系统的 CLI 路径和 N 同步改成目标构建和新目录名。旧试验在 out/m43/npm/originals 的留存文件不再作为默认缓存。

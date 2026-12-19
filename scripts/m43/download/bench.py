@@ -86,6 +86,8 @@ def validate(batch, layer, size, count, expected, work):
     samples = batch["samples"]
     if len(samples) != count or not 0 < batch["elapsed"] < math.inf:
         raise ValueError("invalid batch")
+    if layer in JS and batch["features"] != [layer in TLS, layer in FILES, layer in HASH]:
+        raise ValueError("client/server layer mismatch")
     if layer in JS and (not batch["lag"] or any(not 0 <= t < math.inf for t in batch["lag"])):
         raise ValueError("invalid lag samples")
     for i, sample in enumerate(samples):

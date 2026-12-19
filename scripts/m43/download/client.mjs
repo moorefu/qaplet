@@ -106,4 +106,4 @@ if (process.argv[7] === 'usage') {
   usage = {};
   for (const [name, n] of Object.entries(resourceUsage())) usage[name] = Number(n);
 }
-console.log(JSON.stringify({elapsed, samples, lag, usage}));
+console.log(JSON.stringify({elapsed, samples, lag, usage, features:[ca !== undefined, save, hash]}));

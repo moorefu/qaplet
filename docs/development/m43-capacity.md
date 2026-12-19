@@ -22,10 +22,12 @@ during each 500 ms idle sample was below counter resolution. At 4096, opening
 took 1355 ms. Peer accepts matched networkSockets throughout the table.
 At all seven full-profile points the extra connect failed with an actual
 `RangeError` whose message was exactly `socket limit`. A pass verifies this
-observable rejection. The socket count check and TCP resource failures share
-that message in [socket_open](../../src/net_socket.c). The public snapshot
-cannot rule out native handle or reactor registration exhaustion, so the
-report records `rejectionCause` as `unproven`. Below cap the fixture skips
+observable rejection. In these builds the synchronous RangeError is thrown
+at the socket-count check in [socket_open](../../src/net_socket.c). Transport
+exhaustion can produce the same message but arrives as an asynchronous Error
+through network_socket.js. The public snapshot cannot prove how many handles
+or registrations would remain if the count guard were raised. The generic
+fixture conservatively records rejectionCause as unproven. Below cap the fixture skips
 the extra attempt and records a null cause.
 All JS closes settled with the full census still present. Subsequent 2 ms
 timer checks observed zero sockets and queued bytes. The last two columns
@@ -110,3 +112,16 @@ python3 -B "$M/scripts/m43/capacity/profiles.py" "$W/rebuild.py"
 python3 -Bu "$W/rebuild.py" build --m4-provider --installer --check-builtins -o "$L/rebuilt"
 sha256sum "$L"/rebuilt/*/qaplet-one.com
 ```
+
+## Multiple runtimes
+
+Each instance owns its event-loop registrations, sockets, handle budget,
+listener ledger, TLS sessions and at most one 64 KiB bulk receive scratch.
+HTTP keep-alive connections count as live until retired. Pending WebSocket
+payload accounting is per peer and overlaps native write storage. Never add
+the TLS socket subset to the total. There are no new aggregate HTTP/WS gauges.
+For N runtimes budget the sum of all live descriptors plus each wake channel,
+stdio use, backend descriptors and process-wide overhead against the process
+limit. Shared PSA state is counted once. Per-instance headroom does not reserve
+process capacity. These trials launched isolated CLI processes. Simultaneous
+in-process contention and per-protocol recovery across SDK owners remain untested.

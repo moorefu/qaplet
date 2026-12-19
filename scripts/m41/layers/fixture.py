@@ -133,6 +133,7 @@ class Fixture:
             self.errors.append(repr(error))
         finally:
             writer.close()
+            await writer.wait_closed()
 
 
 async def _test_settlement():
