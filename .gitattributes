@@ -38,3 +38,4 @@ third_party/mbedtls/source.lock.json text eol=lf
 examples/onedir-bootstrap/README.md text eol=lf
 tests/fixtures/node-fsync/data.txt text eol=lf
 docs/third-party/installer/* text eol=lf
+examples/install-bootstrap/assets/welcome.txt text eol=lf
