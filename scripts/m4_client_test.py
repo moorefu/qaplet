@@ -81,7 +81,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == '/to':
             self.send_header('Location', '/hello')
             data = b''
-        if self.path == '/gzip':
+        if self.path in ('/gzip', '/gzip-large'):
+            if self.path == '/gzip-large':
+                data = b'a' * (2 * 1024 * 1024)
             self.send_header('Content-Encoding', 'gzip')
             data = gzip.compress(data)
         self.send_header('Content-Length', str(path.stat().st_size if path else len(data)))

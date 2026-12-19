@@ -26,6 +26,8 @@
 
   class Socket extends EventEmitter {
     #id;
+    #closed = false;
+    get destroyed() { return this.#closed; }
     #signal;
     #abort;
     #cancel;
@@ -38,12 +40,11 @@
     constructor() {
       super();
       this.connecting = false;
-      this.destroyed = false;
     }
     connect(...args) { return this.start(false, ...args); }
     start(secure, ...args) {
       const [o, cb] = parse(args);
-      if (this.#started || this.destroyed) throw new Error('Socket already used');
+      if (this.#started || this.#closed) throw new Error('Socket already used');
       const {host, port, signal} = o;
       const timeout = o.timeout || 30000;
       if (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647)
@@ -70,7 +71,7 @@
       }
       const deadline = now() + timeout;
       const done = (event, data) => {
-        if (this.destroyed) return;
+        if (this.#closed) return;
         if (event === 'error') {
           const code = /timeout|deadline|ETIMEDOUT/i.test(data) ? 'ETIMEDOUT' : 'ERR_SOCKET';
           this.destroy(failure(code, data));
@@ -91,7 +92,7 @@
           this.destroy();
         } else if (event === 'end') {
           this.emit('end');
-          if (!this.destroyed && !this.#ended && !o.allowHalfOpen) this.end();
+          if (!this.#closed && !this.#ended && !o.allowHalfOpen) this.end();
         } else if (event === 'drain' || event === 'flushed') {
           const pending = this.#callbacks;
           this.#callbacks = [];
@@ -100,10 +101,10 @@
         }
       };
       defer(() => {
-        if (this.destroyed) return;
+        if (this.#closed) return;
         const opts = {family:o.family ?? 0, all:true, timeout, signal:this.#cancel.signal};
         lookup(host, opts, (err, rows) => {
-          if (this.destroyed) return;
+          if (this.#closed) return;
           if (err) { this.destroy(err); return; }
           try {
             const addr = rows.find(row => row.family === 4) ?? rows[0];
@@ -111,7 +112,9 @@
             this.remotePort = port;
             const remaining = Math.ceil(deadline - now());
             if (remaining <= 0) throw failure('ETIMEDOUT', 'Connection deadline');
-            this.#id = bindings.open(addr.address, port, name, pem, remaining, done);
+            const address = addr.address;
+            if (this.#closed) return;
+            this.#id = bindings.open(address, port, name, pem, remaining, done, timeout);
           } catch (e) { this.destroy(e); }
         });
       }).catch(err => this.destroy(err));
@@ -120,7 +123,7 @@
     write(data, callback) {
       if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Invalid callback');
       if (callback && this.#callbacks.length >= 4096) throw new RangeError('TCP callback queue full');
-      if (this.destroyed || this.#ended || !this.#started) throw new Error('Socket not writable');
+      if (this.#closed || this.#ended || !this.#started) throw new Error('Socket not writable');
       const bytes = from(data);
       if (!bytes.length) {
         if (callback) defer(callback);
@@ -131,7 +134,7 @@
         this.#pending.push(bytes);
         if (callback) this.#callbacks.push(callback);
         this.#bytes += bytes.length;
-        return true;
+        return this.#bytes < limit;
       }
       const ok = bindings.write(this.#id, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), !!callback);
       if (callback) this.#callbacks.push(callback);
@@ -139,7 +142,7 @@
     }
     end(data) {
       if (data !== undefined) this.write(data);
-      if (!this.destroyed && !this.#ended && !this.connecting) bindings.end(this.#id);
+      if (!this.#closed && !this.#ended && !this.connecting) bindings.end(this.#id);
       this.#ended = true;
       return this;
     }
@@ -151,8 +154,8 @@
       return this;
     }
     destroy(err) {
-      if (this.destroyed) return this;
-      this.destroyed = true;
+      if (this.#closed) return this;
+      this.#closed = true;
       this.connecting = false;
       this.#pending = [];
       const pending = this.#callbacks;

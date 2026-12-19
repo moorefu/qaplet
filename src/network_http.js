@@ -295,18 +295,23 @@
       const evict = () => { detach(); socket.destroy(); };
       const retire = () => { detach(); endSocket(socket); };
       const events = ['close', 'data', 'error'];
-      const lease = timer(retire, 1000);
+      let lease;
       const detach = () => {
-        clearTimer(lease);
+        if (lease != null) clearTimer(lease);
         const index = this.#idle.findIndex(item => item.socket === socket);
         if (index !== -1) this.#idle.splice(index, 1);
         socket.off('end', retire);
         for (const event of events) socket.off(event, evict);
       };
-      this.#idle.push({key, socket, detach});
-      socket.on('end', retire);
-      for (const event of events) socket.on(event, evict);
-      socket.resume();
+      try {
+        lease = timer(retire, 1000);
+        this.#idle.push({key, socket, detach});
+        socket.on('end', retire);
+        for (const event of events) socket.on(event, evict);
+        socket.resume();
+      } catch {
+        try { detach(); } finally { socket.destroy(); }
+      }
     }
     destroy() {
       for (const item of this.#idle.slice()) {
@@ -559,8 +564,11 @@
       if (this._pool && this.writableFinished && !this._blocked &&
           !this._eof && !this.res.headers.upgrade &&
           !/(?:^|,)\s*close\s*(?:,|$)/i.test(this.res.headers.connection || '')) {
-        for (const [event, fn] of this._handlers) this.socket.off(event, fn);
-        this._pool.release(this._key, this.socket);
+        // A failed pool admission must not swallow an already complete response.
+        try {
+          for (const [event, fn] of this._handlers) this.socket.off(event, fn);
+          this._pool.release(this._key, this.socket);
+        } catch { this.socket.destroy(); }
       } else endSocket(this.socket);
     }
     _complete() {
@@ -657,6 +665,7 @@
         return {done: false, value};
       }
       if (this.done) return {done: true, value: undefined};
+      limit(this.pending.length + 1, 64, 'pending reads');
       return new Promise((resolve, reject) => this.pending.push({resolve, reject}));
     }
     async _cancel() {
@@ -782,7 +791,18 @@
   function receive(msg, request, url, redirected) {
     const status = msg.statusCode;
     const noBody = msg.req.method === 'HEAD' || emptyStatus(status);
-    const body = noBody ? null : new BodyStream(msg);
+    // A small compressed slice bounds synchronous expansion before pause takes effect.
+    let compressed, offset;
+    const body = noBody ? null : new BodyStream({
+      pause: () => msg.pause(),
+      destroy: () => msg.destroy(),
+      resume() {
+        try {
+          pump();
+          if (!body.paused) msg.resume();
+        } catch (err) { msg.destroy(err); }
+      }
+    });
     const encoding = msg.headers['content-encoding'];
     let codec;
     if (body && encoding && !/^identity$/i.test(encoding)) {
@@ -793,9 +813,19 @@
       });
     }
     const emit = chunk => body?.push(chunk);
+    function pump() {
+      while (compressed && !body.paused) {
+        const end = Math.min(offset + 256, compressed.length);
+        codec.process(compressed.subarray(offset, end), emit);
+        offset = end;
+        if (offset === compressed.length) compressed = undefined;
+      }
+    }
     msg.on('data', chunk => {
-      if (codec) codec.process(chunk, emit);
-      else emit(chunk);
+      if (!codec) return emit(chunk);
+      compressed = chunk;
+      offset = 0;
+      pump();
     });
     msg.on('end', () => {
       try { codec?.finish(emit); body?.finish(); }
@@ -808,13 +838,46 @@
     });
   }
 
+  async function requestBytes(request, deadline) {
+    const {body, signal} = request;
+    const reason = () => signal?.reason ?? failure('Request aborted', 'ABORT_ERR');
+    if (!body || body.locked || body.used) {
+      if (signal?.aborted) throw reason();
+      return body ? request._consume() : null;
+    }
+    let lease;
+    const stop = error => {
+      const source = body.source;
+      body.finish(error);
+      source?.destroy();
+    };
+    const abort = () => stop(reason());
+    try {
+      if (signal?.aborted) throw reason();
+      signal?.addEventListener('abort', abort, {once:true});
+      if (deadline !== undefined) {
+        const remaining = Math.ceil(deadline - now());
+        const expired = () => failure('Request body timeout', 'ETIMEDOUT');
+        if (remaining <= 0) throw expired();
+        lease = timer(() => stop(expired()), remaining);
+      }
+      return await request._consume();
+    } catch (err) {
+      stop(err);
+      throw err;
+    } finally {
+      if (lease != null) clearTimer(lease);
+      signal?.removeEventListener('abort', abort);
+    }
+  }
+
   async function fetch(input, init) {
     const request = new Request(input, init);
     const {headers, signal, timeout, ca, maxBodySize, maxHeaderSize} = request;
     const deadline = timeout ? now() + limit(timeout, 2147483647, 'timeout') : undefined;
     const max = limit(request.maxRedirects ?? 20, 20, 'redirect limit');
     let url = endpoint(request.url), method = request.method;
-    let data = request.body ? await request._consume() : null;
+    let data = await requestBytes(request, deadline);
     for (const key of ['host', 'connection', 'transfer-encoding', 'content-length', 'upgrade'])
       headers.delete(key);
     if (!headers.has('accept-encoding'))

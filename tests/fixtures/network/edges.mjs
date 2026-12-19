@@ -19,3 +19,44 @@ for (const [path, overrides] of [
     console.log('rejected', path, e.message); continue; }
   throw new Error('Unexpected success ' + path);
 }
+import {connect} from 'node:net';
+const large = await (await fetch(url+'/gzip-large', options)).arrayBuffer();
+if (large.byteLength !== 2097152 || new Uint8Array(large)[2097151] !== 97)
+  throw new Error('gzip resume');
+for (const kind of ['abort', 'timeout', 'pre']) {
+  const upstream = await fetch(url+'/trickle', options);
+  const c = new AbortController();
+  if (kind === 'pre') c.abort();
+  if (kind === 'abort') setTimeout(() => c.abort(), 30);
+  try {
+    await fetch(url+'/hello', {...options, method:'POST', body:upstream.body,
+      signal:c.signal, timeout:kind === 'timeout' ? 80 : 2000});
+  } catch (err) {
+    if (kind === 'timeout' ? err.code !== 'ETIMEDOUT' : !c.signal.aborted) throw err;
+    continue;
+  }
+  throw new Error('Request body not cancelled');
+}
+if (!pem) {
+  const port = Number(new URL(url).port);
+  await new Promise((resolve, reject) => {
+    let timeout = false, rejected = false, connected = false;
+    const s = connect({host:'127.0.0.1',port,timeout:400}, () => { connected = true; });
+    s.on('timeout', () => { timeout = true; });
+    s.on('error', e => { rejected = e.code === 'ETIMEDOUT'; });
+    s.on('close', () => connected && rejected && timeout ? resolve() : reject(new Error('idle timeout')));
+  });
+  await new Promise((resolve, reject) => {
+    const s = connect({host:'127.0.0.1',port,timeout:1500});
+    s.on('error', reject);
+    s.on('drain', () => { s.destroy(); resolve(); });
+    if (s.write(new Uint8Array(65536))) reject(new Error('expected pressure'));
+  });
+  await new Promise((resolve, reject) => {
+    const s = connect({host:'127.0.0.1',port});
+    Object.defineProperty(s,'remotePort',{set(){ s.destroy(); }});
+    s.on('error', reject);
+    s.on('close', resolve);
+  });
+}
+console.log('gzip, request body cancellation and transport limits passed');

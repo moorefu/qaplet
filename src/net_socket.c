@@ -22,7 +22,7 @@ typedef struct qaplet_net_socket {
   qaplet_tls *tls;
   JSValue callback;
   uint32_t id;
-  uint64_t deadline;
+  uint64_t deadline, idle_ns;
   packet *head, *tail;
   size_t queued;
   int connected, paused, ending, eof, closing, drain, receipt, prefer_read, notified;
@@ -77,10 +77,11 @@ static const char *connect_error(stream *s) {
 static JSValue socket_open(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a) {
   (void)self;
   qaplet_runtime *r = JS_GetContextOpaque(ctx);
-  uint32_t port, timeout;
-  if (argc < 6 || !JS_IsString(a[0]) || !number(ctx, a[1], &port) || !port || port > 65535 ||
+  uint32_t port, timeout, idle;
+  if (argc < 7 || !JS_IsString(a[0]) || !number(ctx, a[1], &port) || !port || port > 65535 ||
       !(JS_IsNull(a[2]) || JS_IsString(a[2])) || !(JS_IsNull(a[3]) || JS_IsString(a[3])) ||
-      !number(ctx, a[4], &timeout) || !JS_IsFunction(ctx, a[5]))
+      !number(ctx, a[4], &timeout) || !JS_IsFunction(ctx, a[5]) ||
+      !number(ctx, a[6], &idle) || !idle)
     return JS_ThrowTypeError(ctx, "invalid socket arguments");
   if (!r->m2_enabled || r->net_last_id == UINT32_MAX || r->node_exit_requested)
     return JS_ThrowInternalError(ctx, "sockets unavailable");
@@ -105,6 +106,7 @@ static JSValue socket_open(JSContext *ctx, JSValueConst self, int argc, JSValueC
   stream *s = qaplet_native_alloc(r, sizeof(*s));
   if (!s) { result = JS_ThrowOutOfMemory(ctx); goto done; }
   s->callback = JS_DupValue(ctx, a[5]);
+  s->idle_ns = (uint64_t)idle * 1000000;
   s->deadline = UINT64_MAX;
   pthread_mutex_lock(&r->mutex);
   uint64_t now, delta = (uint64_t)timeout * 1000000;
@@ -210,7 +212,7 @@ static JSValue control(JSContext *ctx, JSValueConst self, int argc, JSValueConst
 
 int qaplet_network_bind_socket(JSContext *ctx, JSValueConst bindings) {
   static const JSCFunctionListEntry methods[] = {
-    JS_CFUNC_DEF("open", 6, socket_open),
+    JS_CFUNC_DEF("open", 7, socket_open),
     JS_CFUNC_DEF("write", 3, socket_write),
     JS_CFUNC_MAGIC_DEF("end", 1, control, END),
     JS_CFUNC_MAGIC_DEF("close", 1, control, CLOSE),
@@ -291,13 +293,13 @@ static const char *connected(qaplet_runtime *r, stream *s) {
     return NULL;
   }
   s->connected = 1;
-  s->deadline = UINT64_MAX;
+  s->deadline = now > UINT64_MAX - s->idle_ns ? UINT64_MAX : now + s->idle_ns;
   return "connect";
 }
 
 /* A retrying TLS write retains the exact packet, offset and length.
  * Ordinary WANT_READ from read must still allow independent app writes. */
-static const char *step(qaplet_runtime *r, stream *s, uint64_t *budget,
+static const char *step(qaplet_runtime *r, stream *s, uint64_t now, uint64_t *budget,
                         unsigned char *buf, size_t *received) {
   qaplet_tcp *tcp = &s->client.socket;
   qaplet_tls *t = s->tls;
@@ -373,6 +375,8 @@ static const char *step(qaplet_runtime *r, stream *s, uint64_t *budget,
     if (code == QAPLET_BUSY) return NULL;
     if (code) { s->error = "TCP stream error"; return NULL; }
   }
+  /* Readiness alone (including TLS WANT_*) is not transport progress. */
+  if (done) s->deadline = now > UINT64_MAX - s->idle_ns ? UINT64_MAX : now + s->idle_ns;
   if (op == READ_DATA) {
     if (!done) { s->eof = 1; return "end"; }
     *received = done;
@@ -408,7 +412,7 @@ qaplet_code qaplet_net_handoff(qaplet_runtime *r, uint64_t *budget) {
   const char *event = NULL;
   if (s->eof && s->client.socket.write_shutdown) s->closing = 1;
   if (!s->closing && now >= s->deadline) s->error = "ETIMEDOUT";
-  if (!s->closing && !s->error) event = step(r, s, budget, buffer, &received);
+  if (!s->closing && !s->error) event = step(r, s, now, budget, buffer, &received);
   const char *error = s->error;
   if (error) {
     s->closing = 1;
