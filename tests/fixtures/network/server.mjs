@@ -5,6 +5,14 @@ import {Buffer} from 'node:buffer';
 function check(ok, reason) { if (!ok) throw new Error(reason); }
 
 const server = http.createServer((req, res) => {
+  if (req.url === '/events') {
+    res.setHeader('Content-Type','text/event-stream; charset=utf-8');
+    res.write(': keepalive\rid: 42\r\ndata: first\r\ndata: ');
+    const tail = Buffer.from('二\r\n\r\nevent: update\ndata: next\n\n');
+    res.write(tail.subarray(0, 1));
+    setTimeout(() => res.end(tail.subarray(1)), 30);
+    return;
+  }
   if (req.url === '/stream') {
     res.setHeader('Content-Type','text/event-stream');
     res.write('data: first\n\n');
@@ -49,6 +57,20 @@ const response = await fetch(url+'/stream',{timeout:5000});
 check(response.headers.get('content-type') === 'text/event-stream','event response type');
 const events = await response.text();
 check(events === 'data: first\n\ndata: second\n\n','event response');
+await new Promise((resolve, reject) => {
+  const source = new EventSource(url+'/events',{timeout:4000});
+  const events = [];
+  source.onopen = () => events.push('open');
+  source.onerror = e => reject(e.error);
+  source.onmessage = e => events.push(e.lastEventId, e.data);
+  source.addEventListener('update', e => {
+    events.push(e.data);
+    source.close();
+    if (source.readyState !== 2 || events.join('|') !== 'open|42|first\n二|next')
+      reject(new Error('wrong SSE '+events.join('|')));
+    else resolve();
+  });
+});
 await new Promise(resolve => server.close(resolve));
 check(!server.listening && server.address() === null, 'shutdown');
 let denied = false;

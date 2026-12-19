@@ -1100,5 +1100,91 @@
     }
   }
 
-  return {http, https, fetch, Headers, Request, Response};
+  // Single-session SSE. Keep partial UTF-8 as bytes until the line boundary.
+  // The caller owns reconnection policy, including any Last-Event-ID.
+  class EventSource extends EventEmitter {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSED = 2;
+    #controller = new AbortController();
+    #state = 0;
+    get readyState() { return this.#state; }
+    constructor(input, options = {}) {
+      super();
+      if (options.withCredentials) throw new TypeError('Credentials unsupported');
+      this.url = endpoint(input).href;
+      this.withCredentials = false;
+      const {ca, timeout} = options;
+      defer(() => this.#consume(ca, timeout)).catch(error => {
+        if (this.#state === 2) return;
+        this.close();
+        this.#dispatch('error', {error});
+      });
+    }
+    addEventListener(type, fn) { this.on(type, fn); }
+    removeEventListener(type, fn) { this.off(type, fn); }
+    close() {
+      if (this.#state === 2) return;
+      this.#state = 2;
+      this.#controller.abort();
+    }
+    #dispatch(type, fields = {}) {
+      const ev = {type, target:this, ...fields};
+      if (['open','message','error'].includes(type)) this['on'+type]?.(ev);
+      if (type !== 'error' || this.listenerCount(type)) this.emit(type, ev);
+    }
+    async #consume(ca, timeout) {
+      if (this.#state === 2) return;
+      const response = await fetch(this.url, {
+        signal:this.#controller.signal, ca, timeout, redirect:'error',
+        headers:{accept:'text/event-stream'}, maxBodySize:STREAM_LIMIT
+      });
+      if (this.#state === 2) return;
+      if (response.status !== 200 || !/^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') || ''))
+        throw new TypeError('Expected an SSE response');
+      this.#state = 1;
+      this.#dispatch('open');
+      const line = Buffer.alloc(16384);
+      let used = 0, first = true, cr = false, id = '', kind = '', data = '';
+      const origin = new URL(response.url).origin;
+      const accept = () => {
+        let value = line.subarray(0, used).toString('utf8');
+        used = 0;
+        if (first) value = value.replace(/^\ufeff/, '');
+        first = false;
+        if (!value) {
+          if (data.length)
+            this.#dispatch(kind || 'message', {origin, lastEventId:id, data:data.slice(0,-1)});
+          data = kind = '';
+          return;
+        }
+        const split = value.indexOf(':');
+        const key = split === -1 ? value : value.slice(0,split);
+        value = split === -1 ? '' : value.slice(split+1).replace(/^ /,'');
+        if (key === 'data') {
+          limit(data.length + value.length + 1, 65536, 'event size');
+          data += value + '\n';
+        } else if (key === 'id' && !value.includes('\0')) id = value;
+        else if (key === 'event') kind = value;
+      };
+      for await (const chunk of response.body) {
+        for (const c of chunk) {
+          if (this.#state === 2) return;
+          if (cr && c === 10) { cr = false; continue; }
+          cr = c === 13;
+          if (cr || c === 10) accept();
+          else {
+            limit(used + 1, line.length, 'event line');
+            line[used++] = c;
+          }
+        }
+      }
+      if (this.#state !== 2) {
+        this.close();
+        this.#dispatch('error', {error:failure('Event stream ended', 'EOF')});
+      }
+    }
+  }
+
+  return {http, https, fetch, Headers, Request, Response, EventSource};
 })
