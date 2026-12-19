@@ -25,7 +25,7 @@
     return [o, cb];
   }
 
-  let renewIdle;
+  let renewIdle, acceptPeer;
   class Socket extends EventEmitter {
     #id;
     #closed = false;
@@ -73,39 +73,7 @@
         catch (error) { this.destroy(); throw error; }
       }
       const deadline = now() + timeout;
-      const done = (event, data) => {
-        if (this.#closed) return;
-        if (event === 'error') {
-          const code = /timeout|deadline|ETIMEDOUT/i.test(data) ? 'ETIMEDOUT' : 'ERR_SOCKET';
-          this.destroy(failure(code, data));
-        } else if (event === 'connect') {
-          this.connecting = false;
-          try {
-            if (this.#bytes) bindings.write(this.#id, Buffer.concat(this.#pending).buffer, !!this.#callbacks.length);
-            else if (this.#callbacks.length) bindings.write(this.#id, null, true);
-            this.#pending = [];
-            this.#bytes = 0;
-            if (this.#ended) bindings.end(this.#id);
-            if (this.#paused) bindings.pause(this.#id, true);
-          } catch (err) { this.destroy(err); return; }
-          this.emit(type);
-        } else if (event === 'data') {
-          this.emit('data', from(data));
-        } else if (event === 'close') {
-          this.#id = undefined;
-          this.destroy();
-        } else if (event === 'end') {
-          this.emit('end');
-          if (!this.#closed && !this.#ended && !o.allowHalfOpen) this.end();
-        } else if (event === 'drain' || event === 'flushed') {
-          const pending = this.#callbacks;
-          this.#callbacks = [];
-          const drain = this.#blocked;
-          this.#blocked = false;
-          for (const cb of pending) cb();
-          if (drain && !this.#blocked && !this.#closed) this.emit('drain');
-        }
-      };
+      const done = (event, data) => this.#event(event, data, type, o.allowHalfOpen);
       defer(() => {
         if (this.#closed) return;
         const opts = {family:o.family ?? 0, all:true, timeout, signal:this.#cancel.signal};
@@ -125,6 +93,49 @@
         });
       }).catch(err => this.destroy(err));
       return this;
+    }
+    #event(event, data, type, allowHalfOpen) {
+      if (this.#closed) return;
+      if (event === 'error') {
+        const code = /timeout|deadline|ETIMEDOUT/i.test(data) ? 'ETIMEDOUT' : 'ERR_SOCKET';
+        this.destroy(failure(code, data));
+      } else if (event === 'connect') {
+        this.connecting = false;
+        try {
+          if (this.#bytes) bindings.write(this.#id, Buffer.concat(this.#pending).buffer, !!this.#callbacks.length);
+          else if (this.#callbacks.length) bindings.write(this.#id, null, true);
+          this.#pending = [];
+          this.#bytes = 0;
+          if (this.#ended) bindings.end(this.#id);
+          if (this.#paused) bindings.pause(this.#id, true);
+        } catch (err) { this.destroy(err); return; }
+        this.emit(type);
+      } else if (event === 'data') {
+        this.emit('data', from(data));
+      } else if (event === 'close') {
+        this.#id = undefined;
+        this.destroy();
+      } else if (event === 'end') {
+        this.emit('end');
+        if (!this.#closed && !this.#ended && !allowHalfOpen) this.end();
+      } else if (event === 'drain' || event === 'flushed') {
+        const pending = this.#callbacks;
+        this.#callbacks = [];
+        const drain = this.#blocked;
+        this.#blocked = false;
+        for (const cb of pending) cb();
+        if (drain && !this.#blocked && !this.#closed) this.emit('drain');
+      }
+    }
+    static {
+      acceptPeer = (id, allowHalfOpen) => {
+        const peer = new Socket();
+        const result = bindings.server(id, (ev, data) => peer.#event(ev, data, null, allowHalfOpen));
+        if (!result) return;
+        peer.#id = result.id;
+        peer.#started = true;
+        return peer;
+      };
     }
     write(data, callback) {
       if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Invalid callback');
@@ -184,7 +195,62 @@
     }
   }
   const connect = (...args) => new Socket().connect(...args);
-  const net = {Socket, connect, createConnection:connect};
+  class Server extends EventEmitter {
+    #listener;
+    #peers = new Set();
+    #draining = false;
+    #half;
+    constructor(options = {}, onConnection) {
+      super();
+      if (typeof options === 'function') onConnection = options;
+      this.#half = !!options.allowHalfOpen;
+      if (onConnection) this.on('connection', onConnection);
+    }
+    get listening() { return !!this.#listener && !this.#draining; }
+    address() {
+      return this.listening ? {address:'127.0.0.1', family:'IPv4', port:this.#listener.port} : null;
+    }
+    listen(port, host, cb) {
+      if (typeof host === 'function') { cb = host; host = undefined; }
+      if (port !== 0 || (host !== undefined && host !== '127.0.0.1'))
+        throw new RangeError('Only 127.0.0.1 port 0 supported');
+      if (this.#listener || this.#draining) throw new Error('Server already used');
+      if (cb) this.once('listening', cb);
+      this.#listener = bindings.server(null, (event, data) => {
+        if (event === 'close') {
+          this.#listener = undefined;
+          this.#finish();
+        } else if (event === 'error') {
+          this.#draining = true;
+          this.emit('error', failure('ERR_SOCKET', data));
+        } else if (!this.#draining) {
+          let peer;
+          try { peer = acceptPeer(this.#listener.id, this.#half); }
+          catch (e) { this.close(); this.emit('error', e); return; }
+          if (!peer) return;
+          this.#peers.add(peer);
+          peer.once('close', () => { this.#peers.delete(peer); this.#finish(); });
+          this.emit('connection', peer);
+        }
+      });
+      defer(() => { if (this.listening) this.emit('listening'); });
+      return this;
+    }
+    #finish() {
+      if (this.#draining && !this.#listener && !this.#peers.size) {
+        this.#draining = false;
+        this.emit('close');
+      }
+    }
+    close(cb) {
+      if (!this.#listener && !this.#draining) throw new Error('Server not running');
+      if (cb) this.once('close', cb);
+      this.#draining = true;
+      if (this.#listener) bindings.close(this.#listener.id);
+      return this;
+    }
+  }
+  const net = {Socket, connect, createConnection:connect, Server, createServer:(...args) => new Server(...args)};
   const tls = {connect:(...args) => new Socket().start(true, ...args)};
   return {net, tls, renewIdle};
 })

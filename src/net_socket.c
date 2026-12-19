@@ -154,6 +154,64 @@ static stream *lookup(JSContext *ctx, int argc, JSValueConst *a) {
   return NULL;
 }
 
+static void refresh_idle_deadline(stream *s, uint64_t now) {
+  s->deadline = now > UINT64_MAX - s->idle_ns ? UINT64_MAX : now + s->idle_ns;
+}
+
+/* Loopback only, ephemeral port. The accepted stream copies the ledger
+ * adapter before the listener can close. Both share the regular poll list. */
+static JSValue server_socket(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a) {
+  (void)self;
+  qaplet_runtime *r = JS_GetContextOpaque(ctx);
+  if (argc < 2 || !JS_IsFunction(ctx, a[1]) || !r->m2_enabled ||
+      r->net_last_id == UINT32_MAX || r->node_exit_requested)
+    return JS_ThrowTypeError(ctx, "listener unavailable");
+  stream *parent = NULL;
+  if (!JS_IsNull(a[0])) {
+    parent = lookup(ctx, argc, a);
+    if (!parent || parent->closing || parent->client.socket.state != QAPLET_TCP_LISTENING)
+      return JS_ThrowTypeError(ctx, "invalid listener");
+  }
+  unsigned count = 0;
+  for (stream *p = r->net_sockets; p; p = p->next) ++count;
+  if (count >= QAPLET_NET_MAX) return JS_ThrowRangeError(ctx, "socket limit");
+  stream *s = qaplet_native_alloc(r, sizeof(*s));
+  if (!s) return JS_ThrowOutOfMemory(ctx);
+  s->callback = JS_DupValue(ctx, a[1]);
+  s->deadline = UINT64_MAX;
+  pthread_mutex_lock(&r->mutex);
+  s->client.owner = qaplet_tcp_m2_locked(r);
+  qaplet_tcp *tcp = &s->client.socket;
+  qaplet_code code = parent ? qaplet_tcp_accept(&parent->client.socket, tcp)
+                            : qaplet_tcp_listen(tcp, &s->client.owner);
+  if (!code && parent) {
+    tcp->owner = &s->client.owner;
+    s->connected = 1;
+    s->idle_ns = UINT64_C(30000000000);
+    uint64_t now;
+    if (qaplet_clock_locked(r, &now)) refresh_idle_deadline(s, now);
+    else code = QAPLET_IO_ERROR;
+  }
+  pthread_mutex_unlock(&r->mutex);
+  if (code) {
+    dispose(r, s);
+    if (code == QAPLET_BUSY) return JS_NULL;
+    return JS_ThrowInternalError(ctx, "loopback socket admission failed");
+  }
+  s->id = ++r->net_last_id;
+  JSValue result = JS_NewObjectProto(ctx, JS_NULL);
+  if (JS_IsException(result) ||
+      JS_DefinePropertyValueStr(ctx, result, "id", JS_NewUint32(ctx, s->id), 0) < 0 ||
+      JS_DefinePropertyValueStr(ctx, result, "port", JS_NewUint32(ctx, tcp->port), 0) < 0) {
+    JS_FreeValue(ctx, result);
+    dispose(r, s);
+    return JS_EXCEPTION;
+  }
+  s->next = r->net_sockets;
+  r->net_sockets = s;
+  return result;
+}
+
 static JSValue socket_write(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a) {
   (void)self;
   stream *s = lookup(ctx, argc, a);
@@ -202,10 +260,6 @@ static JSValue socket_write(JSContext *ctx, JSValueConst self, int argc, JSValue
   return JS_NewBool(ctx, !s->drain);
 }
 
-static void refresh_idle_deadline(stream *s, uint64_t now) {
-  s->deadline = now > UINT64_MAX - s->idle_ns ? UINT64_MAX : now + s->idle_ns;
-}
-
 enum { END, CLOSE, PAUSE, RENEW };
 static JSValue control(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a, int action) {
   (void)self;
@@ -231,6 +285,7 @@ static JSValue control(JSContext *ctx, JSValueConst self, int argc, JSValueConst
 
 int qaplet_network_bind_socket(JSContext *ctx, JSValueConst bindings) {
   static const JSCFunctionListEntry methods[] = {
+    JS_CFUNC_DEF("server", 2, server_socket),
     JS_CFUNC_DEF("open", 7, socket_open),
     JS_CFUNC_DEF("write", 3, socket_write),
     JS_CFUNC_MAGIC_DEF("renew", 1, control, RENEW),
@@ -331,6 +386,10 @@ static const char *step(qaplet_runtime *r, stream *s, uint64_t now, uint64_t *bu
   short events = s->events;
   s->events = 0;
   if (events & POLLNVAL) { s->error = "invalid socket"; return NULL; }
+  if (tcp->state == QAPLET_TCP_LISTENING) {
+    if (events & (POLLERR | POLLHUP)) s->error = "listener poll error";
+    return s->error ? NULL : "ready";
+  }
   if (tcp->state == QAPLET_TCP_CONNECTING) {
     pthread_mutex_lock(&r->mutex);
     qaplet_code code = qaplet_tcp_finish(tcp, events);
