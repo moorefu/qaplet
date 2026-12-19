@@ -338,13 +338,6 @@ int main(void) {
   uint64_t rejected = 0;
   CHECK(lookup(runtime, "::1", 6, callback, &rejected) == QAPLET_RESOURCE_LIMIT && !rejected);
   ledger(runtime, 2);
-  /* A full worker and queue in one Runtime cannot reserve or strand a
-   * second Runtime's operation slots or prevent independent teardown. */
-  qaplet_runtime *other = create(1, 0);
-  ledger(other, 0);
-  CHECK(qaplet_native_work_prepare(other) == QAPLET_OK);
-  finish(other);
-  ledger(runtime, 2);
   expected_cancel_frees = frees; /* The queued request never ran. */
   qaplet_native_work_cancel(runtime, id);
   qaplet_native_work_cancel(runtime, id);
@@ -379,7 +372,21 @@ int main(void) {
   close_pending(create(2, 0), 0);
   budget_recovery();
   system_error_delivery();
+  /* Hold the first Runtime's only worker and operation slot. The dual
+   * record fixture bypasses the numeric lookup gate, so the second
+   * Runtime must fully deliver and retire before releasing the first. */
+  runtime = create(1, 0);
+  callback = JS_NewCFunction(runtime->context, receive, "receive", 2);
+  submit_held(runtime, callback);
+  JS_FreeValue(runtime->context, callback);
+  ledger(runtime, 1);
+  int started = calls, released = frees;
   binding_delivery();
+  CHECK(calls == started + 1 && frees == released + 1);
+  ledger(runtime, 1);
+  hold(0);
+  drain_ipv4(runtime);
+  finish(runtime);
   puts("M4 DNS WorkPool and Loop: pass");
   return 0;
 }

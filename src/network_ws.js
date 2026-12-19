@@ -195,7 +195,9 @@
       };
       try { this.#timer = timeout(expire, 2000); }
       catch (err) {
-        expire();
+        // Peer close runs in the data handler. Let its catch deliver the
+        // failure once. A local close has only the synchronous caller.
+        if (!this.#peerClose) expire();
         throw err;
       }
     }

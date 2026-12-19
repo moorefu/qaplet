@@ -35,6 +35,8 @@ function exercise(mode) {
     check(mode === 'initial' && error === fail, 'wrong exception');
   }
   if (mode !== 'initial') {
+    const errors = [];
+    socket.onerror = ev => errors.push(ev.error);
     socket.onclose = ev => { clean = ev.wasClean; ++closed; };
     if (mode === 'tls' || mode === 'plain') {
       s.emit('error', Error('handshake'));
@@ -50,6 +52,8 @@ function exercise(mode) {
         check(caught === fail, 'timer rejection lost');
       }
     }
+    if (mode === 'peer') check(errors.length === 1 && errors[0] === fail, 'lost timer error');
+    if (mode === 'local') check(!errors.length, 'duplicate timer error');
     s.emit('close', false);
     socket.close();
     check(clean === false && closed === 1 && socket.readyState === 3, 'invalid terminal state');
