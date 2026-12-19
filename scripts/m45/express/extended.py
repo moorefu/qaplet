@@ -67,7 +67,7 @@ def main():
         checks = {name: i < len(actual) and actual[i] == expected[i] for i, name in enumerate(cases)}
         result["modes"][label] = dict(passed=matched, checks=checks if oracle_ok else None)
     if (digest(node), digest(args.tool), digest(bundle), digest(app)) != (
-            node_oracle.load(args.out / "inputs.json")["node"], identity["cli"], identity["qjb"], identity["ape"]):
+            node_oracle.load(args.out / "inputs.json")["node"], args.tool_sha256, identity["qjb"], identity["ape"]):
         raise ValueError("Runtime or application changed during probe")
     save(args.out / "summary.json", result)
     print(result["modes"])

@@ -101,16 +101,16 @@ def exercise(port, results, state, restart):
         client.request('GET', '/sample.csv')
         response = client.getresponse()
         size = int(response.getheader('x-sample-bytes'))
-        check(size == stats['sampleBytes'] and response.status == 200, 'sample headers')
-        parts = []
-        remaining = size
-        while chunk := response.read1(remaining + 1):
-            remaining -= len(chunk)
-            check(remaining >= 0, 'excess sample bytes')
-            parts.append(chunk)
-        check(len(parts) > 1 and sum(map(len, parts)) == size and
-              b''.join(parts) == (EXAMPLE / 'sample.csv').read_bytes(), 'sample download')
-        results.append(['sample chunks', len(parts), size])
+        sample = EXAMPLE / 'sample.csv'
+        check(size == stats['sampleBytes'] == sample.stat().st_size and response.status == 200,
+              'sample headers')
+        count = 0
+        with sample.open('rb') as fixture:
+            while chunk := response.read1(16384):
+                check(chunk == fixture.read(len(chunk)), 'sample contents')
+                count += 1
+            check(count > 1 and not fixture.read(1), 'sample delivery')
+        results.append(['sample chunks', count, size])
 
     with closing(HTTPConnection(HOST, port, timeout=6)) as client:
         client.request('GET', '/events')
@@ -145,9 +145,11 @@ def trial(directory, command, results, restart=False):
         proc = subprocess.Popen([*LOADER, *command], cwd=directory, stdin=subprocess.DEVNULL,
                                 stdout=stdout, stderr=stderr)
         # Socket inactivity deadlines alone cannot stop an endless active SSE.
-        watchdog = Timer(35, proc.kill)
-        watchdog.start()
+        watchdog = None
         try:
+            timer = Timer(35, proc.kill)
+            timer.start()
+            watchdog = timer
             deadline = time.monotonic() + 10
             while True:
                 ready = re.fullmatch(rb'http://127\.0\.0\.1:(\d+)\r?\n', output.read_bytes())
@@ -162,8 +164,9 @@ def trial(directory, command, results, restart=False):
             check(not errors.read_bytes(), errors.read_bytes())
             results.append('closed')
         finally:
-            watchdog.cancel()
-            watchdog.join()
+            if watchdog is not None:
+                watchdog.cancel()
+                watchdog.join()
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()

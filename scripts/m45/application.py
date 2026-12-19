@@ -17,6 +17,9 @@ def read(path):
 def application(args, source, name, provenance):
     bundle, app = args.kit / f"{name}.qjb", args.kit / f"{name}.com"
     manifest = args.kit / "identity.json"
+    supplied = digest(args.tool)
+    if supplied != getattr(args, 'tool_sha256', supplied):
+        raise ValueError('Unexpected CLI before packaging')
 
     def stage(name, *argv):
         proc = execute(args.out, name, args.out, [args.tool, name, *argv])
@@ -52,6 +55,8 @@ def application(args, source, name, provenance):
     identity = dict(cli=digest(args.tool), qjb=digest(bundle), ape=digest(app),
                     packager=digest(Path(__file__)), npm_lock=digest(LOCK),
                     source_files=len(files), **provenance)
+    if identity["cli"] != supplied:
+        raise ValueError("CLI changed during packaging")
     if args.build:
         save(manifest, identity)
     if identity != read(manifest):
