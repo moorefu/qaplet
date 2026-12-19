@@ -123,7 +123,7 @@ def crypto_exports(m4):
             'createHash': (shape, signature.replace('256`', '${256|384|512}`'))}
 
 
-NETWORK_MODULES = {"node:" + name for name in ("dns", "dns/promises", "net", "tls", "http", "https", "assert", "assert/strict", "zlib", "console", "querystring")}
+NETWORK_MODULES = {"node:" + name for name in ("dns", "dns/promises", "net", "tls", "http", "https", "assert", "assert/strict", "zlib", "console", "querystring", "string_decoder")}
 
 
 def validate(matrix, root=ROOT, *, node_crypto=False, installer=False, m4=False):

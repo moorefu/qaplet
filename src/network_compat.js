@@ -228,6 +228,31 @@
     }
     return pairs.join(sep);
   }
+  // The existing UTF-8 decoder owns only the incomplete scalar between writes.
+  // Keep the BOM here. Application codecs decide whether to strip it.
+  const {TextDecoder} = globalThis;
+  class StringDecoder {
+    #decoder;
+    constructor(encoding = 'utf8') {
+      if (typeof encoding !== 'string' || !/^utf-?8$/i.test(encoding)) {
+        const error = new TypeError('StringDecoder supports UTF-8 only');
+        error.code = 'ERR_UNKNOWN_ENCODING';
+        throw error;
+      }
+      this.encoding = 'utf8';
+      this.#decoder = new TextDecoder('utf-8', {ignoreBOM: true});
+    }
+    write(input) {
+      if (typeof input === 'string') return input;
+      if (!Backing.isView(input)) throw new TypeError('Expected an ArrayBuffer view');
+      return this.#decoder.decode(input, {stream: true});
+    }
+    end(input) {
+      const tail = input === undefined ? '' : this.write(input);
+      return tail + this.#decoder.decode();
+    }
+  }
+
   const querystring = {parse, decode:parse, stringify, encode:stringify, escape, unescape};
 
   // Never silently accept options that change the encoded wire format.
@@ -332,5 +357,5 @@
     zlib[mode + 'Sync'] = (bytes, options) => sync(mode, bytes, options);
     zlib['create' + mode[0].toUpperCase() + mode.slice(1)] = options => transform(mode, options);
   }
-  return {assert, strictAssert, querystring, console:globalThis.console, zlib};
+  return {assert, strictAssert, string_decoder:{StringDecoder}, querystring, console:globalThis.console, zlib};
 })

@@ -4,6 +4,7 @@ import {METHODS} from 'node:http';
 import a from 'node:assert';
 import strict, {strictEqual} from 'node:assert/strict';
 import * as z from 'node:zlib';
+import {StringDecoder} from 'node:string_decoder';
 import {Buffer} from 'node:buffer';
 import {parse, stringify} from 'node:querystring';
 import {deprecate} from 'node:util';
@@ -197,3 +198,10 @@ await within(Promise.all([delivered, new Promise((resolve, reject) => {
 })]));
 strictEqual(order.join(','), Array.from({length:16}, (_, i) => i).join(','));
 log('ordered destroy');
+const decoder = new StringDecoder('UTF-8');
+const firstBytes = Buffer.from([0, 0xef, 0xbb, 0xbf, 0xf0, 0x9f, 0]);
+strictEqual(decoder.write(firstBytes.subarray(1, 6)), '\ufeff');
+firstBytes.fill(0);
+strictEqual(decoder.end(new Uint8Array([0x98, 0x80])), '\u{1f600}');
+strictEqual(decoder.end(Buffer.from([0xe2, 0x82])), '\ufffd');
+strictEqual(decoder.end(Buffer.from('ok')), 'ok');
