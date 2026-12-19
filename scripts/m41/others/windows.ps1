@@ -1,10 +1,11 @@
-param([Parameter(Mandatory)][string] $OutDir, [switch] $Prefill)
+param([Parameter(Mandatory)][string] $OutDir, [ValidateRange(0, 3000)][int] $QueryDelayMs = 0)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath $OutDir).Path
 function Invoke-M41Probe([string] $name, [string] $digest) {
     $file = Join-Path "$root/bin" $name
-    if ((Get-FileHash -LiteralPath $file).Hash -ne $digest) { throw "hash mismatch $name" }
-    Write-Output "$name sha256=$digest"
+    $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne $digest) { throw "hash mismatch $name" }
+    Write-Output "$name pre=$actual"
     $p = [System.Diagnostics.Process]::new()
     $p.StartInfo.FileName = $file
     $p.StartInfo.WorkingDirectory = "$root/bin"
@@ -18,17 +19,15 @@ function Invoke-M41Probe([string] $name, [string] $digest) {
     [void]$p.Start()
     try {
         $err = $p.StandardError.ReadToEndAsync()
-        if ($Prefill -and !$passed) {
-            $count = if ($name -in 'cares.com','both.com') { 6 } else { 4 }
-            for ($i = 0; $i -lt $count; $i++) { $p.StandardInput.BaseStream.WriteByte(10) }
-            $p.StandardInput.Close()
-        }
         while ($true) {
             $read = $p.StandardOutput.ReadLineAsync()
             if (!$read.Wait(5000)) { throw "read timeout $name" }
             $line = $read.Result
             if ($null -eq $line) { break }
-            if (!$Prefill -and $line -like 'sample *') {
+            if ($line -like 'sample *') {
+                if ($line -eq 'sample query' -and $QueryDelayMs) {
+                    Start-Sleep -Milliseconds $QueryDelayMs
+                }
                 $p.Refresh()
                 Write-Output "$line threads=$($p.Threads.Count) handles=$($p.HandleCount)"
                 $p.StandardInput.BaseStream.WriteByte(10)
@@ -42,16 +41,18 @@ function Invoke-M41Probe([string] $name, [string] $digest) {
         if ($err.Result) { Write-Output $err.Result }
         Write-Output "exit=$($p.ExitCode)"
         if ($p.ExitCode -ne 0 -or !$passed) { throw "probe failed $name" }
-        if ((Get-FileHash -LiteralPath $file).Hash -ne $digest) { throw "modified $name" }
+        $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        Write-Output "$name post=$actual"
+        if ($actual -ne $digest) { throw "modified $name" }
     } finally {
         if (!$p.HasExited) { $p.Kill() }
         $p.Dispose()
     }
 }
-$log = if ($Prefill) { 'windows-prefill.log' } else { 'windows.log' }
 & {
     [Environment]::OSVersion.VersionString
     [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+    Write-Output "query_delay_ms=$QueryDelayMs"
     $failures = 0
     foreach ($line in Get-Content -LiteralPath "$root/raw/apes.sha256") {
         if ($line -notmatch '^([a-f0-9]{64})  ((both|cares|libev|minimal|poll)\.com)$') { throw "bad manifest" }
@@ -59,4 +60,4 @@ $log = if ($Prefill) { 'windows-prefill.log' } else { 'windows.log' }
         catch { Write-Output $_.ToString(); $failures++ }
     }
     if ($failures) { throw "$failures failed" }
-} | Tee-Object -FilePath "$root/raw/$log"
+} | Tee-Object -FilePath "$root/raw/windows.log"

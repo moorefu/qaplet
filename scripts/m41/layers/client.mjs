@@ -3,6 +3,7 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import http from 'node:http';
+import https from 'node:https';
 import process from 'node:process';
 import {createHash} from 'node:crypto';
 import {readFileSync, openSync, writeSync, fsyncSync, closeSync} from 'node:fs';
@@ -10,7 +11,9 @@ import {readFileSync, openSync, writeSync, fsyncSync, closeSync} from 'node:fs';
 const [layer, portText, sizeText, sha256, counts, warmText, repsText] = process.argv.slice(2);
 const port = Number(portText), size = Number(sizeText), warm = Number(warmText);
 const host = '127.0.0.1', url = 'http://' + host + ':' + port + '/';
-const ca = layer === 'tls' ? readFileSync('issuer.pem', 'utf8') : null;
+const ca = ['tls', 'https', 'https-file', 'slow', 'reuse'].includes(layer)
+  ? readFileSync('issuer.pem', 'utf8') : null;
+const save = layer === 'file' || layer === 'https-file';
 const now = () => performance.now();
 
 function verifier() {
@@ -26,14 +29,30 @@ function verifier() {
   };
 }
 
-function receive(stream, resolve, reject) {
+function receive(stream, resolve, reject, fd) {
   const check = verifier();
-  let ended = false;
+  let ended = false, pauses = 0, bytes = 0;
+  function delayRead() {
+    stream.pause();
+    pauses++;
+    setTimeout(() => stream.resume(), 5);
+  }
   stream.on('error', reject);
-  stream.on('data', chunk => check.add(chunk));
+  if (layer === 'slow') delayRead();
+  stream.on('data', chunk => {
+    try {
+      check.add(chunk);
+      if (fd !== undefined) writeAll(fd, chunk);
+      bytes += chunk.length;
+      if (layer === 'slow' && bytes < size) delayRead();
+    } catch (error) {
+      reject(error);
+      stream.destroy();
+    }
+  });
   stream.on('end', () => {
     ended = true;
-    try { check.finish(); resolve(); } catch (error) { reject(error); }
+    try { check.finish(); resolve(pauses); } catch (error) { reject(error); }
   });
   stream.on('close', () => { if (!ended) reject(new Error('Premature close')); });
 }
@@ -48,32 +67,55 @@ function socket() {
   });
 }
 
-function request() {
+function request(agent = false, fd, reused = false) {
   return new Promise((resolve, reject) => {
-    http.get(url, {agent:false}, res => {
-      if (res.statusCode !== 200) reject(new Error('HTTP ' + res.statusCode));
-      receive(res, resolve, reject);
+    const client = ca ? https : http;
+    const options = ca ? {ca, servername:'localhost', ALPNProtocols:['http/1.1']} : {};
+    const req = client.get({host, port, agent, ...options}, res => {
+      receive(res, resolve, reject, fd);
+      if (res.statusCode !== 200 || (reused && !req.reusedSocket)) {
+        reject(new Error(res.statusCode !== 200 ? 'HTTP ' + res.statusCode : 'Socket not reused'));
+        res.destroy();
+      }
     }).on('error', reject);
   });
 }
 
-async function download(dest) {
-  const response = await fetch(url, {redirect:'error'});
-  if (response.status !== 200) throw new Error('Fetch ' + response.status);
-  const check = verifier();
-  const fd = layer === 'file' ? openSync(dest, 'wx', 0o600) : undefined;
+async function reuse() {
+  const agent = new https.Agent({keepAlive:true, maxSockets:1, maxFreeSockets:1});
   try {
-    for await (const chunk of response.body) {
-      check.add(chunk);
-      if (fd !== undefined) {
-        for (let pos = 0; pos < chunk.length;) {
-          const n = writeSync(fd, chunk, pos, chunk.length - pos, null);
-          if (n <= 0) throw new Error('Short write');
-          pos += n;
-        }
+    await request(agent);
+    await request(agent, undefined, true);
+    return {reusedSocket:true};
+  } finally {
+    agent.destroy();
+  }
+}
+
+function writeAll(fd, chunk) {
+  for (let pos = 0; pos < chunk.length;) {
+    const n = writeSync(fd, chunk, pos, chunk.length - pos, null);
+    if (n <= 0) throw new Error('Short write');
+    pos += n;
+  }
+}
+
+async function download(dest) {
+  const fd = save ? openSync(dest, 'wx', 0o600) : undefined;
+  try {
+    if (ca) {
+      const pauses = await request(false, fd);
+      if (layer === 'slow') return {pauses};
+    } else {
+      const response = await fetch(url, {redirect:'error'});
+      if (response.status !== 200) throw new Error('Fetch ' + response.status);
+      const check = verifier();
+      for await (const chunk of response.body) {
+        check.add(chunk);
+        if (fd !== undefined) writeAll(fd, chunk);
       }
+      check.finish();
     }
-    check.finish();
     if (fd !== undefined) fsyncSync(fd);
   } finally {
     if (fd !== undefined) closeSync(fd);
@@ -104,7 +146,8 @@ function messages() {
   });
 }
 
-const operation = {tcp:socket, tls:socket, http:request, fetch:download,
+const operation = {tcp:socket, tls:socket, http:() => request(), fetch:download,
+                   https:download, 'https-file':download, slow:download, reuse,
                    file:download, sse:messages, ws:messages}[layer];
 
 async function batch(count, iteration) {
@@ -127,8 +170,8 @@ async function batch(count, iteration) {
     const t = now();
     const file = 'body-' + count + '-' + iteration + '-' + index;
     try {
-      await operation(file);
-      return {ms:now()-t, file:layer === 'file' ? file : undefined};
+      const details = await operation(file);
+      return {ms:now()-t, file:save ? file : undefined, ...details};
     } catch (e) {
       return {ms:now()-t, error:String(e), code:e?.code};
     }

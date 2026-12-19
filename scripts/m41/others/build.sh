@@ -3,7 +3,7 @@ set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
 cache=$(realpath "${1:?cache root}")
 out=$(realpath -m "${2:?result directory}")
-
+baseline=$(realpath "${3:?Qaplet checkout}")
 [[ $(. /etc/os-release; echo "$ID") == ubuntu ]]
 mkdir -p "$out"/{bin,raw,licenses}
 work=$(mktemp -d /var/tmp/m41-others.build.XXXXXXXX)
@@ -16,16 +16,21 @@ cat /etc/os-release
 (cd "$cache"; sha256sum -c "$src/inputs.sha256")
 tar xzf "$cache/sources/m41-others/libev-4.33.tar.gz"
 tar xzf "$cache/sources/m41-others/c-ares-1.34.6.tar.gz"
-# Optional reuse of a previously verified Ubuntu extraction, kept read-only.
-if [[ -n ${M41_TC:-} ]]; then
-  ln -s "$(realpath "$M41_TC")" tc
-else
-  unzip -q "$cache/downloads/m31-5.1.0/asset-880037446.zip" -d tc
-fi
+# Use the pinned archive, excluding unused modes and C++/clang payloads.
+# Convert only private tool copies so Linux never needs binfmt or WSL interop.
+unzip -q "$cache/downloads/m31-5.1.0/asset-880037446.zip" -d tc \
+  -x '*/lib/*/*' '*/lib/libcxx.a' '*/cc1plus' 'libexec/clang'
 sha256sum -c "$src/tree.sha256"
+while IFS= read -r -d '' tool; do
+  if [[ $(head -c2 "$tool") == MZ ]]; then
+    tc/bin/ape-x86_64.elf tc/bin/assimilate -exc "$tool"
+    readelf -h "$tool" | grep -q 'Machine:.*X86-64'
+    sha256sum "$tool"
+  fi
+done < <(find tc/bin tc/libexec -type f ! -name assimilate -print0)
 cp libev-4.33/LICENSE "$out/licenses/libev-4.33.txt"
 cp c-ares-1.34.6/LICENSE.md "$out/licenses/c-ares-1.34.6.md"
-cp "$src"/{libs.mk,probes.mk,ares_config.h,probe.c,minimal.c} .
+cp "$src"/{probes.mk,probe.c,libs.mk,ares_config.h,minimal.c} .
 sha256sum *.mk *.c *.h
 make -j8 -f probes.mk probes
 sha256sum *.a .aarch64/*.a
@@ -37,15 +42,9 @@ for arch in x86_64 aarch64; do
     "tc/bin/$arch-linux-cosmo-ar" t "$prefix$lib" | wc -l
   done
 done
+python3 -B "$src/pack.py" "$baseline" "$cache" "$out"
+sha256sum "$out/bin/ape-aarch64.elf"
 cp *.com "$out/bin/"
 sha256sum *.com > "$out/raw/apes.sha256"
 wc -c *.com | tee "$out/raw/sizes.txt"
 (cd "$out/bin"; sha256sum -c "$out/raw/apes.sha256")
-
-# Matched Windows instrumentation build. One raw byte per checkpoint.
-mkdir -p "$out/read-test"/{bin,raw}
-sed -i 's/    CHECK(getchar() ==/    char byte;\n    CHECK(read(0, \&byte, 1) == 1 \&\& byte ==/' probe.c
-grep -F 'CHECK(read(0,' probe.c
-make -j4 -f probes.mk probes > "$out/read-test/raw/link.log"
-cp *.com "$out/read-test/bin/"
-sha256sum *.com > "$out/read-test/raw/apes.sha256"

@@ -36,7 +36,8 @@ static void sample(const char *phase) {
   if (external) {
     printf("sample %s\n", phase);
     fflush(stdout);
-    CHECK(getchar() == '\n');
+    char byte;
+    CHECK(read(0, &byte, 1) == 1 && byte == '\n');
   } else {
     printf("sample %s threads=%d fds=%d\n", phase,
            entries("/proc/self/task"), entries("/proc/self/fd") - 1);
@@ -174,8 +175,12 @@ static void query(ares_status_t expected) {
   CHECK(ares_query_dnsrec(channel, "m41.test", ARES_CLASS_IN, ARES_REC_TYPE_A,
                           done, NULL, NULL) == ARES_SUCCESS);
   CHECK(client != -1);
-  if (!before) sample("query");
-  if (expected == ARES_ECANCELLED) ares_cancel(channel);
+  if (expected == ARES_ECANCELLED) {
+    /* Sample a live watcher only here. No timeout processing or reply
+       is needed before synchronous cancellation, even on a slow pipe. */
+    sample("query");
+    ares_cancel(channel);
+  }
   for (int i = 0; i < 32 && callbacks == before; i++) {
     struct timeval tv;
     CHECK(ares_timeout(channel, NULL, &tv));
@@ -190,14 +195,12 @@ static void query(ares_status_t expected) {
 }
 #endif
 
-int main(int argc, char **argv) {
-  external = argc > 1 && !strcmp(argv[1], "--external");
-#ifdef __aarch64__
-  puts("cpu=aarch64");
-#else
-  puts("cpu=x86_64");
+static void cycle(void) {
+  packets = ticks = 0;
+  local.sin_port = 0;
+#ifdef USE_CA
+  adds = removes = callbacks = 0;
 #endif
-  sample("start");
 #ifdef USE_EV
   loop = ev_loop_new(EVFLAG_NOENV | EVBACKEND_POLL);
   CHECK(loop && ev_backend(loop) == EVBACKEND_POLL);
@@ -258,5 +261,16 @@ int main(int argc, char **argv) {
   CHECK(!close(server));
   sample("end");
   printf("PASS packets=%d timers=%d\n", packets, ticks);
+}
+
+int main(int argc, char **argv) {
+  external = argc > 1 && !strcmp(argv[1], "--external");
+#ifdef __aarch64__
+  puts("cpu=aarch64");
+#else
+  puts("cpu=x86_64");
+#endif
+  sample("start");
+  for (int i = 0; i < 2; ++i) cycle();
   return 0;
 }

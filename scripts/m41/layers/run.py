@@ -16,10 +16,10 @@ import tempfile
 import time
 import zipfile
 
-from fixture import Fixture, payload
+from fixture import Fixture, TLS_LAYERS, payload
 
 HERE = Path(__file__).resolve().parent
-LAYERS = ("tcp", "tls", "http", "fetch", "sse", "ws", "file")
+LAYERS = ("tcp", "http", "fetch", "sse", "ws", "file", *TLS_LAYERS)
 WINDOWS = os.name == "nt"
 
 
@@ -67,7 +67,7 @@ def summarize(case, batches, count):
             errors[key] = errors.get(key, 0) + 1
     elapsed = sum(b["elapsed"] for b in rows)
     rate = 1000 * len(ok) / elapsed if elapsed else None
-    size = case["size"] * (4 if case["layer"] in ("ws", "sse") else 1)
+    size = case["size"] * {"ws": 4, "sse": 4, "reuse": 2}.get(case["layer"], 1)
     return dict(case, count=count, batches=len(rows), ok=len(ok), failed=len(samples)-len(ok),
                 errors=errors, latency_ms=distribution(ok), batch_ms=distribution([b["elapsed"] for b in rows]),
                 lag_ms=distribution([x for b in rows for x in b["lag"]]),
@@ -99,11 +99,11 @@ async def measure(args, commands, root, layer, size, raw):
             cmd += [layer, str(port), str(size), expected, ",".join(map(str, args.counts)),
                     str(args.warmup), str(args.repeats)]
             problems = []
-            requests = fixture.requests
+            start = len(fixture.requests_per_connection)
             offset = len(fixture.errors)
             with tempfile.TemporaryDirectory(dir=root) as tmp:
                 work = Path(tmp)
-                if layer == "tls":
+                if layer in TLS_LAYERS:
                     (work / "issuer.pem").write_bytes((root / "issuer.pem").read_bytes())
                 rc, stdout, stderr = await asyncio.to_thread(invoke, cmd, work, args.timeout)
                 batches = []
@@ -118,11 +118,16 @@ async def measure(args, commands, root, layer, size, raw):
                     if len(batch["samples"]) != count or batch["warmup"] != (i < args.warmup):
                         problems.append("Invalid batch")
                     for j, sample in enumerate(batch["samples"]):
-                        if layer == "file" and "error" not in sample:
+                        if layer in ("file", "https-file") and "error" not in sample:
                             path = work / f"body-{count}-{i}-{j}"
-                            if path.is_file() and digest(path.read_bytes()) == expected:
+                            try:
+                                valid = digest(path.read_bytes()) == expected
+                            except OSError:
+                                valid = False
+                            if valid:
                                 verified += 1
                             else:
+                                sample["error"] = "File mismatch"
                                 problems.append("File mismatch " + path.name)
                     batches.append(batch)
                 if [(b["count"], b["iteration"]) for b in batches] != [
@@ -130,11 +135,23 @@ async def measure(args, commands, root, layer, size, raw):
                     problems.append("Missing or misordered batches")
                 if rc != 0:
                     problems.append(f"Exit {rc}")
+                observed = fixture.requests_per_connection[start:]
+                if layer in TLS_LAYERS:
+                    sessions = sum(args.counts) * (args.warmup + args.repeats)
+                    per_session = 2 if layer == "reuse" else 1
+                    if len(observed) != sessions or any(n != per_session for n in observed):
+                        problems.append(f"Expected {sessions} connections with {per_session} requests each")
+                        if layer == "reuse":
+                            # The fixture cannot attribute a broken pair to a specific sample.
+                            for batch in batches:
+                                for sample in batch["samples"]:
+                                    sample.setdefault("error", "Unverified reuse")
                 failed_counts = sorted({b["count"] for b in batches for s in b["samples"] if "error" in s})
                 if fixture.errors[offset:]:
                     problems.append("Server errors")
                 record = dict(case, command=cmd, exit=rc, stderr=stderr, stdout=stdout,
-                              connections=fixture.requests-requests, server_errors=fixture.errors[offset:],
+                              connections=len(observed), requests_per_connection=observed,
+                              server_errors=fixture.errors[offset:],
                               verified_files=verified, problems=problems, failed_counts=failed_counts)
                 print(json.dumps(record), file=raw, flush=True)
                 print(name, layer, size, rc, problems, failed_counts, stderr[:240] if rc else "", flush=True)
@@ -166,7 +183,7 @@ async def run(args):
         if meta["versions"]["node"] != identity["version"]:
             raise ValueError("Node version mismatch")
         (args.out / "meta.json").write_text(json.dumps(meta, indent=2, default=str))
-        if "tls" in args.layers:
+        if any(layer in TLS_LAYERS for layer in args.layers):
             # Some Windows OpenSSL builds point to a build-time drive by default.
             if WINDOWS and "OPENSSL_CONF" not in os.environ:
                 config = root / "openssl.cnf"

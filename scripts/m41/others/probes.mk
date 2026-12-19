@@ -1,5 +1,5 @@
 include libs.mk
-LINK := $(CC) $(FLAGS) -s -Wl,--gc-sections
+LINK := $(CC) $(FLAGS) -s -Wl,--gc-sections -Wl,-z,max-page-size=65536
 WRAP := -Wl,--wrap=ares_init_by_sysconfig
 probes: minimal.com poll.com libev.com cares.com both.com
 minimal.com: minimal.c
