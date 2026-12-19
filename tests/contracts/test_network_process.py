@@ -21,7 +21,7 @@ from pathlib import Path
 listener = socket.socket()
 listener.bind(('127.0.0.1', 0))
 listener.listen()
-Path(os.environ['PROBE_PORT']).write_text(str(listener.getsockname()[1]))
+Path(os.environ['PROBE_PORT']).write_text(str(listener.getsockname()[1]), encoding='ascii')
 time.sleep(7)
 """
 
@@ -60,7 +60,7 @@ sys.exit(7)
                 capture(command, timeout=timeout, env=env)
             self.assertLess(time.monotonic() - start, timeout + 3)
             with socket.socket() as listener:
-                listener.bind(('127.0.0.1', int(port.read_text())))
+                listener.bind(('127.0.0.1', int(port.read_text(encoding='ascii'))))
 
     def test_exited_parent_leaves_inherited_pipe(self):
         leader = ("import os, subprocess, sys; "
