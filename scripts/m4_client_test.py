@@ -15,7 +15,7 @@ import time
 
 from m4_tls_test import credentials, BODY
 from network_process import run_child
-from network_observations import PRESSURE_RECEIPT
+from network_observations import PRESSURE_BOUNDARY_RECEIPT
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW_PRESSURE_SIZE = 64 * 1024
@@ -199,9 +199,9 @@ def suite(tool, root):
                 invoke(root, tool, *args, 'untrusted.pem', ok=False)
                 invoke(root, tool, *args[:-1], base.replace('localhost','127.0.0.1'), *ca, ok=False)
             invoke(root, tool, 'run', '--compat=node', ROOT / 'examples/http-client.mjs', '--', base+'/hello', *ca)
-            edge = invoke(root, tool, 'run', '--compat=node', fixtures / 'edges.mjs', '--', base, *ca)
-            if not ca and PRESSURE_RECEIPT.encode() not in edge:
-                raise RuntimeError('Missing complete pressure probe receipt')
+            edge_output = invoke(root, tool, 'run', '--compat=node', fixtures / 'edges.mjs', '--', base, *ca)
+            if not ca and edge_output.decode(errors='replace').strip().splitlines()[-1] != PRESSURE_BOUNDARY_RECEIPT:
+                raise RuntimeError('Missing exact pressure boundary receipt')
             invoke(root, tool, 'run', '--compat=node', fixtures / 'agent.mjs', '--', base, *ca)
 
     for change in [{'leaf':'expired.pem'}, {'protocol':'h2'}]:

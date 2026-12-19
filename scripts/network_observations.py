@@ -18,8 +18,9 @@ rejected /slow HTTP timeout
 rejected /hello Invalid or excessive response length
 rejected /hello This operation was aborted
 gzip, request body cancellation and transport limits passed
-small queue pressure, ordered callbacks and buffered abort passed"""
-PRESSURE_RECEIPT = '\n'.join(EDGES.splitlines()[-2:])
+    small queue pressure, ordered callbacks and buffered abort passed
+pressure boundary 64KiB passed"""
+PRESSURE_BOUNDARY_RECEIPT = 'pressure boundary 64KiB passed'
 
 
 def _require(ok, message):
