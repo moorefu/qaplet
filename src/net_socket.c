@@ -35,6 +35,18 @@ typedef struct qaplet_net_socket {
 static short interest(stream *);
 #include "net_backend.h"
 
+/* The JS owner samples before allocating the public result. No socket or
+ * provider pointer escapes. Queued payload is a subset of native storage. */
+qaplet_net_usage qaplet_net_measure(const qaplet_runtime *r) {
+  qaplet_net_usage usage = {0};
+  for (const stream *s = r->net_sockets; s; s = s->next) {
+    ++usage.sockets;
+    usage.tls += s->tls != NULL;
+    usage.queued += s->queued;
+  }
+  return usage;
+}
+
 static void pop_packet(qaplet_runtime *r, stream *s) {
   packet *p = s->head;
   s->head = p->next;

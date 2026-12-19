@@ -3,6 +3,7 @@
  * Release the runtime lock across a kernel wait, never across registration.
  * No kernel cookie points at runtime, stream or JS memory. */
 #include "net_wait.h"
+#include <stdbool.h>
 #include <stdlib.h>
 #include <unistd.h>
 #ifdef __COSMOPOLITAN__
@@ -109,7 +110,7 @@ static int wait_lt(qaplet_runtime *r, struct pollfd *wake, int ms) {
 static int windows_set(struct pollfd *fds, nfds_t n, int ms) {
   struct sys_pollfd_nt set[QAPLET_NET_MAX + 1];
   intptr_t ws = GetModuleHandleW(u"ws2_32.dll");
-  int (__msabi *wait_set)(struct sys_pollfd_nt *, uint32_t, int) =
+  int (__attribute__((ms_abi)) *wait_set)(struct sys_pollfd_nt *, uint32_t, int) =
       ws ? (void *)GetProcAddress(ws, "WSAPoll") : NULL;
   if (!wait_set || !n || n > QAPLET_NET_MAX + 1) return -1;
   struct Fds *table = &__get_pib()->fds;

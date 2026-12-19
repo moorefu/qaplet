@@ -8,6 +8,10 @@
 #define QAPLET_NET_MAX 64
 #pragma GCC visibility push(hidden)
 int qaplet_network_bind_socket(JSContext *, JSValueConst);
+typedef struct {
+  uint64_t sockets, tls, queued;
+} qaplet_net_usage;
+qaplet_net_usage qaplet_net_measure(const qaplet_runtime *);
 void qaplet_net_shutdown(qaplet_runtime *);
 void qaplet_net_probe(qaplet_runtime *);
 int qaplet_net_ready_locked(qaplet_runtime *);
