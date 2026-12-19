@@ -13,7 +13,6 @@
 #include "tls_client.h"
 #include "net_socket.h"
 #ifdef QAPLET_NET_SOCKET
-#include "net_wait.h"
 #endif
 #endif
 struct qaplet_tls;
@@ -681,30 +680,20 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
       fds[fd_count++] = qaplet_tcp_watch(tls->socket, tls->interest);
     }
 #endif
-#ifdef QAPLET_NET_SOCKET
-    /* Each live socket already owns a native handle, so the pool's
-     * native_handles + 1 poll slots cover all appended watches. */
-    nfds_t net_start = fd_count;
-    fd_count += qaplet_net_watch(runtime, fds + net_start);
-#endif
     increment(&runtime->wait_calls);
     if(runtime->node_enabled && runtime->execution_active)runtime->node_pause_ns=before;
-    pthread_mutex_unlock(&runtime->mutex);
 #ifdef QAPLET_NET_SOCKET
-    int ready = qaplet_net_wait(fds, fd_count, timeout);
+    int ready = qaplet_net_sleep_locked(runtime, fds, fd_count, timeout);
+    int error = errno;
 #else
+    pthread_mutex_unlock(&runtime->mutex);
     int ready = poll(fds, fd_count, timeout);
-#endif
     int error = errno;
     pthread_mutex_lock(&runtime->mutex);
+#endif
     uint64_t after;
 #ifdef QAPLET_M4_TLS
-#ifdef QAPLET_NET_SOCKET
-    if (ready > 0) qaplet_net_observe(runtime, fds + net_start);
-    if (tls && ready > 0) tls->events = fds[net_start-1].revents;
-#else
     if (tls && ready > 0) tls->events = fds[fd_count-1].revents;
-#endif
 #endif
     int measured=qaplet_clock_locked(runtime,&after);
     if(measured)resume_node_deadline_locked(runtime,after);

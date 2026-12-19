@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#define _COSMO_SOURCE 1
 #include "net_socket.h"
 #ifdef QAPLET_NET_SOCKET
 #include "node_checkpoints.h"
@@ -27,9 +28,12 @@ typedef struct qaplet_net_socket {
   size_t queued;
   int last_receipt, connected, paused, ending, eof, closing, drain, receipt, prefer_read, notified;
   operation retry;
-  short want, events;
+  short want, events, registered;
   const char *error;
 } stream;
+
+static short interest(stream *);
+#include "net_backend.h"
 
 static void pop_packet(qaplet_runtime *r, stream *s) {
   packet *p = s->head;
@@ -44,6 +48,7 @@ static void pop_packet(qaplet_runtime *r, stream *s) {
 static void dispose(qaplet_runtime *r, stream *s) {
   pthread_mutex_lock(&r->mutex);
   qaplet_tcp_close(&s->client.socket);
+  if (!r->net_sockets) retire_backend(r);
   pthread_mutex_unlock(&r->mutex);
   while (s->head) pop_packet(r, s);
   if (s->tls) {
@@ -310,7 +315,7 @@ static short interest(stream *s) {
 
 /* The owner cannot dispatch or mutate the list between watch and observe.
  * Exclude paused readers entirely: even events=0 can report HUP forever. */
-nfds_t qaplet_net_watch(qaplet_runtime *r, struct pollfd *fds) {
+static nfds_t qaplet_net_watch(qaplet_runtime *r, struct pollfd *fds) {
   nfds_t n = 0;
   for (stream *s = r->net_sockets; s; s = s->next) {
     short wanted = interest(s);
@@ -330,8 +335,50 @@ static int observe(qaplet_runtime *r, const struct pollfd *fds) {
   return ready;
 }
 
-void qaplet_net_observe(qaplet_runtime *r, const struct pollfd *fds) {
-  r->net_sampled = observe(r, fds);
+/* A NULL prefix is a nonblocking slice probe. The blocking driver supplies
+ * at least the waker. Mixed M2 / standalone TLS waits keep one atomic poll. */
+int qaplet_net_sleep_locked(qaplet_runtime *r, struct pollfd *fds, nfds_t prefix, int ms) {
+  int mode = r->net_sockets ? backend(r) : PORTABLE;
+  if (mode == UNAVAILABLE) { errno = ENOTSUP; return -1; }
+#ifdef __COSMOPOLITAN__
+  if (IsLinux() && prefix <= 1 && (mode == LINUX_LT || mode == AUTOMATIC)) {
+    if (prepare_lt(r)) return wait_lt(r, prefix ? fds : NULL, ms);
+    int error = errno;
+    retire_backend(r);
+    for (stream *s = r->net_sockets; s; s = s->next) s->registered = 0;
+    if (mode == LINUX_LT) { errno = error; return -1; }
+    r->net_backend = PORTABLE;
+  }
+#endif
+  nfds_t n = prefix + qaplet_net_watch(r, fds + prefix);
+  if (!n) return 0;
+  int rc = -1;
+  pthread_mutex_unlock(&r->mutex);
+#if defined(__COSMOPOLITAN__) && defined(__x86_64__)
+  if (IsWindows() && prefix <= 1 && (mode == WINDOWS_SET ||
+      (mode == AUTOMATIC && n > 63 && ms))) {
+    /* Let libc finish its ConnectEx bookkeeping before borrowing handles. */
+    stream *s = r->net_sockets;
+    while (s && s->client.socket.state != QAPLET_TCP_CONNECTING) s = s->next;
+    if (!s) {
+      rc = windows_set(fds, n, ms);
+      if (rc < 0 && mode == WINDOWS_SET) {
+        pthread_mutex_lock(&r->mutex);
+        errno = EIO;
+        return -1;
+      }
+    }
+  }
+#endif
+  if (rc < 0) rc = qaplet_net_wait(fds, n, ms);
+  int error = errno;
+  pthread_mutex_lock(&r->mutex);
+  if (rc > 0) {
+    int hit = observe(r, fds + prefix);
+    if (prefix) r->net_sampled = hit;
+  }
+  errno = error;
+  return rc;
 }
 
 /* Manual pumps and otherwise continuously runnable loops never have to
@@ -344,11 +391,11 @@ void qaplet_net_probe(qaplet_runtime *r) {
     return;
   }
   struct pollfd fds[QAPLET_NET_MAX];
-  nfds_t n = qaplet_net_watch(r, fds);
-  if (!n) return;
-  int rc = poll(fds, n, 0);
-  if (rc > 0) observe(r, fds);
-  if (rc < 0 && errno != EINTR)
+  pthread_mutex_lock(&r->mutex);
+  int rc = qaplet_net_sleep_locked(r, fds, 0, 0);
+  int error = errno;
+  pthread_mutex_unlock(&r->mutex);
+  if (rc < 0 && error != EINTR)
     for (stream *s = r->net_sockets; s; s = s->next)
       if (interest(s)) s->error = "socket poll failed";
 }

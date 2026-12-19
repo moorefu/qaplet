@@ -12,8 +12,7 @@ void qaplet_net_shutdown(qaplet_runtime *);
 void qaplet_net_probe(qaplet_runtime *);
 int qaplet_net_ready_locked(qaplet_runtime *);
 uint64_t qaplet_net_wait_locked(qaplet_runtime *, uint64_t);
-nfds_t qaplet_net_watch(qaplet_runtime *, struct pollfd *);
-void qaplet_net_observe(qaplet_runtime *, const struct pollfd *);
+int qaplet_net_sleep_locked(qaplet_runtime *, struct pollfd *, nfds_t, int);
 qaplet_code qaplet_net_handoff(qaplet_runtime *, uint64_t *);
 #pragma GCC visibility pop
 #endif
