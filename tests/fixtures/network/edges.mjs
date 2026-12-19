@@ -60,3 +60,41 @@ if (!pem) {
   });
 }
 console.log('gzip, request body cancellation and transport limits passed');
+import http from 'node:http';
+const tiny = await fetch(url+'/tiny', options);
+await new Promise(resolve => setTimeout(resolve, 80));
+if ((await tiny.text()) !== 'y'.repeat(9000)) throw new Error('tiny chunks');
+const abort = new AbortController();
+const buffered = await fetch(url+'/hello', {...options,signal:abort.signal});
+await new Promise(resolve => setTimeout(resolve, 60));
+abort.abort();
+let failed = false;
+try { await buffered.text(); } catch { failed = true; }
+if (!failed) throw new Error('buffered abort');
+if (!pem) await new Promise((resolve, reject) => {
+  let sent = 0, completed = 0, stalls = 0;
+  const req = http.request(url+'/echo', {method:'POST',timeout:8000}, res => {
+    let n = 0;
+    res.on('data', b => { n += b.length; });
+    res.on('end', () => {
+      if (n !== 4100 || completed !== n || !stalls) reject(new Error('receipt count'));
+      else resolve();
+    });
+  });
+  function send() {
+    while (sent < 4100) {
+      const index = sent++;
+      if (!req.write('x', err => {
+        if (err || completed++ !== index) reject(new Error('receipt order'));
+      })) {
+        ++stalls;
+        req.once('drain', send);
+        return;
+      }
+    }
+    req.end();
+  }
+  req.on('error', reject);
+  send();
+});
+console.log('small queue pressure, ordered callbacks and buffered abort passed');

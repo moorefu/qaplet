@@ -159,6 +159,11 @@ static JSValue socket_write(JSContext *ctx, JSValueConst self, int argc, JSValue
   stream *s = lookup(ctx, argc, a);
   if (!s || s->closing || s->ending || argc < 2)
     return JS_ThrowTypeError(ctx, "socket is not writable");
+  /* Empty writes share the same ordered flush receipt as queued data. */
+  if (JS_IsNull(a[1])) {
+    s->receipt = 1;
+    return JS_NewBool(ctx, !s->drain);
+  }
   size_t n;
   uint8_t *bytes = JS_GetArrayBuffer(ctx, &n, a[1]);
   if (!bytes) return JS_EXCEPTION;
@@ -263,6 +268,7 @@ static int runnable(stream *s, uint64_t now) {
   if (s->closing || s->error || now >= s->deadline) return 1;
   if (s->retry == READ_DATA && s->paused) return 0;
   if (s->retry && !s->want) return 1;
+  if (s->connected && s->receipt && !s->queued) return 1;
   if (s->connected && s->eof && s->client.socket.write_shutdown) return 1;
   short wanted = interest(s);
   return wanted && (s->events & (wanted | POLLERR | POLLHUP | POLLNVAL));
@@ -412,7 +418,12 @@ qaplet_code qaplet_net_handoff(qaplet_runtime *r, uint64_t *budget) {
   const char *event = NULL;
   if (s->eof && s->client.socket.write_shutdown) s->closing = 1;
   if (!s->closing && now >= s->deadline) s->error = "ETIMEDOUT";
-  if (!s->closing && !s->error) event = step(r, s, now, budget, buffer, &received);
+  if (!s->closing && !s->error) {
+    if (s->connected && s->receipt && !s->queued) {
+      s->receipt = 0;
+      event = "flushed";
+    } else event = step(r, s, now, budget, buffer, &received);
+  }
   const char *error = s->error;
   if (error) {
     s->closing = 1;

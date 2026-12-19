@@ -409,11 +409,12 @@
     }
     _connect() {
       const {host, port, secure, ca, servername} = this._options;
-      const config = {host, port, timeout: this._arm()};
+      this._arm();
+      const config = {host, port, timeout: this._timeout || 30000};
       if (secure) Object.assign(config, {ca, servername: servername ?? host});
       this._reader = parser(this, this._headerLimit, this._responseLimit);
       if (this._pool && secure && typeof ca !== 'string') throw new TypeError('Agent requires PEM string');
-      this._key = this._pool && JSON.stringify([secure, host, port, config.servername, config.ca]);
+      this._key = this._pool && JSON.stringify([secure, host, port, config.servername, config.ca, config.timeout]);
       const idle = this._pool?.take(this._key);
       this.reusedSocket = !!idle;
       const ready = () => {
@@ -525,7 +526,7 @@
       if (tail && (last || n === this._length)) tail.final = true;
       this.writableEnded = last;
       this._flush();
-      if (this._blocked || this._queued >= 65536) this._needDrain = true;
+      if (this._blocked || this._queued >= 65536 || this._queue.length >= 2048) this._needDrain = true;
       return !this._needDrain;
     }
     write(data, encoding, fn) {
@@ -635,7 +636,7 @@
         }
         this.queue.push(chunk);
         this.buffered += chunk.length;
-        if (this.buffered >= 65536 && !this.paused && this.source) {
+        if ((this.buffered >= 65536 || this.queue.length >= 4096) && !this.paused && this.source) {
           this.paused = true;
           this.source.pause();
         }
@@ -655,10 +656,14 @@
     async _read() {
       this.used = true;
       if (this.error) throw this.error;
+      if (this.signal?.aborted) {
+        this.queue.length = this.buffered = 0;
+        throw this.signal.reason ?? failure('Request aborted', 'ABORT_ERR');
+      }
       if (this.queue.length) {
         const value = this.queue.shift();
         this.buffered -= value.length;
-        if (this.paused && this.buffered < 32768 && this.source) {
+        if (this.paused && this.buffered < 32768 && this.queue.length < 2048 && this.source) {
           this.paused = false;
           this.source.resume();
         }
@@ -821,18 +826,24 @@
         if (offset === compressed.length) compressed = undefined;
       }
     }
-    msg.on('data', chunk => {
-      if (!codec) return emit(chunk);
-      compressed = chunk;
-      offset = 0;
-      pump();
-    });
-    msg.on('end', () => {
-      try { codec?.finish(emit); body?.finish(); }
-      catch (error) { body?.finish(error); }
-    });
-    msg.on('error', error => body?.finish(error));
-    msg.on('close', () => codec?.close());
+    if (body) body.signal = request.signal;
+    try {
+      msg.on('data', chunk => {
+        if (!codec) return emit(chunk);
+        compressed = chunk;
+        offset = 0;
+        pump();
+      });
+      msg.on('end', () => {
+        try { codec?.finish(emit); body?.finish(); }
+        catch (error) { body?.finish(error); }
+      });
+      msg.on('error', error => body?.finish(error));
+      msg.on('close', () => codec?.close());
+    } catch (error) {
+      codec?.close();
+      throw error;
+    }
     return new Response(body, {
       status, statusText: msg.statusMessage, headers: msg.headers, url: url.href, redirected
     });

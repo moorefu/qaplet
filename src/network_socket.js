@@ -79,6 +79,7 @@
           this.connecting = false;
           try {
             if (this.#bytes) bindings.write(this.#id, Buffer.concat(this.#pending).buffer, !!this.#callbacks.length);
+            else if (this.#callbacks.length) bindings.write(this.#id, null, true);
             this.#pending = [];
             this.#bytes = 0;
             if (this.#ended) bindings.end(this.#id);
@@ -97,7 +98,7 @@
           const pending = this.#callbacks;
           this.#callbacks = [];
           for (const cb of pending) cb();
-          if (event === 'drain') this.emit('drain');
+          if (event === 'drain' || pending.length >= 2048) this.emit('drain');
         }
       };
       defer(() => {
@@ -125,20 +126,18 @@
       if (callback && this.#callbacks.length >= 4096) throw new RangeError('TCP callback queue full');
       if (this.#closed || this.#ended || !this.#started) throw new Error('Socket not writable');
       const bytes = from(data);
-      if (!bytes.length) {
-        if (callback) defer(callback);
-        return true;
-      }
+      if (!bytes.length && !callback) return this.#callbacks.length < 2048;
       if (this.connecting) {
         if (bytes.length + this.#bytes > limit) throw new RangeError('TCP preconnect queue full');
-        this.#pending.push(bytes);
+        if (bytes.length) this.#pending.push(bytes);
         if (callback) this.#callbacks.push(callback);
         this.#bytes += bytes.length;
-        return this.#bytes < limit;
+        return this.#bytes < limit && this.#callbacks.length < 2048;
       }
-      const ok = bindings.write(this.#id, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), !!callback);
+      const dataBuffer = bytes.length ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) : null;
+      const ok = bindings.write(this.#id, dataBuffer, !!callback);
       if (callback) this.#callbacks.push(callback);
-      return ok;
+      return ok && this.#callbacks.length < 2048;
     }
     end(data) {
       if (data !== undefined) this.write(data);

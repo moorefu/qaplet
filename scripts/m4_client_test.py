@@ -69,6 +69,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b'HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nxx')
             self.close_connection = True
             return
+        if self.path == '/tiny':
+            self.wfile.write(b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n'
+                             + b'1\r\ny\r\n' * 9000 + b'0\r\n\r\n')
+            self.close_connection = True
+            return
         if self.path == '/chunk':
             self.wfile.write(b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n')
             for b in BODY:
