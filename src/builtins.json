@@ -31,7 +31,7 @@
   ],
   "network": [
     {"key":"dns","params":["bindings"],"modules":{"dns":["lookup","promises"],"promises":["lookup"]}},
-    {"key":"socket","params":["bindings","dns","Buffer","EventEmitter"],"modules":{"net":["connect","createConnection","Socket","Server","createServer"],"tls":["connect"]}},
+    {"key":"socket","params":["bindings","dns","Buffer","EventEmitter"],"modules":{"net":["connect","createConnection","Socket","Server","createServer"],"tls":["connect","createCABundle"]}},
     {"key":"http","params":["net","tls","Buffer","URL","EventEmitter","compression","renewIdle"],"modules":{"http":["request","get","Agent","createServer","ServerResponse"],"https":["request","get","Agent"]}},
     {"key":"ws","params":["wsPrimitive","net","tls","Buffer","URL","EventEmitter"],"modules":{}}
   ]

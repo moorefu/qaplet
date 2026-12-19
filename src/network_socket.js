@@ -31,6 +31,28 @@
     return [o, cb];
   }
 
+  // One complete PEM per entry. Leave X.509 parsing to the TLS provider.
+  // Return a string so all clients (including the Agent pool key) use the same snapshot.
+  function createCABundle(certificates) {
+    const count = Array.isArray(certificates) ? certificates.length : 0;
+    if (!Number.isSafeInteger(count) || count < 1)
+      throw new TypeError('Expected a nonempty array of PEM certificates');
+    const parts = [];
+    let size = 0;
+    for (let i = 0; i < count; i++) {
+      const pem = Object.hasOwn(certificates, i) ? certificates[i] : undefined;
+      if (typeof pem !== 'string') throw new TypeError('Expected PEM certificate text');
+      const newline = pem.endsWith('\n') ? '' : '\n';
+      size += pem.length + newline.length;
+      // Accepted input is ASCII. Reserve the final NUL within socket_open's limit.
+      if (size >= 1048576) throw new RangeError('CA bundle too large');
+      if (!/^-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/][A-Za-z0-9+/\r\n]*={0,2}\r?\n-----END CERTIFICATE-----(?:\r?\n)?$/.test(pem))
+        throw new TypeError('Expected one PEM certificate per entry');
+      parts.push(pem + newline);
+    }
+    return parts.join('');
+  }
+
   let renewIdle, acceptPeer;
   class Socket extends EventEmitter {
     #id;
@@ -294,6 +316,6 @@
     }
   }
   const net = {Socket, connect, createConnection:connect, Server, createServer:(...args) => new Server(...args)};
-  const tls = {connect:(...args) => new Socket().start(true, ...args)};
+  const tls = {createCABundle, connect:(...args) => new Socket().start(true, ...args)};
   return {net, tls, renewIdle};
 })
