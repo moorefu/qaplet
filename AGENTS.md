@@ -76,3 +76,15 @@ Before dispatching Standards/Spec reviews, generate and verify separate axis pac
   and retain distinct platform evidence. Keep long tests opt-in.
 
 See [ADR 0014](docs/adr/0014-embedded-builtins.md) for the decision and native operation review template.
+
+### Performance and ownership
+
+- Reduce native/JS crossings first. Batch work within the owner's fairness,
+  byte and latency budgets. Avoid redundant Promises, microtasks, buffers
+  and transient objects. Preserve observable ordering and backpressure.
+- Keep safety copies at asynchronous and mutable boundaries. Zero-copy
+  proposals need measured benefit and an explicit lifetime contract for
+  mutation, cancellation, close, late completion and runtime destruction.
+- Preserve protocol semantics and resource accounting. Benchmark against
+  identical inputs and report failed or inconclusive comparisons.
+  See [ADR 0018](docs/adr/0018-network-buffer-lifetime.md).

@@ -2,6 +2,15 @@
 #include "node_crypto.h"
 #include "crypto_sha256.h"
 
+#if defined(QAPLET_M4_TLS) && defined(QAPLET_PSA_PROVIDER) && \
+    defined(QAPLET_NODE_CRYPTO) && defined(QAPLET_TCP_M2)
+#define WIDE_HASHES 1
+#define HASH_LABEL "SHA-2"
+#else
+#define WIDE_HASHES 0
+#define HASH_LABEL "SHA-256"
+#endif
+
 static JSClassID hash_class;
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static void allocate_class(void) { JS_NewClassID(&hash_class); }
@@ -9,22 +18,32 @@ static void allocate_class(void) { JS_NewClassID(&hash_class); }
 /* js_mallocz charges the owning Runtime's engine heap. Detach on
  * completion even if allocating the public result subsequently fails. */
 static void release_hash(JSRuntime *rt, JSValue token) {
-  qaplet_sha256 *hash = JS_GetOpaque(token, hash_class);
+  qaplet_hash *hash = JS_GetOpaque(token, hash_class);
   if (!hash) return;
   JS_SetOpaque(token, NULL);
-  if (hash->active) qaplet_sha256_clear(hash);
+  if (hash->active) qaplet_hash_clear(hash);
   js_free_rt(rt, hash);
 }
 
 static JSValue start(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
+  /* start() keeps the SHA-256 default. A null query never initializes PSA. */
+  int32_t bits = 256;
+  if (argc) {
+    if (JS_IsNull(argv[0])) return JS_NewString(c, WIDE_HASHES ? "sha512" : "sha256");
+    if (!WIDE_HASHES || !JS_IsString(argv[0]))
+      return JS_ThrowTypeError(c, "Invalid hash width");
+    if (JS_ToInt32(c, &bits, argv[0])) return JS_EXCEPTION;
+    if (bits != 384 && bits != 512)
+      return JS_ThrowTypeError(c, "Invalid hash width");
+  }
   JSValue token = JS_NewObjectProtoClass(c, JS_NULL, hash_class);
   if (JS_IsException(token)) return token;
-  qaplet_sha256 *hash = js_mallocz(c, sizeof(*hash));
+  qaplet_hash *hash = js_mallocz(c, sizeof(*hash));
   if (!hash) { JS_FreeValue(c, token); return JS_EXCEPTION; }
   JS_SetOpaque(token, hash);
-  if (qaplet_sha256_init(hash)) {
+  if (qaplet_hash_init(hash, bits)) {
     JS_FreeValue(c, token);
-    return JS_ThrowInternalError(c, "SHA-256 initialization failed");
+    return JS_ThrowInternalError(c, HASH_LABEL " initialization failed");
   }
   return token;
 }
@@ -32,7 +51,7 @@ static JSValue start(JSContext *c, JSValueConst self, int argc, JSValueConst *ar
 /* Only the private JS factory can pass a token. Borrow the exact typed-array
  * span, without keeping a pointer across a call into JS or a later update. */
 static JSValue append(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
-  qaplet_sha256 *hash = JS_GetOpaque2(c, argv[0], hash_class);
+  qaplet_hash *hash = JS_GetOpaque2(c, argv[0], hash_class);
   if (!hash) return JS_EXCEPTION;
   size_t offset, ignored, element, capacity = 0;
   JSValue backing = JS_GetTypedArrayBuffer(c, argv[1], &offset, &ignored, &element);
@@ -47,11 +66,11 @@ static JSValue append(JSContext *c, JSValueConst self, int argc, JSValueConst *a
   if (failed || (!data && JS_HasException(c))) result = JS_EXCEPTION;
   else if (length < 0 || offset > capacity || (uint64_t)length > capacity - offset ||
            (!data && length)) result = JS_ThrowRangeError(c, "Invalid hash input span");
-  else if (qaplet_sha256_update(hash, data ? data + offset : NULL, length)) {
+  else if (qaplet_hash_update(hash, data ? data + offset : NULL, length)) {
     release_hash(JS_GetRuntime(c), argv[0]);
     /* Return the terminal error to JS so it can retire the private field
      * before throwing. Invalid views above leave the hash usable. */
-    JS_ThrowInternalError(c, "SHA-256 update failed");
+    JS_ThrowInternalError(c, HASH_LABEL " update failed");
     result = JS_GetException(c);
   }
   JS_FreeValue(c, backing);
@@ -59,13 +78,13 @@ static JSValue append(JSContext *c, JSValueConst self, int argc, JSValueConst *a
 }
 
 static JSValue finish(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
-  qaplet_sha256 *hash = JS_GetOpaque2(c, argv[0], hash_class);
-  unsigned char out[32];
+  qaplet_hash *hash = JS_GetOpaque2(c, argv[0], hash_class);
+  unsigned char out[WIDE_HASHES ? 64 : 32];
   if (!hash) return JS_EXCEPTION;
-  int failed = qaplet_sha256_finish(hash, out);
+  int length = qaplet_hash_finish(hash, out, sizeof out);
   release_hash(JS_GetRuntime(c), argv[0]);
-  if (failed) return JS_ThrowInternalError(c, "SHA-256 digest failed");
-  return JS_NewArrayBufferCopy(c, out, sizeof out);
+  if (length < 0) return JS_ThrowInternalError(c, HASH_LABEL " digest failed");
+  return JS_NewArrayBufferCopy(c, out, (size_t)length);
 }
 
 #include "node_crypto_source.h"

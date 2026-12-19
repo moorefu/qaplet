@@ -6,6 +6,10 @@
 #ifdef QAPLET_NODE_CRYPTO
 #include "builtin_factory.h"
 #endif
+#if defined(QAPLET_M4_TLS) && defined(QAPLET_PSA_PROVIDER) && \
+    defined(QAPLET_NODE_CRYPTO) && defined(QAPLET_TCP_M2)
+#define QAPLET_NET_SOCKET 1
+#endif
 #include "node_execution.h"
 #include <pthread.h>
 #include <stdatomic.h>
@@ -42,6 +46,13 @@ struct qaplet_runtime {
   qaplet_work_snapshot work_snapshot;
   uint64_t operations_current, operations_peak, operation_data_current, operation_data_peak;
   qaplet_io_pool *io_pool;
+#ifdef QAPLET_NET_SOCKET
+  struct qaplet_net_socket *net_sockets;
+  unsigned char *net_read_scratch;
+  uint32_t net_bulk_users;
+  uint32_t net_last_id;
+  int net_sampled, net_backend, net_epoll_plus_one;
+#endif
   void *js_processes, *js_io_endpoints, *js_io_tasks;
   int bridge_active;
   int (*process_js_deliver)(qaplet_runtime *, const qaplet_process *);
@@ -148,6 +159,9 @@ struct qaplet_runtime {
   JSValue node_url_can_parse_service;
 #ifdef QAPLET_NODE_CRYPTO
   builtin_slot node_crypto;
+#ifdef QAPLET_M4_TLS
+  builtin_slot network_slots[4];
+#endif
 #ifdef QAPLET_INSTALLER
   builtin_slot installer[3];
   int archive_busy;
@@ -299,7 +313,7 @@ typedef enum {
   QAPLET_PUMP_MANUAL, QAPLET_PUMP_AUTOMATIC, QAPLET_PUMP_ENTRY,
   QAPLET_PUMP_CHECKPOINT
 } qaplet_pump_mode;
-qaplet_code qaplet_pump_ready(qaplet_runtime *, qaplet_progress *, qaplet_diagnostic *, qaplet_pump_mode);
+qaplet_code qaplet_pump_ready(qaplet_runtime *, qaplet_progress *, qaplet_diagnostic *, qaplet_pump_mode, uint64_t *);
 int qaplet_loop_referenced_locked(qaplet_runtime *);
 /* CLI-only automatic drive, returning at entry completion before a new ledger. */
 qaplet_code qaplet_drive_entry(qaplet_runtime *, qaplet_drive_result *, qaplet_diagnostic *);
