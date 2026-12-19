@@ -1,0 +1,457 @@
+/* SPDX-License-Identifier: MIT */
+#include "net_socket.h"
+#ifdef QAPLET_NET_SOCKET
+#include "node_checkpoints.h"
+#include "tls_client.h"
+#include <errno.h>
+#include <string.h>
+
+/* Owner-only. Never borrow JS storage past a binding call. A write that
+ * returns false is queued in full. Reject excess before copying any bytes. */
+enum { HIGH_WATER = 65536, MAX_QUEUE = 1048576, BLOCK = 16384 };
+typedef struct packet {
+  struct packet *next;
+  size_t length, offset, capacity;
+  unsigned char bytes[];
+} packet;
+
+typedef enum { IDLE, HANDSHAKE, READ_DATA, WRITE_DATA, NOTIFY } operation;
+typedef struct qaplet_net_socket {
+  struct qaplet_net_socket *next;
+  qaplet_tcp_client client;
+  qaplet_tls *tls;
+  JSValue callback;
+  uint32_t id;
+  uint64_t deadline;
+  packet *head, *tail;
+  size_t queued;
+  int connected, paused, ending, eof, closing, drain, prefer_read, notified;
+  operation retry;
+  short want, events;
+  const char *error;
+} stream;
+
+static void pop_packet(qaplet_runtime *r, stream *s) {
+  packet *p = s->head;
+  s->head = p->next;
+  if (!s->head) s->tail = NULL;
+  pthread_mutex_lock(&r->mutex);
+  qaplet_operation_data_retire_locked(r, sizeof(*p) + p->capacity);
+  pthread_mutex_unlock(&r->mutex);
+  qaplet_native_free(r, p, sizeof(*p) + p->capacity);
+}
+
+static void dispose(qaplet_runtime *r, stream *s) {
+  pthread_mutex_lock(&r->mutex);
+  qaplet_tcp_close(&s->client.socket);
+  pthread_mutex_unlock(&r->mutex);
+  while (s->head) pop_packet(r, s);
+  if (s->tls) {
+    mbedtls_ssl_free(&s->tls->ssl);
+    mbedtls_ssl_config_free(&s->tls->config);
+    mbedtls_x509_crt_free(&s->tls->roots);
+    qaplet_native_free(r, s->tls, sizeof(*s->tls));
+  }
+  JS_FreeValue(r->context, s->callback);
+  qaplet_native_free(r, s, sizeof(*s));
+}
+
+void qaplet_net_shutdown(qaplet_runtime *r) {
+  while (r->net_sockets) {
+    stream *s = r->net_sockets;
+    r->net_sockets = s->next;
+    dispose(r, s);
+  }
+}
+
+static int number(JSContext *ctx, JSValueConst v, uint32_t *out) {
+  double d;
+  if (!JS_IsNumber(v) || JS_ToFloat64(ctx, &d, v) || !(d >= 0 && d <= UINT32_MAX) ||
+      (uint32_t)d != d) return 0;
+  *out = (uint32_t)d;
+  return 1;
+}
+
+static const char *connect_error(stream *s) {
+  return s->client.socket.error == ECONNREFUSED ? "ECONNREFUSED" : "TCP connect failed";
+}
+
+static JSValue socket_open(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a) {
+  (void)self;
+  qaplet_runtime *r = JS_GetContextOpaque(ctx);
+  uint32_t port, timeout;
+  if (argc < 6 || !JS_IsString(a[0]) || !number(ctx, a[1], &port) || !port || port > 65535 ||
+      !(JS_IsNull(a[2]) || JS_IsString(a[2])) || !(JS_IsNull(a[3]) || JS_IsString(a[3])) ||
+      !number(ctx, a[4], &timeout) || !JS_IsFunction(ctx, a[5]))
+    return JS_ThrowTypeError(ctx, "invalid socket arguments");
+  if (!r->m2_enabled || r->net_last_id == UINT32_MAX || r->node_exit_requested)
+    return JS_ThrowInternalError(ctx, "sockets unavailable");
+  stream **slot = &r->net_sockets;
+  unsigned count = 0;
+  while (*slot) { ++count; slot = &(*slot)->next; }
+  if (count >= QAPLET_NET_MAX) return JS_ThrowRangeError(ctx, "socket limit");
+
+  size_t len, host_len = 0, ca_len = 0;
+  const char *ip = JS_ToCStringLen(ctx, &len, a[0]);
+  if (!ip) return JS_EXCEPTION;
+  const char *host = NULL, *ca = NULL;
+  JSValue result = JS_EXCEPTION;
+  if (!JS_IsNull(a[2])) {
+    host = JS_ToCStringLen(ctx, &host_len, a[2]);
+    if (!host) goto done;
+    if (!JS_IsNull(a[3])) {
+      ca = JS_ToCStringLen(ctx, &ca_len, a[3]);
+      if (!ca) goto done;
+    }
+  }
+  stream *s = qaplet_native_alloc(r, sizeof(*s));
+  if (!s) { result = JS_ThrowOutOfMemory(ctx); goto done; }
+  s->callback = JS_DupValue(ctx, a[5]);
+  s->deadline = UINT64_MAX;
+  pthread_mutex_lock(&r->mutex);
+  uint64_t now, delta = (uint64_t)timeout * 1000000;
+  if (!qaplet_clock_locked(r, &now) || now > UINT64_MAX - delta)
+    s->error = "socket clock failure";
+  else if (timeout) s->deadline = now + delta;
+  pthread_mutex_unlock(&r->mutex);
+  if (host && !s->error) {
+    if (!host_len || host_len > 255 || memchr(host, 0, host_len) ||
+        !ca_len || ca_len >= MAX_QUEUE || memchr(ca, 0, ca_len)) {
+      s->error = "TLS requires a hostname and CA PEM";
+    } else {
+      qaplet_tls *t = s->tls = qaplet_native_alloc(r, sizeof(*t));
+      if (!t) { dispose(r, s); result = JS_ThrowOutOfMemory(ctx); goto done; }
+      t->runtime = r;
+      t->socket = &s->client.socket;
+      mbedtls_ssl_init(&t->ssl);
+      mbedtls_ssl_config_init(&t->config);
+      mbedtls_x509_crt_init(&t->roots);
+      if (qaplet_tls_configure(t, host, (const unsigned char *)ca, ca_len + 1))
+        s->error = "TLS configuration failed";
+    }
+  }
+  if (!s->error) {
+    pthread_mutex_lock(&r->mutex);
+    s->client.owner = qaplet_tcp_m2_locked(r);
+    qaplet_code code = qaplet_tcp_connect_numeric(&s->client.socket, &s->client.owner,
+                                                   ip, len, (uint16_t)port);
+    pthread_mutex_unlock(&r->mutex);
+    if (code) s->error = code == QAPLET_RESOURCE_LIMIT ? "socket limit" : connect_error(s);
+  }
+  *slot = s;
+  s->id = ++r->net_last_id;
+  result = JS_NewUint32(ctx, s->id);
+done:
+  JS_FreeCString(ctx, ca);
+  JS_FreeCString(ctx, host);
+  JS_FreeCString(ctx, ip);
+  return result;
+}
+
+static stream *lookup(JSContext *ctx, int argc, JSValueConst *a) {
+  qaplet_runtime *r = JS_GetContextOpaque(ctx);
+  uint32_t id;
+  if (argc && number(ctx, a[0], &id))
+    for (stream *s = r->net_sockets; s; s = s->next)
+      if (s->id == id) return s;
+  return NULL;
+}
+
+static JSValue socket_write(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a) {
+  (void)self;
+  stream *s = lookup(ctx, argc, a);
+  if (!s || s->closing || s->ending || argc < 2)
+    return JS_ThrowTypeError(ctx, "socket is not writable");
+  size_t n;
+  uint8_t *bytes = JS_GetArrayBuffer(ctx, &n, a[1]);
+  if (!bytes) return JS_EXCEPTION;
+  if (!n) return JS_NewBool(ctx, !s->drain);
+  if (n > MAX_QUEUE - s->queued) return JS_ThrowRangeError(ctx, "socket queue limit");
+  qaplet_runtime *r = JS_GetContextOpaque(ctx);
+  /* Coalesce tiny writes, but never change a pending TLS retry's input. */
+  packet *tail = s->tail;
+  if (tail && n <= tail->capacity - tail->length &&
+      !(tail == s->head && s->retry == WRITE_DATA)) {
+    memcpy(tail->bytes + tail->length, bytes, n);
+    tail->length += n;
+    s->queued += n;
+    if (s->queued >= HIGH_WATER) s->drain = 1;
+    return JS_NewBool(ctx, !s->drain);
+  }
+  size_t capacity = n < 4096 && r->m2_limits.operation_data_bytes >= 8192 ? 4096 : n;
+  size_t size = sizeof(packet) + capacity;
+  pthread_mutex_lock(&r->mutex);
+  qaplet_code code = qaplet_operation_data_reserve_locked(r, size);
+  packet *p = code ? NULL : qaplet_native_alloc_locked(r, size);
+  if (!code && !p) qaplet_operation_data_retire_locked(r, size);
+  pthread_mutex_unlock(&r->mutex);
+  if (code) return JS_ThrowRangeError(ctx, "socket storage limit");
+  if (!p) return JS_ThrowOutOfMemory(ctx);
+  memcpy(p->bytes, bytes, n);
+  p->length = n;
+  p->capacity = capacity;
+  if (s->tail) s->tail->next = p;
+  else s->head = p;
+  s->tail = p;
+  s->queued += n;
+  if (s->queued >= HIGH_WATER) s->drain = 1;
+  return JS_NewBool(ctx, !s->drain);
+}
+
+enum { END, CLOSE, PAUSE };
+static JSValue control(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a, int action) {
+  (void)self;
+  stream *s = lookup(ctx, argc, a);
+  if (!s) return JS_UNDEFINED;
+  if (action == CLOSE) {
+    s->closing = 1;
+    s->error = NULL;
+  } else if (action == END) s->ending = 1;
+  else if (argc > 1) s->paused = JS_ToBool(ctx, a[1]);
+  return JS_UNDEFINED;
+}
+
+int qaplet_network_bind_socket(JSContext *ctx, JSValueConst bindings) {
+  static const JSCFunctionListEntry methods[] = {
+    JS_CFUNC_DEF("open", 6, socket_open),
+    JS_CFUNC_DEF("write", 2, socket_write),
+    JS_CFUNC_MAGIC_DEF("end", 1, control, END),
+    JS_CFUNC_MAGIC_DEF("close", 1, control, CLOSE),
+    JS_CFUNC_MAGIC_DEF("pause", 2, control, PAUSE),
+  };
+  return JS_SetPropertyFunctionList(ctx, bindings, methods, sizeof(methods) / sizeof(*methods));
+}
+
+static short interest(stream *s) {
+  if (s->closing || s->error) return 0;
+  if (s->client.socket.state == QAPLET_TCP_CONNECTING) return POLLOUT;
+  if (s->retry == READ_DATA && s->paused) return 0;
+  if (s->retry) return s->want;
+  return (!s->paused && !s->eof ? POLLIN : 0) |
+         (s->head || (s->ending && !s->client.socket.write_shutdown) ? POLLOUT : 0);
+}
+
+/* The owner cannot dispatch or mutate the list between watch and observe.
+ * Exclude paused readers entirely: even events=0 can report HUP forever. */
+nfds_t qaplet_net_watch(qaplet_runtime *r, struct pollfd *fds) {
+  nfds_t n = 0;
+  for (stream *s = r->net_sockets; s; s = s->next) {
+    short wanted = interest(s);
+    if (wanted) fds[n++] = qaplet_tcp_watch(&s->client.socket, wanted);
+  }
+  return n;
+}
+
+void qaplet_net_observe(qaplet_runtime *r, const struct pollfd *fds) {
+  for (stream *s = r->net_sockets; s; s = s->next)
+    if (interest(s)) s->events |= (fds++)->revents;
+}
+
+/* Manual pumps and otherwise continuously runnable loops never have to
+ * reach the blocking poll in drive(). Sample readiness once per slice. */
+void qaplet_net_probe(qaplet_runtime *r) {
+  struct pollfd fds[QAPLET_NET_MAX];
+  nfds_t n = qaplet_net_watch(r, fds);
+  if (!n) return;
+  int rc = poll(fds, n, 0);
+  if (rc > 0) qaplet_net_observe(r, fds);
+  if (rc < 0 && errno != EINTR)
+    for (stream *s = r->net_sockets; s; s = s->next)
+      if (interest(s)) s->error = "socket poll failed";
+}
+
+static int runnable(stream *s, uint64_t now) {
+  if (s->closing || s->error || now >= s->deadline) return 1;
+  if (s->retry == READ_DATA && s->paused) return 0;
+  if (s->retry && !s->want) return 1;
+  if (s->connected && s->eof && s->client.socket.write_shutdown) return 1;
+  short wanted = interest(s);
+  return wanted && (s->events & (wanted | POLLERR | POLLHUP | POLLNVAL));
+}
+
+uint64_t qaplet_net_wait_locked(qaplet_runtime *r, uint64_t now) {
+  uint64_t wait = UINT64_MAX;
+  for (stream *s = r->net_sockets; s; s = s->next) {
+    if (runnable(s, now)) return 0;
+    if (s->deadline != UINT64_MAX && s->deadline - now < wait) wait = s->deadline - now;
+  }
+  return wait;
+}
+
+int qaplet_net_ready_locked(qaplet_runtime *r) {
+  uint64_t now;
+  return r->net_sockets && qaplet_clock_locked(r, &now) && !qaplet_net_wait_locked(r, now);
+}
+
+static const char *connected(qaplet_runtime *r, stream *s) {
+  /* Verification may have crossed the deadline since selection. */
+  uint64_t now;
+  pthread_mutex_lock(&r->mutex);
+  int measured = qaplet_clock_locked(r, &now);
+  pthread_mutex_unlock(&r->mutex);
+  if (!measured || now >= s->deadline) {
+    s->error = measured ? "ETIMEDOUT" : "socket clock failure";
+    return NULL;
+  }
+  s->connected = 1;
+  s->deadline = UINT64_MAX;
+  return "connect";
+}
+
+/* A retrying TLS write retains the exact packet, offset and length.
+ * Ordinary WANT_READ from read must still allow independent app writes. */
+static const char *step(qaplet_runtime *r, stream *s, uint64_t *budget,
+                        unsigned char *buf, size_t *received) {
+  qaplet_tcp *tcp = &s->client.socket;
+  qaplet_tls *t = s->tls;
+  short events = s->events;
+  s->events = 0;
+  if (events & POLLNVAL) { s->error = "invalid socket"; return NULL; }
+  if (tcp->state == QAPLET_TCP_CONNECTING) {
+    pthread_mutex_lock(&r->mutex);
+    qaplet_code code = qaplet_tcp_finish(tcp, events);
+    pthread_mutex_unlock(&r->mutex);
+    if (code == QAPLET_BUSY) return NULL;
+    if (code) { s->error = connect_error(s); return NULL; }
+    if (!t) return connected(r, s);
+    s->retry = HANDSHAKE;
+  }
+
+  operation op = s->retry;
+  if (!op) {
+    int writing = (interest(s) & POLLOUT) && (events & (POLLOUT | POLLHUP | POLLERR));
+    int reading = (interest(s) & POLLIN) && (events & (POLLIN | POLLHUP | POLLERR));
+    if (reading && (!writing || s->prefer_read)) op = READ_DATA;
+    else if (writing) op = s->head ? WRITE_DATA : NOTIFY;
+    else return NULL;
+  }
+  s->retry = IDLE;
+  s->want = 0;
+  s->prefer_read = op == WRITE_DATA;
+  packet *p = s->head;
+  size_t n = op == WRITE_DATA ? p->length - p->offset : BLOCK;
+  if (n > BLOCK) n = BLOCK;
+  if (n > r->m2_limits.io_block_bytes) n = r->m2_limits.io_block_bytes;
+  size_t done = 0;
+  if (t && (op != NOTIFY || !s->notified)) {
+    uint64_t start = *budget < BLOCK ? *budget : BLOCK;
+    t->budget = start;
+    int rc;
+    if (op == HANDSHAKE) rc = mbedtls_ssl_handshake(&t->ssl);
+    else if (op == WRITE_DATA) rc = mbedtls_ssl_write(&t->ssl, p->bytes + p->offset, n);
+    else if (op == NOTIFY) rc = mbedtls_ssl_close_notify(&t->ssl);
+    else rc = mbedtls_ssl_read(&t->ssl, buf, n);
+    *budget -= start - t->budget;
+    if (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
+      if (op != READ_DATA || rc == MBEDTLS_ERR_SSL_WANT_WRITE) {
+        s->retry = op;
+        if (t->budget) s->want = rc == MBEDTLS_ERR_SSL_WANT_READ ? POLLIN : POLLOUT;
+      } else if (!t->budget) s->events |= POLLIN;
+      return NULL;
+    }
+    if (op == HANDSHAKE) {
+      if (rc || mbedtls_ssl_get_verify_result(&t->ssl)) {
+        s->error = "TLS handshake or certificate verification failed";
+        return NULL;
+      }
+      if (mbedtls_ssl_check_pending(&t->ssl)) s->events |= POLLIN;
+      return connected(r, s);
+    }
+    if (op == READ_DATA && rc == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
+      s->events |= POLLIN;
+      return NULL;
+    }
+    if (op == NOTIFY && !rc) s->notified = 1;
+    else if (op == READ_DATA && rc == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) done = 0;
+    else if (rc > 0) done = (size_t)rc;
+    else { s->error = "TLS stream error or unexpected EOF"; return NULL; }
+    if (mbedtls_ssl_check_pending(&t->ssl)) s->events |= POLLIN;
+  }
+  if (!t || op == NOTIFY) {
+    pthread_mutex_lock(&r->mutex);
+    qaplet_code code = op == NOTIFY ? qaplet_tcp_shutdown_write(tcp) :
+        op == READ_DATA ? qaplet_tcp_read(tcp, buf, n, budget, &done) :
+                          qaplet_tcp_write(tcp, p->bytes + p->offset, n, budget, &done);
+    pthread_mutex_unlock(&r->mutex);
+    if (code == QAPLET_BUSY) return NULL;
+    if (code) { s->error = "TCP stream error"; return NULL; }
+  }
+  if (op == READ_DATA) {
+    if (!done) { s->eof = 1; return "end"; }
+    *received = done;
+    return "data";
+  }
+  if (op == WRITE_DATA) {
+    p->offset += done;
+    s->queued -= done;
+    if (p->offset == p->length) pop_packet(r, s);
+    if (s->drain && !s->queued) { s->drain = 0; return "drain"; }
+  }
+  return NULL;
+}
+
+/* Detach one stream, rotate it to the tail before calling JS. A callback
+ * can request close, but only this handoff or shutdown can free a stream. */
+qaplet_code qaplet_net_handoff(qaplet_runtime *r, uint64_t *budget) {
+  uint64_t now;
+  pthread_mutex_lock(&r->mutex);
+  int measured = qaplet_clock_locked(r, &now);
+  pthread_mutex_unlock(&r->mutex);
+  if (!measured) return QAPLET_IO_ERROR;
+  stream **link = &r->net_sockets;
+  while (*link && !runnable(*link, now)) link = &(*link)->next;
+  stream *s = *link;
+  if (!s) return QAPLET_OK;
+  unsigned char buffer[BLOCK];
+  size_t received = 0;
+  const char *event = NULL;
+  if (s->eof && s->client.socket.write_shutdown) s->closing = 1;
+  if (!s->closing && now >= s->deadline) s->error = "ETIMEDOUT";
+  if (!s->closing && !s->error) event = step(r, s, budget, buffer, &received);
+  const char *error = s->error;
+  if (error) {
+    s->closing = 1;
+    s->error = NULL;
+    event = "error";
+  } else if (s->closing) event = "close";
+  *link = s->next;
+  int retire = s->closing && !error;
+  if (!retire) {
+    while (*link) link = &(*link)->next;
+    *link = s;
+    s->next = NULL;
+  }
+  if (!event) return QAPLET_OK;
+  JSContext *ctx = r->context;
+  JSValue callback = JS_DupValue(ctx, s->callback);
+  if (retire) dispose(r, s);
+  qaplet_code code = QAPLET_OK;
+  if (!r->execution_active) {
+    qaplet_execution_budget limits;
+    code = qaplet_execution_prepare(r, NULL, &limits);
+    if (!code) code = qaplet_execution_begin(r, &limits);
+    if (!code) r->module_execution = 0;
+  }
+  if (!code) code = qaplet_execution_dispatch(r);
+  if (!code) {
+    qaplet_node_checkpoint_delivery(r);
+    JSValue args[2] = {JS_NewString(ctx, event), JS_UNDEFINED};
+    if (!JS_IsException(args[0])) {
+      if (error) args[1] = JS_NewString(ctx, error);
+      else if (received) args[1] = JS_NewArrayBufferCopy(ctx, buffer, received);
+    }
+    JSValue result = JS_IsException(args[0]) || JS_IsException(args[1]) ? JS_EXCEPTION :
+                     JS_Call(ctx, callback, JS_UNDEFINED, 2, args);
+    if (JS_IsException(result)) {
+      JSValue exception = JS_GetException(ctx);
+      qaplet_execution_capture_callback_exception(r, exception);
+      JS_FreeValue(ctx, exception);
+    }
+    JS_FreeValue(ctx, result);
+    JS_FreeValue(ctx, args[0]);
+    JS_FreeValue(ctx, args[1]);
+  }
+  JS_FreeValue(ctx, callback);
+  return code;
+}
+#endif

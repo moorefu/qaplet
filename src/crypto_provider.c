@@ -4,7 +4,6 @@
 #ifdef QAPLET_PSA_PROVIDER
 #include <pthread.h>
 #include <stdint.h>
-#include <psa/crypto.h>
 
 static pthread_once_t crypto_once = PTHREAD_ONCE_INIT;
 static int init_result = -1;
@@ -18,10 +17,12 @@ int qaplet_crypto_init(void) {
   return init_result;
 }
 
-static psa_algorithm_t hash_algorithm(qaplet_crypto_hash hash) {
+psa_algorithm_t qaplet_crypto_hash_algorithm(qaplet_crypto_hash hash) {
   switch (hash) {
     case QAPLET_CRYPTO_SHA256:
       return PSA_ALG_SHA_256;
+    case QAPLET_CRYPTO_SHA384:
+      return PSA_ALG_SHA_384;
     case QAPLET_CRYPTO_SHA512:
       return PSA_ALG_SHA_512;
     default:
@@ -33,7 +34,7 @@ static const unsigned char empty = 0;
 
 int qaplet_crypto_digest(qaplet_crypto_hash hash, const void *data, size_t size,
                          unsigned char *out, size_t capacity) {
-  psa_algorithm_t alg = hash_algorithm(hash);
+  psa_algorithm_t alg = qaplet_crypto_hash_algorithm(hash);
   size_t expected = PSA_HASH_LENGTH(alg);
   size_t length = 0;
   if (!alg || !out || (!data && size) || capacity < expected ||
@@ -46,7 +47,7 @@ int qaplet_crypto_digest(qaplet_crypto_hash hash, const void *data, size_t size,
 
 int qaplet_crypto_hmac(qaplet_crypto_hash hash, const void *key, size_t key_size,
                        const void *data, size_t size, unsigned char *out, size_t capacity) {
-  psa_algorithm_t alg = hash_algorithm(hash);
+  psa_algorithm_t alg = qaplet_crypto_hash_algorithm(hash);
   size_t expected = PSA_HASH_LENGTH(alg);
   if (!alg || !out || (!data && size) || (!key && key_size) ||
       key_size > PSA_MAX_KEY_BITS / 8 || capacity < expected ||

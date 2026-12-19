@@ -33,9 +33,10 @@ static int receive(void *state, unsigned char *buf, size_t size) {
   return transport(state, buf, NULL, size);
 }
 
-static int configure(qaplet_tls *t) {
-  const qaplet_tls_exchange *x = t->exchange;
-  int rc = mbedtls_x509_crt_parse(&t->roots, x->roots, x->roots_len);
+int qaplet_tls_configure(qaplet_tls *t, const char *hostname,
+                         const unsigned char *roots, size_t roots_len) {
+  if (qaplet_crypto_init()) return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+  int rc = mbedtls_x509_crt_parse(&t->roots, roots, roots_len);
   if (rc) return rc;
   rc = mbedtls_ssl_config_defaults(&t->config, MBEDTLS_SSL_IS_CLIENT,
                                   MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
@@ -49,7 +50,7 @@ static int configure(qaplet_tls *t) {
   if (rc) return rc;
   rc = mbedtls_ssl_setup(&t->ssl, &t->config);
   if (rc) return rc;
-  rc = mbedtls_ssl_set_hostname(&t->ssl, x->hostname);
+  rc = mbedtls_ssl_set_hostname(&t->ssl, hostname);
   if (!rc) mbedtls_ssl_set_bio(&t->ssl, t, transmit, receive, NULL);
   return rc;
 }
@@ -164,7 +165,7 @@ qaplet_code qaplet_tls_run(qaplet_runtime *r, qaplet_tcp_client *client, qaplet_
     code = QAPLET_IO_ERROR;
   else t.deadline = now + x->timeout_ms * 1000000;
   pthread_mutex_unlock(&r->mutex);
-  if (!code && (qaplet_crypto_init() || (x->tls_error = configure(&t)))) code = QAPLET_IO_ERROR;
+  if (!code && (x->tls_error = qaplet_tls_configure(&t, x->hostname, x->roots, x->roots_len))) code = QAPLET_IO_ERROR;
   if (!code) {
     code = qaplet_tls_drive(r, &t);
     x->verify_flags = mbedtls_ssl_get_verify_result(&t.ssl);

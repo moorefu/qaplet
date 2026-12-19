@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: MIT
+"""Real client checks using disposable local roots and loopback-only listeners."""
+import argparse
+import contextlib
+import gzip
+import hashlib
+import http.server
+import os
+from pathlib import Path
+import shutil
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+
+from m4_tls_test import credentials, BODY
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        path = self.server.files.get(self.path)
+        if self.path == '/slow':
+            time.sleep(.4)
+            return
+        if self.path == '/invalid':
+            self.wfile.write(b'HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nxx')
+            self.close_connection = True
+            return
+        if self.path == '/chunk':
+            self.wfile.write(b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n')
+            for b in BODY:
+                self.wfile.write(b'1\r\n' + bytes([b]) + b'\r\n')
+            self.wfile.write(b'0\r\n\r\n')
+            self.close_connection = True
+            return
+        data = BODY
+        self.send_response(302 if self.path == '/to' else 200)
+        if self.path == '/to':
+            self.send_header('Location', '/hello')
+            data = b''
+        if self.path == '/gzip':
+            self.send_header('Content-Encoding', 'gzip')
+            data = gzip.compress(data)
+        self.send_header('Content-Length', str(path.stat().st_size if path else len(data)))
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        if path:
+            with path.open('rb') as source:
+                shutil.copyfileobj(source, self.wfile)
+        else:
+            self.wfile.write(data)
+
+
+@contextlib.contextmanager
+def server(work, version=None, files=None):
+    with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as srv:
+        srv.files = files or {}
+        names = []
+        if version:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ctx.maximum_version = version
+            ctx.load_cert_chain(work / 'leaf.pem', work / 'leaf.key')
+            ctx.set_alpn_protocols(['http/1.1'])
+            ctx.set_servername_callback(lambda conn, host, sslctx: names.append(host))
+            srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+        thread = threading.Thread(target=srv.serve_forever, args=(.05,))
+        thread.start()
+        try:
+            yield ('https://localhost' if version else 'http://127.0.0.1') + ':' + str(srv.server_port)
+            if version and 'localhost' not in names:
+                raise RuntimeError('Missing expected SNI')
+        finally:
+            srv.shutdown()
+            thread.join()
+
+
+def invoke(root, exe, *args, ok=True, timeout=20):
+    cmd = [] if os.name == 'nt' else ['/bin/bash']
+    start = time.monotonic()
+    p = subprocess.run([*cmd, str(exe), *args], cwd=root, capture_output=True, timeout=timeout)
+    print(exe.name, *args, p.returncode, round(time.monotonic()-start, 3),
+          p.stdout.decode(errors='replace').strip(), p.stderr.decode(errors='replace').strip(), flush=True)
+    if (p.returncode == 0) != ok:
+        raise RuntimeError('Unexpected client exit ' + str(p.returncode))
+    if not ok and b"TLS handshake or certificate verification failed" not in p.stderr:
+        raise RuntimeError("Wrong TLS failure")
+    return p.stdout
+
+
+def suite(tool, root):
+    credentials(root)
+    fixtures = ROOT / 'tests/fixtures/network'
+    for version in [None, ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3]:
+        with server(root, version) as base:
+            ca = ['issuer.pem'] if version else []
+            args = ['run', '--compat=node', fixtures / 'client.mjs', '--', base]
+            data = invoke(root, tool, *args, *ca)
+            if b'hello, Qaplet' not in data or hashlib.sha512(b'abc').hexdigest().encode() not in data:
+                raise RuntimeError('Wrong JSON or SHA-512')
+            if version:
+                invoke(root, tool, *args, 'untrusted.pem', ok=False)
+                invoke(root, tool, *args[:-1], base.replace('localhost','127.0.0.1'), *ca, ok=False)
+            invoke(root, tool, 'run', '--compat=node', ROOT / 'examples/http-client.mjs', '--', base+'/hello', *ca)
+            invoke(root, tool, 'run', '--compat=node', fixtures / 'edges.mjs', '--', base, *ca)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('tool', type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        suite(args.tool.resolve(), Path(tmp))

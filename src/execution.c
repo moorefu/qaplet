@@ -7,6 +7,9 @@
 #include "node_warnings.h"
 #include "node_checkpoints.h"
 #include "io_internal.h"
+#ifdef QAPLET_NET_SOCKET
+#include "net_socket.h"
+#endif
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -604,6 +607,10 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
     if(code){runtime->execution_code=code;qaplet_execution_checkpoint(runtime,progress,progressed);return qaplet_report_result(runtime,diagnostic,code);}
   }
   if(runtime->m2_enabled)progressed|=qaplet_io_pump(runtime,io_budget);
+#ifdef QAPLET_NET_SOCKET
+  unsigned net_steps = 0;
+  if (runtime->net_sockets) qaplet_net_probe(runtime);
+#endif
   /* Node's persistent phase owns the CHECK cutoff. Legacy retains its existing
    * per-slice immediate cutoff; public driver returns do not advance Node. */
   uint64_t immediate_cutoff = runtime->node_enabled ? 0 : runtime->timer_sequence;
@@ -670,12 +677,17 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
     int work_ready = timer_eligible && qaplet_work_ready_locked(runtime);
     int process_ready = timer_eligible && qaplet_process_pending_locked(runtime);
     int io_ready = timer_eligible && qaplet_io_ready_locked(runtime);
+    int net_ready = 0;
+#ifdef QAPLET_NET_SOCKET
+    /* Bound even zero-byte handshakes and let CHECK and timers run. */
+    net_ready = net_steps < 8 && *io_budget && qaplet_net_ready_locked(runtime);
+#endif
     pthread_mutex_unlock(&runtime->mutex);
     int timer_ready = !runtime->node_enabled && timer_eligible && qaplet_timers_pending(runtime,0,0);
     int immediate_ready = !runtime->node_enabled && timer_eligible && qaplet_timers_pending(runtime,1,immediate_cutoff);
     int event_pending=qaplet_events_pending(runtime);
     int event_ready = events < runtime->snapshot.limits.pump_events && event_pending;
-    int completion_ready=work_ready || process_ready || io_ready;
+    int completion_ready=work_ready || process_ready || io_ready || net_ready;
     if ((runtime->m2_enabled && deliveries == 32) || (!runtime->node_enabled && !timer_ready && !immediate_ready && !event_ready && !completion_ready)) {
       progress->phase = runtime->snapshot.phase;
       progress->progressed = progressed;
@@ -693,12 +705,32 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
     }
     if (selected==0) {
       unsigned provider=runtime->completion_cursor;
-      int providers[3]={work_ready,process_ready,io_ready};
-      while(!providers[provider])provider=(provider+1)%3;
+      int providers[] = {work_ready, process_ready, io_ready,
+#ifdef QAPLET_NET_SOCKET
+                         net_ready,
+#endif
+      };
+      const unsigned provider_count = sizeof(providers) / sizeof(*providers);
+      while (!providers[provider]) provider = (provider + 1) % provider_count;
+#ifdef QAPLET_NET_SOCKET
+      if (provider == 3) {
+        code = qaplet_net_handoff(runtime, io_budget);
+        if (code) {
+          runtime->execution_code = code;
+          code = qaplet_execution_checkpoint(runtime, progress, 1);
+          break;
+        }
+        ++net_steps;
+        ++deliveries;
+        progressed = runtime->ready_cursor = 1;
+        runtime->completion_cursor = 0;
+        continue;
+      }
+#endif
       unsigned completed=provider==0 ? qaplet_work_handoff(runtime,1) : provider==1 ? qaplet_process_handoff(runtime,1) : qaplet_io_handoff(runtime,1);
       if(provider==2){code=qaplet_node_warnings_checkpoint(runtime);if(code){runtime->execution_code=code;break;}}
       deliveries+=completed;
-      if (completed) { progressed=1;runtime->ready_cursor=1;runtime->completion_cursor=(provider+1)%3; }
+      if (completed) { progressed=1;runtime->ready_cursor=1;runtime->completion_cursor=(provider+1)%provider_count; }
       if (qaplet_execution_check(runtime)) break;
       continue;
     }

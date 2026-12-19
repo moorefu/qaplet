@@ -8,6 +8,7 @@
 #include "io_internal.h"
 #ifdef QAPLET_M4_TLS
 #include "tls_client.h"
+#include "net_socket.h"
 #endif
 struct qaplet_tls;
 #include <limits.h>
@@ -248,6 +249,9 @@ void qaplet_wake_locked(qaplet_runtime *runtime) {
 
 void qaplet_loop_shutdown(qaplet_runtime *runtime) {
   if (!runtime->m2_enabled) return;
+#ifdef QAPLET_NET_SOCKET
+  qaplet_net_shutdown(runtime);
+#endif
   qaplet_work_shutdown(runtime);
   qaplet_node_abort_shutdown(runtime);
   qaplet_node_timers_shutdown(runtime);
@@ -525,6 +529,9 @@ static qaplet_code drive_preflight(qaplet_runtime *runtime, uint64_t wait,
 }
 
 int qaplet_loop_referenced_locked(qaplet_runtime *runtime) {
+#ifdef QAPLET_NET_SOCKET
+  if (runtime->net_sockets) return 1;
+#endif
   return runtime->keepalive_tokens || runtime->snapshot.queue_depth ||
       qaplet_work_referenced_locked(runtime) || qaplet_node_files_waiting_closes(runtime) ||
       qaplet_process_referenced_locked(runtime) ||
@@ -632,6 +639,11 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
     if (!until_deadline) { pthread_mutex_unlock(&runtime->mutex); continue; }
     if (duration > until_deadline) duration = until_deadline;
 #ifdef QAPLET_M4_TLS
+#ifdef QAPLET_NET_SOCKET
+    uint64_t net_wait = qaplet_net_wait_locked(runtime, before);
+    if (!net_wait) { pthread_mutex_unlock(&runtime->mutex); continue; }
+    if (duration > net_wait) duration = net_wait;
+#endif
     if (tls) {
       if (tls->deadline <= before) { pthread_mutex_unlock(&runtime->mutex); continue; }
       if (duration > tls->deadline - before) duration = tls->deadline - before;
@@ -642,7 +654,12 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
     if (duration > 10000000 && qaplet_io_cancel_retry_locked(runtime)) duration = 10000000;
     int timeout = duration == UINT64_MAX ? -1 : duration / 1000000 >= INT_MAX ? INT_MAX :
       (int)(duration / 1000000 + (duration % 1000000 != 0));
-    struct pollfd local[2] = {{runtime->wake_fd[0], POLLIN, 0}};
+#ifdef QAPLET_NET_SOCKET
+    struct pollfd local[QAPLET_NET_MAX + 2];
+#else
+    struct pollfd local[2];
+#endif
+    local[0] = (struct pollfd){runtime->wake_fd[0], POLLIN, 0};
     nfds_t fd_count=0;struct pollfd *fds=qaplet_io_poll_locked(runtime,&fd_count);
     if(!fds){fds=local;fd_count=1;}
 #ifdef QAPLET_M4_TLS
@@ -658,6 +675,12 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
       fds[fd_count++] = qaplet_tcp_watch(tls->socket, tls->interest);
     }
 #endif
+#ifdef QAPLET_NET_SOCKET
+    /* Each live socket already owns a native handle, so the pool's
+     * native_handles + 1 poll slots cover all appended watches. */
+    nfds_t net_start = fd_count;
+    fd_count += qaplet_net_watch(runtime, fds + net_start);
+#endif
     increment(&runtime->wait_calls);
     if(runtime->node_enabled && runtime->execution_active)runtime->node_pause_ns=before;
     pthread_mutex_unlock(&runtime->mutex);
@@ -665,7 +688,12 @@ static qaplet_code drive(qaplet_runtime *runtime, uint64_t wait, int continuous,
     pthread_mutex_lock(&runtime->mutex);
     uint64_t after;
 #ifdef QAPLET_M4_TLS
+#ifdef QAPLET_NET_SOCKET
+    if (ready > 0) qaplet_net_observe(runtime, fds + net_start);
+    if (tls && ready > 0) tls->events = fds[net_start-1].revents;
+#else
     if (tls && ready > 0) tls->events = fds[fd_count-1].revents;
+#endif
 #endif
     int measured=qaplet_clock_locked(runtime,&after);
     if(measured)resume_node_deadline_locked(runtime,after);

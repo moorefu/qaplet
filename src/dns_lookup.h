@@ -4,11 +4,19 @@
 #include "qaplet.h"
 #include <arpa/inet.h>
 
-/* One self-contained operation payload. family is 0/4/6 on input and
- * 4/6 on success. No resolver-owned address survives the worker. */
+enum { QAPLET_DNS_MAX_ADDRESSES = 64 };
 typedef struct {
-  char host[INET6_ADDRSTRLEN], address[INET6_ADDRSTRLEN];
+  char address[INET6_ADDRSTRLEN];
+  int family;
+} qaplet_dns_address;
+
+/* WorkPool charges this entire copy. Preserve the first answer for the
+ * internal TCP client. No resolver-owned address survives the worker. */
+typedef struct {
+  char host[255], address[INET6_ADDRSTRLEN];
   int family, gai, system_error;
+  unsigned count;
+  qaplet_dns_address answers[QAPLET_DNS_MAX_ADDRESSES];
 } qaplet_dns_request;
 
 __attribute__((visibility("hidden")))

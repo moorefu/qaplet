@@ -17,11 +17,22 @@ typedef struct {
   uint64_t bytes;
 #ifdef QAPLET_PSA_PROVIDER
   psa_hash_operation_t backend;
+  size_t digest_size;
 #else
   mbedtls_sha256_context backend;
 #endif
   int active;
-} qaplet_sha256;
+} qaplet_hash;
+
+/* SHA-2 output width in bits. Only PSA supports 384 and 512. All streams
+ * share the 2^61 - 1 byte limit. Finish returns bytes written or -1. */
+int qaplet_hash_init(qaplet_hash *ctx, unsigned bits);
+int qaplet_hash_update(qaplet_hash *ctx, const void *data, size_t size);
+int qaplet_hash_finish(qaplet_hash *ctx, unsigned char *out, size_t capacity);
+void qaplet_hash_clear(qaplet_hash *ctx);
+
+/* Fixed-width adapter for QJB and other SHA-256 consumers. */
+typedef qaplet_hash qaplet_sha256;
 
 /* Return zero on success. Keep input and output separate from the context.
  * Data may be NULL for size zero. At most 2^61 - 1 bytes per stream. */

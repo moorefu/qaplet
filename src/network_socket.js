@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: MIT
+(function(bindings, dns, Buffer, EventEmitter) {
+  'use strict';
+  const defer = fn => Promise.resolve().then(fn);
+  const lookup = dns.lookup;
+  const now = performance.now.bind(performance);
+  const from = Buffer.from.bind(Buffer);
+  const limit = 65536;
+
+  function failure(code, reason) {
+    return Object.assign(new Error(String(reason)), {code});
+  }
+
+  function parse(args) {
+    const cb = typeof args[args.length - 1] === 'function' ? args.pop() : undefined;
+    const [arg, host] = args;
+    const o = typeof arg === 'object' ? {...arg} : {port:arg, host};
+    o.host = o.host ?? 'localhost';
+    o.port = Number(o.port);
+    if (!Number.isInteger(o.port) || o.port < 1 || o.port > 65535)
+      throw new RangeError('TCP port must be in 1..65535');
+    if (typeof o.host !== 'string' || !o.host || o.host.includes('\0'))
+      throw new TypeError('Invalid TCP host');
+    return [o, cb];
+  }
+
+  class Socket extends EventEmitter {
+    #id;
+    #signal;
+    #abort;
+    #cancel;
+    #paused = false;
+    #ended = false;
+    #pending = [];
+    #bytes = 0;
+    #started = false;
+    constructor() {
+      super();
+      this.connecting = false;
+      this.destroyed = false;
+    }
+    connect(...args) { return this.start(false, ...args); }
+    start(secure, ...args) {
+      const [o, cb] = parse(args);
+      if (this.#started || this.destroyed) throw new Error('Socket already used');
+      const {host, port, signal} = o;
+      const timeout = o.timeout || 30000;
+      if (!Number.isInteger(timeout) || timeout < 1 || timeout > 2147483647)
+        throw new RangeError('Invalid deadline');
+      const name = secure ? o.servername ?? host : null;
+      let pem = null;
+      if (secure) {
+        if (o.rejectUnauthorized === false || typeof name !== 'string' ||
+            !name || name.includes('\0') || !o.ca)
+          throw new TypeError('TLS requires a hostname and trusted CA');
+        pem = typeof o.ca === 'string' ? o.ca : from(o.ca).toString();
+        if (!pem || pem.includes('\0')) throw new TypeError('Invalid PEM');
+      }
+      const type = secure ? 'secureConnect' : 'connect';
+      if (cb) this.once(type, cb);
+      this.#started = this.connecting = true;
+      this.#cancel = new AbortController();
+      if (signal) {
+        this.#signal = signal;
+        this.#abort = () => this.destroy(failure('ABORT_ERR', 'Connection aborted'));
+        if (signal.aborted) { defer(this.#abort); return this; }
+        signal.addEventListener('abort', this.#abort, {once:true});
+      }
+      const deadline = now() + timeout;
+      const done = (event, data) => {
+        if (this.destroyed) return;
+        if (event === 'error') {
+          const code = /timeout|deadline|ETIMEDOUT/i.test(data) ? 'ETIMEDOUT' : 'ERR_SOCKET';
+          this.destroy(failure(code, data));
+        } else if (event === 'connect') {
+          this.connecting = false;
+          try {
+            if (this.#bytes) bindings.write(this.#id, from(Buffer.concat(this.#pending)).buffer);
+            this.#pending = [];
+            this.#bytes = 0;
+            if (this.#ended) bindings.end(this.#id);
+            if (this.#paused) bindings.pause(this.#id, true);
+          } catch (err) { this.destroy(err); return; }
+          this.emit(type);
+        } else if (event === 'data') {
+          this.emit('data', from(data));
+        } else if (event === 'close') {
+          this.#id = undefined;
+          this.destroy();
+        } else if (event === 'end') {
+          this.emit('end');
+          if (!this.destroyed && !this.#ended && !o.allowHalfOpen) this.end();
+        } else if (event === 'drain') this.emit('drain');
+      };
+      defer(() => {
+        if (this.destroyed) return;
+        const opts = {family:o.family ?? 0, all:true, timeout, signal:this.#cancel.signal};
+        lookup(host, opts, (err, rows) => {
+          if (this.destroyed) return;
+          if (err) { this.destroy(err); return; }
+          try {
+            const addr = rows.find(row => row.family === 4) ?? rows[0];
+            this.remoteAddress = addr.address;
+            this.remotePort = port;
+            const remaining = Math.ceil(deadline - now());
+            if (remaining <= 0) throw failure('ETIMEDOUT', 'Connection deadline');
+            this.#id = bindings.open(addr.address, port, name, pem, remaining, done);
+          } catch (e) { this.destroy(e); }
+        });
+      }).catch(err => this.destroy(err));
+      return this;
+    }
+    write(data) {
+      if (this.destroyed || this.#ended || !this.#started) throw new Error('Socket not writable');
+      const bytes = from(data);
+      if (!bytes.length) return true;
+      if (this.connecting) {
+        if (bytes.length + this.#bytes > limit) throw new RangeError('TCP preconnect queue full');
+        this.#pending.push(bytes);
+        this.#bytes += bytes.length;
+        return true;
+      }
+      return bindings.write(this.#id, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+    }
+    end(data) {
+      if (data !== undefined) this.write(data);
+      if (!this.destroyed && !this.#ended && !this.connecting) bindings.end(this.#id);
+      this.#ended = true;
+      return this;
+    }
+    pause() { return this.#flow(true); }
+    resume() { return this.#flow(false); }
+    #flow(paused) {
+      this.#paused = paused;
+      if (this.#id !== undefined && !this.connecting) bindings.pause(this.#id, paused);
+      return this;
+    }
+    destroy(err) {
+      if (this.destroyed) return this;
+      this.destroyed = true;
+      this.connecting = false;
+      this.#pending = [];
+      this.#signal?.removeEventListener('abort', this.#abort);
+      this.#cancel?.abort();
+      if (this.#id !== undefined) bindings.close(this.#id);
+      this.#id = undefined;
+      defer(() => {
+        if (err?.code === 'ETIMEDOUT') this.emit('timeout');
+        if (err) this.emit('error', err);
+        this.emit('close', !!err);
+      });
+      return this;
+    }
+  }
+  const connect = (...args) => new Socket().connect(...args);
+  const net = {Socket, connect, createConnection:connect};
+  const tls = {connect:(...args) => new Socket().start(true, ...args)};
+  return {net, tls};
+})

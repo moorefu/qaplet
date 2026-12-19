@@ -28,5 +28,10 @@
       "parameters": ["walk", "fs"],
       "namedExports": ["inspectSync", "extractSync"]
     }
+  ],
+  "network": [
+    {"key":"dns","params":["bindings"],"modules":{"dns":["lookup","promises"],"promises":["lookup"]}},
+    {"key":"socket","params":["bindings","dns","Buffer","EventEmitter"],"modules":{"net":["connect","createConnection","Socket"],"tls":["connect"]}},
+    {"key":"http","params":["net","tls","Buffer","URL","EventEmitter","compression"],"modules":{"http":["request","get"],"https":["request","get"]}}
   ]
 }

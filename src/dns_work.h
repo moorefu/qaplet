@@ -10,4 +10,7 @@
 __attribute__((visibility("hidden")))
 qaplet_code qaplet_dns_lookup(qaplet_runtime *, const char *, size_t, int family,
                               JSValueConst callback, uint64_t *id);
+/* Private methods for the network_dns.js factory. */
+__attribute__((visibility("hidden")))
+int qaplet_network_bind_dns(JSContext *ctx, JSValueConst bindings);
 #endif

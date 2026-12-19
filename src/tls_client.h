@@ -36,6 +36,9 @@ typedef struct qaplet_tls {
 } qaplet_tls;
 
 #pragma GCC visibility push(hidden)
+/* The stream caller owns initialized contexts and supplies NUL-terminated
+ * PEM roots. Hostname and PEM are only borrowed during configuration. */
+int qaplet_tls_configure(qaplet_tls *, const char *, const unsigned char *, size_t);
 /* Consumes an owned CONNECTING socket on valid entry, even on TLS errors. */
 qaplet_code qaplet_tls_run(qaplet_runtime *, qaplet_tcp_client *, qaplet_tls_exchange *);
 qaplet_code qaplet_tls_drive(qaplet_runtime *, qaplet_tls *);

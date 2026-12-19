@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Run with a local JSON service. The M4.1 internal transport has no Fetch
-// binding yet. A runtime with Fetch can exercise this example independently.
+// Run with the opt-in Network tool and a loopback /hello JSON service.
 import process from 'node:process';
 
 const port = Number(process.argv[2]);

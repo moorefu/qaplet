@@ -48,6 +48,12 @@ qaplet_code qaplet_tcp_connect(qaplet_tcp *, const qaplet_tcp_owner *, uint16_t 
  * different destination on a family or address mismatch. */
 qaplet_code qaplet_tcp_connect_address(qaplet_tcp *, const qaplet_tcp_owner *, int family,
                                         const char *address, size_t length, uint16_t port);
+#if defined(QAPLET_M4_TLS) && defined(QAPLET_PSA_PROVIDER) && \
+    defined(QAPLET_NODE_CRYPTO) && defined(QAPLET_TCP_M2)
+/* Numeric client path only. The original probe API stays loopback-only. */
+qaplet_code qaplet_tcp_connect_numeric(qaplet_tcp *, const qaplet_tcp_owner *,
+                                        const char *, size_t, uint16_t);
+#endif
 qaplet_code qaplet_tcp_finish(qaplet_tcp *, short revents);
 /* RESOURCE_LIMIT leaves peer NEW. If accept4 already consumed a connection
  * before low-fd relocation ran out of capacity, that connection is closed.

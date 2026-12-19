@@ -4,6 +4,7 @@
 #include "dns_lookup.h"
 #include <errno.h>
 #include <netdb.h>
+#include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,7 @@ static atomic_int calls, frees, fail_system, real_gai;
 static double owner_gai, owner_errno;
 static int expected_cancel_frees;
 static int delivered, cancelled, errors, ipv4, ipv6;
+static struct addrinfo mixed[2];
 
 int __real_getaddrinfo(const char *, const char *, const struct addrinfo *, struct addrinfo **);
 void __real_freeaddrinfo(struct addrinfo *);
@@ -25,8 +27,21 @@ void __real_freeaddrinfo(struct addrinfo *);
 int __wrap_getaddrinfo(const char *name, const char *service, const struct addrinfo *hints,
                        struct addrinfo **list) {
   CHECK(!pthread_equal(owner, pthread_self()));
-  CHECK(hints && (hints->ai_flags & AI_NUMERICHOST));
   ++calls;
+  if (!strcmp(name, "dual.example.test")) {
+    static struct sockaddr_in v4;
+    static struct sockaddr_in6 v6;
+    CHECK(hints && hints->ai_family == AF_UNSPEC && !(hints->ai_flags & AI_NUMERICHOST));
+    CHECK(inet_pton(AF_INET, "127.0.0.1", &v4.sin_addr) == 1);
+    CHECK(inet_pton(AF_INET6, "::1", &v6.sin6_addr) == 1);
+    mixed[0] = (struct addrinfo){.ai_family = AF_INET, .ai_addr = (struct sockaddr *)&v4,
+        .ai_addrlen = sizeof(v4), .ai_next = &mixed[1]};
+    mixed[1] = (struct addrinfo){.ai_family = AF_INET6, .ai_addr = (struct sockaddr *)&v6,
+        .ai_addrlen = sizeof(v6)};
+    *list = mixed;
+    return 0;
+  }
+  CHECK(hints && (hints->ai_flags & AI_NUMERICHOST));
   if (atomic_exchange(&fail_system, 0)) {
     errno = EMFILE;
     return EAI_SYSTEM;
@@ -44,7 +59,7 @@ int __wrap_getaddrinfo(const char *name, const char *service, const struct addri
 
 void __wrap_freeaddrinfo(struct addrinfo *list) {
   CHECK(!pthread_equal(owner, pthread_self()) && list);
-  __real_freeaddrinfo(list);
+  if (list != mixed) __real_freeaddrinfo(list);
   ++frees;
 }
 
@@ -261,6 +276,46 @@ static void close_pending(qaplet_runtime *runtime, int stop_first) {
   CHECK(delivered == before && calls == started + 1 && frees == released + 1);
 }
 
+static int lists;
+static JSValue receive_list(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
+  (void)self;
+  CHECK(pthread_equal(owner, pthread_self()) && argc == 2 && JS_IsNull(args[0]));
+  CHECK(number_field(ctx, args[1], "length") == 2);
+  for (unsigned i = 0; i < 2; ++i) {
+    JSValue item = JS_GetPropertyUint32(ctx, args[1], i);
+    CHECK(number_field(ctx, item, "family") == (i ? 6 : 4));
+    JSValue address = JS_GetPropertyStr(ctx, item, "address");
+    const char *text = JS_ToCString(ctx, address);
+    CHECK(text && !strcmp(text, i ? "::1" : "127.0.0.1"));
+    JS_FreeCString(ctx, text);
+    JS_FreeValue(ctx, address);
+    JS_FreeValue(ctx, item);
+  }
+  ++lists;
+  return JS_UNDEFINED;
+}
+
+static void binding_delivery(void) {
+  qaplet_runtime *runtime = create(1, 0);
+  JSContext *ctx = runtime->context;
+  JSValue bindings = JS_NewObjectProto(ctx, JS_NULL);
+  CHECK(!qaplet_network_bind_dns(ctx, bindings));
+  JSValue start = JS_GetPropertyStr(ctx, bindings, "lookup");
+  JSValue args[] = {JS_NewString(ctx, "dual.example.test"), JS_NewInt32(ctx, 0),
+                    JS_NewCFunction(ctx, receive_list, "receive_list", 2)};
+  JSValue id = JS_Call(ctx, start, JS_UNDEFINED, 3, args);
+  CHECK(JS_IsBigInt(ctx, id) && !lists);
+  JS_FreeValue(ctx, id);
+  JS_FreeValue(ctx, args[0]);
+  JS_FreeValue(ctx, args[2]);
+  JS_FreeValue(ctx, start);
+  JS_FreeValue(ctx, bindings);
+  qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
+  CHECK(qaplet_run(runtime, &drive, NULL) == QAPLET_OK && lists == 1);
+  ledger(runtime, 0);
+  finish(runtime);
+}
+
 int main(void) {
   owner = pthread_self();
   qaplet_drive_result drive = QAPLET_DRIVE_RESULT_INIT;
@@ -275,7 +330,7 @@ int main(void) {
 
   runtime = create(2, 0);
   callback = JS_NewCFunction(runtime->context, receive, "receive", 2);
-  CHECK(lookup(runtime, "localhost.", 0, callback, &id) == QAPLET_INVALID_ARGUMENT);
+  CHECK(lookup(runtime, "bad..host", 0, callback, &id) == QAPLET_INVALID_ARGUMENT);
   CHECK(lookup(runtime, "::1", 6, JS_NULL, &id) == QAPLET_INVALID_ARGUMENT);
   ledger(runtime, 0);
   uint64_t first = submit_held(runtime, callback);
@@ -317,6 +372,7 @@ int main(void) {
   close_pending(create(2, 0), 0);
   budget_recovery();
   system_error_delivery();
+  binding_delivery();
   puts("M4 DNS WorkPool and Loop: pass");
   return 0;
 }

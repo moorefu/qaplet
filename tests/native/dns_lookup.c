@@ -13,11 +13,33 @@
 int __real_getaddrinfo(const char *, const char *, const struct addrinfo *, struct addrinfo **);
 void __real_freeaddrinfo(struct addrinfo *);
 static int calls, allocated, freed, system_failure, last_error, non_loopback;
+static struct addrinfo fixture[QAPLET_DNS_MAX_ADDRESSES + 1];
+static struct sockaddr_in v4[QAPLET_DNS_MAX_ADDRESSES + 1];
+static struct sockaddr_in6 v6;
 
 int __wrap_getaddrinfo(const char *name, const char *service, const struct addrinfo *hints,
                        struct addrinfo **list) {
   ++calls;
   CHECK(name && !service && hints && hints->ai_socktype == SOCK_STREAM);
+  if (!strcmp(name, "mixed.example.test") || !strcmp(name, "many.example.test")) {
+    CHECK(!(hints->ai_flags & AI_NUMERICHOST));
+    int mixed = !strcmp(name, "mixed.example.test");
+    unsigned count = mixed ? 3 : QAPLET_DNS_MAX_ADDRESSES + 1;
+    for (unsigned i = 0; i < count; ++i) {
+      v4[i].sin_addr.s_addr = htonl(0xc0000201u + (mixed ? 0 : i));
+      fixture[i] = (struct addrinfo){.ai_family = AF_INET, .ai_addrlen = sizeof(v4[i]),
+          .ai_addr = (struct sockaddr *)&v4[i], .ai_next = i + 1 < count ? &fixture[i + 1] : NULL};
+    }
+    if (mixed) {
+      CHECK(inet_pton(AF_INET6, "2001:db8::1", &v6.sin6_addr) == 1);
+      fixture[0].ai_family = AF_INET6;
+      fixture[0].ai_addrlen = sizeof(v6);
+      fixture[0].ai_addr = (struct sockaddr *)&v6;
+    }
+    ++allocated;
+    *list = fixture;
+    return 0;
+  }
   CHECK(!!(hints->ai_flags & AI_NUMERICHOST) == !!strcmp(name, "localhost"));
   if (system_failure) {
     errno = EMFILE;
@@ -39,7 +61,7 @@ int __wrap_getaddrinfo(const char *name, const char *service, const struct addri
 
 void __wrap_freeaddrinfo(struct addrinfo *list) {
   CHECK(list && ++freed <= allocated);
-  __real_freeaddrinfo(list);
+  if (list != fixture) __real_freeaddrinfo(list);
 }
 
 static void lookup(const char *name, int family, int expected, const char *address) {
@@ -66,7 +88,9 @@ int main(void) {
   CHECK(qaplet_dns_prepare(&request, NULL, 1, 0) == QAPLET_INVALID_ARGUMENT);
   CHECK(qaplet_dns_prepare(&request, "", 0, 0) == QAPLET_INVALID_ARGUMENT);
   CHECK(qaplet_dns_prepare(&request, "localhost\0x", 11, 0) == QAPLET_INVALID_ARGUMENT);
-  CHECK(qaplet_dns_prepare(&request, "localhost.", 10, 0) == QAPLET_INVALID_ARGUMENT);
+  CHECK(qaplet_dns_prepare(&request, "localhost.", 10, 0) == QAPLET_OK);
+  CHECK(qaplet_dns_prepare(&request, "bad..host", 9, 0) == QAPLET_INVALID_ARGUMENT);
+  CHECK(qaplet_dns_prepare(&request, "bad host", 8, 0) == QAPLET_INVALID_ARGUMENT);
   CHECK(qaplet_dns_prepare(&request, "127.0.0.999", 11, 0) == QAPLET_INVALID_ARGUMENT);
   CHECK(qaplet_dns_prepare(&request, "127.0.0.1", 9, 5) == QAPLET_INVALID_ARGUMENT);
   CHECK(qaplet_dns_prepare(&request, "::1", SIZE_MAX, 6) == QAPLET_VALUE_TOO_LARGE);
@@ -89,6 +113,20 @@ int main(void) {
   qaplet_dns_resolve(&request);
   CHECK(!last_error && request.gai == EAI_NONAME && !request.address[0] && !request.family);
   CHECK(calls == 6 && allocated == 4 && freed == 4);
+  const char *mixed = "mixed.example.test";
+  lookup(mixed, 0, 6, "2001:db8::1");
+  CHECK(qaplet_dns_prepare(&request, mixed, strlen(mixed), 0) == QAPLET_OK);
+  qaplet_dns_resolve(&request);
+  CHECK(!request.gai && request.count == 2);
+  CHECK(request.answers[0].family == 6 && !strcmp(request.answers[0].address, "2001:db8::1"));
+  CHECK(request.answers[1].family == 4 && !strcmp(request.answers[1].address, "192.0.2.1"));
+  lookup(mixed, 4, 4, "192.0.2.1");
+  lookup(mixed, 6, 6, "2001:db8::1");
+  const char *many = "many.example.test";
+  CHECK(qaplet_dns_prepare(&request, many, strlen(many), 0) == QAPLET_OK);
+  qaplet_dns_resolve(&request);
+  CHECK(request.gai == EAI_SYSTEM && request.system_error == EOVERFLOW);
+  CHECK(!request.count && !request.family && !request.address[0] && allocated == freed);
   puts("M4 DNS local lookup: pass");
   return 0;
 }

@@ -6,6 +6,10 @@
 #ifdef QAPLET_NODE_CRYPTO
 #include "builtin_factory.h"
 #endif
+#if defined(QAPLET_M4_TLS) && defined(QAPLET_PSA_PROVIDER) && \
+    defined(QAPLET_NODE_CRYPTO) && defined(QAPLET_TCP_M2)
+#define QAPLET_NET_SOCKET 1
+#endif
 #include "node_execution.h"
 #include <pthread.h>
 #include <stdatomic.h>
@@ -42,6 +46,10 @@ struct qaplet_runtime {
   qaplet_work_snapshot work_snapshot;
   uint64_t operations_current, operations_peak, operation_data_current, operation_data_peak;
   qaplet_io_pool *io_pool;
+#ifdef QAPLET_NET_SOCKET
+  struct qaplet_net_socket *net_sockets;
+  uint32_t net_last_id;
+#endif
   void *js_processes, *js_io_endpoints, *js_io_tasks;
   int bridge_active;
   int (*process_js_deliver)(qaplet_runtime *, const qaplet_process *);
@@ -148,6 +156,9 @@ struct qaplet_runtime {
   JSValue node_url_can_parse_service;
 #ifdef QAPLET_NODE_CRYPTO
   builtin_slot node_crypto;
+#ifdef QAPLET_M4_TLS
+  builtin_slot network_slots[3];
+#endif
 #ifdef QAPLET_INSTALLER
   builtin_slot installer[3];
   int archive_busy;

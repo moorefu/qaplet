@@ -123,7 +123,25 @@ def add_installer_capabilities(matrix):
           "Windows extraction does not restore POSIX executable bits.", platform="win-x64")
 
 
-def crypto_headers(work, *, installer=False):
+def add_network_capabilities(matrix):
+    import capabilities
+    case = "network-client"
+    matrix["cases"].append(dict(id=case, source="tests/fixtures/network/client.mjs",
+                                seam="Opt-in local client, explicit PEM trust, bounded HTTP/1.1"))
+    for module in matrix["builtins"]:
+        key = module["id"]
+        if key not in capabilities.NETWORK_MODULES:
+            continue
+        module.update(registered=True, provider="network")
+        matrix["entries"].append(dict(
+            id="m4-" + key[5:].replace("/", "-"), module=key, dimension="module", path="",
+            modes=["node"], profiles=[matrix["profile"]], platforms=["all"],
+            status="partial", execution="not_run", shape="module", callable=False,
+            declaration="", cases=[case], evidence=[],
+            difference="Experimental network client subset. Explicit PEM trust for TLS. No server APIs."))
+
+
+def crypto_headers(work, *, installer=False, m4=False):
     """Generate a separate portable capability identity. The SDK stays unchanged."""
     import capabilities
     matrix = json.loads((ROOT / "compat/matrix.json").read_bytes())
@@ -135,12 +153,17 @@ def crypto_headers(work, *, installer=False):
             modes=["node"], profiles=["qaplet-node-initial"], platforms=["all"],
             status="partial", execution="not_run", shape=shape, callable=shape == "function",
             declaration=declaration, cases=["crypto-stream", "crypto-vectors", "crypto-subset"], evidence=[],
-            difference="Portable opt-in only. SHA-256, UTF-8 strings, Buffer or Uint8Array input, hex or Buffer output. "
+            difference=("Network build SHA-256/384/512. " if m4 else "Portable opt-in SHA-256. ") +
+                       "UTF-8 strings, Buffer or Uint8Array input, hex or Buffer output. "
                        "Detached views rejected. After digest, TypeError instead of Node Error."))
     if installer:
         add_installer_capabilities(matrix)
+    if m4:
+        from embed_builtins import network_header
+        network_header(work / "network_source.h")
+        add_network_capabilities(matrix)
     raw = json.dumps(matrix, ensure_ascii=True, separators=(",", ":")).encode()
-    generated = capabilities.outputs(capabilities.validate(matrix, node_crypto=True, installer=installer), raw)
+    generated = capabilities.outputs(capabilities.validate(matrix, node_crypto=True, installer=installer, m4=m4), raw)
     (work / "matrix.json").write_bytes(raw)
     for header in ("capabilities_generated.h", "version_generated.h"):
         (work / header).write_bytes(generated["src/" + header].encode())
@@ -179,7 +202,7 @@ def check_factory(report, logs, compiler, flags, archive, work, env, output, lib
 
 
 def build(output, *, node_crypto=False, check_builtins=False, installer=False, m4=False):
-    node_crypto = node_crypto or installer
+    node_crypto = node_crypto or installer or m4
     if check_builtins and not node_crypto:
         raise ValueError("--check-builtins requires --node-crypto")
     import crypto_sha256
@@ -223,7 +246,7 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, m
                        ("qjb_build.c", "qjb_pack.c", "qjb_npm.c", "qjb_dependencies.c", "qjb_index.c", "qjb_mount.c", "qjb_app.c", "qjb_verify.c", "crypto_sha256.c"))
         version = []
         if node_crypto:
-            crypto_headers(work, installer=installer)
+            crypto_headers(work, installer=installer, m4=m4)
             shutil.copyfile(work / "node-crypto.d.ts", output / "node-crypto.d.ts")
             shutil.copyfile(work / "matrix.json", output / "matrix.json")
             version = ["-include", str(work / "version_generated.h")]
@@ -243,7 +266,7 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, m
         if m4:
             sources.extend(ROOT / "src" / name for name in
                            ("crypto_provider.c", "tcp_transport.c", "tcp_client.c", "dns_lookup.c",
-                            "dns_work.c", "tls_client.c", "http_response.c"))
+                            "dns_work.c", "tls_client.c", "http_response.c", "network.c", "net_socket.c"))
         else:
             sources.extend(vendor / name for name in ("sha256.c", "zeroize.c", "notice.c"))
         objects = []
@@ -323,7 +346,7 @@ def main():
         producer.add_argument("--check-builtins", action="store_true",
                               help="Link and run the private --node-crypto factory test separately")
         producer.add_argument("-o", "--output", type=Path, required=True, help="New output directory")
-        producer.add_argument("--m4-provider", action="store_true", help="Opt in to the private M4 candidate and TLS probe")
+        producer.add_argument("--m4-provider", action="store_true", help="Include experimental network clients, Node crypto and a separate TLS probe")
     compiler = commands.add_parser("compile", help="Embed into the supplied trusted app-host.com")
     compiler.add_argument("package", type=Path)
     compiler.add_argument("--host", type=Path, required=True)

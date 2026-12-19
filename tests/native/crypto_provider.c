@@ -22,6 +22,13 @@ static int matches(const unsigned char *bytes, size_t size, const char *hex) {
 static const char abc256[] =
     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
+static const char abc384[] =
+    "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed"
+    "8086072ba1e7cc2358baeca134c825a7";
+static const char abc512[] =
+    "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"
+    "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+
 static void *initialize(void *arg) {
   unsigned char out[32];
   if (qaplet_crypto_init() ||
@@ -70,18 +77,65 @@ static int check_stream(void) {
   return 0;
 }
 
+static int check_hash(qaplet_crypto_hash algorithm, size_t size, const char *abc) {
+  qaplet_hash ctx;
+  unsigned char out[65], expected[64], input[257];
+  memset(&ctx, 0xa5, sizeof(ctx));
+  memset(out, 0xa5, sizeof(out));
+  CHECK(!qaplet_hash_init(&ctx, algorithm));
+  CHECK(!qaplet_hash_update(&ctx, "a", 1));
+  CHECK(!qaplet_hash_update(&ctx, NULL, 0));
+  CHECK(!qaplet_hash_update(&ctx, "bc", 2));
+  CHECK(qaplet_hash_finish(&ctx, out, sizeof(out)) == (int)size);
+  CHECK(matches(out, size, abc) && out[size] == 0xa5);
+  CHECK(!ctx.active && !ctx.bytes && !ctx.digest_size);
+  CHECK(qaplet_hash_finish(&ctx, out, size) == -1);
+  CHECK(qaplet_hash_update(&ctx, NULL, 0) == -1);
+
+  /* Exercise empty input, both sides of SHA-512 padding and block splits. */
+  for (size_t i = 0; i < sizeof(input); ++i) input[i] = (unsigned char)i;
+  const size_t lengths[] = {0, 111, 112, 127, 128, 129, 257};
+  for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); ++i) {
+    CHECK(!qaplet_crypto_digest(algorithm, input, lengths[i], expected, size));
+    CHECK(!qaplet_hash_init(&ctx, algorithm));
+    for (size_t j = 0; j < lengths[i]; ++j)
+      CHECK(!qaplet_hash_update(&ctx, input + j, 1));
+    CHECK(qaplet_hash_finish(&ctx, out, size) == (int)size);
+    CHECK(!memcmp(out, expected, size));
+  }
+
+  CHECK(!qaplet_hash_init(&ctx, algorithm));
+  CHECK(qaplet_hash_finish(&ctx, out, size - 1) == -1);
+  CHECK(!ctx.active && !ctx.digest_size);
+  CHECK(!qaplet_hash_init(&ctx, algorithm));
+  CHECK(qaplet_hash_update(&ctx, NULL, 1) == -1);
+  CHECK(!ctx.active && !ctx.digest_size);
+  CHECK(qaplet_hash_finish(&ctx, out, size) == -1);
+  CHECK(!qaplet_hash_init(&ctx, algorithm));
+  CHECK(!qaplet_hash_update(&ctx, input, sizeof(input)));
+  qaplet_hash_clear(&ctx);
+  qaplet_hash_clear(&ctx);
+  CHECK(!ctx.active && !ctx.bytes && !ctx.digest_size);
+  CHECK(qaplet_hash_finish(&ctx, out, size) == -1);
+  return 0;
+}
+
 static int check_vectors(void) {
   unsigned char out[64], key[131];
   CHECK(!qaplet_crypto_digest(QAPLET_CRYPTO_SHA256, NULL, 0, out, 32));
   CHECK(matches(out, 32, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+  CHECK(!qaplet_crypto_digest(QAPLET_CRYPTO_SHA384, "abc", 3, out, 48));
+  CHECK(matches(out, 48, abc384));
   CHECK(!qaplet_crypto_digest(QAPLET_CRYPTO_SHA512, "abc", 3, out, 64));
-  CHECK(matches(out, 64, "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"
-                         "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"));
+  CHECK(matches(out, 64, abc512));
 
   /* RFC 4231, cases 1 and 6. */
   memset(key, 0x0b, 20);
   CHECK(!qaplet_crypto_hmac(QAPLET_CRYPTO_SHA256, key, 20, "Hi There", 8, out, 32));
   CHECK(matches(out, 32, "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"));
+  CHECK(!qaplet_crypto_hmac(QAPLET_CRYPTO_SHA384, key, 20, "Hi There", 8, out, 48));
+  CHECK(matches(out, 48, "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59c"
+                         "faea9ea9076ede7f4af152e8b2fa9cb6"));
   CHECK(!qaplet_crypto_hmac(QAPLET_CRYPTO_SHA512, key, 20, "Hi There", 8, out, 64));
   CHECK(matches(out, 64, "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cde"
                          "daa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"));
@@ -99,6 +153,10 @@ static int check_vectors(void) {
 
 static int check_errors(void) {
   unsigned char out[64];
+  qaplet_hash ctx;
+  CHECK(qaplet_hash_init(&ctx, 224) == -1);
+  CHECK(!ctx.active && !ctx.digest_size);
+  qaplet_hash_clear(&ctx);
   CHECK(qaplet_crypto_digest((qaplet_crypto_hash)99, "x", 1, out, 64) == -1);
   CHECK(qaplet_crypto_digest(QAPLET_CRYPTO_SHA256, NULL, 1, out, 32) == -1);
   CHECK(qaplet_crypto_digest(QAPLET_CRYPTO_SHA512, "x", 1, out, 63) == -1);
@@ -129,6 +187,10 @@ static int check_random(void) {
 }
 
 int main(void) {
-  return check_init() || check_stream() || check_vectors() || check_errors() || check_random();
+  return check_init() || check_stream() ||
+         check_hash(QAPLET_CRYPTO_SHA256, 32, abc256) ||
+         check_hash(QAPLET_CRYPTO_SHA384, 48, abc384) ||
+         check_hash(QAPLET_CRYPTO_SHA512, 64, abc512) ||
+         check_vectors() || check_errors() || check_random();
 }
 #endif

@@ -109,7 +109,7 @@ static struct sockaddr_in loopback(uint16_t port) {
 }
 
 static qaplet_code acquire(qaplet_tcp *s, const qaplet_tcp_owner *owner,
-                           qaplet_tcp_state state, int listener) {
+                           qaplet_tcp_state state, int listener, int family) {
   if (!s || !owner || !owner->room || !owner->acquired || !owner->retired || !owner->block_bytes)
     return QAPLET_INVALID_ARGUMENT;
   if (s->state != QAPLET_TCP_NEW) return QAPLET_BAD_STATE;
@@ -119,7 +119,7 @@ static qaplet_code acquire(qaplet_tcp *s, const qaplet_tcp_owner *owner,
   struct sockaddr_in remote;
   socklen_t size = sizeof(remote);
   int flags = SOCK_NONBLOCK | SOCK_CLOEXEC;
-  int fd = listener < 0 ? socket(AF_INET, SOCK_STREAM | flags, 0)
+  int fd = listener < 0 ? socket(family, SOCK_STREAM | flags, 0)
                         : accept4(listener, (void *)&remote, &size, flags);
   if (fd < 0) {
     int error = errno;
@@ -156,7 +156,7 @@ static qaplet_code acquire(qaplet_tcp *s, const qaplet_tcp_owner *owner,
 }
 
 qaplet_code qaplet_tcp_listen(qaplet_tcp *s, const qaplet_tcp_owner *owner) {
-  qaplet_code code = acquire(s, owner, QAPLET_TCP_LISTENING, -1);
+  qaplet_code code = acquire(s, owner, QAPLET_TCP_LISTENING, -1, AF_INET);
   if (code) return code;
   struct sockaddr_in local = loopback(0);
   socklen_t size = sizeof(local);
@@ -170,7 +170,7 @@ qaplet_code qaplet_tcp_listen(qaplet_tcp *s, const qaplet_tcp_owner *owner) {
 qaplet_code qaplet_tcp_accept(const qaplet_tcp *listener, qaplet_tcp *peer) {
   if (!listener) return QAPLET_INVALID_ARGUMENT;
   if (listener->state != QAPLET_TCP_LISTENING) return QAPLET_BAD_STATE;
-  return acquire(peer, listener->owner, QAPLET_TCP_CONNECTED, listener->fd);
+  return acquire(peer, listener->owner, QAPLET_TCP_CONNECTED, listener->fd, AF_INET);
 }
 
 qaplet_code qaplet_tcp_connect(qaplet_tcp *s, const qaplet_tcp_owner *owner, uint16_t port) {
@@ -190,7 +190,7 @@ qaplet_code qaplet_tcp_connect_address(qaplet_tcp *s, const qaplet_tcp_owner *ow
   if (inet_pton(AF_INET, text, &remote.sin_addr) != 1) return QAPLET_INVALID_ARGUMENT;
   if (remote.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) return QAPLET_UNSUPPORTED;
 
-  qaplet_code code = acquire(s, owner, QAPLET_TCP_CONNECTING, -1);
+  qaplet_code code = acquire(s, owner, QAPLET_TCP_CONNECTING, -1, AF_INET);
   if (code) return code;
   /* A retryable I/O error is not evidence of an outstanding connect.
    * Even immediate success goes through the same completion gate. */
@@ -198,6 +198,27 @@ qaplet_code qaplet_tcp_connect_address(qaplet_tcp *s, const qaplet_tcp_owner *ow
     return fail(s, errno);
   return QAPLET_OK;
 }
+
+#ifdef QAPLET_NET_SOCKET
+qaplet_code qaplet_tcp_connect_numeric(qaplet_tcp *s, const qaplet_tcp_owner *owner,
+                                        const char *address, size_t length, uint16_t port) {
+  char text[INET6_ADDRSTRLEN] = {0};
+  if (!port || !address || !length || length >= sizeof(text) || memchr(address, 0, length))
+    return QAPLET_INVALID_ARGUMENT;
+  memcpy(text, address, length);
+  struct sockaddr_in v4 = {.sin_family = AF_INET, .sin_port = htons(port)};
+  struct sockaddr_in6 v6 = {.sin6_family = AF_INET6, .sin6_port = htons(port)};
+  int ipv6 = strchr(text, ':') != NULL;
+  int family = ipv6 ? AF_INET6 : AF_INET;
+  if (inet_pton(family, text, ipv6 ? (void *)&v6.sin6_addr : (void *)&v4.sin_addr) != 1)
+    return QAPLET_INVALID_ARGUMENT;
+  qaplet_code code = acquire(s, owner, QAPLET_TCP_CONNECTING, -1, family);
+  if (code) return code;
+  if (connect(s->fd, ipv6 ? (void *)&v6 : (void *)&v4, ipv6 ? sizeof(v6) : sizeof(v4)) &&
+      errno != EINPROGRESS) return fail(s, errno);
+  return QAPLET_OK;
+}
+#endif
 
 qaplet_code qaplet_tcp_finish(qaplet_tcp *s, short revents) {
   if (!s) return QAPLET_INVALID_ARGUMENT;
