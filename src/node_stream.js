@@ -411,7 +411,7 @@
       if (!this.#state.destroyed) this.#maybeFinish();
       // A synchronous batch already owns callbacks ahead of the queued
       // failures and end callback. Let its last delivery abandon the tail.
-      else if (!synchronous || this.#pendingCallbacks === this.#queue.length)
+      else if (this.#pendingCallbacks === this.#queue.length)
         this.#abandonQueued();
     }
 
@@ -429,8 +429,11 @@
             this.#finalizing = false;
             if (this.#state.destroyed) { this.#retireIfClosed(); return; }
             if (error) {
-              this.#finishCallbacks(error);
-              this.#fail(error, synchronous);
+              // An async completion can flush synchronous successors before
+              // their callbacks run. In that case the normal failure path
+              // settles end after their checkpoint, before error and close.
+              if (!this.#pendingCallbacks) this.#finishCallbacks(error);
+              this.#fail(error, synchronous || this.#pendingCallbacks > 0);
             } else this.#prefinish();
           };
           try { this._final(complete); }

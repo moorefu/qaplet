@@ -147,6 +147,12 @@ def suite(tool, root):
                     '-CAkey', 'issuer.key', '-set_serial', '2', '-out', 'expired.pem',
                     '-days', '-1', '-extfile', 'ext'], cwd=root, check=True, capture_output=True)
     fixtures = ROOT / 'tests/fixtures/network'
+    # Embedded Network includes the compatibility factory even without Installer.
+    for fixture, last in (('compat.mjs', b'ordered destroy'),
+                          ('codec-order.mjs', b'0+,1+,2+,3+,4+,5+,end-,error,close')):
+        lines = invoke(root, tool, 'run', '--compat=node', fixtures / fixture).splitlines()
+        if not lines or lines[-1] != last:
+            raise RuntimeError('Missing codec completion for ' + fixture)
     for name, receipt in [('read-ownership', b'read ownership ok'), ('clone-event', b'request and event ok')]:
         result = invoke(root, tool, 'run', '--compat=node', fixtures / (name + '.mjs'))
         if result.strip() != receipt:
