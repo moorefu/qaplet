@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Read owner counters from matching manual m41/layers profile runs."""
 import csv
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -24,7 +25,22 @@ def read(directory):
     return rows
 
 
-def compare(old, new):
+def identity(directory, profile):
+    meta = json.loads((directory / "meta.json").read_bytes())
+    tool = profile / "qaplet-one.com"
+    if hashlib.sha256(tool.read_bytes()).hexdigest() != meta["qaplet_sha256"]:
+        raise ValueError("profile binary mismatch")
+    hashes = json.loads((profile / "instrumented.json").read_bytes())
+    # net_socket.c is the treatment. Other instrumented units must match.
+    if len(hashes.pop("net_socket.c")) != 2 or len(hashes) != 6:
+        raise ValueError("incomplete profile")
+    workload = {k: meta["args"][k] for k in ("warmup", "repeats", "layers", "sizes", "counts", "timeout")}
+    return workload, hashes, meta["sources"], meta["versions"], meta["platform"]
+
+
+def compare(old, new, before_profile, after_profile):
+    if identity(old, before_profile) != identity(new, after_profile):
+        raise ValueError("collection settings, platform or instrumentation differ")
     baseline, candidate = read(old), read(new)
     if baseline.keys() != candidate.keys():
         raise ValueError("different workload sets")

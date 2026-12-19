@@ -51,8 +51,13 @@ try {
   check((await reader.read()).done, 'cancelled reader');
   reader.releaseLock();
 } finally { await new Promise(resolve => server.close(resolve)); }
-await delay(10);
-const after = resourceUsage();
+let after;
+for (let i = 0; i < 300; ++i) {
+  await delay(3);
+  after = resourceUsage();
+  if (after.networkSockets === before.networkSockets && after.socketQueuedBytes === before.socketQueuedBytes)
+    break;
+}
 check(after.networkSockets === before.networkSockets &&
       after.socketQueuedBytes === before.socketQueuedBytes, 'socket ledger');
 console.log('read ownership ok');

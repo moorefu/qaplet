@@ -39,4 +39,19 @@ check(observed === event && event instanceof Event && event.data === data &&
       event.origin === 'https://localhost' && event.lastEventId === '17' &&
       event.source === null && event.ports.length === 0, 'message fields');
 rejects(() => new MessageEvent('message', {ports:[{}]}), 'ports');
+// Buffered network input keeps its original cancellation policy even after EOF.
+const http = await import('node:http');
+const server = http.createServer((req, res) => res.end('incoming'));
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+try {
+  const cancel = new AbortController();
+  const res = await fetch('http://127.0.0.1:' + server.address().port, {signal:cancel.signal});
+  const wrapped = new Request(url, {method:'POST', body:res.body});
+  for (let i = 0; i < 300 && !wrapped.body.done; ++i)
+    await new Promise(resolve => setTimeout(resolve, 3));
+  check(wrapped.body.done, 'response EOF');
+  cancel.abort();
+  rejects(() => wrapped.clone(), 'aborted buffered response');
+  check(await wrapped.text().then(() => false, () => true), 'abort lost');
+} finally { await new Promise(resolve => server.close(resolve)); }
 console.log('request and event ok');
