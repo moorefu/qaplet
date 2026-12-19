@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+import {randomBytes} from 'node:crypto';
+import {METHODS} from 'node:http';
+import a from 'node:assert';
+import strict, {strictEqual} from 'node:assert/strict';
+import * as z from 'node:zlib';
+import {Buffer} from 'node:buffer';
+import {parse, stringify} from 'node:querystring';
+import {deprecate} from 'node:util';
+import {log} from 'node:console';
+import {pipeline} from 'node:stream/promises';
+import {Readable, Writable} from 'node:stream';
+
+function source(chunks) {
+  let i = 0;
+  return new Readable({read() { this.push(i < chunks.length ? chunks[i++] : null); }});
+}
+function rejectsSync(fn) {
+  let failed = false;
+  try { fn(); } catch { failed = true; }
+  if (!failed) throw Error('expected rejection');
+}
+strictEqual(randomBytes(0).length, 0);
+strictEqual(randomBytes(16).length, 16);
+strictEqual(METHODS.includes('GET'), true);
+a.equal(1, '1');
+rejectsSync(() => strict.equal(1, '1'));
+rejectsSync(() => a.notStrictEqual(NaN, NaN));
+strictEqual(a.strict, strict);
+strictEqual(typeof deprecate, 'function');
+const params = parse('q=a+b&q=c&__proto__=plain');
+strictEqual(Object.getPrototypeOf(params), null);
+strictEqual(params.__proto__, 'plain');
+strictEqual(stringify(params), 'q=a%20b&q=c&__proto__=plain');
+const b = Buffer.alloc(66000, 42).subarray(11, 65000);
+for (const [enc,dec] of [['gzip','gunzip'], ['deflate','inflate'], ['deflateRaw','inflateRaw']]) {
+  const compressed = z[enc + 'Sync'](b);
+  const decode = z[dec + 'Sync'];
+  strictEqual(Buffer.compare(b, decode(compressed)), 0);
+  rejectsSync(() => decode(compressed, {maxOutputLength:32}));
+  rejectsSync(() => decode(compressed.subarray(0, compressed.length - 3)));
+  const make = name => z['create' + name[0].toUpperCase() + name.slice(1)]();
+  let received = [];
+  await pipeline(source([b.subarray(0,129), b.subarray(129)]), make(enc), make(dec),
+    new Writable({highWaterMark:1, write(chunk, _, next) { received.push(chunk); setTimeout(next, 1); }}));
+  strictEqual(Buffer.compare(Buffer.concat(received), b), 0);
+  const broken = make(dec);
+  let failed = false;
+  try {
+    await pipeline(source([compressed.subarray(0, 3)]), broken,
+      new Writable({write(chunk, _, next) { next(); }}));
+  } catch { failed = true; }
+  strictEqual(failed, true);
+  strictEqual(broken.destroyed, true);
+  log(enc, 'ok');
+}
+
+const writer = z.createDeflateRaw();
+const chunks = [];
+writer.on('data', b => chunks.push(b));
+writer.write('first');
+await new Promise((resolve, reject) => {
+  writer.once('error', reject);
+  writer.flush(z.constants.Z_SYNC_FLUSH, e => e ? reject(e) : resolve());
+});
+strictEqual(chunks.length > 0, true);
+await new Promise((resolve, reject) => {
+  writer.once('error', reject);
+  writer.once('end', resolve);
+  writer.end('second');
+});
+strictEqual(z.inflateRawSync(Buffer.concat(chunks)).toString(), 'firstsecond');
+log('sync flush ok');

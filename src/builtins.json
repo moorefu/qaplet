@@ -32,8 +32,8 @@
   "network": [
     {"key":"dns","params":["bindings"],"modules":{"dns":["lookup","promises"],"promises":["lookup"]}},
     {"key":"socket","params":["bindings","dns","Buffer","EventEmitter"],"modules":{"net":["connect","createConnection","Socket","Server","createServer"],"tls":["connect","createCABundle"]}},
-    {"key":"http","params":["net","tls","Buffer","URL","EventEmitter","compression","renewIdle"],"modules":{"http":["request","get","Agent","createServer","ServerResponse"],"https":["request","get","Agent"]}},
+    {"key":"http","params":["net","tls","Buffer","URL","EventEmitter","compression","renewIdle"],"modules":{"http":["METHODS","request","get","Agent","createServer","ServerResponse"],"https":["request","get","Agent"]}},
     {"key":"ws","params":["wsPrimitive","net","tls","Buffer","URL","EventEmitter"],"modules":{}},
-    {"key":"compat","params":["compression","Buffer","stream","util","process"],"modules":{"assert":["ok","fail","equal","notEqual","strictEqual","notStrictEqual","AssertionError","strict"],"strictAssert":["ok","fail","equal","notEqual","strictEqual","notStrictEqual","AssertionError","strict"],"zlib":["gzipSync","gunzipSync","deflateSync","inflateSync","deflateRawSync","inflateRawSync","createGzip","createGunzip","createDeflate","createInflate","createDeflateRaw","createInflateRaw","constants"],"console":["log","warn","error","info","debug"],"querystring":["parse","stringify","escape","unescape","decode","encode"]}}
+    {"key":"compat","params":["compression","Buffer","stream","util","process","crypto","entropy"],"modules":{"assert":["ok","fail","equal","notEqual","strictEqual","notStrictEqual","AssertionError","strict"],"strictAssert":["ok","fail","equal","notEqual","strictEqual","notStrictEqual","AssertionError","strict"],"zlib":["gzipSync","gunzipSync","deflateSync","inflateSync","deflateRawSync","inflateRawSync","createGzip","createGunzip","createDeflate","createInflate","createDeflateRaw","createInflateRaw","constants"],"console":["log","warn","error","info","debug"],"querystring":["parse","stringify","escape","unescape","decode","encode"]}}
   ]
 }

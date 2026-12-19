@@ -173,7 +173,7 @@ static const builtin_factory install_fs_factory = {
   "qaplet:fs", "<qaplet:fs>", install_fs_source, sizeof install_fs_source - 1,
   install_fs_args, 9, install_fs_exports, 9
 };
-/* src/install_codec.js | 4800 bytes | a1601d63beba8c64520848b24cf034ca17781be3f048dc1435e442fd179ad24a */
+/* src/install_codec.js | 4857 bytes | f366279d250c68b622fb64d021c0f14441fac7598526e38575db3044147b02c4 */
 static const char install_codec_source[] =
   "// SPDX-License-Identifier: MIT\012"
   "((create, process, close, fs, Buffer) => {\012"
@@ -238,7 +238,7 @@ static const char install_codec_source[] =
   "            check();\012"
   "          }\012"
   "          if (done) break;\012"
-  "        } while (finish || offset < length);\012"
+  "        } while (finish !== false || offset < length);\012"
   "      } catch (error) {\012"
   "        dispose();\012"
   "        throw error;\012"
@@ -249,6 +249,7 @@ static const char install_codec_source[] =
   "    }\012"
   "    return {\012"
   "      process(chunk, emit) { run(chunk, emit, false); },\012"
+  "      flush(emit) { run(empty, emit, null); },\012"
   "      finish(emit) { run(empty, emit, true); },\012"
   "      close: dispose\012"
   "    };\012"

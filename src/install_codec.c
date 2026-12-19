@@ -110,6 +110,10 @@ const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_
   size_t n = length < BLOCK ? length : BLOCK;
   size_t cap = s->output_left < BLOCK ? s->output_left + 1 : BLOCK;
   size_t read = 0, written = 0;
+  /* A sync flush drains pending deflate output without ending the stream.
+   * Completion here means only that this flush has drained. */
+  int flush = finish == 2;
+  if (flush && (!encoding(s->mode) || s->ended)) return "Invalid codec flush";
   if (!s->ended && (n || finish)) {
 #ifndef QAPLET_GZIP_ONLY
     if (s->mode == XZ) {
@@ -135,7 +139,7 @@ const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_
       z->avail_in = n;
       z->next_out = s->output;
       z->avail_out = cap;
-      int action = finish ? Z_FINISH : Z_NO_FLUSH;
+      int action = flush ? Z_SYNC_FLUSH : finish ? Z_FINISH : Z_NO_FLUSH;
       int status = encoding(s->mode) ? deflate(z, action) : inflate(z, action);
       z->next_in = NULL;
       read = n - z->avail_in;
@@ -145,7 +149,7 @@ const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_
         return s->mode >= Z_WRAP ? "Deflate processing failed" : "Gzip processing failed";
       s->ended = status == Z_STREAM_END;
     }
-    if (!read && !written && !s->ended)
+    if (!read && !written && !s->ended && !flush)
       return "Truncated or stalled codec stream";
   }
   if (s->ended && read != length) return "Trailing codec data";
@@ -155,7 +159,7 @@ const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_
   *consumed = read;
   *output = s->output;
   *produced = written;
-  *done = s->ended;
+  *done = s->ended || (flush && written < cap);
   s->failed = 0;
   return NULL;
 }
@@ -222,7 +226,7 @@ fail:
 JSValue install_codec_process(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
   int64_t offset;
   if (argc != 4 || !JS_IsNumber(argv[2]) || JS_ToInt64(c, &offset, argv[2]) ||
-      offset < 0 || !JS_IsBool(argv[3]))
+      offset < 0 || (!JS_IsBool(argv[3]) && !JS_IsNull(argv[3])))
     return JS_ThrowTypeError(c, "Invalid codec step");
   install_decoder *s = JS_GetOpaque2(c, argv[0], codec_class);
   if (!s) return JS_EXCEPTION;
@@ -230,7 +234,7 @@ JSValue install_codec_process(JSContext *c, JSValueConst self, int argc, JSValue
   JSValue backing = JS_GetTypedArrayBuffer(c, argv[1], &start, &length, NULL);
   if (JS_IsException(backing)) return backing;
   uint8_t *base = JS_GetArrayBuffer(c, &capacity, backing);
-  int finish = JS_ToBool(c, argv[3]);
+  int finish = JS_IsNull(argv[3]) ? 2 : JS_ToBool(c, argv[3]);
   JSValue result;
   if (!base && JS_HasException(c)) result = JS_EXCEPTION;
   else if (start > capacity || length > capacity - start || (!base && length) ||

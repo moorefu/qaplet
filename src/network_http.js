@@ -650,6 +650,9 @@
   }
   const http = client('http:'), https = client('https:');
 
+  // Reflect only the request methods accepted by the local server parser.
+  http.METHODS = ['DELETE', 'GET', 'HEAD', 'PATCH', 'POST', 'PUT'];
+
   // Local service subset. One in-flight request per socket, no pipelining.
   class ServerResponse extends EventEmitter {
     #headers = new Headers();

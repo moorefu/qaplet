@@ -118,7 +118,9 @@ def crypto_exports(m4):
     if not m4:
         return CRYPTO_EXPORTS
     shape, signature = CRYPTO_EXPORTS['createHash']
-    return {**CRYPTO_EXPORTS, 'createHash': (shape, signature.replace('256`', '${256|384|512}`'))}
+    return {'randomBytes': ('function', '(size: number) => QapletBuffer'),
+            'default': ('object', '{ createHash: typeof createHash; randomBytes: typeof randomBytes }'),
+            'createHash': (shape, signature.replace('256`', '${256|384|512}`'))}
 
 
 NETWORK_MODULES = {"node:" + name for name in ("dns", "dns/promises", "net", "tls", "http", "https", "assert", "assert/strict", "zlib", "console", "querystring")}

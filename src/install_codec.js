@@ -61,7 +61,7 @@
             check();
           }
           if (done) break;
-        } while (finish || offset < length);
+        } while (finish !== false || offset < length);
       } catch (error) {
         dispose();
         throw error;
@@ -72,6 +72,7 @@
     }
     return {
       process(chunk, emit) { run(chunk, emit, false); },
+      flush(emit) { run(empty, emit, null); },
       finish(emit) { run(empty, emit, true); },
       close: dispose
     };

@@ -115,6 +115,12 @@ static int initialize(JSContext *c, JSModuleDef *m) {
       return -1;
     }
   }
+#ifdef QAPLET_M4_TLS
+  if (qaplet_node_builtin_set_export(c, m, value, "randomBytes") < 0) {
+    JS_FreeValue(c, value);
+    return -1;
+  }
+#endif
   return qaplet_node_builtin_set_default(c, m, value);
 }
 
@@ -123,6 +129,9 @@ JSModuleDef *qaplet_node_crypto_load(qaplet_runtime *r, const char *name) {
   if (!m) return NULL;
   for (size_t i = 0; i < crypto_factory.export_count; ++i)
     if (JS_AddModuleExport(r->context, m, crypto_factory.exports[i]) < 0) return NULL;
+#ifdef QAPLET_M4_TLS
+  if (JS_AddModuleExport(r->context, m, "randomBytes") < 0) return NULL;
+#endif
   if (JS_AddModuleExport(r->context, m, "default") < 0) return NULL;
   return m;
 }

@@ -1,9 +1,23 @@
 // SPDX-License-Identifier: MIT
-(function(compression, Buffer, stream, util, process) {
+(function(compression, Buffer, stream, util, process, crypto, entropy) {
   'use strict';
   // This factory is part of the optional Network build. Nothing here owns a socket.
   const {createCodec} = compression;
   const {Transform} = stream;
+  const {ArrayBuffer: Backing} = globalThis;
+  const wrap = Buffer.from;
+  crypto.randomBytes = function randomBytes(size) {
+    if (arguments.length !== 1 || typeof size !== 'number') throw new TypeError('Expected size only');
+    if (!Number.isInteger(size) || size < 0 || size > 4096) throw new RangeError('Random byte limit');
+    const result = new Backing(size);
+    if (size) entropy(result);
+    return wrap(result);
+  };
+  Buffer.compare = function compare(left, right) {
+    if (!(left instanceof Uint8Array) || !(right instanceof Uint8Array))
+      throw new TypeError('Expected Uint8Array');
+    return Buffer.prototype.compare.call(left, right);
+  };
   const {emitWarning} = process;
 
   util.deprecate = function deprecate(fn, message, code) {
@@ -129,6 +143,7 @@
   }
   function transform(mode, options) {
     const codec = open(mode, options);
+    const marker = Buffer.alloc(0);
     function step(chunk, cb) {
       let error;
       let bytes = 0;
@@ -139,19 +154,27 @@
       };
       try {
         if (chunk === null) codec.finish(emit);
+        else if (chunk === marker) codec.flush(emit);
         else codec.process(chunk, emit);
       } catch (e) { error = e; }
       cb(error);
     }
     try {
-      return new Transform({
+      const result = new Transform({
         transform(chunk, encoding, done) { step.call(this, chunk, done); },
         flush(done) { step.call(this, null, done); },
         destroy(error, done) { codec.close(); done(error); }
       });
+      if (mode === 'gzip' || mode === 'deflate' || mode === 'deflateRaw') {
+        result.flush = (kind, callback) => {
+          if (kind !== 2) throw new RangeError('Only explicit Z_SYNC_FLUSH supported');
+          result.write(marker, callback);
+        };
+      }
+      return result;
     } catch (error) { codec.close(); throw error; }
   }
-  const zlib = {constants:Object.freeze({Z_NO_FLUSH:0, Z_FINISH:4})};
+  const zlib = {constants:Object.freeze({Z_NO_FLUSH:0, Z_SYNC_FLUSH:2, Z_FINISH:4})};
   for (const mode of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw']) {
     zlib[mode + 'Sync'] = (bytes, options) => sync(mode, bytes, options);
     zlib['create' + mode[0].toUpperCase() + mode.slice(1)] = options => transform(mode, options);
