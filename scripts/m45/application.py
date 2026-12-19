@@ -15,7 +15,7 @@ def read(path):
 
 
 def application(args, source, name, provenance):
-    bundle, app = args.kit / name + ".qjb", args.kit / name + ".com"
+    bundle, app = args.kit / f"{name}.qjb", args.kit / f"{name}.com"
     manifest = args.kit / "identity.json"
 
     def stage(name, *argv):
