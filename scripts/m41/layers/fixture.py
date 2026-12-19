@@ -60,9 +60,43 @@ class Fixture:
                 self.body = b"".join(b"\x81" + length + s for s in items)
         self.errors = []
         self.requests_per_connection = []
+        self._handlers = set()
 
     async def start(self):
-        return await asyncio.start_server(self.serve, "127.0.0.1", 0, backlog=512, ssl=self.ssl)
+        return await asyncio.start_server(self._accept, "127.0.0.1", 0, backlog=512, ssl=self.ssl)
+
+    def _accept(self, reader, writer):
+        # Register synchronously, before the handler gets its first turn.
+        task = asyncio.create_task(self.serve(reader, writer))
+        self._handlers.add(task)
+        task.add_done_callback(self._finished)
+
+    def _finished(self, task):
+        self._handlers.discard(task)
+        if task.cancelled():
+            self.errors.append("handler cancelled")
+        elif task.exception() is not None:
+            self.errors.append(repr(task.exception()))
+
+    async def settle(self, server, timeout=5):
+        """Stop accepting and record failures before callers inspect counters."""
+        server.close()
+
+        async def drained():
+            # Older asyncio versions do not wait for clients in wait_closed.
+            await server.wait_closed()
+            while self._handlers:
+                await asyncio.wait(self._handlers)
+
+        try:
+            await asyncio.wait_for(drained(), timeout)
+        except asyncio.TimeoutError:
+            self.errors.append("fixture settlement timeout")
+            pending = list(self._handlers)
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.wait(pending, timeout=1)
 
     async def exchange(self, reader, writer, index):
         if self.ssl and writer.get_extra_info("ssl_object").selected_alpn_protocol() != "http/1.1":
@@ -99,3 +133,39 @@ class Fixture:
             self.errors.append(repr(error))
         finally:
             writer.close()
+
+
+async def _test_settlement():
+    # The peer can go away before its handler finishes validation.
+    for outcome in ("ok", "error", "timeout"):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def exchange(reader, writer, index):
+            fixture.requests_per_connection[index] += 1
+            entered.set()
+            await release.wait()
+            if outcome == "error":
+                raise ValueError("late failure")
+
+        fixture = Fixture("tcp", 0, None)
+        fixture.exchange = exchange
+        server = await fixture.start()
+        _, peer = await asyncio.open_connection(*server.sockets[0].getsockname())
+        await asyncio.wait_for(entered.wait(), 1)
+        peer.close()
+        await peer.wait_closed()
+        if outcome != "timeout":
+            asyncio.get_running_loop().call_soon(release.set)
+        await fixture.settle(server, timeout=0.05 if outcome == "timeout" else 1)
+        assert not fixture._handlers and not server.is_serving()
+        assert fixture.requests_per_connection == [1]
+        if outcome == "ok":
+            assert not fixture.errors
+        else:
+            expected = "late failure" if outcome == "error" else "timeout"
+            assert any(expected in error for error in fixture.errors), fixture.errors
+
+
+if __name__ == "__main__":
+    asyncio.run(_test_settlement())

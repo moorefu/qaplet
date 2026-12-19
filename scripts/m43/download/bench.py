@@ -108,12 +108,15 @@ async def measure(args, root, name, command, layer, case, iteration, expected, r
         work = Path(tmp)
         if layer in TLS:
             (work / "issuer.pem").write_bytes((root / "issuer.pem").read_bytes())
-        async with await fixture.start() as server:
+        server = await fixture.start()
+        try:
             port = server.sockets[0].getsockname()[1]
             cmd = [*command, layer, str(port), str(size), str(count), str(kib * 1024)]
             start = time.perf_counter()
             rc, stdout, stderr = await asyncio.to_thread(invoke, cmd, work, args.timeout)
             wall = (time.perf_counter() - start) * 1000
+        finally:
+            await fixture.settle(server)
         if rc != 0:
             issues.append(f"exit {rc}")
         if fixture.errors or fixture.requests_per_connection != [1]*count or fixture.completed != count:
