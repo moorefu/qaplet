@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: MIT
+// Run unchanged with Node and the Network CLI. Only use IPv4 loopback.
+import http from 'node:http';
+import net from 'node:net';
+import {Buffer} from 'node:buffer';
+
+function check(ok, reason) { if (!ok) throw new Error(reason); }
+const host = '127.0.0.1';
+const headers = {Connection:'keep-alive, UpGrAde', Upgrade:'example/1'};
+const switching = 'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: example/1\r\n\r\n';
+const binary = Buffer.from([0, 255, 13, 10, 13, 10, 128]);
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const listen = server => new Promise(resolve => server.listen(0, host, () => resolve(server.address().port)));
+const close = server => new Promise(resolve => server.close(resolve));
+const unexpected = () => { throw new Error('unexpected HTTP event'); };
+
+function checkOwner(msg, socket, head) {
+  check(msg.socket === socket && msg.complete && msg.upgrade, 'message ownership');
+  check(msg.headers.upgrade === 'example/1' && Buffer.isBuffer(head), 'upgrade metadata');
+  for (const name of ['data', 'drain', 'error', 'timeout'])
+    check(!socket.listenerCount(name), 'stale socket listener ' + name);
+}
+
+// First decline normally, then switch a leased connection to the new protocol.
+async function pooled() {
+  const agent = new http.Agent({keepAlive:true});
+  const abort = new AbortController();
+  let requests = 0, peers = 0, received = 0, sent = 0, peer, client, shutdown;
+  const server = http.createServer((req, res) => {
+    ++requests;
+    check(!req.upgrade, 'no handler must fall back to request');
+    res.statusCode = 403;
+    res.end('declined');
+  });
+  server.on('connection', () => ++peers);
+  const port = await listen(server);
+  await new Promise((resolve, reject) => {
+    const req = http.get({host, port, agent, headers}, res => {
+      check(res.statusCode === 403, 'ordinary response');
+      res.resume();
+    });
+    req.on('error', reject);
+    req.on('close', resolve);
+  });
+  server.once('upgrade', (req, socket, head) => {
+    checkOwner(req, socket, head);
+    check(!head.length && req.url === '/switch?q=1' && req.method === 'GET', 'request line');
+    check(req.headers.connection === headers.Connection, 'Connection overwritten');
+    peer = socket;
+    peer.pause();
+    peer.on('data', chunk => {
+      received += chunk.length;
+      check(chunk.every(b => b === 42), 'raw data corruption');
+    });
+    peer.on('end', () => peer.end());
+    peer.write('HTTP/1.1 103 Early Hints\r\n\r\n' + switching.slice(0, -1));
+    setTimeout(() => peer.write(Buffer.concat([Buffer.from('\n'), binary])), 10);
+  });
+  const order = [];
+  await new Promise((resolve, reject) => {
+    const req = http.get({host, port, path:'/switch?q=1', headers, agent,
+                          signal:abort.signal, timeout:300});
+    req.on('socket', socket => socket.once('agentRemove', () => order.push('remove')));
+    req.on('information', info => order.push(info.statusCode));
+    req.on('response', unexpected);
+    req.on('timeout', unexpected);
+    req.on('error', reject);
+    req.on('upgrade', (res, socket, head) => {
+      order.push('upgrade');
+      checkOwner(res, socket, head);
+      check(req.reusedSocket && req.socket === socket && req.res === res, 'lease identity');
+      check(res.statusCode === 101 && head.equals(binary), 'client binary head');
+      client = socket;
+      client.on('data', unexpected);
+      client.on('error', err => { throw err; });
+      shutdown = close(server);
+    });
+    req.on('close', () => {
+      order.push('close');
+      check(req.destroyed, 'HTTP request still active');
+      resolve();
+    });
+  });
+  check(order.join() === '103,remove,upgrade,close', 'event order ' + order);
+  check(peers === 1 && requests === 1, 'unexpected HTTP reuse or dispatch');
+  agent.destroy();
+  abort.abort();
+  await delay(400);
+  check(!client.destroyed && !peer.destroyed, 'old owner closed upgraded socket');
+  const block = Buffer.alloc(65536, 42);
+  while (true) {
+    sent += block.length;
+    if (!client.write(block)) break;
+    check(sent < 16 * 1024 * 1024, 'no backpressure');
+  }
+  const drained = new Promise(resolve => client.once('drain', resolve));
+  peer.resume();
+  await drained;
+  const closed = new Promise(resolve => client.once('close', resolve));
+  client.end();
+  await Promise.all([shutdown, closed]);
+  check(sent === received && order.length === 4, 'pressure or duplicate close');
+}
+
+// Split the final CRLF across writes. The head belongs only to the upgrade
+// callback, and the next read belongs only to the raw socket.
+async function serverHead() {
+  const server = http.createServer(unexpected);
+  let retained, raw = '';
+  server.on('upgrade', (req, socket, head) => {
+    checkOwner(req, socket, head);
+    check(head.equals(binary), 'server binary head');
+    retained = head;
+    socket.on('data', data => { raw += data.toString(); });
+    socket.on('end', () => socket.end());
+    socket.write(switching);
+  });
+  const port = await listen(server);
+  await new Promise((resolve, reject) => {
+    const client = net.connect({host, port}, () => {
+      client.write('GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: example/1\r\n\r');
+      setTimeout(() => client.write(Buffer.concat([Buffer.from('\n'), binary])), 10);
+    });
+    client.on('error', reject);
+    client.once('data', () => client.end('after'));
+    client.on('close', resolve);
+  });
+  await close(server);
+  check(raw === 'after' && retained.equals(binary), 'head retained or replayed');
+}
+
+async function cancelled(mode) {
+  const abort = new AbortController();
+  const server = net.createServer(socket => {
+    socket.once('data', () => {
+      if (mode === 'abort') abort.abort();
+      if (mode === 'unhandled') socket.write(switching);
+      if (mode === 'framing')
+        socket.end(switching.slice(0, -2) + 'Content-Length: 1\r\nContent-Length: 0\r\n\r\n');
+    });
+    socket.on('error', () => socket.destroy());
+  });
+  const port = await listen(server);
+  const events = [];
+  await new Promise(resolve => {
+    const req = http.get({host, port, headers, signal:abort.signal, timeout:100});
+    if (mode !== 'unhandled') req.on('upgrade', unexpected);
+    req.on('response', unexpected);
+    req.on('timeout', () => {
+      events.push('timeout');
+      req.destroy(Object.assign(new Error('deadline'), {code:'ETIMEDOUT'}));
+    });
+    req.on('error', err => events.push(err.code));
+    req.on('close', () => { events.push('close'); resolve(); });
+  });
+  await close(server);
+  if (mode === 'timeout') {
+    check(events.join() === 'timeout,ETIMEDOUT,close', 'timeout ' + events);
+  } else if (mode === 'framing') {
+    check(['HPE_UNEXPECTED_CONTENT_LENGTH,close', 'ERR_HTTP_INVALID_RESPONSE,close'].includes(events.join()),
+          'invalid framing ' + events);
+  } else check(events.join() === (mode === 'abort' ? 'ABORT_ERR,close' : 'close'), 'cancel ' + events);
+}
+
+await pooled();
+await serverHead();
+for (const mode of ['abort', 'timeout', 'unhandled', 'framing']) await cancelled(mode);
+console.log('HTTP upgrade ownership passed');

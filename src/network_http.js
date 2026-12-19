@@ -94,6 +94,7 @@
       this.rawHeaders = [];
       this.trailers = Object.create(null);
       this.complete = false;
+      this.upgrade = false;
       this.aborted = false;
     }
     pause() {
@@ -113,7 +114,11 @@
       }
       return this;
     }
-    destroy(error) { this.req.destroy(error); return this; }
+    destroy(error) {
+      if (this.req) this.req.destroy(error);
+      else if (this.upgrade) this.socket.destroy(error);
+      return this;
+    }
   }
 
   function field(target, line, raw) {
@@ -129,8 +134,12 @@
     else target[key] = key in target ? target[key] + ', ' + value : value;
   }
 
+  function wantsUpgrade(connection, protocol) {
+    return !!protocol && /(?:^|,)[ \t]*upgrade[ \t]*(?:,|$)/i.test(connection || '');
+  }
+
   // Each line may span arbitrary socket reads. Never decode body bytes as text.
-  function parser(req, headerLimit, bodyLimit, complete, incoming = false) {
+  function parser(req, headerLimit, bodyLimit, complete, server) {
     let state = 'status', msg, line = '', cr = false, remaining = 0;
     let unread;
     let metadata = 0, total = 0, chunkLines = 0;
@@ -139,9 +148,13 @@
       const length = h['content-length'], coding = h['transfer-encoding'];
       check(length === undefined || /^\d+$/.test(length) && Number.isSafeInteger(+length));
       check(coding === undefined || length === undefined && /^chunked$/i.test(coding));
-      if (incoming) {
-        check(h.host && !h.expect && !h.upgrade, 'Expected HTTP/1.1 host without upgrade or expectation');
+      if (server) {
+        check(h.host && !h.expect, 'Expected HTTP/1.1 host without expectation');
         remaining = length === undefined ? 0 : limit(+length, bodyLimit, 'request length');
+        if (wantsUpgrade(h.connection, h.upgrade) && server.listenerCount('upgrade')) {
+          state = 'upgrade';
+          return;
+        }
         state = coding ? 'size' : remaining ? 'fixed' : 'done';
         msg.req = req;
         req.begin(msg);
@@ -149,7 +162,11 @@
       }
       if (status < 200 || status === 204) check(length === undefined && coding === undefined);
       if (status < 200) {
-        check(status !== 101, 'HTTP upgrade unsupported');
+        if (status === 101) {
+          check(wantsUpgrade(h.connection, h.upgrade), 'Invalid HTTP upgrade response');
+          state = 'upgrade';
+          return;
+        }
         state = 'status';
         if (status === 100) req.emit('continue');
         req.emit('information', msg);
@@ -168,7 +185,7 @@
     function acceptLine(s) {
       switch (state) {
         case 'status': {
-          if (incoming) {
+          if (server) {
             const request = /^([A-Z]+) (\/[\x21-\x7e]*) HTTP\/1\.1$/.exec(s);
             check(request && serverMethods.includes(request[1]) && !request[2].includes('#'), 'Invalid request line');
             msg = new IncomingMessage(req.socket);
@@ -233,6 +250,11 @@
             const s = line;
             line = '';
             acceptLine(s);
+            if (state === 'upgrade') {
+              // Hand off the rest of this owned read verbatim, even when empty.
+              msg.complete = msg.upgrade = true;
+              return {message: msg, head: data.subarray(i)};
+            }
           } else if (c === 13) cr = true;
           else {
             check(c !== 10, 'Expected CRLF');
@@ -352,6 +374,7 @@
     #key;
     #socket;
     #stopped = false;
+    #upgrading = false;
     get socket() { return this.#socket; }
     constructor(o, callback) {
       super();
@@ -426,7 +449,8 @@
         h.set('content-length', finalSize);
       this._length = size === null ? finalSize : +size;
       this.#pool = this._options.agent instanceof Agent ? this._options.agent : null;
-      h.set('connection', this.#pool ? 'keep-alive' : 'close');
+      this.#upgrading = wantsUpgrade(h.get('connection'), h.get('upgrade'));
+      if (!this.#upgrading) h.set('connection', this.#pool ? 'keep-alive' : 'close');
       let head = this.method + ' ' + this.path + ' HTTP/1.1\r\n';
       for (const [key, value] of h) head += key + ': ' + value + '\r\n';
       limit(head.length + 2, this._headerLimit, 'request headers');
@@ -442,7 +466,10 @@
       if (this.#stopped || this.#socket) return;
       const {host, port, secure, ca, servername} = this._options;
       this._arm();
-      const config = {host, port, timeout: this._timeout || 30000};
+      // The HTTP deadline is armed above. A short handshake timeout must
+      // not become the transport's idle limit after ownership changes.
+      const timeout = this.#upgrading ? Math.max(this._timeout, 30000) : this._timeout || 30000;
+      const config = {host, port, timeout};
       if (secure) Object.assign(config, {ca, servername: servername ?? host});
       this._reader = parser(this, this._headerLimit, this._responseLimit, () => this.#complete());
       if (this.#pool && secure && typeof ca !== 'string') throw new TypeError('Agent requires PEM string');
@@ -468,7 +495,15 @@
       });
       listen('data', data => {
         if (this.destroyed) return;
-        try { this._reader.push(data); } catch (e) { this._fail(e); }
+        let upgrade;
+        try {
+          upgrade = this._reader.push(data);
+          if (upgrade) {
+            check(this.#upgrading, 'Unsolicited HTTP upgrade');
+            check(this.writableFinished, 'Upgrade before request flushed');
+          }
+        } catch (e) { this._fail(e); return; }
+        if (upgrade) this.#upgrade(upgrade);
       });
       listen('end', () => {
         if (this.destroyed) return;
@@ -585,23 +620,48 @@
         defer(() => callback(error));
       }
     }
-    #stop(success, error) {
-      if (this.#stopped) return;
+    #retire() {
       this.#stopped = true;
       this.destroyed = true;
       this._reader = undefined;
-      if (!success || this._queue.length)
-        this._failWrites(error ?? failure('Request closed', 'ERR_STREAM_DESTROYED'));
+      this._deadline = undefined;
       if (this._timer != null) clearTimer(this._timer);
       try { this._options.signal?.removeEventListener('abort', this._abort); }
       catch { /* A foreign signal must not interrupt transport cleanup. */ }
+    }
+    #detach() {
+      for (const [event, fn] of this._handlers) this.#socket.off(event, fn);
+      this._handlers = undefined;
+    }
+    #upgrade({message, head}) {
+      const socket = this.#socket;
+      this.res = message;
+      this.#retire();
+      try {
+        this.#detach();
+        if (!this.listenerCount('upgrade')) return socket.destroy();
+        socket.emit('agentRemove');
+        if (!this.emit('upgrade', message, socket, head)) socket.destroy();
+      } catch (error) {
+        socket.destroy();
+        throw error;
+      } finally {
+        this.closed = true;
+        this.emit('close');
+      }
+    }
+    #stop(success, error) {
+      if (this.#stopped) return;
+      this.#retire();
+      if (!success || this._queue.length)
+        this._failWrites(error ?? failure('Request closed', 'ERR_STREAM_DESTROYED'));
       if (!success) return this.#socket?.destroy();
       if (this.#pool && this.writableFinished && !this._blocked &&
           !this._eof && !this.res.headers.upgrade &&
           !/(?:^|,)\s*close\s*(?:,|$)/i.test(this.res.headers.connection || '')) {
         // A failed pool admission must not swallow an already complete response.
         try {
-          for (const [event, fn] of this._handlers) this.#socket.off(event, fn);
+          this.#detach();
           admit(this.#pool, this.#key, this.#socket);
         } catch { this.#socket.destroy(); }
       } else endSocket(this.#socket);
@@ -708,7 +768,7 @@
       this.writableEnded = true;
       this.socket.write(this.#empty ? '' : '0\r\n\r\n', err => {
         try {
-          if (err === undefined) {
+          if (err == null) {
             this.writableFinished = true;
             this.#done();
             this.emit('finish');
@@ -722,6 +782,13 @@
       this.closed = true;
       this.emit('close');
     }
+  }
+
+  // The net server still tracks upgraded peers until transport close. Drop
+  // its reference to the HTTP lifecycle as soon as the peer changes owners.
+  function trackRetirement(socket, callback) {
+    renewIdle.onRetire(socket, () => callback?.());
+    return () => { callback = undefined; };
   }
 
   function serve(server, socket, connections) {
@@ -763,23 +830,42 @@
           }
         }
       };
-      pair._reader = parser(pair, HEADER_LIMIT, BODY_LIMIT, () => pair._complete(), true);
+      pair._reader = parser(pair, HEADER_LIMIT, BODY_LIMIT, () => pair._complete(), server);
     }
     reset();
-    socket.on('data', chunk => {
+    function onData(chunk) {
       if (current.destroyed) return;
       idle = false;
       const pair = current;
-      try { pair._reader.push(chunk); }
-      catch (err) { pair.destroy(err); }
-    });
-    socket.on('drain', () => current.response?.emit('drain'));
-    socket.on('error', err => server.emit('clientError', err, socket));
-    socket.on('end', () => {
+      let upgrade;
+      try { upgrade = pair._reader.push(chunk); }
+      catch (err) { pair.destroy(err); return; }
+      if (!upgrade) return;
+      pair.destroyed = true;
+      connections.delete(retire);
+      untrack();
+      try {
+        socket.off('data', onData);
+        socket.off('drain', onDrain);
+        socket.off('error', onError);
+        socket.off('end', onEnd);
+        if (!server.emit('upgrade', upgrade.message, socket, upgrade.head)) socket.destroy();
+      } catch (error) {
+        socket.destroy();
+        throw error;
+      }
+    }
+    function onDrain() { current.response?.emit('drain'); }
+    function onError(err) { server.emit('clientError', err, socket); }
+    function onEnd() {
       if (idle || !current.message?.complete) socket.destroy();
       else if (!current.destroyed) current.response.close = true;
-    });
-    renewIdle.onRetire(socket, () => {
+    }
+    socket.on('data', onData);
+    socket.on('drain', onDrain);
+    socket.on('error', onError);
+    socket.on('end', onEnd);
+    const untrack = trackRetirement(socket, () => {
       connections.delete(retire);
       current.destroyed = true;
       const message = current.closed ? null : current.message;
