@@ -20,7 +20,8 @@ APPS = {'connected-local': ['HTTP 200 hello, Qaplet', 'SSE connected', 'WebSocke
         'local-service': ['4 clients: static, JSON, 404']}
 PROFILES = ('network', 'combined')
 HOSTS = {'Linux': 'linux-x64', 'Windows': 'win-x64'}
-SUITES = ('m4_socket_test', 'm4_client_test', 'm4_ws_test', 'm43_trust_test', 'm43_echo')
+SUITES = ('m4_socket_test', 'm4_client_test', 'm4_ws_test', 'm43_trust_test',
+          'm4_abort_trust_test', 'm43_echo')
 LOADER = [] if os.name == 'nt' else ['/bin/bash']
 
 
@@ -204,6 +205,8 @@ def check_records(folder, records):
                     'installer/codec': 'qaplet: code=6 UNSUPPORTED' if absent else 'codec ok'}
         if key in expected:
             require(record['output'].strip() == expected[key], 'Unexpected ' + key)
+        if key == 'm4_abort_trust_test':
+            require('abort and trust passed' in record['output'], 'Missing abort and trust result')
         if key == 'isolation':
             for marker in ('concurrent SDK owners', 'pending cancellation ok', 'read ownership ok',
                            'DNS WorkPool and Loop: pass'):
