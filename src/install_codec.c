@@ -5,7 +5,11 @@
 #endif
 #include <third_party/zlib/zlib.h>
 
-enum { GZIP, GUNZIP, XZ };
+enum { GZIP, GUNZIP, XZ, Z_WRAP, Z_UNWRAP, RAW_WRAP, RAW_UNWRAP };
+
+static int encoding(int mode) {
+  return mode == GZIP || mode == Z_WRAP || mode == RAW_WRAP;
+}
 enum { BLOCK = 32768, MAX_BYTES = 256 << 20, XZ_MEMORY = 16 << 20 };
 
 struct install_decoder {
@@ -44,7 +48,7 @@ void install_decoder_close(install_decoder *s) {
   if (s->mode == XZ) lzma_end(&s->x);
   else
 #endif
-  if (s->mode == GZIP) deflateEnd(&s->z);
+  if (encoding(s->mode)) deflateEnd(&s->z);
   else inflateEnd(&s->z);
   js_free_rt(s->runtime->engine, s);
 }
@@ -73,9 +77,11 @@ static install_decoder *codec_open(qaplet_runtime *r, int mode, size_t limit) {
     s->z.opaque = rt;
     s->z.zalloc = z_allocate;
     s->z.zfree = deallocate;
-    int status = mode == GZIP ?
-      deflateInit2(&s->z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) :
-      inflateInit2(&s->z, 15 + 16);
+    /* zlib selects the wire wrapper by the signed window size. */
+    int bits = mode >= RAW_WRAP ? -15 : mode >= Z_WRAP ? 15 : 15 + 16;
+    int status = encoding(mode) ?
+      deflateInit2(&s->z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, bits, 8, Z_DEFAULT_STRATEGY) :
+      inflateInit2(&s->z, bits);
     if (status == Z_OK) return s;
   }
   install_decoder_close(s);
@@ -130,13 +136,13 @@ const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_
       z->next_out = s->output;
       z->avail_out = cap;
       int action = finish ? Z_FINISH : Z_NO_FLUSH;
-      int status = s->mode == GZIP ? deflate(z, action) : inflate(z, action);
+      int status = encoding(s->mode) ? deflate(z, action) : inflate(z, action);
       z->next_in = NULL;
       read = n - z->avail_in;
       written = cap - z->avail_out;
       if (status == Z_MEM_ERROR) return "Codec allocation failed";
       if (status != Z_OK && status != Z_STREAM_END && status != Z_BUF_ERROR)
-        return "Gzip processing failed";
+        return s->mode >= Z_WRAP ? "Deflate processing failed" : "Gzip processing failed";
       s->ended = status == Z_STREAM_END;
     }
     if (!read && !written && !s->ended)
@@ -178,7 +184,7 @@ JSValue install_codec_create(JSContext *c, JSValueConst self, int argc, JSValueC
   int64_t mode, limit;
   if (argc != 2 || !JS_IsNumber(argv[0]) || !JS_IsNumber(argv[1]) ||
       JS_ToInt64(c, &mode, argv[0]) || JS_ToInt64(c, &limit, argv[1]) ||
-      mode < GZIP || mode > XZ || limit < 0 || limit > MAX_BYTES)
+      mode < GZIP || mode > RAW_UNWRAP || limit < 0 || limit > MAX_BYTES)
     return JS_ThrowRangeError(c, "Invalid codec parameters");
   JSValue token = JS_NewObjectProtoClass(c, JS_NULL, codec_class);
   if (JS_IsException(token)) return token;

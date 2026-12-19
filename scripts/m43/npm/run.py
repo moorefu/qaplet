@@ -81,6 +81,7 @@ async def project_run(args, project, root, identity):
     if args.build:
         for stage, command in [
             ("pack", ["pack", "source", "-o", bundle]),
+            ("inspect", ["inspect", bundle]),
             ("verify", ["verify", bundle, "--portable"]),
             ("compile", ["compile", bundle, "-o", app]),
         ]:

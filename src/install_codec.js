@@ -22,8 +22,10 @@
   // Synchronous. Borrow the input through the last callback. Each emitted
   // Buffer belongs to the caller. Only finish confirms the complete trailer.
   function createCodec(mode, options = {}) {
-    const kind = mode === 'gzip' ? 0 : mode === 'gunzip' ? 1 : mode === 'xz' ? 2 : -1;
-    if (kind < 0) throw new TypeError('Expected gzip, gunzip or xz');
+    const kind = mode === 'gzip' ? 0 : mode === 'gunzip' ? 1 : mode === 'xz' ? 2 :
+      mode === 'deflate' ? 3 : mode === 'inflate' ? 4 :
+      mode === 'deflateRaw' ? 5 : mode === 'inflateRaw' ? 6 : -1;
+    if (kind < 0) throw new TypeError('Unsupported compression mode');
     if (!options || typeof options !== 'object') throw new TypeError('Expected codec options');
     const {maxOutputBytes = maximum, signal} = options;
     if (!isSafeInteger(maxOutputBytes) || maxOutputBytes < 0 || maxOutputBytes > maximum)

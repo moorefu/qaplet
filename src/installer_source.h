@@ -173,7 +173,7 @@ static const builtin_factory install_fs_factory = {
   "qaplet:fs", "<qaplet:fs>", install_fs_source, sizeof install_fs_source - 1,
   install_fs_args, 9, install_fs_exports, 9
 };
-/* src/install_codec.js | 4681 bytes | cf1a1c5b4aead71e8910f117edec97bffc01f02668b3a114ab912a7d8303cb95 */
+/* src/install_codec.js | 4800 bytes | a1601d63beba8c64520848b24cf034ca17781be3f048dc1435e442fd179ad24a */
 static const char install_codec_source[] =
   "// SPDX-License-Identifier: MIT\012"
   "((create, process, close, fs, Buffer) => {\012"
@@ -199,8 +199,10 @@ static const char install_codec_source[] =
   "  // Synchronous. Borrow the input through the last callback. Each emitted\012"
   "  // Buffer belongs to the caller. Only finish confirms the complete trailer.\012"
   "  function createCodec(mode, options = {}) {\012"
-  "    const kind = mode === 'gzip' \077 0 : mode === 'gunzip' \077 1 : mode === 'xz' \077 2 : -1;\012"
-  "    if (kind < 0) throw new TypeError('Expected gzip, gunzip or xz');\012"
+  "    const kind = mode === 'gzip' \077 0 : mode === 'gunzip' \077 1 : mode === 'xz' \077 2 :\012"
+  "      mode === 'deflate' \077 3 : mode === 'inflate' \077 4 :\012"
+  "      mode === 'deflateRaw' \077 5 : mode === 'inflateRaw' \077 6 : -1;\012"
+  "    if (kind < 0) throw new TypeError('Unsupported compression mode');\012"
   "    if (!options || typeof options !== 'object') throw new TypeError('Expected codec options');\012"
   "    const {maxOutputBytes = maximum, signal} = options;\012"
   "    if (!isSafeInteger(maxOutputBytes) || maxOutputBytes < 0 || maxOutputBytes > maximum)\012"

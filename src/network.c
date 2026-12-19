@@ -6,6 +6,7 @@
 #include <string.h>
 #include "installer.h"
 #include "node_files.h"
+#include "node_stream.h"
 
 typedef struct {
   const char *id;
@@ -61,7 +62,7 @@ JSModuleDef *network_load(qaplet_runtime *r, const char *id) {
 }
 
 void network_release(qaplet_runtime *r) {
-  for (int i = 4; i; --i) builtin_release(r->context, &r->network_slots[i-1]);
+  for (size_t i = sizeof r->network_slots / sizeof *r->network_slots; i; --i) builtin_release(r->context, &r->network_slots[i-1]);
 }
 
 static int put(JSContext *c, JSValueConst imports, const char *name, JSValue v) {
@@ -135,6 +136,12 @@ qaplet_code network_init(qaplet_runtime *r) {
       put(c, imports, "URL", JS_GetPropertyStr(c, r->node_url_value, "URL")) ||
       put(c, imports, "net", network_value(r, "node:net")) ||
       put(c, imports, "tls", network_value(r, "node:tls"))) goto fail;
+  if (put(c, imports, "stream", qaplet_node_stream_value(r, "node:stream")) ||
+      put(c, imports, "util", JS_DupValue(c, r->node_util_value)) ||
+      put(c, imports, "process", JS_DupValue(c, r->node_process_value))) goto fail;
+  v = builtin_acquire(c, r->network_slots + 4, &compat_spec, imports);
+  if (JS_IsException(v)) goto fail;
+  JS_FreeValue(c, v);
   v = builtin_acquire(c, r->network_slots + 2, &http_spec, imports);
   if (JS_IsException(v)) goto fail;
   if (put(c, imports, "wsPrimitive", JS_NewCFunction(c, ws_primitive, "wsPrimitive", 1))) {

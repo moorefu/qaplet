@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: MIT
+(function(compression, Buffer, stream, util, process) {
+  'use strict';
+  // This factory is part of the optional Network build. Nothing here owns a socket.
+  const {createCodec} = compression;
+  const {Transform} = stream;
+  const {emitWarning} = process;
+
+  util.deprecate = function deprecate(fn, message, code) {
+    if (typeof fn !== 'function' || typeof message !== 'string' ||
+        (code !== undefined && typeof code !== 'string')) throw new TypeError('Invalid deprecation');
+    let warned = false;
+    function wrapper(...args) {
+      if (!warned) {
+        warned = true;
+        emitWarning.call(process, message, 'DeprecationWarning', code);
+      }
+      if (new.target) return Reflect.construct(fn, args, new.target);
+      return Reflect.apply(fn, this, args);
+    }
+    if (fn.prototype) wrapper.prototype = fn.prototype;
+    Object.setPrototypeOf(wrapper, fn);
+    return wrapper;
+  };
+
+  class AssertionError extends Error {
+    constructor({actual, expected, operator, message}) {
+      super(message === undefined ? 'Assertion failed: ' + operator : message);
+      this.name = 'AssertionError';
+      this.code = 'ERR_ASSERTION';
+      this.actual = actual;
+      this.expected = expected;
+      this.operator = operator;
+      this.generatedMessage = message === undefined;
+    }
+  }
+  function failCheck(actual, expected, operator, message) {
+    if (message instanceof Error) throw message;
+    throw new AssertionError({actual, expected, operator, message});
+  }
+  function ok(value, message) {
+    if (!value) failCheck(value, true, '==', message);
+  }
+  function comparison(operator, predicate) {
+    return function check(a, b, message) {
+      if (arguments.length < 2) throw new TypeError('Expected actual and expected');
+      if (!predicate(a, b)) failCheck(a, b, operator, message);
+    };
+  }
+  const strictEqual = comparison('strictEqual', Object.is);
+  const notStrictEqual = comparison('notStrictEqual', (a,b) => !Object.is(a,b));
+  const common = {ok, strictEqual, notStrictEqual, AssertionError,
+    fail(message) { failCheck(undefined, undefined, 'fail', message); }};
+  const strictAssert = Object.assign(function strict(...args) { ok(...args); }, common,
+    {equal:strictEqual, notEqual:notStrictEqual});
+  strictAssert.strict = strictAssert;
+  const assert = Object.assign(ok, common, {strict:strictAssert,
+    equal:comparison('==', (a,b) => a == b || (Number.isNaN(a) && Number.isNaN(b))),
+    notEqual:comparison('!=', (a,b) => a != b && !(Number.isNaN(a) && Number.isNaN(b)))});
+
+  const escape = encodeURIComponent;
+  function unescape(value) {
+    const text = String(value);
+    try { return decodeURIComponent(text); }
+    catch {
+      return text.replace(/(?:%[a-f0-9]{2})+/gi, run => Buffer.from(run.replace(/%/g, ''), 'hex').toString());
+    }
+  }
+  function parse(text, sep = '&', eq = '=', options = {}) {
+    const result = Object.create(null);
+    if (!text || typeof text !== 'string') return result;
+    if (!sep || !eq || typeof sep !== 'string' || typeof eq !== 'string')
+      throw new TypeError('Expected non-empty separators');
+    const {maxKeys = 1000, decodeURIComponent:decode = unescape} = options;
+    const part = s => decode(s.replace(/\+/g, ' '));
+    let start = 0, n = 0;
+    while (start < text.length && (!(maxKeys > 0) || n++ < maxKeys)) {
+      let end = text.indexOf(sep, start);
+      if (end < 0) end = text.length;
+      const pair = text.slice(start, end);
+      start = end + sep.length;
+      if (!pair) continue;
+      const i = pair.indexOf(eq);
+      const key = part(i < 0 ? pair : pair.slice(0, i));
+      const value = i < 0 ? '' : part(pair.slice(i + eq.length));
+      if (!(key in result)) result[key] = value;
+      else if (Array.isArray(result[key])) result[key].push(value);
+      else result[key] = [result[key], value];
+    }
+    return result;
+  }
+  function stringify(obj, sep = '&', eq = '=', options = {}) {
+    if (!obj || typeof obj !== 'object') return '';
+    const enc = options.encodeURIComponent ?? escape;
+    const pairs = [];
+    for (const key of Object.keys(obj)) {
+      const prefix = enc(key) + eq;
+      const input = obj[key];
+      for (const v of Array.isArray(input) ? input : [input]) {
+        const valid = ['string','boolean','bigint'].includes(typeof v) || Number.isFinite(v);
+        pairs.push(prefix + enc(valid ? String(v) : ''));
+      }
+    }
+    return pairs.join(sep);
+  }
+  const querystring = {parse, decode:parse, stringify, encode:stringify, escape, unescape};
+
+  // Bound both total output and the burst consumed by one Transform write.
+  // Never silently accept options that change the encoded wire format.
+  function open(mode, options = {}) {
+    if (!options || typeof options !== 'object') throw new TypeError('Expected codec options');
+    for (const key of Object.keys(options)) {
+      if (key !== 'maxOutputLength' && key !== 'signal')
+        throw new TypeError('Unsupported zlib option: ' + key);
+    }
+    return createCodec(mode, {maxOutputBytes:options.maxOutputLength, signal:options.signal});
+  }
+  function sync(mode, input, options) {
+    const bytes = typeof input === 'string' ? Buffer.from(input) : input;
+    if (!(bytes instanceof Uint8Array)) throw new TypeError('Expected string or Uint8Array');
+    const codec = open(mode, options);
+    const out = [];
+    const emit = chunk => out.push(chunk);
+    try {
+      codec.process(bytes, emit);
+      codec.finish(emit);
+      return Buffer.concat(out);
+    } finally { codec.close(); }
+  }
+  function transform(mode, options) {
+    const codec = open(mode, options);
+    function step(chunk, cb) {
+      let error;
+      let bytes = 0;
+      const emit = data => {
+        bytes += data.length;
+        if (bytes > 1024 * 1024) throw new RangeError('Codec output burst limit');
+        this.push(data);
+      };
+      try {
+        if (chunk === null) codec.finish(emit);
+        else codec.process(chunk, emit);
+      } catch (e) { error = e; }
+      cb(error);
+    }
+    try {
+      return new Transform({
+        transform(chunk, encoding, done) { step.call(this, chunk, done); },
+        flush(done) { step.call(this, null, done); },
+        destroy(error, done) { codec.close(); done(error); }
+      });
+    } catch (error) { codec.close(); throw error; }
+  }
+  const zlib = {constants:Object.freeze({Z_NO_FLUSH:0, Z_FINISH:4})};
+  for (const mode of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw']) {
+    zlib[mode + 'Sync'] = (bytes, options) => sync(mode, bytes, options);
+    zlib['create' + mode[0].toUpperCase() + mode.slice(1)] = options => transform(mode, options);
+  }
+  return {assert, strictAssert, querystring, console:globalThis.console, zlib};
+})
