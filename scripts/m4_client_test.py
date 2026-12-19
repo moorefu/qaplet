@@ -147,6 +147,9 @@ def suite(tool, root):
                     '-CAkey', 'issuer.key', '-set_serial', '2', '-out', 'expired.pem',
                     '-days', '-1', '-extfile', 'ext'], cwd=root, check=True, capture_output=True)
     fixtures = ROOT / 'tests/fixtures/network'
+    result = invoke(root, tool, 'run', '--compat=node', fixtures / 'read-ownership.mjs')
+    if result.strip() != b'read ownership ok':
+        raise RuntimeError('Missing read ownership result')
     for version in [None, ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3]:
         with server(root, version) as base:
             ca = ['issuer.pem'] if version else []
