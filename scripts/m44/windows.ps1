@@ -2,10 +2,8 @@
 # Run only on the disposable Windows verifier after manifest validation.
 param(
     [string] $Evidence,
-    [switch] $CleanupOnly,
-    [switch] $TrialWorker
+    [switch] $CleanupOnly
 )
-$clock = [Diagnostics.Stopwatch]::StartNew()
 $ErrorActionPreference = 'Stop'
 if ($env:TRIAL_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') {
     throw 'Ephemeral hosted Windows runner required'
@@ -46,37 +44,7 @@ if ($CleanupOnly) {
 }
 if (!$Evidence) { throw 'Evidence path required' }
 
-# Bound blocking firewall calls and pipe reads as well as the individual image waits.
-function Invoke-PreviewPhase($Phase, $DeadlineMs) {
-    $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME 'pwsh.exe'))
-    $info.UseShellExecute = $false
-    $info.WorkingDirectory = $PWD.Path
-    foreach ($arg in '-NoProfile', '-NonInteractive', '-File', $PSCommandPath, '-Evidence', $Evidence, $Phase) {
-        $info.ArgumentList.Add($arg)
-    }
-    $process = [Diagnostics.Process]::Start($info)
-    try {
-        $remaining = $DeadlineMs - $clock.ElapsedMilliseconds
-        if ($remaining -le 0 -or !$process.WaitForExit([int]$remaining)) {
-            $process.Kill($true)
-            if (!$process.WaitForExit(5000)) { throw "$Phase termination not confirmed" }
-            throw "Windows trial deadline exceeded during $Phase"
-        }
-        if ($process.ExitCode) { throw "$Phase failed with exit code $($process.ExitCode)" }
-    } finally {
-        $process.Dispose()
-    }
-}
-if (!$TrialWorker) {
-    # Reserve the final 30 seconds for cleanup if the worker cannot run its finally.
-    try {
-        Invoke-PreviewPhase '-TrialWorker' 150000
-    } catch {
-        Invoke-PreviewPhase '-CleanupOnly' 180000
-        throw
-    }
-    return
-}
+# ci_network owns the deadline and Job. Only its post-retirement call may remove rules.
 $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
 if ($profiles.Count -ne 3 -or @($profiles | Where-Object Enabled -ne True).Count) {
     throw 'All firewall profiles must be enabled'
@@ -189,35 +157,31 @@ $expected = [ordered]@{
     'local-service' = '4 clients: static, JSON, 404'
 }
 $done = @{}
-try {
-    foreach ($mode in $plans.Keys) {
-        if ($mode -eq 'outbound-any') {
-            $ranges = @('Any')
-        } else {
-            $ranges = $outside
-        }
-        $work = (New-Item -ItemType Directory -Path (Join-Path $root $mode)).FullName
-        $cli = Join-Path $work 'qaplet-one.com'
-        Copy-Item -LiteralPath "$supply/qaplet-one.com" -Destination $cli
-        $trial = @{ cli_sha256 = Get-PreviewDigest $cli $true; rules = @{}; examples = @{} }
-        $trial.rules.cli = Protect-PreviewImage $cli $ranges $names["$mode-cli"]
-        $trial.version = Invoke-PreviewImage $cli @('--version')
-        if ($trial.version -cne 'qaplet 0.3.0-alpha.1 (Embed SDK ABI 1)') { throw 'Wrong ABI' }
-        foreach ($app in $plans[$mode]) {
-            $result = New-PreviewPackage $app
-            $image = Join-Path $work "$app.com"
-            $trial.rules[$app] = Protect-PreviewImage $image $ranges $names["$mode-$app"]
-            $qjb = Invoke-PreviewImage $cli @('run',"$app.qjb")
-            $ape = Invoke-PreviewImage $image @()
-            if ($qjb -cne $expected[$app] -or $ape -cne $expected[$app]) { throw "$mode $app result" }
-            $result.qjb_output = $qjb -split "`n"
-            $result.ape_output = $ape -split "`n"
-            $trial.examples[$app] = $result
-        }
-        $done[$mode] = $trial
+foreach ($mode in $plans.Keys) {
+    if ($mode -eq 'outbound-any') {
+        $ranges = @('Any')
+    } else {
+        $ranges = $outside
     }
-} finally {
-    Remove-PreviewRules
+    $work = (New-Item -ItemType Directory -Path (Join-Path $root $mode)).FullName
+    $cli = Join-Path $work 'qaplet-one.com'
+    Copy-Item -LiteralPath "$supply/qaplet-one.com" -Destination $cli
+    $trial = @{ cli_sha256 = Get-PreviewDigest $cli $true; rules = @{}; examples = @{} }
+    $trial.rules.cli = Protect-PreviewImage $cli $ranges $names["$mode-cli"]
+    $trial.version = Invoke-PreviewImage $cli @('--version')
+    if ($trial.version -cne 'qaplet 0.3.0-alpha.1 (Embed SDK ABI 1)') { throw 'Wrong ABI' }
+    foreach ($app in $plans[$mode]) {
+        $result = New-PreviewPackage $app
+        $image = Join-Path $work "$app.com"
+        $trial.rules[$app] = Protect-PreviewImage $image $ranges $names["$mode-$app"]
+        $qjb = Invoke-PreviewImage $cli @('run',"$app.qjb")
+        $ape = Invoke-PreviewImage $image @()
+        if ($qjb -cne $expected[$app] -or $ape -cne $expected[$app]) { throw "$mode $app result" }
+        $result.qjb_output = $qjb -split "`n"
+        $result.ape_output = $ape -split "`n"
+        $trial.examples[$app] = $result
+    }
+    $done[$mode] = $trial
 }
 
 [ordered]@{

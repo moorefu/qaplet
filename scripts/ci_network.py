@@ -239,9 +239,16 @@ def inputs(command, files):
 def check_records(folder, records):
     require(set(records) == {key for key, _ in operations(folder)}, 'Incomplete operation logs')
     files = json.loads((KIT / 'manifest.json').read_bytes())['files']
-    for key, command in operations(folder):
-        record = records[key].copy()
-        require(record.pop('images', None) == inputs(command, files), 'Wrong image for ' + key)
+    for key, row in records.items():
+        # Derive the expected image independently of the producer's command selection.
+        image = 'qaplet-one.com'
+        if key == 'tls':
+            image = 'tls-client.com'
+        elif key in PROBES:
+            image = 'probes/test-' + key + '.com'
+        path = 'isolation.com' if key == 'isolation' else folder.name + '/' + image
+        record = row.copy()
+        require(record.pop('images', None) == {path: files[path]}, 'Wrong image for ' + key)
         check_record(folder.name, key, record)
 
 
@@ -261,6 +268,25 @@ def check_receipt(host, digest, data):
     require(data == dict(identity(), host=host, manifest=digest, profiles=profiles,
                          trial=trial_digest(host, digest), examples={app: [output, output] for app, output in APPS.items()}),
             'Bad receipt ' + host)
+
+
+def windows_trial(evidence):
+    cmd = ['pwsh', '-NoProfile', '-File', 'scripts/m44/windows.ps1', '-Evidence', evidence]
+    env = dict(os.environ, NETWORK_TRIAL_ID=uuid.uuid4().hex)
+
+    def cleanup():
+        result = capture([*cmd, '-CleanupOnly'], timeout=60, env=env)
+        require(result['exit'] == 0, 'Rule cleanup failed ' + result['output'])
+
+    # capture returns or reports a probe failure only after supervisor retirement.
+    # Leave blocks on this disposable host if retirement cannot be established.
+    try:
+        trial = capture(cmd, timeout=300, env=env)
+    except ValueError:
+        cleanup()
+        raise
+    cleanup()
+    require(trial['exit'] == 0, 'Windows isolation failed ' + trial['output'])
 
 
 def test():
@@ -283,20 +309,7 @@ def test():
     if host == 'win-x64':
         evidence = root / 'offline.json'
         root.mkdir(exist_ok=True, parents=True)
-        cmd = ['pwsh', '-NoProfile', '-File', 'scripts/m44/windows.ps1', '-Evidence', evidence]
-        env = dict(os.environ, NETWORK_TRIAL_ID=uuid.uuid4().hex)
-        retired = True
-        try:
-            trial = capture(cmd, timeout=300, env=env)
-            require(trial['exit'] == 0, 'Windows isolation failed ' + trial['output'])
-        except RuntimeError:
-            # Never remove blocks from a possibly live process. Fail this disposable runner.
-            retired = False
-            raise
-        finally:
-            if retired:
-                cleanup = capture([*cmd, '-CleanupOnly'], timeout=60, env=env)
-                require(cleanup['exit'] == 0, 'Rule cleanup failed ' + cleanup['output'])
+        windows_trial(evidence)
     require(check_supply() == digest, 'Network supply changed during execution')
     write(root / 'receipt.json', dict(identity(), host=host, manifest=digest, profiles=profiles,
                                       trial=trial_digest(host, digest), examples=output))

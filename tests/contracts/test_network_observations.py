@@ -74,6 +74,19 @@ class NetworkObservations(unittest.TestCase):
             with self.assertRaises(OSError):
                 handler.handle()
 
+    def test_trial_cleanup_after_retirement_only(self):
+        import ci_network as ci
+        for error in (RuntimeError('unconfirmed'), ValueError('timed out')):
+            with patch.object(ci, 'capture', side_effect=[error, dict(exit=0, output='')]) as probe:
+                with self.assertRaises(type(error)):
+                    ci.windows_trial('result.json')
+                if isinstance(error, RuntimeError):
+                    probe.assert_called_once()
+                else:
+                    self.assertEqual(probe.call_count, 2)
+                    self.assertEqual(probe.call_args.args[0][-1], '-CleanupOnly')
+                    self.assertEqual(probe.call_args.kwargs['env'], probe.call_args_list[0].kwargs['env'])
+
     def test_profile_images(self):
         import ci_network as ci
         with tempfile.TemporaryDirectory() as tmp, patch.object(ci, 'KIT', Path(tmp)):
@@ -84,6 +97,8 @@ class NetworkObservations(unittest.TestCase):
             records = {'version': dict(exit=0, output=ci.VERSION, images=ci.inputs(network[0][1], files))}
             with patch.object(ci, 'operations', return_value=network):
                 ci.check_records(ci.KIT / 'network', records)
+                with self.assertRaisesRegex(ValueError, 'Wrong image'):
+                    ci.check_records(ci.KIT / 'combined', records)
             with patch.object(ci, 'operations', return_value=combined), self.assertRaisesRegex(ValueError, 'Wrong image'):
                 ci.check_records(ci.KIT / 'combined', records)
 
@@ -133,7 +148,8 @@ class NetworkObservations(unittest.TestCase):
         add(3, 'truncated localhost issuer', 30, suite=aes)
         add(3, 'deadline localhost issuer', 17, flags=4294967295)
         add(3, 'cancel localhost issuer', 23, flags=4294967295)
-        for case in lines[8:10]:
+        for name in ('limit', 'truncated'):
+            case = next(line for line in lines if line.startswith('TLSv1_3 ' + name + ' '))
             self.check_mutations('tls', '\n'.join(lines), [
                 (case, case.replace('read=900', 'read=0')), (case, case.replace('write=500', 'write=0'))])
         self.check_mutations('tls', '\n'.join(lines), [
