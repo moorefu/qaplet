@@ -158,6 +158,14 @@ def invoke(root, exe, *args, ok=True, timeout=20):
     return p.stdout
 
 
+def pressure_probe(tool, root):
+    fixtures = ROOT / 'tests/fixtures/network'
+    with server(root) as base:
+        result = invoke(root, tool, 'run', '--compat=node', fixtures / 'edges.mjs', '--', base)
+        if b'gzip, request body cancellation and transport limits passed' not in result:
+            raise RuntimeError('Missing pressure probe receipt')
+
+
 def expired_leaf(root):
     # Some OpenSSL versions reject negative -days. Sign the same CSR with an
     # explicit past interval and check that expiration is the actual rejection.
