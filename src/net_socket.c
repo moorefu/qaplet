@@ -174,6 +174,7 @@ static JSValue server_socket(JSContext *ctx, JSValueConst self, int argc, JSValu
   }
   unsigned count = 0;
   for (stream *p = r->net_sockets; p; p = p->next) ++count;
+  if (parent && count >= QAPLET_NET_MAX) return JS_FALSE;
   if (count >= QAPLET_NET_MAX) return JS_ThrowRangeError(ctx, "socket limit");
   stream *s = qaplet_native_alloc(r, sizeof(*s));
   if (!s) return JS_ThrowOutOfMemory(ctx);
@@ -196,6 +197,7 @@ static JSValue server_socket(JSContext *ctx, JSValueConst self, int argc, JSValu
   if (code) {
     dispose(r, s);
     if (code == QAPLET_BUSY) return JS_NULL;
+    if (parent && code == QAPLET_RESOURCE_LIMIT) return JS_FALSE;
     return JS_ThrowInternalError(ctx, "loopback socket admission failed");
   }
   s->id = ++r->net_last_id;

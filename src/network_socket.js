@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 (function(bindings, dns, Buffer, EventEmitter) {
   'use strict';
+  const delay = globalThis.setTimeout;
   const defer = fn => Promise.resolve().then(fn);
   const lookup = dns.lookup;
   const now = performance.now.bind(performance);
@@ -28,6 +29,7 @@
   let renewIdle, acceptPeer;
   class Socket extends EventEmitter {
     #id;
+    #retire;
     #closed = false;
     get destroyed() { return this.#closed; }
     #signal;
@@ -128,10 +130,11 @@
       }
     }
     static {
-      acceptPeer = (id, allowHalfOpen) => {
+      acceptPeer = (id, allowHalfOpen, retire) => {
         const peer = new Socket();
         const result = bindings.server(id, (ev, data) => peer.#event(ev, data, null, allowHalfOpen));
-        if (!result) return;
+        if (!result) return result;
+        peer.#retire = retire;
         peer.#id = result.id;
         peer.#started = true;
         return peer;
@@ -187,9 +190,15 @@
       }
       for (const cb of pending) defer(() => cb(err ?? failure('ERR_SOCKET_CLOSED', 'Socket closed')));
       defer(() => {
-        if (err?.code === 'ETIMEDOUT') this.emit('timeout');
-        if (err) this.emit('error', err);
-        this.emit('close', !!err);
+        try {
+          if (err?.code === 'ETIMEDOUT') this.emit('timeout');
+          if (err) this.emit('error', err);
+          this.emit('close', !!err);
+        } finally {
+          const retire = this.#retire;
+          this.#retire = undefined;
+          retire?.();
+        }
       });
       return this;
     }
@@ -225,12 +234,29 @@
           this.emit('error', failure('ERR_SOCKET', data));
         } else if (!this.#draining) {
           let peer;
-          try { peer = acceptPeer(this.#listener.id, this.#half); }
-          catch (e) { this.close(); this.emit('error', e); return; }
-          if (!peer) return;
-          this.#peers.add(peer);
-          peer.once('close', () => { this.#peers.delete(peer); this.#finish(); });
-          this.emit('connection', peer);
+          const listener = this.#listener;
+          try {
+            peer = acceptPeer(listener.id, this.#half, () => {
+              this.#peers.delete(peer);
+              this.#finish();
+            });
+            if (peer === false) {
+              bindings.pause(listener.id, true);
+              delay(() => {
+                if (this.listening && this.#listener === listener) bindings.pause(listener.id, false);
+              }, 50);
+              return;
+            }
+            if (!peer) return;
+            this.#peers.add(peer);
+          } catch (e) {
+            if (peer) peer.destroy();
+            this.close();
+            this.emit('error', e);
+            return;
+          }
+          try { this.emit('connection', peer); }
+          catch (err) { peer.destroy(); throw err; }
         }
       });
       defer(() => { if (this.listening) this.emit('listening'); });
