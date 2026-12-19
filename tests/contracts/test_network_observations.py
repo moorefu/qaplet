@@ -64,6 +64,18 @@ class NetworkObservations(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_suite('isolation', output, kit, 'combined')
 
+    def test_raw_pressure_block_is_not_an_http_exchange(self):
+        handler = object.__new__(Handler)
+        with patch('http.server.BaseHTTPRequestHandler.parse_request', side_effect=BrokenPipeError) as parse:
+            handler.raw_requestline = bytes(65536)
+            self.assertFalse(handler.parse_request())
+            self.assertTrue(handler.close_connection)
+            parse.assert_not_called()
+            for other in (bytes(65535), bytes(65536) + b'x', b'GET / HTTP/1.1\r\n', b'bad'):
+                handler.raw_requestline = other
+                with self.assertRaises(BrokenPipeError):
+                    handler.parse_request()
+
     def test_only_peer_disconnects_are_silent(self):
         handler = object.__new__(Handler)
         with patch('http.server.BaseHTTPRequestHandler.handle') as handle:
