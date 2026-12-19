@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 
 from workflow_support import workspace
 
@@ -192,25 +193,56 @@ def operations(folder):
     yield 'tls', [sys.executable, 'scripts/m4_tls_test.py', folder / 'tls-client.com']
     for suite in SUITES:
         yield suite, [sys.executable, 'scripts/' + suite + '.py', tool]
-    if folder.name == 'combined':
-        yield 'isolation', [sys.executable, 'scripts/m44/isolation/run.py', folder, KIT / 'isolation.com']
+    for name in ('fs', 'archive'):
+        yield 'installer/' + name, [*LOADER, tool, 'run', '--compat=node',
+                                    'tests/fixtures/network/profile-' + name + '.mjs']
+    yield 'isolation', [sys.executable, 'scripts/m44/isolation/run.py', folder, KIT / 'isolation.com']
+
+
+MARKERS = {
+    'crypto_provider': ('crypto provider vectors passed',),
+    'dns_lookup': ('M4 DNS local lookup: pass',),
+    'tcp_client': ('M4.1 DNS to TCP client: pass',),
+    'tcp_transport': ('M4 TCP loopback: pass',),
+    'tls': ('TLSv1_2 ok', 'TLSv1_3 ok', 'cert wrong.invalid', 'cert localhost untrusted',
+            'TLSv1_3 deadline', 'TLSv1_3 cancel'),
+    'm4_socket_test': ('echo 127.0.0.1 131091',),
+    'm4_client_test': ('read ownership ok', 'hello, Qaplet', 'TLS handshake or certificate verification failed'),
+    'm4_ws_test': ('ok ws://', 'reject-proof ws://', 'reject-mask ws://', 'ok wss://'),
+    'm43_echo': ('ten 65528-byte binary frames, 2049 short frames and close passed',),
+    'm43_trust_test': ('TLS trust checks passed',),
+    'm4_abort_trust_test': ('abort and trust passed',),
+    'isolation': ('concurrent SDK owners', 'pending cancellation ok', 'read ownership ok',
+                  'DNS WorkPool and Loop: pass'),
+}
+
+
+def check_record(profile, key, record):
+    require(set(record) == {'exit', 'output'} and type(record['exit']) is int and
+            isinstance(record['output'], str) and 0 < len(record['output']) <= 262144, 'Invalid record ' + key)
+    absent = key.startswith('installer/') and profile == 'network'
+    require(record['exit'] == int(absent), 'Wrong result for ' + key)
+    exact = {'version': VERSION, 'network/sse-bounds': SSE, 'installer/codec': 'codec ok',
+             'installer/fs': 'fs registered', 'installer/archive': 'archive registered'}
+    if key in exact:
+        expected = 'qaplet: code=6 UNSUPPORTED' if absent else exact[key]
+        require(record['output'].strip() == expected, 'Unexpected ' + key)
+    else:
+        require(all(m in record['output'] for m in MARKERS[key]), 'Missing result ' + key)
 
 
 def check_records(folder, records):
     require(set(records) == {key for key, _ in operations(folder)}, 'Incomplete operation logs')
     for key, record in records.items():
-        absent = key == 'installer/codec' and folder.name == 'network'
-        require(record['exit'] == int(absent), 'Wrong result for ' + key)
-        expected = {'version': VERSION, 'network/sse-bounds': SSE,
-                    'installer/codec': 'qaplet: code=6 UNSUPPORTED' if absent else 'codec ok'}
-        if key in expected:
-            require(record['output'].strip() == expected[key], 'Unexpected ' + key)
-        if key == 'm4_abort_trust_test':
-            require('abort and trust passed' in record['output'], 'Missing abort and trust result')
-        if key == 'isolation':
-            for marker in ('concurrent SDK owners', 'pending cancellation ok', 'read ownership ok',
-                           'DNS WorkPool and Loop: pass'):
-                require(marker in record['output'], 'Missing isolation result ' + marker)
+        check_record(folder.name, key, record)
+
+
+def trial_digest(host, digest):
+    if host != 'win-x64':
+        return None
+    evidence = RESULTS / host / 'offline.json'
+    check_windows(json.loads(evidence.read_bytes()), digest)
+    return sha(evidence)
 
 
 def check_receipt(host, digest, data):
@@ -219,7 +251,7 @@ def check_receipt(host, digest, data):
     for name in PROFILES:
         check_records(KIT / name, profiles[name])
     require(data == dict(identity(), host=host, manifest=digest, profiles=profiles,
-                         examples={app: [output, output] for app, output in APPS.items()}),
+                         trial=trial_digest(host, digest), examples={app: [output, output] for app, output in APPS.items()}),
             'Bad receipt ' + host)
 
 
@@ -233,10 +265,14 @@ def test():
         folder = KIT / profile
         records = profiles[profile] = {}
         for name, command in operations(folder):
-            result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    timeout=150, encoding='utf-8', errors='replace')
-            print(profile, name, result.returncode, result.stdout, flush=True)
-            records[name] = {'exit': result.returncode, 'output': result.stdout}
+            with tempfile.TemporaryFile() as log:
+                result = subprocess.run(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, timeout=150)
+                log.seek(0)
+                raw = log.read(262145)
+                require(len(raw) <= 262144, 'Excessive output ' + name)
+                output = raw.decode('utf-8', errors='replace')
+            print(profile, name, result.returncode, output, flush=True)
+            records[name] = {'exit': result.returncode, 'output': output}
         check_records(folder, records)
     with tempfile.TemporaryDirectory(prefix='network consumer ') as tmp:
         output = examples(Path(tmp), KIT / 'combined/qaplet-one.com', KIT / 'combined')
@@ -244,13 +280,23 @@ def test():
     if host == 'win-x64':
         evidence = root / 'offline.json'
         root.mkdir(exist_ok=True, parents=True)
-        run('pwsh', '-NoProfile', '-File', 'scripts/m44/windows.ps1', evidence, timeout=220)
-        check_windows(json.loads(evidence.read_bytes()))
+        cmd = ['pwsh', '-NoProfile', '-File', 'scripts/m44/windows.ps1', '-Evidence', evidence]
+        env = dict(os.environ, NETWORK_TRIAL_ID=uuid.uuid4().hex)
+        try:
+            subprocess.run(cmd, check=True, env=env, timeout=300)
+        finally:
+            subprocess.run([*cmd, '-CleanupOnly'], check=True, env=env, timeout=60)
     require(check_supply() == digest, 'Network supply changed during execution')
-    write(root / 'receipt.json', dict(identity(), host=host, manifest=digest, profiles=profiles, examples=output))
+    write(root / 'receipt.json', dict(identity(), host=host, manifest=digest, profiles=profiles,
+                                      trial=trial_digest(host, digest), examples=output))
 
 
-def check_windows(data):
+def check_windows(data, digest):
+    current = identity()
+    require({k: v for k, v in data.items() if k != 'trials'} ==
+            dict(commit=current['commit'], run=current['run'], attempt=current['attempt'], manifest=digest),
+            'Windows trial identity')
+    data = data['trials']
     outside = ['0.0.0.0-126.255.255.255', '128.0.0.0-255.255.255.255',
                '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff']
     require(set(data) == {'outbound-any', 'loopback-only'}, 'Missing Windows trial')
@@ -283,7 +329,6 @@ def verify():
     for host in HOSTS.values():
         path = RESULTS / host / 'receipt.json'
         check_receipt(host, digest, json.loads(path.read_bytes()))
-    check_windows(json.loads((RESULTS / 'win-x64/offline.json').read_bytes()))
     print('Verified Ubuntu supply, Windows and Linux x64 trials', identity(), digest)
 
 if __name__ == '__main__':

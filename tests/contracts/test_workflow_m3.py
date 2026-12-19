@@ -749,7 +749,15 @@ class M3WorkflowContract(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Incomplete supply'):
                     ci_network.verify()
                 with self.assertRaisesRegex(ValueError, 'Missing Windows trial'):
-                    ci_network.check_windows({'loopback-only': {}})
+                    ci_network.check_windows(dict(ident, manifest=digest, trials={}), digest)
+                with self.assertRaisesRegex(ValueError, 'Windows trial identity'):
+                    ci_network.check_windows(dict(ident, manifest=digest, trials={}), 'b' * 64)
+                for key, markers in ci_network.MARKERS.items():
+                    record = {'exit': 0, 'output': '\\n'.join(markers)}
+                    ci_network.check_record('combined', key, record)
+                    for bad in ({'exit': 0}, dict(record, output='wrong')):
+                        with self.assertRaises(ValueError, msg=key):
+                            ci_network.check_record('combined', key, bad)
                 with self.assertRaisesRegex(ValueError, 'Missing profile'):
                     ci_network.check_receipt('linux-x64', digest, {'profiles': {}})
                 with self.assertRaisesRegex(ValueError, 'Incomplete operation'):
