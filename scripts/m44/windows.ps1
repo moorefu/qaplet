@@ -10,9 +10,7 @@ if ($profiles.Count -ne 3 -or @($profiles | Where-Object Enabled -ne True).Count
     throw 'All firewall profiles must be enabled'
 }
 $supply = (Resolve-Path 'out/network/combined').Path
-$work = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ("Preview offline " + [guid]::NewGuid()))).FullName
-$cli = Join-Path $work 'portable tool.com'
-Copy-Item -LiteralPath "$supply/qaplet-one.com" -Destination $cli
+$root = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ("Preview offline " + [guid]::NewGuid()))).FullName
 $rules = [Collections.Generic.List[string]]::new()
 $outside = @('0.0.0.0-126.255.255.255', '128.0.0.0-255.255.255.255', '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
 function Protect-PreviewImage($File, $Ranges) {
@@ -28,7 +26,14 @@ function Protect-PreviewImage($File, $Ranges) {
         $rule.Profile -ne 'Any' -or $filter.Program -ne $File -or (Compare-Object $Ranges $addresses)) {
         throw 'Missing active process block'
     }
-    Write-Host "Active outbound block $File $addresses"
+    return @{
+        program = $filter.Program
+        enabled = ($rule.Enabled -eq 'True')
+        direction = [string]$rule.Direction
+        action = [string]$rule.Action
+        profile = [string]$rule.Profile
+        remote_address = $addresses
+    }
 }
 function Invoke-PreviewImage($File, $Argv) {
     $info = [Diagnostics.ProcessStartInfo]::new($File)
@@ -47,51 +52,80 @@ function Invoke-PreviewImage($File, $Argv) {
         $err = $child.StandardError.ReadToEndAsync()
         if (!$child.WaitForExit(15000)) { $child.Kill($true); throw 'Trial deadline' }
         if ($child.ExitCode) { throw "$File failed $($err.Result)" }
-        return $out.Result.Trim().Replace("`r`n","`n")
+        return $out.Result.Replace("`r`n","`n") -replace "`n\z", ""
     } finally { $child.Dispose() }
 }
-function Confirm-PreviewBytes($File, $Name) {
-    if ((Get-FileHash -LiteralPath $File).Hash -ne (Get-FileHash -LiteralPath "$supply/$Name").Hash) {
-        throw "Identity mismatch for $Name"
+function Get-PreviewDigest($File, $CompareSupply) {
+    $hash = (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($CompareSupply -and $hash -ne (Get-FileHash -LiteralPath (Join-Path $supply (Split-Path $File -Leaf))).Hash) {
+        throw "Ubuntu identity mismatch for $File"
+    }
+    return $hash
+}
+
+function New-PreviewPackage($App) {
+    $source = Join-Path $work 'source'
+    if ($App -eq 'local-service') {
+        Copy-Item -LiteralPath 'examples/local-service' -Destination $source -Recurse
+    } else {
+        $null = New-Item -ItemType Directory -Path $source
+        if ($App -eq 'connected-local') {
+            Copy-Item -LiteralPath 'examples/connected-local.mjs' -Destination "$source/main.mjs"
+        } else {
+            [IO.File]::WriteAllText("$source/main.mjs", "console.log('offline ok');")
+        }
+    }
+    $null = Invoke-PreviewImage $cli @('pack','source','-o',"$App.qjb")
+    $inspection = (Invoke-PreviewImage $cli @('inspect',"$App.qjb",'--json')) | ConvertFrom-Json
+    if (!$inspection) { throw "Missing inspection for $App" }
+    $null = Invoke-PreviewImage $cli @('verify',"$App.qjb",'--portable')
+    $null = Invoke-PreviewImage $cli @('compile',"$App.qjb",'-o',"$App.com")
+    if ((Resolve-Path -LiteralPath $source).Path -ne $source) { throw 'Unexpected staging path' }
+    Remove-Item -LiteralPath $source -Recurse -Force
+    if (Test-Path -LiteralPath $source) { throw 'Source still present' }
+    return @{
+        qjb_sha256 = Get-PreviewDigest "$work/$App.qjb" ($App -ne 'offline')
+        ape_sha256 = Get-PreviewDigest "$work/$App.com" ($App -ne 'offline')
     }
 }
-Confirm-PreviewBytes $cli 'qaplet-one.com'
+
+$expected = [ordered]@{
+    offline = 'offline ok'
+    'connected-local' = "HTTP 200 hello, Qaplet`nSSE connected`nWebSocket echo"
+    'local-service' = '4 clients: static, JSON, 404'
+}
+$done = @{}
 try {
-    Protect-PreviewImage $cli @('Any')
-    if ((Invoke-PreviewImage $cli @('--version')) -cne 'qaplet 0.3.0-alpha.1 (Embed SDK ABI 1)') {
-        throw 'Wrong ABI'
+    foreach ($mode in 'outbound-any','loopback-only') {
+        if ($mode -eq 'outbound-any') {
+            $ranges = @('Any')
+            $apps = @('offline')
+        } else {
+            $ranges = $outside
+            $apps = @('connected-local','local-service')
+        }
+        $work = (New-Item -ItemType Directory -Path (Join-Path $root $mode)).FullName
+        $cli = Join-Path $work 'qaplet-one.com'
+        Copy-Item -LiteralPath "$supply/qaplet-one.com" -Destination $cli
+        $trial = @{ cli_sha256 = Get-PreviewDigest $cli $true; rules = @{}; examples = @{} }
+        $trial.rules.cli = Protect-PreviewImage $cli $ranges
+        $trial.version = Invoke-PreviewImage $cli @('--version')
+        if ($trial.version -cne 'qaplet 0.3.0-alpha.1 (Embed SDK ABI 1)') { throw 'Wrong ABI' }
+        foreach ($app in $apps) {
+            $result = New-PreviewPackage $app
+            $image = Join-Path $work "$app.com"
+            $trial.rules[$app] = Protect-PreviewImage $image $ranges
+            $qjb = Invoke-PreviewImage $cli @('run',"$app.qjb")
+            $ape = Invoke-PreviewImage $image @()
+            if ($qjb -cne $expected[$app] -or $ape -cne $expected[$app]) { throw "$mode $app result" }
+            $result.qjb_output = $qjb -split "`n"
+            $result.ape_output = $ape -split "`n"
+            $trial.examples[$app] = $result
+        }
+        $done[$mode] = $trial
     }
-    $null = New-Item -ItemType Directory -Path "$work/offline"
-    [IO.File]::WriteAllText("$work/offline/main.mjs", "console.log('offline ok');")
-    $null = Invoke-PreviewImage $cli @('pack','offline','-o','offline.qjb')
-    $null = (Invoke-PreviewImage $cli @('inspect','offline.qjb','--json')) | ConvertFrom-Json
-    $null = Invoke-PreviewImage $cli @('verify','offline.qjb','--portable')
-    $null = Invoke-PreviewImage $cli @('compile','offline.qjb','-o','offline.com')
-    # The offline fixture is a single generated script.
-    Protect-PreviewImage "$work/offline.com" @('Any')
-    if ((Invoke-PreviewImage $cli @('run','offline.qjb')) -cne 'offline ok' -or
-        (Invoke-PreviewImage "$work/offline.com" @()) -cne 'offline ok') { throw 'Offline result' }
-    $done = @('outbound-any')
-    Write-Host 'No application network use, outbound Any rule active. OS loopback exemptions may apply.'
-    $loop = "$work/loopback tool.com"
-    Copy-Item -LiteralPath $cli -Destination $loop
-    Confirm-PreviewBytes $loop 'qaplet-one.com'
-    Protect-PreviewImage $loop $outside
-    foreach ($app in 'connected-local','local-service') {
-        $expected = if ($app -eq 'local-service') { '4 clients: static, JSON, 404' }
-                    else { "HTTP 200 hello, Qaplet`nSSE connected`nWebSocket echo" }
-        Copy-Item -LiteralPath "$supply/$app.qjb" -Destination $work
-        Confirm-PreviewBytes "$work/$app.qjb" "$app.qjb"
-        $null = Invoke-PreviewImage $loop @('compile',"$app.qjb",'-o',"$app.com")
-        Confirm-PreviewBytes "$work/$app.com" "$app.com"
-        Protect-PreviewImage "$work/$app.com" $outside
-        if ((Invoke-PreviewImage $loop @('run',"$app.qjb")) -cne $expected -or
-            (Invoke-PreviewImage "$work/$app.com" @()) -cne $expected) { throw "$app loopback result" }
-    }
-    $done += 'loopback-only'
-    Write-Host 'Connected Local and Local Service passed with loopback and blocked external addresses.'
 } finally {
     foreach ($name in $rules) { Remove-NetFirewallRule -Name $name }
 }
 
-$done | ConvertTo-Json | Set-Content -LiteralPath $Evidence -Encoding utf8NoBOM
+$done | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $Evidence -Encoding utf8NoBOM
