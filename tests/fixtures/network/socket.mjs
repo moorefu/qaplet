@@ -64,7 +64,8 @@ await closed;
 check(opening.destroyed && !opening.connecting, 'Aborted socket still open');
 
 const prefix = Buffer.from('queued:');
-const payload = new Uint8Array(128 * 1024);
+const storage = new Uint8Array(128 * 1024 + 11);
+const payload = storage.subarray(7, storage.length - 4);
 for (let i = 0; i < payload.length; i++) payload[i] = i & 255;
 const suffix = ':after-drain';
 const expected = Buffer.concat([prefix, Buffer.from(payload), Buffer.from(suffix)]);
@@ -78,6 +79,7 @@ await new Promise((resolve, reject) => {
     check(socket.remoteAddress === host && socket.remotePort === port, 'Wrong TCP peer');
     connected = true;
     check(socket.write(payload) === false, 'Missing backpressure');
+    storage.fill(0x55); // queued native bytes must not alias a JS subarray
   });
   socket.on('drain', () => {
     check(connected && !drained, 'Unexpected drain');
@@ -108,7 +110,8 @@ await new Promise((resolve, reject) => {
     check(!hadError && ended && socket.destroyed, 'Unexpected TCP close');
     resolve();
   });
-  check(socket.connecting && socket.write(prefix) === true, 'Failed preconnect write');
+  check(socket.connecting && socket.write(prefix.buffer) === true, 'Failed preconnect write');
+  prefix.fill(0x66);
 });
 check(callbacks === 1 && cancellations === 1, 'DNS callback count');
 check(abortedEvents.join(',') === 'ABORT_ERR,close:true', 'Socket abort events: ' + abortedEvents);

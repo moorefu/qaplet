@@ -233,6 +233,14 @@ static JSValue socket_write(JSContext *ctx, JSValueConst self, int argc, JSValue
   size_t n;
   uint8_t *bytes = JS_GetArrayBuffer(ctx, &n, a[1]);
   if (!bytes) return JS_EXCEPTION;
+  if (argc > 3) {
+    uint32_t start, size;
+    if (argc != 5 || !number(ctx, a[3], &start) || !number(ctx, a[4], &size) ||
+        start > n || size > n - start)
+      return JS_ThrowRangeError(ctx, "invalid socket view");
+    bytes += start;
+    n = size;
+  }
   if (!n) return JS_NewBool(ctx, !s->drain);
   if (n > MAX_QUEUE - s->queued) return JS_ThrowRangeError(ctx, "socket queue limit");
   qaplet_runtime *r = JS_GetContextOpaque(ctx);

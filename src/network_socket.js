@@ -6,6 +6,11 @@
   const lookup = dns.lookup;
   const now = performance.now.bind(performance);
   const from = Buffer.from.bind(Buffer);
+  const apply = Reflect.apply;
+  const typed = Object.getPrototypeOf(Uint8Array.prototype);
+  const getter = key => Object.getOwnPropertyDescriptor(typed, key).get;
+  const tag = getter(Symbol.toStringTag), lengthOf = getter('length');
+  const storage = getter('buffer'), offsetOf = getter('byteOffset');
   const limit = 65536;
   const receiptWater = 2048, receiptLimit = 4096;
 
@@ -144,18 +149,23 @@
       if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Invalid callback');
       if (callback && this.#callbacks.length >= receiptLimit) throw new RangeError('TCP callback queue full');
       if (this.#closed || this.#ended || !this.#started) throw new Error('Socket not writable');
-      const bytes = from(data);
-      if (!bytes.length && !callback) return !this.#blocked;
       if (this.connecting) {
+        // A preconnect write crosses turns. Retain a snapshot even for ArrayBuffer.
+        const bytes = from(data);
+        if (!bytes.length && !callback) return !this.#blocked;
         if (bytes.length + this.#bytes > limit) throw new RangeError('TCP preconnect queue full');
-        if (bytes.length) this.#pending.push(bytes);
+        if (bytes.length) this.#pending.push(from(bytes));
         if (callback) this.#callbacks.push(callback);
         this.#bytes += bytes.length;
         this.#blocked ||= this.#bytes >= limit || this.#callbacks.length >= receiptWater;
         return !this.#blocked;
       }
-      const dataBuffer = bytes.length ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) : null;
-      const ok = bindings.write(this.#id, dataBuffer, !!callback);
+      // The binding synchronously copies exactly the visible range before returning.
+      const bytes = apply(tag, data, []) === 'Uint8Array' ? data : from(data);
+      const size = apply(lengthOf, bytes, []);
+      if (!size && !callback) return !this.#blocked;
+      const ok = bindings.write(this.#id, size ? apply(storage, bytes, []) : null,
+                                !!callback, apply(offsetOf, bytes, []), size);
       if (callback) this.#callbacks.push(callback);
       this.#blocked ||= !ok || this.#callbacks.length >= receiptWater;
       return !this.#blocked;
