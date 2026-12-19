@@ -81,7 +81,7 @@ trial-owner 与 audit-trial 是两项独立短测。回显预热 3 次、测量 
 
 ## 应用与恢复
 
-- 两端在离线输入与本地测试服务上完成 Commander、Install Bootstrap、Onedir Bootstrap、m4-download、connected-local。五套 QJB 和五套 APE 跨端逐字节一致。app-l-trial、app-w-trial 保存构建结果。parity 日志补充使用同一包中普通源码和外部 QJB 执行。Onedir 针对平台原件 3006.23 → 3008.6 → 3006.23 执行安装、升级、回滚及文件级健康检查，没有启动 Salt 服务。
+- 两端在离线输入与本地测试服务上完成 Commander、Install Bootstrap、Onedir Bootstrap、m4-download、connected-local。五套 QJB 和五套 APE 跨端逐字节一致。app-l-trial、app-w-trial 保存构建结果。parity2 日志补充使用同一包中普通源码和外部 QJB 执行。两种模式均由回环 HTTPS 下载两份 Salt 原件并回读摘要，另核查错误 SHA-256、SHA-512 拒绝后没有残留，安装器输出目录完整匹配。Onedir 针对平台原件 3006.23 → 3008.6 → 3006.23 执行安装、升级、回滚及文件级健康检查，没有启动 Salt 服务。
 - mirror 应用在两端各三种模式得到相同输出摘要 dfe0511b6ecbb60620fcfc087b8f51cf5d368dde17400eac270e5e6a889d9f21。覆盖三次保持连接、三路并发、并行 TLS、校验和截断后 8192 字节清理及重试。
 - pressure.mjs 强制平台后端，同时收发各 96 个 WS 和 SSE 消息，慢读 524288 字节，期间 8 个已停止监听的本机临时端口连接按预期失败，活动套接字峰值 9。两端原生列表和待发字节最终归零。此为有界持续会话，不能替代长期验证。
 - 失败留痕包括首个插桩目录重复创建，旧 LT 快照缺少 bool 与 ABI 声明，第一次把 JS close 当成原生已退休，及 final 目录复制完成前误启验证。前两类已改代码，后两类保留原始失败并按各自身份重新测量。e73c25e3 在试验开始前已完整构建。
@@ -97,3 +97,7 @@ trial-owner 与 audit-trial 是两项独立短测。回显预热 3 次、测量 
 复现参见 [手动入口](../../scripts/m42/README.md)。在 Ubuntu 使用固定输入构建，保持缓存只读。读回旧样本时 capacity/a4 使用原始生产者脚本和新版验证器，核实两平台各三组输入。最新 CSV 与原件摘要均为 392ac52211b40052baffdf53f2f80216486ef324be1fce8c1af995486a9fd1ed。16 个负例被拒绝，包括空计数、时间异常、组缺失、重复数据、错误套接字数与错配供件。正式交接使用 trial 系列日志，较早的 dev、final、v 目录为独立历史样本。
 
 首次审查在 d2583a67，第二次覆盖 31ba2227。产品修复收于 e73c25e3，后续增量审查涉及实验、计量读取与文档。多轮审查发现的问题包括句柄余量、旧 fd 注销、自动等待回退、线程 join 失败后的所有权、缺计数器误判和样本完整性。产品已修正正常路径，低编号和紧配额的受限专项仍无实测。独立 IOCP 传输不能据此宣称已接管运行时。release_ready=false。
+## 复审与交接
+
+- Standards 与 Spec 的 X5 增量复审基于 c8f6ea1a，双方均未发现阻断项，指出应用重放的覆盖差异。随后的手动脚本补齐摘要拒绝、下载后消费、完整安装树与 600 秒 Onedir 上限，已在两端重新跑通。没有改动受验产品。复审未覆盖最后的脚本修订或赋予完整 M4.2 准入。
+- 本地 out/m42/handover.json 记录 92 个文件的 SHA-256 和长度。原始数据见 trial-owner-*.jsonl、metrics.csv、bulk/trial-*、capacity/latest.csv、audit-trial-*、parity2-*.log。reviews.json 为两轴原始反馈。独立产物仅供本地使用。
