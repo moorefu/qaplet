@@ -129,7 +129,7 @@
   }
 
   // Each line may span arbitrary socket reads. Never decode body bytes as text.
-  function parser(req, headerLimit, bodyLimit) {
+  function parser(req, headerLimit, bodyLimit, incoming = false) {
     let state = 'status', msg, line = '', cr = false, remaining = 0;
     let unread;
     let metadata = 0, total = 0, chunkLines = 0;
@@ -138,6 +138,14 @@
       const length = h['content-length'], coding = h['transfer-encoding'];
       check(length === undefined || /^\d+$/.test(length) && Number.isSafeInteger(+length));
       check(coding === undefined || length === undefined && /^chunked$/i.test(coding));
+      if (incoming) {
+        check(h.host && !h.expect && !h.upgrade, 'Expected HTTP/1.1 host without upgrade or expectation');
+        remaining = length === undefined ? 0 : limit(+length, bodyLimit, 'request length');
+        state = coding ? 'size' : remaining ? 'fixed' : 'done';
+        msg.req = req;
+        req.begin(msg);
+        return;
+      }
       if (status < 200 || status === 204) check(length === undefined && coding === undefined);
       if (status < 200) {
         check(status !== 101, 'HTTP upgrade unsupported');
@@ -159,6 +167,15 @@
     function acceptLine(s) {
       switch (state) {
         case 'status': {
+          if (incoming) {
+            const request = /^(GET|HEAD|POST|PUT|PATCH|DELETE) (\/[\x21-\x7e]*) HTTP\/1\.1$/.exec(s);
+            check(request && !request[2].includes('#'), 'Invalid request line');
+            msg = new IncomingMessage(req.socket);
+            msg.method = request[1];
+            msg.url = request[2];
+            state = 'headers';
+            break;
+          }
           const match = /^HTTP\/1\.1 ([1-5]\d\d) ([^\r\n]*)$/.exec(s);
           check(match && !invalidValue.test(match[2]), 'Invalid HTTP/1.1 status line');
           msg = new IncomingMessage(req.socket);
@@ -618,6 +635,139 @@
     return {request, get, Agent, ClientRequest, IncomingMessage, maxHeaderSize: HEADER_LIMIT};
   }
   const http = client('http:'), https = client('https:');
+
+  // Local service subset. One in-flight request per socket, no pipelining.
+  class ServerResponse extends EventEmitter {
+    #headers = new Headers();
+    #sent = 0;
+    #done;
+    #empty;
+    constructor(request, done) {
+      super();
+      this.socket = request.socket;
+      this.#empty = request.method === 'HEAD';
+      this.#done = done;
+      this.statusCode = 200;
+      this.headersSent = this.writableEnded = false;
+      this.close = /(?:^|,)\s*close\s*(?:,|$)/i.test(request.headers.connection || '');
+    }
+    setHeader(name, value) {
+      name = nameOf(name);
+      check(!this.headersSent && !['content-length','connection','transfer-encoding','upgrade'].includes(name),
+            'Framing managed by server');
+      this.#headers.set(name, value);
+      return this;
+    }
+    #start() {
+      if (this.headersSent) return;
+      const code = this.statusCode;
+      check(Number.isInteger(code) && code >= 200 && code < 600, 'Invalid status');
+      this.#empty ||= emptyStatus(code);
+      let text = 'HTTP/1.1 ' + code + (code === 200 ? ' OK' : ' ') + '\r\n';
+      for (const [k,v] of this.#headers) text += k + ': ' + v + '\r\n';
+      if (!this.#empty) text += 'Transfer-Encoding: chunked\r\n';
+      else if (code === 205) text += 'Content-Length: 0\r\n';
+      text += 'Connection: ' + (this.close ? 'close' : 'keep-alive') + '\r\n\r\n';
+      limit(text.length, HEADER_LIMIT, 'response header');
+      this.socket.write(Buffer.from(text, 'latin1'));
+      this.headersSent = true;
+    }
+    write(data) {
+      check(!this.writableEnded, 'Response ended');
+      const chunk = bytes(data);
+      limit(chunk.length, 65536, 'server chunk');
+      this.#start();
+      if (this.#empty || !chunk.length) return true;
+      this.#sent = limit(this.#sent + chunk.length, STREAM_LIMIT, 'server response');
+      return this.socket.write(Buffer.concat([
+        Buffer.from(chunk.length.toString(16) + '\r\n'), chunk, Buffer.from('\r\n')
+      ]));
+    }
+    end(data) {
+      check(!this.writableEnded, 'Response ended');
+      if (data != null) this.write(data);
+      this.#start();
+      this.writableEnded = true;
+      this.socket.write(this.#empty ? '' : '0\r\n\r\n', err => {
+        if (!err) this.emit('finish');
+        this.emit('close');
+      });
+      this.#done();
+      return this;
+    }
+  }
+
+  function serve(server, socket, connections) {
+    let current, idle = true, requests = 0;
+    const retire = () => {
+      if (idle) endSocket(socket);
+      else if (current.response) current.response.close = true;
+    };
+    connections.add(retire);
+    function reset() {
+      const pair = current = {
+        socket,
+        destroyed:false,
+        destroy(err) { this.destroyed = true; socket.destroy(err); },
+        _fail(err) { this.destroy(err); },
+        _checkDeadline() {},
+        begin(msg) {
+          this.message = msg;
+          const res = this.response = new ServerResponse(msg, () => this.advance());
+          if (++requests >= 100 || !server.listening) res.close = true;
+          server.emit('request', msg, res);
+        },
+        _complete() {
+          this.message.complete = true;
+          this.message.emit('end');
+          this.advance();
+        },
+        advance() {
+          if (this !== current || this.destroyed || !this.message.complete || !this.response.writableEnded) return;
+          this.destroyed = true;
+          this.message.emit('close');
+          if (this.response.close || !server.listening) endSocket(socket);
+          else { idle = true; reset(); }
+        }
+      };
+      pair._reader = parser(pair, HEADER_LIMIT, BODY_LIMIT, true);
+    }
+    reset();
+    socket.on('data', chunk => {
+      if (current.destroyed) return;
+      idle = false;
+      try { current._reader.push(chunk); }
+      catch (err) { current.destroy(err); }
+    });
+    socket.on('drain', () => current.response?.emit('drain'));
+    socket.on('error', err => server.emit('clientError', err, socket));
+    socket.on('end', () => {
+      if (idle || !current.message?.complete) socket.destroy();
+      else if (!current.destroyed) current.response.close = true;
+    });
+    socket.on('close', () => {
+      connections.delete(retire);
+      current.destroyed = true;
+      if (current.message && !current.message.complete) {
+        current.message.aborted = true;
+        current.message.emit('aborted');
+        current.message.emit('close');
+      }
+    });
+  }
+  http.ServerResponse = ServerResponse;
+  http.createServer = listener => {
+    const connections = new Set();
+    const server = net.createServer({allowHalfOpen:true}, socket => serve(server, socket, connections));
+    if (listener) server.on('request', listener);
+    const close = server.close.bind(server);
+    server.close = cb => {
+      close(cb);
+      for (const retire of connections) retire();
+      return server;
+    };
+    return server;
+  };
 
   // Hold at most one socket read beyond the high water mark. Codec output
   // from that read is additionally bounded by maxOutputBytes.
