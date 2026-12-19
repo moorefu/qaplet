@@ -1165,12 +1165,15 @@
     constructor(type, init = {}) {
       if (!arguments.length) throw new TypeError('Event type required');
       super(type, init);
-      const {source, ports, data, origin = '', lastEventId = ''} = init ?? {};
-      if (source != null || (ports !== undefined && (!Array.isArray(ports) || ports.length)))
-        throw new TypeError('Message sources and ports unsupported');
-      this.#data = data ?? null;
-      this.#origin = String(origin);
-      this.#lastEventId = String(lastEventId);
+      if (init?.source != null) throw new TypeError('Message sources unsupported');
+      const ports = init?.ports;
+      if (ports !== undefined && (!Array.isArray(ports) || ports.length))
+        throw new TypeError('Message ports unsupported');
+      this.#data = init?.data ?? null;
+      const origin = init?.origin;
+      this.#origin = origin === undefined ? '' : String(origin);
+      const lastEventId = init?.lastEventId;
+      this.#lastEventId = lastEventId === undefined ? '' : String(lastEventId);
     }
     get data() { return this.#data; }
     get origin() { return this.#origin; }

@@ -43,6 +43,13 @@ check(observed === event && event instanceof Event && event.data === data &&
       event.origin === 'https://localhost' && event.lastEventId === '17' &&
       event.source === null && event.ports.length === 0, 'message fields');
 rejects(() => new MessageEvent('message', {ports:[{}]}), 'ports');
+const ports = [{}];
+rejects(() => new MessageEvent('message', {
+  ports, get data() { ports.length = 0; throw Error('premature data'); }
+}), 'validate ports before reading payload');
+rejects(() => new MessageEvent('message', {
+  source:{}, get ports() { throw Error('premature ports'); }
+}), 'validate source first');
 let reads = 0;
 new MessageEvent('message', {
   get origin() { ++reads; return 'https://localhost'; },
