@@ -54,9 +54,12 @@ async def trial(project, out, mode, cwd, cmd):
         fixture = Fixture(layer, 2, cwd)
         if layer == "http":
             fixture.body = response(b"qaplet", b"text/plain")
-        async with await fixture.start() as server:
+        server = await fixture.start()
+        try:
             port = server.sockets[0].getsockname()[1]
             proc = await asyncio.to_thread(execute, out, mode, cwd, [*cmd, str(port)])
+        finally:
+            await fixture.settle(server)
         save(out / (mode + "-peer.json"),
              dict(requests=fixture.requests_per_connection, errors=fixture.errors))
     else:

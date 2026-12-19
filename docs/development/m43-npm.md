@@ -27,8 +27,8 @@ Windows x64 核对输入和产物摘要后直接运行相同 QJB 和 APE。
 ```sh
 export R=/mnt/d/Workspace/dairn/qaplet
 export L="$R/out/m43/npm"
-python3 -B scripts/m43/npm/inputs.py "$L/originals" --fetch
-python3 -B scripts/m43/npm/inputs.py "$L/originals"
+python3 -B scripts/m43/npm/inputs.py "$R/.cache/m43/npm" --fetch
+python3 -B scripts/m43/npm/inputs.py "$R/.cache/m43/npm"
 ```
 
 ## 离线重放
@@ -36,10 +36,11 @@ python3 -B scripts/m43/npm/inputs.py "$L/originals"
 使用全新产物和报告目录。以下保留本次的目录名，重跑请在两端改用同一新名字。Ubuntu 使用独立网络命名空间，只启用 lo。工具链沿用已构建的网络版 CLI，compile 直接生成嵌入包的 APE。可省略 `--node` 略过对照。
 
 ```sh
+export R L
 export K="$R/out/m43/kit/qaplet-one.com" N=fd30152d
 unshare --user --map-root-user --net bash -ec '
   ip link set lo up
-  python3 -B scripts/m43/npm/run.py --build --tool "$K" --cache "$L/originals" \
+  python3 -B scripts/m43/npm/run.py --build --tool "$K" --cache "$R/.cache/m43/npm" \
     --node "$R/.cache/node-oracle/v24.21.0/executables/linux-x64/node" \
     --artifacts "$L/$N" --out "$L/$N-linux"
 '
@@ -51,7 +52,7 @@ Windows 在隔离的本地测试目录中使用同一检出和产物。本机受
 $R = 'D:\Workspace\dairn\qaplet'
 $L = "$R/out/m43/npm"
 $N = 'fd30152d'
-python -B scripts/m43/npm/run.py --tool "$R/out/m43/kit/qaplet-one.com" --cache "$L/originals" `
+python -B scripts/m43/npm/run.py --tool "$R/out/m43/kit/qaplet-one.com" --cache "$R/.cache/m43/npm" `
   --artifacts "$L/$N" --out "$L/$N-win"
 ```
 
