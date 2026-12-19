@@ -16,4 +16,6 @@ done
 for name in reactor split; do
   "$tree/bin/cosmocc" -Os -Wall -DM41_BOUNDED -I"$src/../../src" -o "$name-bounded.com" "$src/$name.c"
 done
-sha256sum *-bounded.com reactor.com iocp.com split.com epoll.com
+sha256sum reactor.com reactor-bounded.com epoll.com >readiness.sha256
+cat readiness.sha256
+sha256sum split-bounded.com iocp.com split.com

@@ -37,7 +37,7 @@ function open() {
       reject(err);
     }
     const closed = new Promise(done => socket.on('close',() => {
-      premature(Error('premature close'));
+      if (!controller.signal.aborted) premature(Error('premature close'));
       done();
     }));
     socket.on('error',premature);

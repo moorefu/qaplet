@@ -14,7 +14,18 @@ case "${4:-libs}" in
   libs) cp "$bin"/*.exe "$bin/sha256" root/ ;;
   readiness)
     for f in reactor reactor-bounded epoll; do cp "$bin/$f.com" "root/$f.exe"; done
-    (cd root; sha256sum *.exe >sha256)
+    # Bind the renamed files to the producer. Never derive expectations
+    # from the guest staging directory or accept arbitrary manifest paths.
+    mapfile -t sums < "$bin/readiness.sha256"
+    test "${#sums[@]}" = 3
+    i=0
+    for f in reactor reactor-bounded epoll; do
+      line=${sums[i++]}
+      digest=${line%% *}
+      [[ $digest =~ ^[a-f0-9]{64}$ && $line == "$digest  $f.com" ]] || exit 1
+      printf '%s  %s.exe\n' "$digest" "$f" >>root/sha256
+    done
+    (cd root; sha256sum -c sha256)
     ;;
   *) exit 2 ;;
 esac
