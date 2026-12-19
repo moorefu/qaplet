@@ -69,11 +69,15 @@
     #ended = false;
     get readyState() { return this.#state; }
     get bufferedAmount() { return this.#queued; }
-    constructor(input, options = {}) {
+    #accepted;
+    constructor(input, options = {}, accepted) {
       super();
       this.#server = input === session;
-      if (this.#server) this.#socket = options;
-      else {
+      let event, request;
+      if (this.#server) {
+        this.#socket = options;
+        this.#accepted = accepted;
+      } else {
         const raw = String(input);
         if (!/^wss?:\/\//i.test(raw) || raw.includes('#') || !options ||
             typeof options !== 'object' || Array.isArray(options))
@@ -87,12 +91,12 @@
         check(/^\/[\x21-\x7e]*$/.test(path) && /^[\x21-\x7e]+$/.test(url.host));
         this.url = raw;
         this.#key = nonce();
-        const request = 'GET ' + path + ' HTTP/1.1\r\nHost: ' + url.host +
+        request = 'GET ' + path + ' HTTP/1.1\r\nHost: ' + url.host +
           '\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ' +
           this.#key + '\r\n\r\n';
         check(request.length <= 16384);
-        this.#socket = (secure ? tls : net).connect({host, port, ca:options.ca, signal:options.signal},
-          () => { if (this.#state === 0) this.#socket.write(request); });
+        event = secure ? 'secureConnect' : 'connect';
+        this.#socket = (secure ? tls : net).connect({host, port, ca:options.ca, signal:options.signal});
       }
       const s = this.#socket;
       const listeners = [];
@@ -100,9 +104,20 @@
       const detach = () => {
         for (const [event, fn] of listeners) s.off(event, fn);
         listeners.length = 0;
+        this.#accepted = undefined;
         this.#pending = this.#parts = this.#socket = undefined;
       };
       try {
+        if (event) {
+          const sendUpgrade = () => {
+            s.off(event, sendUpgrade);
+            if (this.#state === 0) {
+              try { s.write(request); } catch (err) { this.#fail(err); }
+            }
+            request = undefined;
+          };
+          on(event, sendUpgrade);
+        }
         on('error', err => this.#fail(err));
         on('end', () => {
           this.#ended = true;
@@ -124,8 +139,7 @@
     static createServer(listener) {
       if (typeof listener !== 'function') throw new TypeError('Expected listener');
       return net.createServer(socket => {
-        const peer = new WebSocket(session, socket);
-        peer.once('open', () => listener(peer));
+        new WebSocket(session, socket, listener);
       });
     }
     addEventListener(name, fn) { this.on(name, fn); }
@@ -173,6 +187,18 @@
         : Buffer.from(data);
       this.#frame(text ? 1 : 2, payload);
     }
+    #armClose() {
+      cancel(this.#timer);
+      const expire = () => {
+        this.#failed = true;
+        this.#socket?.destroy();
+      };
+      try { this.#timer = timeout(expire, 2000); }
+      catch (err) {
+        expire();
+        throw err;
+      }
+    }
     close(code = 1000, reason = '') {
       if (this.#state >= 2) return;
       if (!this.#state) {
@@ -184,7 +210,7 @@
       check(text.length <= 123 && (code === 1000 || (code >= 3000 && codeOK(code))));
       this.#frame(8, Buffer.concat([Buffer.from([code >> 8, code & 255]), text]));
       this.#state = 2;
-      this.#timer = timeout(() => { this.#failed = true; this.#socket?.destroy(); }, 2000);
+      this.#armClose();
     }
     #received(op, fin, data) {
       if (op === 8) {
@@ -196,8 +222,7 @@
         this.#state = 2;
         this.#peerClose = {code,reason};
         this.#socket.end();
-        cancel(this.#timer);
-        this.#timer = timeout(() => { this.#failed = true; this.#socket?.destroy(); }, 2000);
+        this.#armClose();
         return;
       }
       if (op === 9) return this.#frame(10, data);
@@ -228,7 +253,10 @@
           'Upgrade: websocket\r\nSec-WebSocket-Accept: ' + proof + '\r\n\r\n');
         cancel(this.#timer);
         this.#state = 1;
-        this.#emit('open');
+        const accepted = this.#accepted;
+        this.#accepted = undefined;
+        if (accepted) accepted(this);
+        else this.#emit('open');
         bytes = bytes.subarray(i+4);
       }
       while (!this.#socket.destroyed && !this.#peerClose && bytes.length >= 2) {
