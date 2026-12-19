@@ -993,7 +993,7 @@
       // Never share a mutable queue or tee a live response stream.
       const body = this.body;
       const copy = new Request(this, body ? {body: body.snapshot()} : {});
-      if (ArrayBuffer.isView(this.ca)) copy.ca = bytes(this.ca);
+      if (this.ca instanceof ArrayBuffer || ArrayBuffer.isView(this.ca)) copy.ca = bytes(this.ca);
       return copy;
     }
   }

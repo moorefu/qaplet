@@ -41,6 +41,16 @@ def burst(port):
         for i in range(10):
             if stream.read(4) != header or stream.read(block) != bytes([i]) * block:
                 raise ValueError(f"wrong echo {i}")
+        # Thousands of messages can share one receive even after pause().
+        small = bytearray()
+        expected = bytearray()
+        for i in range(2049):
+            mask = os.urandom(4)
+            small += b"\x82\x81" + mask + bytes([(i & 255) ^ mask[0]])
+            expected += bytes([130, 1, i & 255])
+        conn.sendall(small)
+        if stream.read(len(expected)) != expected:
+            raise ValueError("small frame burst")
         mask = os.urandom(4)
         conn.sendall(b"\x88\x82" + mask + bytes(a ^ b for a, b in zip(mask, b"\x03\xe8")))
         if stream.read(4) != b"\x88\x02\x03\xe8":
@@ -61,7 +71,7 @@ def main(tool):
             finally:
                 if server.poll() is None:
                     server.kill()
-    print("ten 65528-byte binary frames and close passed")
+    print("ten 65528-byte binary frames, 2049 short frames and close passed")
 
 
 if __name__ == "__main__":

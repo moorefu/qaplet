@@ -178,7 +178,12 @@
           this.#queued -= n;
           if (!--this.#writes && this.#throttled && !err) {
             this.#throttled = false;
-            this.#socket?.resume();
+            // Pausing transport cannot stop frames already in this read.
+            // Retire them first, in order, observing the same watermarks.
+            try {
+              if (this.#used && !this.#failed) this.#read(Buffer.alloc(0));
+              if (!this.#throttled && !this.#peerClose) this.#socket?.resume();
+            } catch (error) { this.#fail(error); }
           }
         }
         if (opcode === 10) --this.#pongs;
@@ -294,7 +299,7 @@
         else this.#emit('open');
         start = i + 4;
       }
-      while (!this.#socket.destroyed && !this.#peerClose && end - start >= 2) {
+      while (!this.#socket.destroyed && !this.#throttled && !this.#peerClose && end - start >= 2) {
         const a = bytes[start], b = bytes[start+1];
         const fin = !!(a&128), op = a&15, mask = !!(b&128);
         let n = b&127, pos = start + 2;
