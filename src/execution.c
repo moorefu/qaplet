@@ -527,7 +527,8 @@ qaplet_code qaplet_pump(qaplet_runtime *runtime, qaplet_progress *progress,
       !(runtime->m2_enabled && lifecycle != QAPLET_CLOSED)) code = QAPLET_BAD_STATE;
   if (code) return qaplet_report(diagnostic, code);
   qaplet_driver_set(runtime, 1);
-  code = qaplet_pump_ready(runtime, progress, diagnostic, QAPLET_PUMP_MANUAL);
+  uint64_t remaining_io = runtime->m2_limits.pump_io_bytes;
+  code = qaplet_pump_ready(runtime, progress, diagnostic, QAPLET_PUMP_MANUAL, &remaining_io);
   if (code && runtime->m2_enabled && qaplet_get_lifecycle(runtime)!=QAPLET_OPEN) qaplet_process_shutdown(runtime);
   qaplet_driver_set(runtime, 0);
   return code;
@@ -577,7 +578,7 @@ static qaplet_code deliver_signal(qaplet_runtime *runtime, unsigned *claimed) {
 }
 
 qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress,
-                             qaplet_diagnostic *diagnostic, qaplet_pump_mode mode) {
+                             qaplet_diagnostic *diagnostic, qaplet_pump_mode mode, uint64_t *io_budget) {
   qaplet_code code = QAPLET_OK;
   if(runtime->node_enabled && runtime->node.application==QAPLET_APP_FINISHED && !runtime->snapshot.termination_reason)
     return qaplet_report(diagnostic,QAPLET_BAD_STATE);
@@ -588,7 +589,6 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
   }
   runtime->host_registration_locked = 1;
   uint64_t jobs = 0, events = 0, deliveries = 0;
-  uint64_t io_budget=runtime->m2_limits.pump_io_bytes;
   code=qaplet_node_warnings_checkpoint(runtime);
   if(code){runtime->execution_code=code;qaplet_execution_checkpoint(runtime,progress,0);return qaplet_report_result(runtime,diagnostic,code);}
   unsigned progressed=0;
@@ -603,7 +603,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
     if(!code)code=qaplet_node_warnings_checkpoint(runtime);
     if(code){runtime->execution_code=code;qaplet_execution_checkpoint(runtime,progress,progressed);return qaplet_report_result(runtime,diagnostic,code);}
   }
-  if(runtime->m2_enabled)progressed|=qaplet_io_pump(runtime,&io_budget);
+  if(runtime->m2_enabled)progressed|=qaplet_io_pump(runtime,io_budget);
   /* Node's persistent phase owns the CHECK cutoff. Legacy retains its existing
    * per-slice immediate cutoff; public driver returns do not advance Node. */
   uint64_t immediate_cutoff = runtime->node_enabled ? 0 : runtime->timer_sequence;
@@ -657,7 +657,7 @@ qaplet_code qaplet_pump_ready(qaplet_runtime *runtime, qaplet_progress *progress
     }
     if(runtime->node_enabled && deliveries<32 && qaplet_node_warnings_ready(runtime)){
       if(!runtime->execution_active){qaplet_execution_budget budget;code=qaplet_execution_prepare(runtime,NULL,&budget);if(!code)code=qaplet_execution_begin(runtime,&budget);runtime->module_execution=0;}
-      unsigned claimed=0;if(!code)code=qaplet_node_warnings_deliver(runtime,&claimed,&io_budget);
+      unsigned claimed=0;if(!code)code=qaplet_node_warnings_deliver(runtime,&claimed,io_budget);
       deliveries+=claimed;progressed|=claimed;
       if(code){runtime->execution_code=code;code=qaplet_execution_checkpoint(runtime,progress,progressed);break;}
       if(claimed)continue;

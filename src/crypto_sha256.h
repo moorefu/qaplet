@@ -4,14 +4,22 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#ifdef QAPLET_PSA_PROVIDER
+#include <psa/crypto.h>
+#else
 #include <third_party/mbedtls/sha256.h>
+#endif
 
 /* Private, caller-owned storage. Init starts a fresh stream without reading
  * prior contents. Only an active stream accepts update or finish. Finish,
  * any error and clear end the stream. Clear is safe to repeat. */
 typedef struct {
   uint64_t bytes;
+#ifdef QAPLET_PSA_PROVIDER
+  psa_hash_operation_t backend;
+#else
   mbedtls_sha256_context backend;
+#endif
   int active;
 } qaplet_sha256;
 

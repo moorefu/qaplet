@@ -178,7 +178,7 @@ def check_factory(report, logs, compiler, flags, archive, work, env, output, lib
     shutil.copyfile(probe, output / probe.name)
 
 
-def build(output, *, node_crypto=False, check_builtins=False, installer=False):
+def build(output, *, node_crypto=False, check_builtins=False, installer=False, m4=False):
     node_crypto = node_crypto or installer
     if check_builtins and not node_crypto:
         raise ValueError("--check-builtins requires --node-crypto")
@@ -209,7 +209,13 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False):
                  "-I" + str(engine), "-I" + str(ROOT / "include"), "-I" + str(ROOT / "src"),
                  "-I" + str(ROOT), f"-ffile-prefix-map={ROOT}=qaplet",
                  f"-ffile-prefix-map={engine}=quickjs"]
-        crypto_sha256.inputs()
+        provider = []
+        if m4:
+            import m4_provider
+            options, provider = m4_provider.build(work, cache, tree)
+            flags.extend([*options, "-DQAPLET_M4_TLS", "-DQAPLET_TCP_M2"])
+        else:
+            crypto_sha256.inputs()
         sources = [ROOT / p for p in sdk.RECIPE
                    if p.startswith("src/") and p.endswith(".c") and p != "src/cli.c"]
         sources.extend(engine / name for name in ape.SOURCES)
@@ -234,7 +240,12 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False):
                            ("installer.c", "install_fs.c", "install_codec.c", "install_archive.c"))
             libraries = [str(prefix / "lib" / name) for name in ("libarchive.a", "liblzma.a")]
         vendor = crypto_sha256.VENDOR
-        sources.extend(vendor / name for name in ("sha256.c", "zeroize.c", "notice.c"))
+        if m4:
+            sources.extend(ROOT / "src" / name for name in
+                           ("crypto_provider.c", "tcp_transport.c", "tcp_client.c", "dns_lookup.c",
+                            "dns_work.c", "tls_client.c", "http_response.c"))
+        else:
+            sources.extend(vendor / name for name in ("sha256.c", "zeroize.c", "notice.c"))
         objects = []
         for path in sources:
             obj = work / (path.stem + ".o")
@@ -254,6 +265,16 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False):
             objects.append(obj)
         archive = work / "runtime.a"
         ape.run(report, logs, "archive", [tree / "bin/cosmoar", "rcsD", archive, *objects], 120, work, env)
+        libraries.extend(provider)
+        if m4:
+            probe = work / "tls_main.o"
+            ape.run(report, logs, "tls-probe",
+                    [tree / "bin/cosmocc", *flags, "-c", ROOT / "tests/native/tls_client.c", "-o", probe],
+                    180, work, env)
+            ape.link_portable(args, report, logs, tree, helpers, "tls-client",
+                              [probe, archive], output / "tls-client.com", work, env,
+                              libraries=(*libraries, "-lm", "-lpthread"))
+            ape.headers(output / "tls-client.com", ())
         if check_builtins:
             check_factory(report, logs, tree / "bin/cosmocc", flags, archive, work, env, output, libraries)
         for name, options in (("app-host", ["-DQAPLET_PORTABLE_APP"]), ("qaplet", ["-DQAPLET_BUILDER"])):
@@ -302,6 +323,7 @@ def main():
         producer.add_argument("--check-builtins", action="store_true",
                               help="Link and run the private --node-crypto factory test separately")
         producer.add_argument("-o", "--output", type=Path, required=True, help="New output directory")
+        producer.add_argument("--m4-provider", action="store_true", help="Opt in to the private M4 candidate and TLS probe")
     compiler = commands.add_parser("compile", help="Embed into the supplied trusted app-host.com")
     compiler.add_argument("package", type=Path)
     compiler.add_argument("--host", type=Path, required=True)
@@ -310,7 +332,7 @@ def main():
     try:
         if args.command == "build":
             build(args.output, node_crypto=args.node_crypto, check_builtins=args.check_builtins,
-                  installer=args.installer)
+                  installer=args.installer, m4=args.m4_provider)
         else:
             compile_app(args.host, args.package, args.output)
     except (OSError, RuntimeError, ValueError, qjb.QjbError, ape.BuildError) as exc:
