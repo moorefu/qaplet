@@ -153,6 +153,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$(dirname "$HISTORICAL_SCAN")"
           git show "$GITHUB_SHA:$HISTORICAL_SCAN" > "$HISTORICAL_SCAN"
+          git show "$GITHUB_SHA:scripts/m45/samples/check.py" > out/m45-replay-check.py
       - name: Acquire locked replay inputs and Node Oracle
         shell: bash
         run: |
@@ -168,7 +169,7 @@ jobs:
           artifact="out/rebuild-artifact/m45-rebuild-current/artifacts"
           test -f "$artifact/qaplet.com"
           sha256sum "$artifact/qaplet.com" > out/m45-replay-linux/cli.sha256
-          python scripts/m45/samples/check.py \
+          python out/m45-replay-check.py \
             --cache "$GITHUB_WORKSPACE/.cache" \
             --scan "$HISTORICAL_SCAN" \
             --tool "$GITHUB_WORKSPACE/$artifact/qaplet.com" \
@@ -247,6 +248,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force (Split-Path $env:HISTORICAL_SCAN) | Out-Null
           git show "$env:GITHUB_SHA`:$env:HISTORICAL_SCAN" | Set-Content -Encoding utf8 $env:HISTORICAL_SCAN
+          git show "$env:GITHUB_SHA`:scripts/m45/samples/check.py" | Set-Content -Encoding utf8 out/m45-replay-check.py
       - name: Download exact rebuild and Linux replay artifacts
         uses: actions/download-artifact@v7
         with:
@@ -271,7 +273,7 @@ jobs:
           $tool = Join-Path $artifact 'qaplet.com'
           $sha = (Get-FileHash $tool -Algorithm SHA256).Hash.ToLowerInvariant()
           $scan = Join-Path $PWD $env:HISTORICAL_SCAN
-          python scripts/m45/samples/check.py --cache "$PWD/.cache" --scan "$scan" --tool "$tool" --tool-sha256 $sha --kit $kit --out "$PWD/out/m45-replay-windows/samples"
+          python out/m45-replay-check.py --cache "$PWD/.cache" --scan "$scan" --tool "$tool" --tool-sha256 $sha --kit $kit --out "$PWD/out/m45-replay-windows/samples"
       - name: Run URL resource contract on the same QJB and APE
         shell: pwsh
         run: |

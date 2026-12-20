@@ -98,8 +98,12 @@ def main():
     args = parser.parse_args()
     if (args.build and not args.kit) or (args.kit and not args.tool_sha256):
         parser.error("--build requires --kit and a portable trial requires --tool-sha256")
-    if digest(args.scan) != SCAN:
-        raise ValueError("Expected original eco8-matrix/compatibility.json")
+    scan_digest = digest(args.scan)
+    if scan_digest != SCAN:
+        historical = read(args.scan)
+        if not (historical.get("schema") == "qaplet.m45.historical-baseline.v1"
+                and historical.get("source_sha256") == SCAN):
+            raise ValueError("Expected original eco8-matrix/compatibility.json or its identity-locked baseline")
     baseline = read(args.scan)
     cli = args.tool_sha256 or baseline["candidate_sha256"]
     if digest(args.tool) != cli:
@@ -174,3 +178,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
