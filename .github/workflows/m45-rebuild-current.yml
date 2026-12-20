@@ -173,7 +173,7 @@ jobs:
           file "$tool" || true
           chmod +x "$tool"
           sha256sum "$tool"
-          "$tool" --version
+          "$tool" version
           mkdir -p out/m45-replay-linux/cli-smoke/source
           printf 'console.log("m45-smoke")\\n' > out/m45-replay-linux/cli-smoke/source/main.mjs
           printf '{"type":"module"}\\n' > out/m45-replay-linux/cli-smoke/source/package.json
