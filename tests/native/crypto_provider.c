@@ -187,12 +187,10 @@ static int check_random(void) {
 }
 
 int main(void) {
-  int failed = check_init() || check_stream() ||
+  return check_init() || check_stream() ||
          check_hash(QAPLET_CRYPTO_SHA256, 32, abc256) ||
          check_hash(QAPLET_CRYPTO_SHA384, 48, abc384) ||
          check_hash(QAPLET_CRYPTO_SHA512, 64, abc512) ||
          check_vectors() || check_errors() || check_random();
-  if (!failed) puts("crypto provider vectors passed");
-  return failed;
 }
 #endif

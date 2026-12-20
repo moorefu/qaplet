@@ -8,11 +8,11 @@ from pathlib import Path
 import socket
 import ssl
 import struct
+import subprocess
 import tempfile
 import threading
 
 from m4_client_test import credentials
-from network_process import run_child
 
 GUID = b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 SCRIPT = """import fs from 'node:fs';
@@ -105,8 +105,8 @@ def verify(root, exe, mode, secure):
         url = ('wss' if secure else 'ws') + '://localhost:' + str(listener.getsockname()[1]) + '/'
         cmd = [] if os.name == 'nt' else ['/bin/bash']
         try:
-            p = run_child([*cmd, exe, '--timeout-ms', '9000', 'run', '--compat=node',
-                           'interop.mjs', '--', url, mode], cwd=root, timeout=12)
+            p = subprocess.run([*cmd, exe, '--timeout-ms', '9000', 'run', '--compat=node',
+                                'interop.mjs', '--', url, mode], cwd=root, capture_output=True, timeout=12)
         finally:
             thread.join()
         if errors or p.returncode or p.stdout.strip() != b'done':

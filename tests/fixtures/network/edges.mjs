@@ -170,4 +170,3 @@ reads.push(pendingReader.read().then(() => 'read', e => e));
 const results = await Promise.all(reads);
 if (results.at(-1) !== null || results.at(-2) !== null) throw new Error('null abort reason lost');
 pendingReader.releaseLock();
-if (!pem) console.log('pressure boundary 64KiB passed');

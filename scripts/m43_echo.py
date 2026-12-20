@@ -1,31 +1,24 @@
 # SPDX-License-Identifier: MIT
 """A real loopback sender can burst beyond one peer's bounded reply queue."""
 import base64
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 from pathlib import Path
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
-import time
 
 from m4_ws_test import GUID
-from network_process import run_child
 
 
 SERVER = """
-import {writeFileSync} from 'node:fs';
 const server = WebSocket.createServer(peer => {
   peer.onmessage = event => peer.send(event.data);
   peer.onclose = event => { console.log(event.wasClean ? 'clean' : 'unclean'); server.close(); };
 });
-server.listen(0, '127.0.0.1', () => {
-  const port = server.address().port;
-  console.log(port);
-  writeFileSync('ready-' + port, '');
-});
+server.listen(0, '127.0.0.1', () => console.log(server.address().port));
 """
 
 
@@ -70,23 +63,14 @@ def main(tool):
                                                         "run", "--compat=node", "echo.mjs"]
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, "echo.mjs").write_text(SERVER)
-        # Publish the port in a filename so the supervisor owns both pipes from startup.
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            server = pool.submit(run_child, cmd, cwd=tmp, timeout=15)
-            port = None
-            while not server.done():
-                ready = next(Path(tmp).glob("ready-*"), None)
-                if ready:
-                    port = int(ready.name.removeprefix("ready-"))
-                    burst(port)
-                    break
-                time.sleep(.01)
-            proc = server.result(timeout=6)
-            if proc.stderr:
-                sys.stderr.buffer.write(proc.stderr)
-            first, _, rest = proc.stdout.partition(b"\n")
-            if proc.returncode or port is None or int(first) != port or rest.strip() != b"clean":
-                raise ValueError("echo server failed")
+        with subprocess.Popen(cmd, cwd=tmp, stdout=subprocess.PIPE) as server:
+            try:
+                burst(int(server.stdout.readline()))
+                if server.wait(timeout=6) or server.stdout.read().strip() != b"clean":
+                    raise ValueError("echo server failed")
+            finally:
+                if server.poll() is None:
+                    server.kill()
     print("ten 65528-byte binary frames, 2049 short frames and close passed")
 
 

@@ -78,7 +78,7 @@ JSValue qaplet_node_path_url_value(qaplet_runtime *r,const char *name){
   return JS_GetPropertyStr(r->context,r->node_path_value,!strcmp(name,"node:path/posix") ? "posix" : "win32");
 }
 static const char *names[]={"basename","dirname","extname","format","parse","isAbsolute","join","normalize","relative","resolve","toNamespacedPath","sep","delimiter","posix","win32"};
-static const char *url_names[]={"URL","URLSearchParams","fileURLToPath","pathToFileURL"};
+static const char *url_names[]={"URL","URLSearchParams","fileURLToPath","pathToFileURL","parse"};
 static int initialize(JSContext *c,JSModuleDef *m,const char *name){
   JSValue object=qaplet_node_path_url_value(JS_GetContextOpaque(c),name);if(JS_IsException(object))return -1;
   const char **exports=!strcmp(name,"node:url") ? url_names : names;size_t count=!strcmp(name,"node:url") ? sizeof(url_names)/sizeof(*url_names) : sizeof(names)/sizeof(*names);

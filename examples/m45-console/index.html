@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Qaplet · Web Console</title>
+  <link rel="stylesheet" href="/console.css">
+  <script src="/console.js" defer></script>
+</head>
+<body>
+  <header><div class="bar">
+    <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+      <path fill="currentColor" fill-rule="evenodd" d="M1 1h26v26H1zM7 7v14h14V7zM14 14h4l13 13v4h-4L14 18z"/>
+    </svg>
+    <strong>Qaplet</strong><span>Web Console</span>
+    <button id="stop">Stop server</button>
+  </div></header>
+  <main>
+    <div class="row">
+      <h1 id="name">Local runtime</h1>
+      <span id="status" role="status">Connecting</span>
+    </div>
+    <p id="host">Loopback only</p>
+    <section class="monitor" aria-label="Live resource usage">
+      <div class="metrics">
+        <div>Engine memory<strong id="engine">—</strong></div>
+        <div>Native memory<strong id="native">—</strong></div>
+        <div>Open sockets<strong id="sockets">—</strong></div>
+        <div>Queue depth<strong id="queue">—</strong></div>
+      </div>
+      <canvas aria-label="Engine memory over the latest 60 samples"></canvas>
+      <div class="row legend">
+        <span>Engine memory · MiB</span><span id="window">Waiting for samples</span>
+      </div>
+      <details>
+        <summary>Runtime diagnostics</summary>
+        <dl id="details"></dl>
+      </details>
+    </section>
+    <div class="tools">
+      <section>
+        <h2>Console settings</h2>
+        <form>
+          <label>Display name<input name="label" required maxlength="32" autocomplete="off"></label>
+          <label>Sample every<select name="interval">
+            <option value="1">1 second</option>
+            <option value="2">2 seconds</option>
+            <option value="5">5 seconds</option>
+          </select></label>
+          <button id="save" disabled>Save settings</button>
+        </form>
+        <p id="message" role="status"></p>
+      </section>
+      <section>
+        <h2>Sample download</h2>
+        <p>Try a local transfer with 90 simulated resource readings from the bundled CSV.</p>
+        <progress max="1" value="0" aria-label="Download progress"></progress>
+        <button id="download">Download sample.csv</button>
+        <p id="transfer" role="status"></p>
+      </section>
+    </div>
+    <footer>Qaplet &nbsp; / &nbsp; Hono 4.10.8 &nbsp; / &nbsp; IPv4 loopback</footer>
+  </main>
+</body>
+</html>

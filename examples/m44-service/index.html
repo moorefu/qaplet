@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Qaplet local service</title>
+<h1>Hono on Qaplet</h1>
+<a href="/hello/world?lang=en">Try the greeting</a>
+<pre id="log"></pre>
+<script>
+  const events = new EventSource('/events');
+  events.onmessage = event => {
+    document.getElementById('log').textContent += event.data + '\n';
+    if (event.data === 'done') events.close();
+  };
+</script>
