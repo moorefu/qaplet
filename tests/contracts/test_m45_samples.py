@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: MIT
 import tempfile
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from m45.samples.check import project_slug, verify_packaged_artifacts
 
@@ -25,6 +27,28 @@ class PackagedIdentity(unittest.TestCase):
             files["qjb"].write_bytes(b"replacement")
             with self.assertRaisesRegex(ValueError, "qjb"):
                 verify_packaged_artifacts(files["cli"], files["qjb"], files["ape"], identity)
+
+    def test_generated_url_bundle_legacy_parse_contract(self):
+        script = r'''
+const fs = require('fs'), path = require('path');
+const factory = eval('(' + fs.readFileSync('src/node_url_bundle.js', 'utf8') + ')');
+const url = factory(path, () => {}, false, () => {}, () => false);
+const cases = [
+  [['http://x?'], {search: '?', query: '', pathname: '/', path: '/?'}],
+  [['http://x#'], {hash: '#', pathname: '/', path: '/'}],
+  [['//host/path', false, true], {protocol: null, slashes: true, host: 'host', pathname: '/path', href: '//host/path'}],
+  [['mailto:user@example.com'], {protocol: 'mailto:', auth: 'user', host: 'example.com', hostname: 'example.com', pathname: null}],
+  [['http://:pass@x/a'], {auth: ':pass', host: 'x', pathname: '/a'}],
+];
+for (const [args, expected] of cases) {
+  const actual = url.parse(...args);
+  for (const [key, value] of Object.entries(expected))
+    if (actual[key] !== value) throw new Error(key + ': ' + JSON.stringify(actual));
+}
+'''
+        result = subprocess.run(['node', '-e', script], cwd=ROOT, text=True,
+                                capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

@@ -11,3 +11,34 @@ if (absolute.protocol !== 'http:' || absolute.host !== '127.0.0.1:8123' ||
 const relative = parse('/path?q=1');
 if (relative.pathname !== '/path' || relative.query !== 'q=1' ||
     relative.path !== '/path?q=1') throw new Error('legacy URL parse relative fields differ');
+
+const emptyQuery = parse('http://x?');
+if (emptyQuery.search !== '?' || emptyQuery.query !== '' ||
+    emptyQuery.pathname !== '/' || emptyQuery.path !== '/?') {
+  throw new Error('legacy URL parse empty query fields differ');
+}
+
+const emptyHash = parse('http://x#');
+if (emptyHash.hash !== '#' || emptyHash.pathname !== '/' || emptyHash.path !== '/') {
+  throw new Error('legacy URL parse empty hash fields differ');
+}
+
+const protocolRelative = parse('//host/path', false, true);
+if (protocolRelative.protocol !== null || protocolRelative.slashes !== true ||
+    protocolRelative.host !== 'host' || protocolRelative.pathname !== '/path' ||
+    protocolRelative.href !== '//host/path') {
+  throw new Error('legacy URL parse protocol-relative fields differ');
+}
+
+const opaque = parse('mailto:user@example.com');
+if (opaque.protocol !== 'mailto:' || opaque.auth !== 'user' ||
+    opaque.host !== 'example.com' || opaque.hostname !== 'example.com' ||
+    opaque.pathname !== null) {
+  throw new Error('legacy URL parse opaque fields differ');
+}
+
+const emptyPassword = parse('http://:pass@x/a');
+if (emptyPassword.auth !== ':pass' || emptyPassword.host !== 'x' ||
+    emptyPassword.pathname !== '/a') {
+  throw new Error('legacy URL parse empty username fields differ');
+}

@@ -400,9 +400,9 @@
   "transformer_sha256": "93db5a0638c9831abb4a28661ab7ddf8f68e608d1d9ca91e7854e388056a9836",
   "adapter_sources": {
     "src/node_url_intrinsics.js": "166b22960bb1e0b7d3bd7a4f432ccf2f10fa0ccda41e34d7cfcc194f0be406fc",
-    "src/node_url_facade.js": "d631def19b0bfea34842831ab2180ce15b67cd46a2e7b28ef663263b635c3a85",
+    "src/node_url_facade.js": "bc423b3c758543dd66d8b7c34784abaadf58485e054724bb1dcc518153bd225c",
     "scripts/node_url_bundle.py": "51d9ba48096b4672ec3b847b5c66e042865696796cf9b732f5c4bea809658b8f"
   },
-  "bundle_sha256": "bf0ebbc48ea4e15d49d2848d9eb73937fdc30a019abbbdc07783a590b70b4aa0",
-  "bundle_bytes": 443237
+  "bundle_sha256": "89522e40e95d68f24d7f27dd2ef4b437e8137a600590b42174a53ca336d3b8cf",
+  "bundle_bytes": 445385
 }

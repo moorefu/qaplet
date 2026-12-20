@@ -157,3 +157,26 @@ of `edges.mjs` with the recorded `dev8/qaplet-one.com` artifact timed out after
 `--version` invocation on the same artifact did not complete either. This
 prevents a product attribution and keeps the failure in the runner/artifact
 investigation queue rather than changing the network contract.
+
+### Latest replay after the shared `node:url` repair
+
+The same identity-locked Windows replay was run again after the source and
+generated bundle update. The runner completed all 28 cases with `pass=24`,
+`gap=4`, and `unknown=0`. The four remaining gaps are `proxy-from-env`,
+`etag`, `http-errors`, and `iconv-lite`.
+
+`proxy-from-env` still reports the old `TypeError: not a function` because the
+replayed `qaplet-one.com` digest is the pre-repair artifact
+`1c99d06da2a2a51063c9d27a0eb0bae108a8905c56214356c248e186d8929fe1`. The
+source-level generated bundle now passes the five legacy parse assertions for
+empty query, empty fragment, protocol-relative URLs, opaque schemes and empty
+usernames under Node. This is bundle evidence, not QuickJS or product-artifact
+evidence.
+
+The latest raw report is
+`D:/Workspace/dairn/qaplet/out/m45/sample-new-win-982/report.json`. It retains
+the scan digest `71fa8eda59c2c6ec5e51121f8e2fc30f5c91ffa78077c6d9124e5a2fb5e0f49e`
+and the CLI digest above. The current code still applies the existing
+`path_bytes` bound to the complete `url.parse` input. A separate URL budget
+would require an explicit resource-contract decision because it changes the
+existing 32 KiB boundary.
