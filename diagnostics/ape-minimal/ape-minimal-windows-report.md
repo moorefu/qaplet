@@ -26,9 +26,9 @@ It refused before compiler execution with `Build/test execution requires Ubuntu;
 |---|---|---|---|
 | 0 | ordinary Windows PE | **PASS** | MinGW GCC 13.1.0, `probe0.exe`, PE x86-64, 53,456 bytes, SHA-256 `3e8192b1f8b089781dc73bcb4f05787ce5980045462ab84d21d638aa66d61fb0` was recorded from the generated file. It printed `probe0-ok` and exited 0. |
 | 1 | minimal Cosmopolitan APE without ZIPOS or QuickJS | **BUILT, Windows repeat hangs** | WSL build at pinned M4.5 checkout produced `probe1-hello.com`, 758,220 bytes, SHA-256 `ddff0d4c23dded0edc9134a413044e0d2558631f4c803697f43817aed9857b6e`. A first Windows invocation printed `{"probe":"hello","arch":"x86_64","page_size":4096}` and returned quickly. A fresh-copy repeat on the same host stayed silent for 30.0 s, consumed about 29.7 CPU seconds, RSS 4,014,080 bytes, 52 handles and 3 threads. |
-| 2 | minimal APE with ZIPOS resource | **NOT BUILT** | The current producer only emits the hello and QuickJS probes. No ZIPOS substitute was used. |
+| 2 | minimal APE with ZIPOS resource | **BUILT, Windows first and repeat hangs** | WSL build produced `probe2-zipos.com`, 760,508 bytes, SHA-256 `a4c30d30db315a6cf6eda03db7e057818d23fa5dc870e5de84739ef9349a01a8`. The program opens the embedded `qaplet/app.qjb` resource and prints it. Clean-first, clean-copy and three repeats all stayed silent for about 30 s and consumed about 29.7–30.1 CPU seconds, RSS 3.96–4.00 MiB, 52 handles and 1–3 threads. A path with spaces and a Unicode path showed the same result. |
 | 3 | minimal APE with QuickJS | **BUILT, Windows repeat hangs** | WSL build produced `probe3-quickjs-eval.com`, 2,283,052 bytes, SHA-256 `d746ca10717d0331439172b8468b96de45900e72577cfa5ada25184032797f98`. A first Windows invocation printed `42` and returned quickly. A fresh-copy repeat stayed silent for 30.0 s, consumed about 29.9 CPU seconds, RSS 4,014,080 bytes, 52 handles and 3 threads. |
-| 4 | Qaplet runtime `--version` | **NOT BUILT** | A current M4.5 Windows artifact was not available in the Alpha bundle. |
+| 4 | Qaplet runtime `--version` | **BUILT, Windows repeat hangs** | Current M4.5 artifact `probe4-qaplet.com`, 6,000,922 bytes, SHA-256 `d19678025141e3cad06a3993e0a14e70f4c6f57b49764cbad58bd3dfd7b64e71`, was executed with only `--version`. Clean-first, clean-copy and three repeats, a path with spaces, a read-only test directory and a Unicode path all stayed silent for about 30 s and consumed about 29.7–30.2 CPU seconds, RSS 6.32–6.39 MiB, 108 handles and 1–4 threads. |
 | 5 | public Alpha applications | **OBSERVED** | Alpha.1, Alpha.2 and Alpha.3 public artifacts were run as supplied. |
 
 The Probe 0 file was built from `src/probe0.c` with:
@@ -48,6 +48,14 @@ The initial “no usable WSL” observation came from the restricted Windows age
 The locked M4.5 Cosmopolitan build completed with `scripts/build_ape.py`, report `logs/wsl-ape-build-report.json`, and toolchain archive SHA-256 `5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69`. The Windows run script and raw observations are `run_minimal_windows.ps1`, `logs/minimal-probes.json`, `logs/probe1-hello.stdout`, `logs/probe1-hello.stderr`, `logs/probe3-quickjs-eval.stdout`, and `logs/probe3-quickjs-eval.stderr`.
 
 The minimal APE layer therefore reproduces the same silent high-CPU behavior after the first successful invocation. This narrows the common failure path to the APE/Cosmopolitan Windows boundary or host interaction, but the one-time successful invocation and the absence of thread stacks or API traces leave the root cause unresolved.
+
+### Probe 2 and Probe 4 follow-up
+
+Probe 2 was built from `src/probe2-zipos.c` with the pinned Cosmopolitan toolchain. It embeds the existing small QJB as `qaplet/app.qjb` and reads that resource without QuickJS or Qaplet builtins. The Windows runs were captured by `run_probe2_windows.ps1` and `run_probe2_unicode.ps1`. Probe 2 produced no stdout, stderr or exit code in any run. The run directories contained only the executable and the intentionally redirected output and sample files. No loader cache file was observed in those directories. This is an observation from directory-level inspection, not a system-wide file trace.
+
+Probe 4 used the rebuilt M4.5 `qaplet.com` from source commit `10c4536e40e0cbd69d593f2eca2d27027fa73b96`. It was invoked only as `qaplet.com --version` by `run_probe4_windows.ps1` and `run_probe4_unicode.ps1`. Every tested location remained silent and timed out. The read-only directory test was performed without changing Windows security settings. The samples and raw redirected streams are under `logs/`, while the binaries and source are under `out/` and `src/`.
+
+The managed Windows host did not expose Procmon, ETW stack traces, or a permitted thread-stack capture in this run. The CSV therefore records process-level CPU, RSS, handle and thread counts, while module offsets, API calls and system-wide file-open traces remain unknown. The repeated absence of output across a no-QuickJS ZIPOS probe and the current Qaplet runtime probe makes a Qaplet-specific initialization explanation less likely, but it does not prove an APE Loader or Cosmopolitan Runtime defect.
 
 The public release bytes were not modified. ZIP and `qaplet.com` identities are:
 
@@ -73,6 +81,6 @@ This is the available PE/APE header observation. No external `ape-x86_64.elf` lo
 
 **可复现但根因未定位**
 
-Probe 0 passed, so ordinary Windows process creation and stdout are functional. Probes 1 and 3 were built in WSL and showed a first successful Windows invocation followed by a reproducible silent high-CPU repeat. The public Alpha artifacts fail in the same broad early path. Probe 2 and Probe 4 remain unavailable. The evidence does not prove an APE Loader, Cosmopolitan Runtime, ZIPOS, QuickJS, Qaplet Runtime, cache, filesystem, security-software, or test-call root cause.
+Probe 0 passed, so ordinary Windows process creation and stdout are functional. Probes 1 and 3 were built in WSL and showed a first successful Windows invocation followed by a reproducible silent high-CPU repeat. Probes 2 and 4 now also reproduce a silent high-CPU timeout from their first tested invocation. The public Alpha artifacts fail in the same broad early path. The evidence does not prove an APE Loader, Cosmopolitan Runtime, ZIPOS, QuickJS, Qaplet Runtime, cache, filesystem, security-software, or test-call root cause.
 
 Known gaps include high-CPU thread stacks, module offsets, file-open traces, loader cache traces, Defender state, and a current M4.5 Windows artifact. Existing unrelated high-CPU Qaplet processes were present on the host during this experiment and were not touched or included in the probe measurements.

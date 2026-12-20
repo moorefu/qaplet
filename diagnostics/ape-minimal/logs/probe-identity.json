@@ -1,0 +1,27 @@
+{
+  "generated_at": "DESKTOP-RH0JPBL",
+  "windows_version": "Windows-11-10.0.22000-SP0",
+  "powershell": "7.7.0",
+  "architecture": "AMD64",
+  "working_directory": "D:\\Workspace\\dairn\\qaplet",
+  "probes": [
+    {
+      "name": "probe2-zipos",
+      "file": "out/probe2-zipos.com",
+      "sha256": "a4c30d30db315a6cf6eda03db7e057818d23fa5dc870e5de84739ef9349a01a8",
+      "size": 760508,
+      "build": "WSL Ubuntu-22.04, pinned Cosmopolitan 5.1.0, source 10c4536e",
+      "command": "probe2-zipos.com",
+      "first": "timeout, empty stdout/stderr, CPU 30.08s, RSS 3956736, handles 52, threads 1"
+    },
+    {
+      "name": "probe4-qaplet",
+      "file": "out/probe4-qaplet.com",
+      "sha256": "d19678025141e3cad06a3993e0a14e70f4c6f57b49764cbad58bd3dfd7b64e71",
+      "size": 6000922,
+      "build": "M4.5 source 10c4536e, current rebuilt qaplet.com",
+      "command": "qaplet.com --version",
+      "first": "timeout, empty stdout/stderr, CPU 30.22s, RSS 6316032, handles 108, threads 1"
+    }
+  ]
+}
