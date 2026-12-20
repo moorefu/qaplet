@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "runtime_internal.h"
+#ifdef QAPLET_M4_TLS
+#include "network.h"
+#endif
 #ifdef QAPLET_INSTALLER
 #include "installer.h"
 #endif
@@ -583,6 +586,9 @@ static qaplet_code create_internal_m3(const qaplet_config *config, const qaplet_
 #ifdef QAPLET_INSTALLER
   if (!code && node) code = installer_init(runtime);
 #endif
+#ifdef QAPLET_M4_TLS
+  if (!code && node) code = network_init(runtime);
+#endif
   runtime->node_factory = NULL;
   if (!code) code = qaplet_execution_check(runtime);
   if (code) {
@@ -720,6 +726,9 @@ qaplet_code qaplet_close(qaplet_runtime *runtime, qaplet_diagnostic *diagnostic)
   if (code) return qaplet_report(diagnostic, code);
   qaplet_driver_set(runtime, 1);
   if (qaplet_get_lifecycle(runtime) != QAPLET_CLOSED) {
+#ifdef QAPLET_M4_TLS
+    network_release(runtime);
+#endif
 #ifdef QAPLET_INSTALLER
     installer_release(runtime);
 #endif

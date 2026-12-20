@@ -1145,6 +1145,10 @@ qaplet_code qaplet_modules_init(qaplet_runtime *runtime, const qaplet_config *co
   return code;
 }
 
+#ifdef QAPLET_NET_SOCKET
+#include "net_socket.h"
+#endif
+
 /* Copy one ABI 1 snapshot before allocating the result in the JS heap.
  * These are runtime counters, not process RSS or virtual memory. */
 static JSValue resource_usage(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
@@ -1152,7 +1156,14 @@ static JSValue resource_usage(JSContext *c, JSValueConst self, int argc, JSValue
   qaplet_snapshot snapshot = QAPLET_SNAPSHOT_INIT;
   if (qaplet_get_snapshot(JS_GetContextOpaque(c), &snapshot, NULL))
     return JS_ThrowInternalError(c, "Runtime snapshot unavailable");
+#ifdef QAPLET_NET_SOCKET
+  qaplet_net_usage network = qaplet_net_measure(JS_GetContextOpaque(c));
+#endif
   const struct { const char *key; uint64_t value; } fields[] = {
+#ifdef QAPLET_NET_SOCKET
+    {"networkSockets", network.sockets}, {"tlsSockets", network.tls},
+    {"socketQueuedBytes", network.queued},
+#endif
     {"engineBytes", snapshot.engine_current_bytes}, {"enginePeakBytes", snapshot.engine_peak_bytes},
     {"nativeBytes", snapshot.native_current_bytes}, {"nativePeakBytes", snapshot.native_peak_bytes},
     {"modules", snapshot.module_count}, {"sourceCacheBytes", snapshot.source_cache_bytes},

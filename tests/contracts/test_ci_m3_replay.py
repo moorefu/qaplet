@@ -818,6 +818,53 @@ class M3PullReplay(unittest.TestCase):
         self.assertEqual(prior.read_bytes(), b"original")
         self.assertFalse(self.pages)
 
+    def test_catalog_retries_eventual_consistency_without_relaxing_identity(self):
+        output = self.root / "out/catalog-retry"
+        output.mkdir(parents=True)
+        for row in self.rows:
+            row["attempt"] = 2
+            row["workflow_run"]["run_attempt"] = 2
+        first = encode({"total_count": len(self.rows), "artifacts": self.rows[:-1]})
+        stable = encode({"total_count": len(self.rows), "artifacts": self.rows})
+        responses = iter((first, stable))
+        with patch.object(replay, "api_bytes", side_effect=lambda *args: next(responses)) as fetch, \
+                patch.object(replay.time, "sleep") as pause:
+            rows, _ = replay.catalog(output, {"repository": "example/project", "run_id": 123}, TOKEN, [])
+            selected = replay.select(
+                {"repository": "example/project", "repository_id": 91, "run_id": 123,
+                 "attempt": 2, "ref": "refs/pull/35/merge", "source_commit": MERGE},
+                {"ref": "feature/ci", "sha": HEAD}, rows, [row["name"] for row in self.rows])
+        self.assertEqual({item["name"] for item in selected}, {row["name"] for row in self.rows})
+        self.assertEqual(
+            {item["archive"]["sha256"] for item in selected},
+            {row["digest"][7:] for row in self.rows},
+        )
+        self.assertEqual(
+            fetch.call_args_list[1].args[2], replay.MAX_JSON - len(first),
+        )
+        rows[self.rows[0]["id"]]["workflow_run"]["run_attempt"] = 1
+        with self.assertRaises(ValueError):
+            replay.select(
+                {"repository": "example/project", "repository_id": 91, "run_id": 123,
+                 "attempt": 2, "ref": "refs/pull/35/merge", "source_commit": MERGE},
+                {"ref": "feature/ci", "sha": HEAD}, rows, [self.rows[0]["name"]])
+        self.assertEqual(fetch.call_count, 2)
+        pause.assert_called_once_with(1.0)
+
+    def test_catalog_does_not_retry_invalid_shape_or_overflow(self):
+        output = self.root / "out/catalog-invalid"
+        output.mkdir(parents=True)
+        for payload in (
+                {"total_count": 0, "artifacts": []},
+                {"total_count": len(self.rows), "artifacts": self.rows + [{"id": 999, "name": "extra"}]},
+                {"total_count": len(self.rows), "artifacts": {}},
+        ):
+            with self.subTest(payload=payload), patch.object(replay, "api_bytes", return_value=encode(payload)) as fetch, \
+                    patch.object(replay.time, "sleep") as pause, self.assertRaises(ValueError):
+                replay.catalog(output, {"repository": "example/project", "run_id": 123}, TOKEN, [])
+            fetch.assert_called_once()
+            pause.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
