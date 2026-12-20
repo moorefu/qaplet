@@ -15,6 +15,8 @@ import capabilities
 
 
 class MatrixIdentityContract(unittest.TestCase):
+    # Keep the historical release and current-main contracts independently
+    # observable when CI selects affected tests from the push range.
     def test_historical_release_identity_is_immutable(self):
         raw = HISTORICAL.read_bytes()
         if hashlib.sha256(raw).hexdigest() != HISTORICAL_SHA256:
