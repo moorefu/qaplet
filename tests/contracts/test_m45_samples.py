@@ -78,6 +78,12 @@ for (const part of ['?', '#', '@']) {
                                 capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_budget_fixture_is_matrix_registered(self):
+        matrix = (ROOT / 'compat' / 'matrix.json').read_text(encoding='utf-8')
+        fixture = (ROOT / 'tests' / 'fixtures' / 'network' / 'm45-url-parse-budget.mjs').read_text(encoding='utf-8')
+        self.assertIn('m45-url-parse-budget', matrix)
+        self.assertIn("'ERR_QAPLET_LIMIT'", fixture)
+
 
 if __name__ == "__main__":
     unittest.main()

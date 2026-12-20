@@ -2711,6 +2711,11 @@
       "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
     },
     {
+      "id": "m45-url-parse-budget",
+      "source": "tests/fixtures/network/m45-url-parse-budget.mjs",
+      "seam": "M4.5 legacy URL compatibility and resource boundary fixture; product execution remains separate from Node bundle checks"
+    },
+    {
       "id": "08-c-limits",
       "source": "tests/native/sdk_node_path_url.c",
       "seam": "sealed package-only public header/archive; actual configured public ownership and close/quiescence"
@@ -18092,7 +18097,8 @@
       "callable": true,
       "declaration": "(url: string, parseQueryString?: boolean, slashesDenoteHost?: boolean) => LegacyUrl",
       "cases": [
-        "m45-proxy-from-env-url-parse"
+        "m45-proxy-from-env-url-parse",
+        "m45-url-parse-budget"
       ],
       "difference": "Common legacy decomposition fields are provided for absolute and relative URLs, including protocol-relative, opaque-scheme, authentication, empty-query and empty-fragment cases. The current runtime path_bytes input bound is a single total input budget for the complete legacy URL text, without independent component caps. Query-string object conversion and the broader deprecated url module surface remain unsupported.",
       "evidence": []
