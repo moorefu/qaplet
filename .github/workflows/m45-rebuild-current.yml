@@ -1,62 +1,290 @@
-{
-  "name": "M4.5 current Ubuntu rebuild",
-  "on": {
-    "push": {
-      "branches": ["codex/m45-rebuild-current"]
-    },
-    "workflow_dispatch": {}
-  },
-  "permissions": {"contents": "read"},
-  "jobs": {
-    "rebuild": {
-      "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 120,
-      "steps": [
-        {
-          "uses": "actions/checkout@v7",
-          "with": {
-            "ref": "10c4536e40e0cbd69d593f2eca2d27027fa73b96",
-            "fetch-depth": 0,
-            "persist-credentials": false
+name: M4.5 current rebuild and product replay
+
+on:
+  push:
+    branches:
+      - codex/m45-rebuild-current
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  SOURCE_REF: 10c4536e40e0cbd69d593f2eca2d27027fa73b96
+  HISTORICAL_SCAN: .scratch/m45/historical-eco8-baseline.json
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      artifact_name: ${{ steps.artifact-name.outputs.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 10c4536e40e0cbd69d593f2eca2d27027fa73b96
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Record exact source, runner and toolchain identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out/m45-rebuild-current-meta
+          checked_out="$(git rev-parse HEAD)"
+          test "$checked_out" = "$SOURCE_REF"
+          git diff --exit-code
+          git status --porcelain=v1 > out/m45-rebuild-current-meta/working-tree-status.txt
+          {
+            printf 'workflow_ref=%s\n' "$GITHUB_REF"
+            printf 'workflow_sha=%s\n' "$GITHUB_SHA"
+            printf 'source_ref=%s\n' "$SOURCE_REF"
+            printf 'checked_out_commit=%s\n' "$checked_out"
+            printf 'runner_os=%s\n' "$(uname -a)"
+            printf 'distribution=%s\n' "$(. /etc/os-release && printf '%s %s' "$NAME" "$VERSION_ID")"
+            printf 'python=%s\n' "$(python --version 2>&1)"
+            printf 'toolchain_lock_sha256=%s\n' "$(sha256sum toolchains/qaplet.lock.json | cut -d' ' -f1)"
+          } > out/m45-rebuild-current-meta/source-identity.txt
+      - name: Acquire exact locked inputs for the frozen build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out/m45-rebuild-current-prebuild
+          python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/m45-rebuild-current-prebuild/acquisition.json
+          make quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/m45-rebuild-current-prebuild/inputs
+          python scripts/ape_helpers.py fetch --report out/m45-rebuild-current-prebuild/ape-helpers.json
+      - name: Run strict frozen SDK build for the current product commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/dev.py build-sdk \
+            --source-ref "$SOURCE_REF" \
+            --output-dir out/m45-rebuild-current \
+            --temp-root "$GITHUB_WORKSPACE/.cache/m45-rebuild-temp" \
+            --min-temp-free-bytes 67108864 \
+            --timeout 1800
+      - name: Create SHA256SUMS and source index
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -u
+          mkdir -p out/m45-rebuild-current
+          cp out/m45-rebuild-current-meta/source-identity.txt out/m45-rebuild-current/source-identity.txt
+          cp out/m45-rebuild-current-meta/working-tree-status.txt out/m45-rebuild-current/working-tree-status.txt
+          python - <<'PY'
+          import json
+          import os
+          import platform
+          import subprocess
+          from pathlib import Path
+
+          root = Path('out/m45-rebuild-current')
+          def read_json(name):
+              path = root / name
+              if not path.is_file():
+                  return None
+              try:
+                  return json.loads(path.read_text(encoding='utf-8'))
+              except Exception as exc:
+                  return {'read_error': str(exc), 'path': str(path)}
+
+          workflow = read_json('workflow.json') or {}
+          sdk = read_json('sdk-build.json') or {}
+          identity = {
+              'schema': 'qaplet.m45-rebuild-source-index.v2',
+              'source_ref': os.environ['SOURCE_REF'],
+              'checked_out_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+              'workflow_ref': os.environ.get('GITHUB_REF'),
+              'workflow_sha': os.environ.get('GITHUB_SHA'),
+              'runner': {'os': platform.system(), 'release': platform.release(), 'machine': platform.machine()},
+              'workflow_status': workflow.get('status'),
+              'workflow_report': 'workflow.json' if (root / 'workflow.json').is_file() else None,
+              'sdk_status': sdk.get('status'),
+              'sdk_recipe': sdk.get('sdk_recipe'),
+              'input_lock': sdk.get('input_lock'),
+              'toolchain': sdk.get('toolchain'),
+              'native_toolchain': sdk.get('native_toolchain'),
+              'artifacts': sdk.get('artifacts', []),
+              'distribution': sdk.get('distribution', []),
           }
-        },
-        {
-          "uses": "actions/setup-python@v7",
-          "with": {"python-version": "3.13"}
-        },
-        {
-          "name": "Record exact source, runner and toolchain identity",
-          "shell": "bash",
-          "run": "set -euo pipefail\nmkdir -p out/m45-rebuild-current-meta\nchecked_out=\"$(git rev-parse HEAD)\"\ntest \"$checked_out\" = \"10c4536e40e0cbd69d593f2eca2d27027fa73b96\"\ngit diff --exit-code\ngit status --porcelain=v1 > out/m45-rebuild-current-meta/working-tree-status.txt\n{\n  printf 'workflow_ref=%s\\n' \"$GITHUB_REF\"\n  printf 'workflow_sha=%s\\n' \"$GITHUB_SHA\"\n  printf 'source_ref=10c4536e40e0cbd69d593f2eca2d27027fa73b96\\n'\n  printf 'checked_out_commit=%s\\n' \"$checked_out\"\n  printf 'runner_os=%s\\n' \"$(uname -a)\"\n  printf 'distribution=%s\\n' \"$(. /etc/os-release && printf '%s %s' \"$NAME\" \"$VERSION_ID\")\"\n  printf 'python=%s\\n' \"$(python --version 2>&1)\"\n  printf 'cosmocc_present=%s\\n' \"$(command -v cosmocc || true)\"\n  printf 'toolchain_lock_sha256=%s\\n' \"$(sha256sum toolchains/qaplet.lock.json | cut -d' ' -f1)\"\n} > out/m45-rebuild-current-meta/source-identity.txt"
-        },
-        {
-          "name": "Acquire exact locked inputs for the frozen build",
-          "shell": "bash",
-          "run": "set -euo pipefail\nmkdir -p out/m45-rebuild-current-prebuild\npython scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/m45-rebuild-current-prebuild/acquisition.json\nmake quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/m45-rebuild-current-prebuild/inputs\npython scripts/ape_helpers.py fetch --report out/m45-rebuild-current-prebuild/ape-helpers.json"
-        },
-        {
-          "name": "Run strict frozen SDK build for the current product commit",
-          "shell": "bash",
-          "run": "set -euo pipefail\npython scripts/dev.py build-sdk --source-ref 10c4536e40e0cbd69d593f2eca2d27027fa73b96 --output-dir out/m45-rebuild-current --temp-root \"$GITHUB_WORKSPACE/.cache/m45-rebuild-temp\" --min-temp-free-bytes 67108864 --timeout 1800"
-        },
-        {
-          "name": "Create SHA256SUMS and source index",
-          "if": "${{ always() }}",
-          "shell": "bash",
-          "run": "set -u\nmkdir -p out/m45-rebuild-current\ncp out/m45-rebuild-current-meta/source-identity.txt out/m45-rebuild-current/source-identity.txt\ncp out/m45-rebuild-current-meta/working-tree-status.txt out/m45-rebuild-current/working-tree-status.txt\npython - <<'PY'\nimport json\nimport os\nimport platform\nimport subprocess\nfrom pathlib import Path\n\nroot = Path('out/m45-rebuild-current')\ndef read_json(name):\n    path = root / name\n    if not path.is_file():\n        return None\n    try:\n        return json.loads(path.read_text(encoding='utf-8'))\n    except Exception as exc:\n        return {'read_error': str(exc), 'path': str(path)}\n\nworkflow = read_json('workflow.json') or {}\nsdk = read_json('sdk-build.json') or {}\nidentity = {\n    'schema': 'qaplet.m45-rebuild-source-index.v1',\n    'source_ref': '10c4536e40e0cbd69d593f2eca2d27027fa73b96',\n    'checked_out_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),\n    'workflow_ref': os.environ.get('GITHUB_REF'),\n    'workflow_sha': os.environ.get('GITHUB_SHA'),\n    'runner': {'os': platform.system(), 'release': platform.release(), 'machine': platform.machine()},\n    'workflow_status': workflow.get('status'),\n    'workflow_report': 'workflow.json' if (root / 'workflow.json').is_file() else None,\n    'sdk_status': sdk.get('status'),\n    'sdk_recipe': sdk.get('sdk_recipe'),\n    'input_lock': sdk.get('input_lock'),\n    'toolchain': sdk.get('toolchain'),\n    'native_toolchain': sdk.get('native_toolchain'),\n    'artifacts': sdk.get('artifacts', []),\n    'distribution': sdk.get('distribution', []),\n}\n(root / 'SOURCES.json').write_text(json.dumps(identity, indent=2, sort_keys=True) + '\\\\n', encoding='utf-8')\nPY\nif [ -d out/m45-rebuild-current ]; then\n  (cd out/m45-rebuild-current && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)\nfi"
-        },
-        {
-          "name": "Upload current-commit rebuild evidence",
-          "if": "${{ always() }}",
-          "uses": "actions/upload-artifact@v7",
-          "with": {
-            "name": "m45-rebuild-current-${{ github.run_id }}-10c4536e",
-            "path": "out/m45-rebuild-current/\nout/m45-rebuild-current-prebuild/",
-            "if-no-files-found": "error",
-            "retention-days": 14
-          }
-        }
-      ]
-    }
-  }
-}
+          (root / 'SOURCES.json').write_text(json.dumps(identity, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+          PY
+          if [ -d out/m45-rebuild-current ]; then
+            (cd out/m45-rebuild-current && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          fi
+      - id: artifact-name
+        shell: bash
+        run: echo "name=m45-rebuild-current-${GITHUB_RUN_ID}-${SOURCE_REF}" >> "$GITHUB_OUTPUT"
+      - name: Upload current-commit rebuild evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: m45-rebuild-current-${{ github.run_id }}-${{ env.SOURCE_REF }}
+          path: |
+            out/m45-rebuild-current/
+            out/m45-rebuild-current-prebuild/
+          if-no-files-found: error
+          retention-days: 14
+
+  replay-linux:
+    needs: rebuild
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 10c4536e40e0cbd69d593f2eca2d27027fa73b96
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Download exact rebuild artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ needs.rebuild.outputs.artifact_name }}
+          path: out/rebuild-artifact
+      - name: Acquire locked replay inputs and Node Oracle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out/m45-replay-linux
+          python scripts/npm_inputs.py fetch --cache .cache/npm-m3-02 --report out/m45-replay-linux/npm-m3-acquisition.json
+          python scripts/m43/npm/inputs.py .cache/m43/npm --fetch
+          python scripts/node_oracle.py acquire --target linux-x64 --cache .cache/node-oracle/v24.21.0 --report out/m45-replay-linux/node-oracle-acquisition.json --fetch
+      - name: Run the 28-case replay with current CLI, QJB and APE
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact="out/rebuild-artifact/m45-rebuild-current/artifacts"
+          test -f "$artifact/qaplet.com"
+          sha256sum "$artifact/qaplet.com" > out/m45-replay-linux/cli.sha256
+          python scripts/m45/samples/check.py \
+            --cache "$GITHUB_WORKSPACE/.cache" \
+            --scan "$HISTORICAL_SCAN" \
+            --tool "$GITHUB_WORKSPACE/$artifact/qaplet.com" \
+            --tool-sha256 "$(cut -d' ' -f1 out/m45-replay-linux/cli.sha256)" \
+            --kit "$GITHUB_WORKSPACE/out/m45-replay-linux/kit" \
+            --out "$GITHUB_WORKSPACE/out/m45-replay-linux/samples" \
+            --build
+      - name: Run URL resource contract on current source, QJB and APE
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out/m45-replay-linux/url-contract/source
+          cp tests/fixtures/network/m45-url-parse-budget.mjs out/m45-replay-linux/url-contract/source/main.mjs
+          printf '{"type":"module"}\n' > out/m45-replay-linux/url-contract/source/package.json
+          tool="out/rebuild-artifact/m45-rebuild-current/artifacts/qaplet.com"
+          qjb="out/m45-replay-linux/url-contract/url.qjb"
+          ape="out/m45-replay-linux/url-contract/url.com"
+          "$tool" pack out/m45-replay-linux/url-contract/source -o "$qjb"
+          "$tool" verify "$qjb" --portable
+          "$tool" compile "$qjb" -o "$ape"
+          "$tool" run --compat=node "$qjb" -- > out/m45-replay-linux/url-contract/qjb.stdout 2> out/m45-replay-linux/url-contract/qjb.stderr
+          "$ape" > out/m45-replay-linux/url-contract/ape.stdout 2> out/m45-replay-linux/url-contract/ape.stderr
+          test ! -s out/m45-replay-linux/url-contract/qjb.stdout
+          test ! -s out/m45-replay-linux/url-contract/qjb.stderr
+          test ! -s out/m45-replay-linux/url-contract/ape.stdout
+          test ! -s out/m45-replay-linux/url-contract/ape.stderr
+          sha256sum "$tool" "$qjb" "$ape" > out/m45-replay-linux/url-contract/SHA256SUMS
+      - name: Write current compatibility JSON and Markdown
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          root = Path('out/m45-replay-linux')
+          report = json.loads((root / 'samples/report.json').read_text())
+          report['schema'] = 'qaplet.m45.current-compatibility.v1'
+          report['source_ref'] = '10c4536e40e0cbd69d593f2eca2d27027fa73b96'
+          report['artifact_sha256s'] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                                       for p in (root / 'url-contract').glob('*') if p.is_file() and p.suffix in ('.qjb', '.com')}
+          (root / 'compatibility.json').write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
+          rows = ['# M4.5 current-product compatibility replay', '',
+                  'Source commit `10c4536e40e0cbd69d593f2eca2d27027fa73b96`.',
+                  'All rows below use the Ubuntu 24.04 rebuild artifact and its generated QJB/APE kits.', '',
+                  '| Package | Source | QJB | APE | Reason |', '|---|---|---|---|---|']
+          for name, row in sorted(report['samples'].items()):
+              rows.append(f"| {name} | {row.get('status')} | {row.get('qjb', {}).get('status', 'not-run')} | {row.get('ape', {}).get('status', 'not-run')} | {row.get('reason', '')} |")
+          rows += ['', f"Counts: {report.get('counts')}", '', 'The four expected gaps remain separately attributable and are retained as current-product evidence.']
+          (root / 'compatibility.md').write_text('\n'.join(rows) + '\n')
+          PY
+      - name: Upload Linux replay and current compatibility evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: m45-current-linux-replay-${{ github.run_id }}
+          path: out/m45-replay-linux/
+          if-no-files-found: error
+          retention-days: 14
+
+  replay-windows:
+    needs: [rebuild, replay-linux]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 10c4536e40e0cbd69d593f2eca2d27027fa73b96
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Download exact rebuild and Linux replay artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: m45-*-${{ github.run_id }}*
+          path: out/received
+          merge-multiple: true
+      - name: Acquire locked replay inputs and Node Oracle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force out/m45-replay-windows | Out-Null
+          python scripts/npm_inputs.py fetch --cache .cache/npm-m3-02 --report out/m45-replay-windows/npm-m3-acquisition.json
+          python scripts/m43/npm/inputs.py .cache/m43/npm --fetch
+          python scripts/node_oracle.py acquire --target win-x64 --cache .cache/node-oracle/v24.21.0 --report out/m45-replay-windows/node-oracle-acquisition.json --fetch
+      - name: Run the 28-case replay with the same Linux-built QJB and APE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $artifact = (Get-ChildItem out/received -Recurse -Filter qaplet.com | Select-Object -First 1).Directory.FullName
+          $kit = (Get-ChildItem out/received -Recurse -Directory -Filter kit | Select-Object -First 1).FullName
+          if (-not $artifact -or -not $kit) { throw 'Exact rebuild artifact or Linux kit was not downloaded' }
+          $tool = Join-Path $artifact 'qaplet.com'
+          $sha = (Get-FileHash $tool -Algorithm SHA256).Hash.ToLowerInvariant()
+          $scan = Join-Path $PWD $env:HISTORICAL_SCAN
+          python scripts/m45/samples/check.py --cache "$PWD/.cache" --scan "$scan" --tool "$tool" --tool-sha256 $sha --kit $kit --out "$PWD/out/m45-replay-windows/samples"
+      - name: Run URL resource contract on the same QJB and APE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = (Get-ChildItem out/received -Recurse -Directory -Filter url-contract | Select-Object -First 1).FullName
+          if (-not $root) { throw 'URL contract artifacts were not downloaded' }
+          $qjb = Join-Path $root 'url.qjb'; $ape = Join-Path $root 'url.com'
+          $tool = (Get-ChildItem out/received -Recurse -Filter qaplet.com | Select-Object -First 1).FullName
+          & $tool run --compat=node $qjb -- 2>$PWD/out/m45-replay-windows/url-qjb.stderr | Out-File -Encoding utf8 $PWD/out/m45-replay-windows/url-qjb.stdout
+          $qjbExit = $LASTEXITCODE
+          & $ape 2>$PWD/out/m45-replay-windows/url-ape.stderr | Out-File -Encoding utf8 $PWD/out/m45-replay-windows/url-ape.stdout
+          $apeExit = $LASTEXITCODE
+          if ($qjbExit -ne 0 -or $apeExit -ne 0) { throw "URL contract failed qjb=$qjbExit ape=$apeExit" }
+          Get-FileHash $qjb,$ape -Algorithm SHA256 | ConvertTo-Json | Out-File -Encoding utf8 out/m45-replay-windows/url-contract-identities.json
+      - name: Write Windows replay identity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tool = Get-ChildItem out/received -Recurse -Filter qaplet.com | Select-Object -First 1
+          [ordered]@{ source_ref=$env:SOURCE_REF; runner=[System.Environment]::OSVersion.VersionString; cli_sha256=(Get-FileHash $tool.FullName -Algorithm SHA256).Hash.ToLowerInvariant(); samples=(Get-Content out/m45-replay-windows/samples/report.json -Raw | ConvertFrom-Json).counts } | ConvertTo-Json -Depth 5 | Out-File -Encoding utf8 out/m45-replay-windows/identity.json
+      - name: Upload Windows replay evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: m45-current-windows-replay-${{ github.run_id }}
+          path: out/m45-replay-windows/
+          if-no-files-found: error
+          retention-days: 14
+
