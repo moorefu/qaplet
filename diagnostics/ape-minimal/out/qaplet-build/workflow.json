@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "report_kind": "workflow-command",
+  "scope": "repository-workflow",
+  "status": "fail",
+  "started_at": "2026-12-20T12:55:46.818046+00:00",
+  "reason": "Build/test execution requires Ubuntu; run this entry point inside the Ubuntu checkout",
+  "commands": [],
+  "context": {
+    "checkout": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\cosmo-ape-minimal-20261220\\qaplet",
+    "main_checkout": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\cosmo-ape-minimal-20261220\\qaplet",
+    "cache_root": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\cosmo-ape-minimal-20261220\\qaplet\\.cache",
+    "git_common_dir": "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\cosmo-ape-minimal-20261220\\qaplet\\.git",
+    "host": {
+      "os": "Windows",
+      "kernel": "11",
+      "arch": "AMD64",
+      "distribution": null,
+      "uid": null,
+      "gid": null,
+      "page_size": null,
+      "temporary_directory": "C:\\Users\\moorefu\\AppData\\Local\\Temp"
+    },
+    "build_allowed": false
+  },
+  "controlled_probe": false,
+  "preflight": {
+    "tracked_generated_files": 0,
+    "python_files_parsed": 238,
+    "capability_source_consistency": "pass",
+    "node_timers_source_consistency": "pass",
+    "node_abort_source_consistency": "pass",
+    "embedded_events_source_consistency": "pass",
+    "embedded_process_source_consistency": "pass",
+    "embedded_path_url_source_consistency": "pass",
+    "url_input_closure": {
+      "original_packages": 5,
+      "runtime_original_packages": 3,
+      "private_modules": 17,
+      "bundle_bytes": 441487,
+      "published_generated_distribution": true
+    },
+    "embedded_cjs_lexer_source_consistency": "pass",
+    "embedded_util_source_consistency": "pass",
+    "text_encoding": {
+      "files_checked": 147,
+      "violations": 0
+    },
+    "input_lock": {
+      "path": "toolchains/qaplet.lock.json",
+      "sha256": "d5a03e5fd7f716d68c83ce3ac3ad2a02fe6117fd30ff2c81c5bd3f584932ac16",
+      "size_bytes": 10838,
+      "schema": "qaplet.toolchain-lock.v3",
+      "lock_state": "pinned",
+      "input_id": "d4527221d29c0be4ba3fd44e5be12dc21b4a1fc25b3694e6cd64db467be948ac"
+    },
+    "input_consumers": {
+      "status": "pass",
+      "scripts_checked": 238
+    },
+    "scope_ci": "pass",
+    "tooling_ci": "pass"
+  },
+  "temporary_root": {
+    "path": "C:\\Users\\moorefu\\AppData\\Local\\Temp",
+    "free_bytes": 6151110656,
+    "minimum_free_bytes": 67108864,
+    "writable": true,
+    "measurement": "Actual selected filesystem; backing-volume capacity is not inferred"
+  },
+  "planned_commands": [
+    [
+      "C:\\Python314\\python.exe",
+      "-B",
+      "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\cosmo-ape-minimal-20261220\\qaplet\\scripts\\build_ape.py",
+      "build",
+      "--source-cache",
+      "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\cosmo-ape-minimal-20261220\\qaplet\\.cache\\quickjs",
+      "--toolchain-cache",
+      "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\cosmo-ape-minimal-20261220\\qaplet\\.cache\\toolchains\\cosmocc",
+      "--helper-source-cache",
+      "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\cosmo-ape-minimal-20261220\\qaplet\\.cache\\sources\\ape-loader",
+      "--build-dir",
+      "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\cosmo-ape-minimal-20261220\\qaplet\\.cache\\build",
+      "--output-dir",
+      "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\cosmo-ape-minimal-20261220\\qaplet\\diagnostics\\ape-minimal\\out\\qaplet-build\\artifacts",
+      "--report",
+      "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\cosmo-ape-minimal-20261220\\qaplet\\diagnostics\\ape-minimal\\out\\qaplet-build\\build-info.json"
+    ]
+  ],
+  "finished_at": "2026-12-20T12:55:49.326736+00:00"
+}
