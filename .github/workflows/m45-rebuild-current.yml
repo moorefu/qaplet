@@ -171,6 +171,7 @@ jobs:
           artifact="out/rebuild-artifact/m45-rebuild-current/artifacts"
           tool="$GITHUB_WORKSPACE/$artifact/qaplet.com"
           file "$tool" || true
+          chmod +x "$tool"
           sha256sum "$tool"
           "$tool" --version
           mkdir -p out/m45-replay-linux/cli-smoke/source
