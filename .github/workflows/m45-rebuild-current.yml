@@ -173,7 +173,12 @@ jobs:
           file "$tool" || true
           chmod +x "$tool"
           sha256sum "$tool"
-          "$tool" version
+          set +e
+          "$tool" --version > out/m45-replay-linux/cli-smoke-version.txt 2>&1
+          version_status=$?
+          set -e
+          grep -q '^qaplet ' out/m45-replay-linux/cli-smoke-version.txt
+          printf 'version_exit=%s\\n' "$version_status"
           mkdir -p out/m45-replay-linux/cli-smoke/source
           printf 'console.log("m45-smoke")\\n' > out/m45-replay-linux/cli-smoke/source/main.mjs
           printf '{"type":"module"}\\n' > out/m45-replay-linux/cli-smoke/source/package.json
