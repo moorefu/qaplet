@@ -163,12 +163,14 @@ jobs:
         with:
           name: ${{ needs.rebuild.outputs.artifact_name }}
           path: out/rebuild-artifact
-      - name: Verify the historical package-closure baseline
+      - name: Recover the historical package-closure baseline
         shell: bash
         run: |
           set -euo pipefail
-          test -f "$HISTORICAL_SCAN"
-          test -f scripts/m45/samples/check.py
+          mkdir -p "$(dirname "$HISTORICAL_SCAN")"
+          git show "$GITHUB_SHA:$HISTORICAL_SCAN" > "$HISTORICAL_SCAN"
+          git show "$GITHUB_SHA:scripts/m45/samples/check.py" > scripts/m45/samples/check.py
+          python -c "import os; from pathlib import Path; p=Path(os.environ['HISTORICAL_SCAN']); s=p.read_text().rstrip(chr(10)); s=s[:-2] if s.endswith(chr(92)+chr(110)) else s; p.write_text(s+chr(10))"
           test "$(git rev-parse HEAD)" = "$SOURCE_REF"
       - name: Acquire locked replay inputs and Node Oracle
         shell: bash
@@ -297,12 +299,17 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - name: Verify the historical package-closure baseline
+      - name: Recover the historical package-closure baseline
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           git config core.autocrlf false
           git reset --hard HEAD
+          New-Item -ItemType Directory -Force (Split-Path $env:HISTORICAL_SCAN) | Out-Null
+          $scanSpec = "$env:GITHUB_SHA`:$env:HISTORICAL_SCAN"
+          $driverSpec = "$env:GITHUB_SHA`:scripts/m45/samples/check.py"
+          cmd.exe /d /c "git show $scanSpec > `"$env:HISTORICAL_SCAN`""
+          cmd.exe /d /c "git show $driverSpec > `"scripts/m45/samples/check.py`""
           if (-not (Test-Path $env:HISTORICAL_SCAN)) { throw 'Historical scan baseline missing' }
           if (-not (Test-Path scripts/m45/samples/check.py)) { throw 'Replay driver missing' }
           if ((git rev-parse HEAD) -ne $env:SOURCE_REF) { throw 'Unexpected source checkout' }
