@@ -56,7 +56,16 @@ Raw record: `.cache/alpha1-diagnosis/runs120/summary.json`.
 
 ## Historical comparison availability
 
-Conventional public asset URLs for `v0.3.0-alpha.2` and `v0.3.0-alpha.3` returned HTTP 404 in this environment. The GitHub releases API request returned HTTP 403. No Alpha.2 or Alpha.3 binary was therefore available for a same-environment comparison. No current M4.5 Windows artifact was available in the downloaded Alpha.1 bundle.
+Historical release assets were available through the GitHub release download endpoint and were tested without modifying them.
+
+| Release | ZIP SHA-256 | ZIP size | `qaplet.com` SHA-256 | `qaplet.com` size |
+|---|---|---:|---|---:|
+| `v0.2.0-alpha.2` | `a097584218625c4d01e369a2b060a79928245ccf581deef9bcb55632e1aea2b0` | 11,711,788 | `dc48596a82f0e35c2f21cfd4ecadb99088ab96c2fccd3c9c7c3c8b5b4e108ea9` | 8,214,861 |
+| `v0.2.0-alpha.3` | `d56b96c988e4c4cc3000ed45ef6fd046259ced472998c5546d711649a5a2edc9` | 15,259,420 | `482444a4047461504d42e9f25745855385762077ca051c2fdb0065b266ad5124` | 8,996,225 |
+
+On the same Windows host, `qaplet.com --version` for both historical artifacts also stayed alive for 30 seconds, emitted no stdout/stderr, consumed about one CPU second per wall second, held about 7.1 MB RSS and 113 handles, and ended with one thread after the timeout. Raw records are `.cache/alpha1-diagnosis/historical-hashes.jsonl` and `.cache/alpha1-diagnosis/historical-startup.json`.
+
+No current M4.5 Windows artifact was available in the downloaded Alpha.1 bundle.
 
 ## Classification
 
