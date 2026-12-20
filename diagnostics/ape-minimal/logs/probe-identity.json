@@ -23,5 +23,19 @@
       "command": "qaplet.com --version",
       "first": "timeout, empty stdout/stderr, CPU 30.22s, RSS 6316032, handles 108, threads 1"
     }
-  ]
+  ],
+  "official_probe": {
+    "source": "Cosmopolitan examples/hello.c",
+    "cosmopolitan_commit": "3b5cef4ad7a0c6b5e7517491d97eaeae9565278c",
+    "toolchain_archive_sha256": "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69",
+    "toolchain_version": "cosmocc GCC 16.2.0",
+    "command": "cosmocc -Os -o official-hello.com official-hello.c",
+    "file": "out/official-hello.com",
+    "sha256": "12ec29a036f47da53e91374cceef644ab14a8a72d81104a6a22eeb664be9ad3e",
+    "size": 578716,
+    "zipos": false,
+    "quickjs": false,
+    "qaplet": false,
+    "windows": "all direct-launch matrix rows timed out silently with high CPU"
+  }
 }

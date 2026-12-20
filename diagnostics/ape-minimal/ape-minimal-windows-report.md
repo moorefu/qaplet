@@ -39,6 +39,24 @@ gcc src/probe0.c -O2 -o out/probe0.exe
 
 PE inspection reported `file format pei-x86-64`, architecture `i386:x86-64`, and an executable entry point. `readelf` correctly rejected it as non-ELF. Probe 0 was a normal PE control, not an APE or Cosmopolitan build.
 
+## Official Cosmopolitan minimal APE comparison
+
+An additional control was built from the official Cosmopolitan `examples/hello.c` at commit `3b5cef4ad7a0c6b5e7517491d97eaeae9565278c`. The source is preserved as `src/official-hello.c`. It contains only the upstream `stdio.h` hello program and no Qaplet or QuickJS code.
+
+Build identity
+
+- Locked archive SHA-256 `5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69`
+- Toolchain command `cosmocc -Os -o official-hello.com official-hello.c`
+- Reported cosmocc version `GCC 16.2.0`
+- Output size 578,716 bytes
+- Output SHA-256 `12ec29a036f47da53e91374cceef644ab14a8a72d81104a6a22eeb664be9ad3e`
+- `file` identifies the output as the expected DOS/MBR APE polyglot header
+- No ZIPOS resource, QuickJS, Qaplet runtime, external loader or appended application resource was added
+
+The Windows matrix used PowerShell direct launch and a `cmd.exe /c` launch. The official sample stayed silent and timed out in the first clean directory, three same-directory repeats, a clean copy, a path with spaces, a Unicode path, a read-only directory and the `cmd.exe` run. PowerShell runs consumed about 30.1–30.4 CPU seconds, RSS 3.94–3.96 MiB and 52 handles with one thread. The `cmd.exe` wrapper itself showed zero CPU in the parent sample while the command still timed out, so that row is a wrapper observation rather than a replacement for the direct-launch evidence. Raw CSV and redirected streams are under `logs/`, with `run_official_ape_windows.ps1` providing the matrix.
+
+This official upstream sample reproduces the same Windows silent high-CPU behavior without ZIPOS, QuickJS or Qaplet code. It strengthens the APE/Cosmopolitan/Windows-host boundary hypothesis. It does not identify the specific loader, runtime or host mechanism.
+
 ## Public Alpha comparison
 
 ## WSL follow-up and minimal APE evidence
@@ -81,6 +99,6 @@ This is the available PE/APE header observation. No external `ape-x86_64.elf` lo
 
 **可复现但根因未定位**
 
-Probe 0 passed, so ordinary Windows process creation and stdout are functional. Probes 1 and 3 were built in WSL and showed a first successful Windows invocation followed by a reproducible silent high-CPU repeat. Probes 2 and 4 now also reproduce a silent high-CPU timeout from their first tested invocation. The public Alpha artifacts fail in the same broad early path. The evidence does not prove an APE Loader, Cosmopolitan Runtime, ZIPOS, QuickJS, Qaplet Runtime, cache, filesystem, security-software, or test-call root cause.
+Probe 0 passed, so ordinary Windows process creation and stdout are functional. The official upstream hello APE also reproduces a silent high-CPU timeout from its first tested invocation. Probes 1 and 3 were built in WSL and showed a first successful Windows invocation followed by a reproducible silent high-CPU repeat. Probes 2 and 4 reproduce the same timeout from their first tested invocation. The public Alpha artifacts fail in the same broad early path. The evidence does not prove an APE Loader, Cosmopolitan Runtime, ZIPOS, QuickJS, Qaplet Runtime, cache, filesystem, security-software, or test-call root cause.
 
 Known gaps include high-CPU thread stacks, module offsets, file-open traces, loader cache traces, Defender state, and a current M4.5 Windows artifact. Existing unrelated high-CPU Qaplet processes were present on the host during this experiment and were not touched or included in the probe measurements.
