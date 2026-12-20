@@ -1,1 +1,1493 @@
-{"baseline":{"identity":{"inputs":{"m43/npm/inputs.json":"227a25a00cebb100e9754aea5b8510859d5930937a192fa939820998a25108bb"}}},"candidate_sha256":"1c99d06da2a2a51063c9d27a0eb0bae108a8905c56214356c248e186d8929fe1","m3_lock_sha256":"9a2d9aafbafe4fdb814114ce7fbebcd8298da28f7c4e809b968ab24886acdb95","projects":{"@clack/prompts":{"packages":{"node_modules/@clack/core":{"dependencies":{"fast-wrap-ansi":"^0.2.0","sisteransi":"^1.0.5"},"exports":{".":{"default":"./dist/index.mjs","types":"./dist/index.d.mts"},"./package.json":"./package.json"},"main":"./dist/index.mjs","name":"@clack/core","type":"module","version":"1.5.1"},"node_modules/@clack/prompts":{"dependencies":{"@clack/core":"1.5.1","fast-string-width":"^3.0.2","fast-wrap-ansi":"^0.2.0","sisteransi":"^1.0.5"},"exports":{".":{"default":"./dist/index.mjs","types":"./dist/index.d.mts"},"./package.json":"./package.json"},"main":"./dist/index.mjs","name":"@clack/prompts","type":"module","version":"1.8.1"},"node_modules/fast-string-truncated-width":{"exports":"./dist/index.js","main":"dist/index.js","name":"fast-string-truncated-width","type":"module","version":"3.0.2"},"node_modules/fast-string-width":{"dependencies":{"fast-string-truncated-width":"^3.0.2"},"exports":"./dist/index.js","main":"dist/index.js","name":"fast-string-width","type":"module","version":"3.0.2"},"node_modules/fast-wrap-ansi":{"dependencies":{"fast-string-width":"^3.0.2"},"main":"lib/main.js","name":"fast-wrap-ansi","type":"module","version":"0.2.0"},"node_modules/sisteransi":{"main":"src/index.js","name":"sisteransi","version":"1.0.5"}}},"axios":{"packages":{"node_modules/asynckit":{"dependencies":{},"main":"index.js","name":"asynckit","version":"0.4.0"},"node_modules/axios":{"dependencies":{"follow-redirects":"^1.15.6","form-data":"^4.0.4","proxy-from-env":"^1.1.0"},"exports":{".":{"browser":{"default":"./index.js","require":"./dist/browser/axios.cjs"},"default":{"default":"./index.js","require":"./dist/node/axios.cjs"},"react-native":{"default":"./dist/esm/axios.js","require":"./dist/browser/axios.cjs"},"types":{"default":"./index.d.ts","require":"./index.d.cts"}},"./dist/browser/axios.cjs":"./dist/browser/axios.cjs","./dist/node/axios.cjs":"./dist/node/axios.cjs","./lib/adapters/http.js":"./lib/adapters/http.js","./lib/adapters/xhr.js":"./lib/adapters/xhr.js","./package.json":"./package.json","./unsafe/*":"./lib/*","./unsafe/adapters/http.js":"./lib/adapters/http.js","./unsafe/adapters/xhr.js":"./lib/adapters/xhr.js","./unsafe/core/buildFullPath.js":"./lib/core/buildFullPath.js","./unsafe/core/settle.js":"./lib/core/settle.js","./unsafe/helpers/buildURL.js":"./lib/helpers/buildURL.js","./unsafe/helpers/combineURLs.js":"./lib/helpers/combineURLs.js","./unsafe/helpers/isAbsoluteURL.js":"./lib/helpers/isAbsoluteURL.js","./unsafe/utils.js":"./lib/utils.js"},"main":"index.js","name":"axios","type":"module","version":"1.13.2"},"node_modules/call-bind-apply-helpers":{"dependencies":{"es-errors":"^1.3.0","function-bind":"^1.1.2"},"exports":{".":"./index.js","./actualApply":"./actualApply.js","./applyBind":"./applyBind.js","./functionApply":"./functionApply.js","./functionCall":"./functionCall.js","./package.json":"./package.json","./reflectApply":"./reflectApply.js"},"main":"index.js","name":"call-bind-apply-helpers","version":"1.0.2"},"node_modules/combined-stream":{"dependencies":{"delayed-stream":"~1.0.0"},"main":"./lib/combined_stream","name":"combined-stream","version":"1.0.8"},"node_modules/delayed-stream":{"dependencies":{},"main":"./lib/delayed_stream","name":"delayed-stream","version":"1.0.0"},"node_modules/dunder-proto":{"dependencies":{"call-bind-apply-helpers":"^1.0.1","es-errors":"^1.3.0","gopd":"^1.2.0"},"exports":{"./get":"./get.js","./package.json":"./package.json","./set":"./set.js"},"main":false,"name":"dunder-proto","version":"1.0.1"},"node_modules/es-define-property":{"exports":{".":"./index.js","./package.json":"./package.json"},"main":"index.js","name":"es-define-property","version":"1.0.1"},"node_modules/es-errors":{"exports":{".":"./index.js","./eval":"./eval.js","./package.json":"./package.json","./range":"./range.js","./ref":"./ref.js","./syntax":"./syntax.js","./type":"./type.js","./uri":"./uri.js"},"main":"index.js","name":"es-errors","version":"1.3.0"},"node_modules/es-object-atoms":{"dependencies":{"es-errors":"^1.3.0"},"exports":{".":"./index.js","./RequireObjectCoercible":"./RequireObjectCoercible.js","./ToObject":"./ToObject.js","./isObject":"./isObject.js","./package.json":"./package.json"},"main":"index.js","name":"es-object-atoms","version":"1.1.1"},"node_modules/es-set-tostringtag":{"dependencies":{"es-errors":"^1.3.0","get-intrinsic":"^1.2.6","has-tostringtag":"^1.0.2","hasown":"^2.0.2"},"exports":{".":"./index.js","./package.json":"./package.json"},"main":"index.js","name":"es-set-tostringtag","version":"2.1.0"},"node_modules/follow-redirects":{"main":"index.js","name":"follow-redirects","peerDependenciesMeta":{"debug":{"optional":true}},"version":"1.15.11"},"node_modules/form-data":{"dependencies":{"asynckit":"^0.4.0","combined-stream":"^1.0.8","es-set-tostringtag":"^2.1.0","hasown":"^2.0.2","mime-types":"^2.1.12"},"main":"./lib/form_data","name":"form-data","version":"4.0.5"},"node_modules/form-data/node_modules/mime-db":{"name":"mime-db","version":"1.52.0"},"node_modules/form-data/node_modules/mime-types":{"dependencies":{"mime-db":"1.52.0"},"name":"mime-types","version":"2.1.35"},"node_modules/function-bind":{"main":"index","name":"function-bind","version":"1.1.2"},"node_modules/get-intrinsic":{"dependencies":{"call-bind-apply-helpers":"^1.0.2","es-define-property":"^1.0.1","es-errors":"^1.3.0","es-object-atoms":"^1.1.1","function-bind":"^1.1.2","get-proto":"^1.0.1","gopd":"^1.2.0","has-symbols":"^1.1.0","hasown":"^2.0.2","math-intrinsics":"^1.1.0"},"exports":{".":"./index.js","./package.json":"./package.json"},"main":"index.js","name":"get-intrinsic","version":"1.3.0"},"node_modules/get-proto":{"dependencies":{"dunder-proto":"^1.0.1","es-object-atoms":"^1.0.0"},"exports":{".":"./index.js","./Object.getPrototypeOf":"./Object.getPrototypeOf.js","./Reflect.getPrototypeOf":"./Reflect.getPrototypeOf.js","./package.json":"./package.json"},"main":"index.js","name":"get-proto","version":"1.0.1"},"node_modules/gopd":{"exports":{".":"./index.js","./gOPD":"./gOPD.js","./package.json":"./package.json"},"main":"index.js","name":"gopd","version":"1.2.0"},"node_modules/has-symbols":{"main":"index.js","name":"has-symbols","version":"1.1.0"},"node_modules/has-tostringtag":{"dependencies":{"has-symbols":"^1.0.3"},"exports":{".":[{"default":"./index.js","types":"./index.d.ts"},"./index.js"],"./package.json":"./package.json","./shams":[{"default":"./shams.js","types":"./shams.d.ts"},"./shams.js"]},"main":"index.js","name":"has-tostringtag","version":"1.0.2"},"node_modules/hasown":{"dependencies":{"function-bind":"^1.1.2"},"exports":{".":"./index.js","./package.json":"./package.json"},"main":"index.js","name":"hasown","version":"2.0.2"},"node_modules/math-intrinsics":{"exports":{"./abs":"./abs.js","./constants/maxArrayLength":"./constants/maxArrayLength.js","./constants/maxSafeInteger":"./constants/maxSafeInteger.js","./constants/maxValue":"./constants/maxValue.js","./floor":"./floor.js","./isFinite":"./isFinite.js","./isInteger":"./isInteger.js","./isNaN":"./isNaN.js","./isNegativeZero":"./isNegativeZero.js","./max":"./max.js","./min":"./min.js","./mod":"./mod.js","./package.json":"./package.json","./pow":"./pow.js","./round":"./round.js","./sign":"./sign.js"},"main":false,"name":"math-intrinsics","version":"1.1.0"},"node_modules/proxy-from-env":{"main":"index.js","name":"proxy-from-env","version":"1.1.0"}}},"commander":{"packages":{"node_modules/commander":{"exports":{".":{"default":"./index.js","types":"./typings/index.d.ts"}},"main":"./index.js","name":"commander","type":"module","version":"15.0.0"}}},"eventsource":{"packages":{"node_modules/eventsource":{"dependencies":{"eventsource-parser":"^3.0.1"},"exports":{".":{"bun":"./dist/index.js","default":"./dist/index.js","deno":"./dist/index.js","import":"./dist/index.js","require":"./dist/index.cjs","source":"./src/index.ts"},"./package.json":"./package.json"},"main":"./dist/index.cjs","name":"eventsource","type":"module","version":"3.0.7"},"node_modules/eventsource-parser":{"exports":{".":{"default":"./dist/index.js","import":"./dist/index.js","require":"./dist/index.cjs","source":"./src/index.ts"},"./package.json":"./package.json","./stream":{"default":"./dist/stream.js","import":"./dist/stream.js","require":"./dist/stream.cjs","source":"./src/stream.ts"}},"main":"./dist/index.cjs","name":"eventsource-parser","type":"module","version":"3.0.6"}}},"express":{"packages":{"node_modules/accepts":{"dependencies":{"mime-types":"^3.0.0","negotiator":"^1.0.0"},"name":"accepts","version":"2.0.0"},"node_modules/body-parser":{"dependencies":{"bytes":"^3.1.2","content-type":"^1.0.5","debug":"^4.4.3","http-errors":"^2.0.0","iconv-lite":"^0.7.0","on-finished":"^2.4.1","qs":"^6.14.0","raw-body":"^3.0.1","type-is":"^2.0.1"},"name":"body-parser","version":"2.2.1"},"node_modules/bytes":{"name":"bytes","version":"3.1.2"},"node_modules/call-bind-apply-helpers":{"dependencies":{"es-errors":"^1.3.0","function-bind":"^1.1.2"},"exports":{".":"./index.js","./actualApply":"./actualApply.js","./applyBind":"./applyBind.js","./functionApply":"./functionApply.js","./functionCall":"./functionCall.js","./package.json":"./package.json","./reflectApply":"./reflectApply.js"},"main":"index.js","name":"call-bind-apply-helpers","version":"1.0.2"},"node_modules/call-bound":{"dependencies":{"call-bind-apply-helpers":"^1.0.2","get-intrinsic":"^1.3.0"},"exports":{".":"./index.js","./package.json":"./package.json"},"main":"index.js","name":"call-bound","version":"1.0.4"},"node_modules/content-disposition":{"name":"content-disposition","version":"1.0.1"},"node_modules/content-type":{"name":"content-type","version":"1.0.5"},"node_modules/cookie":{"main":"index.js","name":"cookie","version":"0.7.2"},"node_modules/cookie-signature":{"dependencies":{},"main":"index.js","name":"cookie-signature","version":"1.2.2"},"node_modules/debug":{"dependencies":{"ms":"^2.1.3"},"main":"./src/index.js","name":"debug","peerDependenciesMeta":{"supports-color":{"optional":true}},"version":"4.4.3"},"node_modules/depd":{"name":"depd","version":"2.0.0"},"node_modules/dunder-proto":{"dependencies":{"call-bind-apply-helpers":"^1.0.1","es-errors":"^1.3.0","gopd":"^1.2.0"},"exports":{"./get":"./get.js","./package.json":"./package.json","./set":"./set.js"},"main":false,"name":"dunder-proto","version":"1.0.1"},"node_modules/ee-first":{"name":"ee-first","version":"1.1.1"},"node_modules/encodeurl":{"name":"encodeurl","version":"2.0.0"},"node_modules/es-define-property":{"exports":{".":"./index.js","./package.json":"./package.json"},"main":"index.js","name":"es-define-property","version":"1.0.1"},"node_modules/es-errors":{"exports":{".":"./index.js","./eval":"./eval.js","./package.json":"./package.json","./range":"./range.js","./ref":"./ref.js","./syntax":"./syntax.js","./type":"./type.js","./uri":"./uri.js"},"main":"index.js","name":"es-errors","version":"1.3.0"},"node_modules/es-object-atoms":{"dependencies":{"es-errors":"^1.3.0"},"exports":{".":"./index.js","./RequireObjectCoercible":"./RequireObjectCoercible.js","./ToObject":"./ToObject.js","./isObject":"./isObject.js","./package.json":"./package.json"},"main":"index.js","name":"es-object-atoms","version":"1.1.1"},"node_modules/escape-html":{"name":"escape-html","version":"1.0.3"},"node_modules/etag":{"name":"etag","version":"1.8.1"},"node_modules/express":{"dependencies":{"accepts":"^2.0.0","body-parser":"^2.2.0","content-disposition":"^1.0.0","content-type":"^1.0.5","cookie":"^0.7.1","cookie-signature":"^1.2.1","debug":"^4.4.0","encodeurl":"^2.0.0","escape-html":"^1.0.3","etag":"^1.8.1","finalhandler":"^2.1.0","fresh":"^2.0.0","http-errors":"^2.0.0","merge-descriptors":"^2.0.0","mime-types":"^3.0.0","on-finished":"^2.4.1","once":"^1.4.0","parseurl":"^1.3.3","proxy-addr":"^2.0.7","qs":"^6.14.0","range-parser":"^1.2.1","router":"^2.2.0","send":"^1.1.0","serve-static":"^2.2.0","statuses":"^2.0.1","type-is":"^2.0.1","vary":"^1.1.2"},"name":"express","version":"5.1.0"},"node_modules/finalhandler":{"dependencies":{"debug":"^4.4.0","encodeurl":"^2.0.0","escape-html":"^1.0.3","on-finished":"^2.4.1","parseurl":"^1.3.3","statuses":"^2.0.1"},"name":"finalhandler","version":"2.1.1"},"node_modules/forwarded":{"name":"forwarded","version":"0.2.0"},"node_modules/fresh":{"name":"fresh","version":"2.0.0"},"node_modules/function-bind":{"main":"index","name":"function-bind","version":"1.1.2"},"node_modules/get-intrinsic":{"dependencies":{"call-bind-apply-helpers":"^1.0.2","es-define-property":"^1.0.1","es-errors":"^1.3.0","es-object-atoms":"^1.1.1","function-bind":"^1.1.2","get-proto":"^1.0.1","gopd":"^1.2.0","has-symbols":"^1.1.0","hasown":"^2.0.2","math-intrinsics":"^1.1.0"},"exports":{".":"./index.js","./package.json":"./package.json"},"main":"index.js","name":"get-intrinsic","version":"1.3.0"},"node_modules/get-proto":{"dependencies":{"dunder-proto":"^1.0.1","es-object-atoms":"^1.0.0"},"exports":{".":"./index.js","./Object.getPrototypeOf":"./Object.getPrototypeOf.js","./Reflect.getPrototypeOf":"./Reflect.getPrototypeOf.js","./package.json":"./package.json"},"main":"index.js","name":"get-proto","version":"1.0.1"},"node_modules/gopd":{"exports":{".":"./index.js","./gOPD":"./gOPD.js","./package.json":"./package.json"},"main":"index.js","name":"gopd","version":"1.2.0"},"node_modules/has-symbols":{"main":"index.js","name":"has-symbols","version":"1.1.0"},"node_modules/hasown":{"dependencies":{"function-bind":"^1.1.2"},"exports":{".":"./index.js","./package.json":"./package.json"},"main":"index.js","name":"hasown","version":"2.0.2"},"node_modules/http-errors":{"dependencies":{"depd":"~2.0.0","inherits":"~2.0.4","setprototypeof":"~1.2.0","statuses":"~2.0.2","toidentifier":"~1.0.1"},"name":"http-errors","version":"2.0.1"},"node_modules/iconv-lite":{"dependencies":{"safer-buffer":">= 2.1.2 < 3.0.0"},"main":"./lib/index.js","name":"iconv-lite","version":"0.7.1"},"node_modules/inherits":{"main":"./inherits.js","name":"inherits","version":"2.0.4"},"node_modules/ipaddr.js":{"dependencies":{},"main":"./lib/ipaddr.js","name":"ipaddr.js","version":"1.9.1"},"node_modules/is-promise":{"exports":{".":[{"default":"./index.js","import":"./index.mjs","require":"./index.js"},"./index.js"]},"main":"./index.js","name":"is-promise","version":"4.0.0"},"node_modules/math-intrinsics":{"exports":{"./abs":"./abs.js","./constants/maxArrayLength":"./constants/maxArrayLength.js","./constants/maxSafeInteger":"./constants/maxSafeInteger.js","./constants/maxValue":"./constants/maxValue.js","./floor":"./floor.js","./isFinite":"./isFinite.js","./isInteger":"./isInteger.js","./isNaN":"./isNaN.js","./isNegativeZero":"./isNegativeZero.js","./max":"./max.js","./min":"./min.js","./mod":"./mod.js","./package.json":"./package.json","./pow":"./pow.js","./round":"./round.js","./sign":"./sign.js"},"main":false,"name":"math-intrinsics","version":"1.1.0"},"node_modules/media-typer":{"name":"media-typer","version":"1.1.0"},"node_modules/merge-descriptors":{"exports":{"default":"./index.js","types":"./index.d.ts"},"main":"./index.js","name":"merge-descriptors","version":"2.0.0"},"node_modules/mime-db":{"name":"mime-db","version":"1.54.0"},"node_modules/mime-types":{"dependencies":{"mime-db":"^1.54.0"},"name":"mime-types","version":"3.0.2"},"node_modules/ms":{"main":"./index","name":"ms","version":"2.1.3"},"node_modules/negotiator":{"name":"negotiator","version":"1.0.0"},"node_modules/object-inspect":{"main":"index.js","name":"object-inspect","version":"1.13.4"},"node_modules/on-finished":{"dependencies":{"ee-first":"1.1.1"},"name":"on-finished","version":"2.4.1"},"node_modules/once":{"dependencies":{"wrappy":"1"},"main":"once.js","name":"once","version":"1.4.0"},"node_modules/parseurl":{"name":"parseurl","version":"1.3.3"},"node_modules/path-to-regexp":{"exports":"./dist/index.js","main":"dist/index.js","name":"path-to-regexp","version":"8.3.0"},"node_modules/proxy-addr":{"dependencies":{"forwarded":"0.2.0","ipaddr.js":"1.9.1"},"name":"proxy-addr","version":"2.0.7"},"node_modules/qs":{"dependencies":{"side-channel":"^1.1.0"},"main":"lib/index.js","name":"qs","version":"6.14.1"},"node_modules/range-parser":{"name":"range-parser","version":"1.2.1"},"node_modules/raw-body":{"dependencies":{"bytes":"~3.1.2","http-errors":"~2.0.1","iconv-lite":"~0.7.0","unpipe":"~1.0.0"},"name":"raw-body","version":"3.0.2"},"node_modules/router":{"dependencies":{"debug":"^4.4.0","depd":"^2.0.0","is-promise":"^4.0.0","parseurl":"^1.3.3","path-to-regexp":"^8.0.0"},"name":"router","version":"2.2.0"},"node_modules/safer-buffer":{"main":"safer.js","name":"safer-buffer","version":"2.1.2"},"node_modules/send":{"dependencies":{"debug":"^4.4.3","encodeurl":"^2.0.0","escape-html":"^1.0.3","etag":"^1.8.1","fresh":"^2.0.0","http-errors":"^2.0.1","mime-types":"^3.0.2","ms":"^2.1.3","on-finished":"^2.4.1","range-parser":"^1.2.1","statuses":"^2.0.2"},"name":"send","version":"1.2.1"},"node_modules/serve-static":{"dependencies":{"encodeurl":"^2.0.0","escape-html":"^1.0.3","parseurl":"^1.3.3","send":"^1.2.0"},"name":"serve-static","version":"2.2.1"},"node_modules/setprototypeof":{"main":"index.js","name":"setprototypeof","version":"1.2.0"},"node_modules/side-channel":{"dependencies":{"es-errors":"^1.3.0","object-inspect":"^1.13.3","side-channel-list":"^1.0.0","side-channel-map":"^1.0.1","side-channel-weakmap":"^1.0.2"},"exports":{".":"./index.js","./package.json":"./package.json"},"main":"index.js","name":"side-channel","version":"1.1.0"},"node_modules/side-channel-list":{"dependencies":{"es-errors":"^1.3.0","object-inspect":"^1.13.3"},"exports":{".":"./index.js","./package.json":"./package.json"},"main":"index.js","name":"side-channel-list","version":"1.0.0"},"node_modules/side-channel-map":{"dependencies":{"call-bound":"^1.0.2","es-errors":"^1.3.0","get-intrinsic":"^1.2.5","object-inspect":"^1.13.3"},"exports":{".":"./index.js","./package.json":"./package.json"},"main":"index.js","name":"side-channel-map","version":"1.0.1"},"node_modules/side-channel-weakmap":{"dependencies":{"call-bound":"^1.0.2","es-errors":"^1.3.0","get-intrinsic":"^1.2.5","object-inspect":"^1.13.3","side-channel-map":"^1.0.1"},"exports":{".":"./index.js","./package.json":"./package.json"},"main":"index.js","name":"side-channel-weakmap","version":"1.0.2"},"node_modules/statuses":{"name":"statuses","version":"2.0.2"},"node_modules/toidentifier":{"name":"toidentifier","version":"1.0.1"},"node_modules/type-is":{"dependencies":{"content-type":"^1.0.5","media-typer":"^1.1.0","mime-types":"^3.0.0"},"name":"type-is","version":"2.0.1"},"node_modules/unpipe":{"name":"unpipe","version":"1.0.0"},"node_modules/vary":{"name":"vary","version":"1.1.2"},"node_modules/wrappy":{"dependencies":{},"main":"wrappy.js","name":"wrappy","version":"1.0.2"}}},"hono":{"packages":{"node_modules/hono":{"exports":{".":{"import":"./dist/index.js","require":"./dist/cjs/index.js","types":"./dist/types/index.d.ts"},"./accepts":{"import":"./dist/helper/accepts/index.js","require":"./dist/cjs/helper/accepts/index.js","types":"./dist/types/helper/accepts/index.d.ts"},"./adapter":{"import":"./dist/helper/adapter/index.js","require":"./dist/cjs/helper/adapter/index.js","types":"./dist/types/helper/adapter/index.d.ts"},"./aws-lambda":{"import":"./dist/adapter/aws-lambda/index.js","require":"./dist/cjs/adapter/aws-lambda/index.js","types":"./dist/types/adapter/aws-lambda/index.d.ts"},"./basic-auth":{"import":"./dist/middleware/basic-auth/index.js","require":"./dist/cjs/middleware/basic-auth/index.js","types":"./dist/types/middleware/basic-auth/index.d.ts"},"./bearer-auth":{"import":"./dist/middleware/bearer-auth/index.js","require":"./dist/cjs/middleware/bearer-auth/index.js","types":"./dist/types/middleware/bearer-auth/index.d.ts"},"./body-limit":{"import":"./dist/middleware/body-limit/index.js","require":"./dist/cjs/middleware/body-limit/index.js","types":"./dist/types/middleware/body-limit/index.d.ts"},"./bun":{"import":"./dist/adapter/bun/index.js","require":"./dist/cjs/adapter/bun/index.js","types":"./dist/types/adapter/bun/index.d.ts"},"./cache":{"import":"./dist/middleware/cache/index.js","require":"./dist/cjs/middleware/cache/index.js","types":"./dist/types/middleware/cache/index.d.ts"},"./client":{"import":"./dist/client/index.js","require":"./dist/cjs/client/index.js","types":"./dist/types/client/index.d.ts"},"./cloudflare-pages":{"import":"./dist/adapter/cloudflare-pages/index.js","require":"./dist/cjs/adapter/cloudflare-pages/index.js","types":"./dist/types/adapter/cloudflare-pages/index.d.ts"},"./cloudflare-workers":{"import":"./dist/adapter/cloudflare-workers/index.js","require":"./dist/cjs/adapter/cloudflare-workers/index.js","types":"./dist/types/adapter/cloudflare-workers/index.d.ts"},"./combine":{"import":"./dist/middleware/combine/index.js","require":"./dist/cjs/middleware/combine/index.js","types":"./dist/types/middleware/combine/index.d.ts"},"./compress":{"import":"./dist/middleware/compress/index.js","require":"./dist/cjs/middleware/compress/index.js","types":"./dist/types/middleware/compress/index.d.ts"},"./conninfo":{"import":"./dist/helper/conninfo/index.js","require":"./dist/cjs/helper/conninfo/index.js","types":"./dist/types/helper/conninfo/index.d.ts"},"./context-storage":{"import":"./dist/middleware/context-storage/index.js","require":"./dist/cjs/middleware/context-storage/index.js","types":"./dist/types/middleware/context-storage/index.d.ts"},"./cookie":{"import":"./dist/helper/cookie/index.js","require":"./dist/cjs/helper/cookie/index.js","types":"./dist/types/helper/cookie/index.d.ts"},"./cors":{"import":"./dist/middleware/cors/index.js","require":"./dist/cjs/middleware/cors/index.js","types":"./dist/types/middleware/cors/index.d.ts"},"./csrf":{"import":"./dist/middleware/csrf/index.js","require":"./dist/cjs/middleware/csrf/index.js","types":"./dist/types/middleware/csrf/index.d.ts"},"./css":{"import":"./dist/helper/css/index.js","require":"./dist/cjs/helper/css/index.js","types":"./dist/types/helper/css/index.d.ts"},"./deno":{"import":"./dist/adapter/deno/index.js","require":"./dist/cjs/adapter/deno/index.js","types":"./dist/types/adapter/deno/index.d.ts"},"./dev":{"import":"./dist/helper/dev/index.js","require":"./dist/cjs/helper/dev/index.js","types":"./dist/types/helper/dev/index.d.ts"},"./etag":{"import":"./dist/middleware/etag/index.js","require":"./dist/cjs/middleware/etag/index.js","types":"./dist/types/middleware/etag/index.d.ts"},"./factory":{"import":"./dist/helper/factory/index.js","require":"./dist/cjs/helper/factory/index.js","types":"./dist/types/helper/factory/index.d.ts"},"./hono-base":{"import":"./dist/hono-base.js","require":"./dist/cjs/hono-base.js","types":"./dist/types/hono-base.d.ts"},"./html":{"import":"./dist/helper/html/index.js","require":"./dist/cjs/helper/html/index.js","types":"./dist/types/helper/html/index.d.ts"},"./http-exception":{"import":"./dist/http-exception.js","require":"./dist/cjs/http-exception.js","types":"./dist/types/http-exception.d.ts"},"./ip-restriction":{"import":"./dist/middleware/ip-restriction/index.js","require":"./dist/cjs/middleware/ip-restriction/index.js","types":"./dist/types/middleware/ip-restriction/index.d.ts"},"./jsx":{"import":"./dist/jsx/index.js","require":"./dist/cjs/jsx/index.js","types":"./dist/types/jsx/index.d.ts"},"./jsx-renderer":{"import":"./dist/middleware/jsx-renderer/index.js","require":"./dist/cjs/middleware/jsx-renderer/index.js","types":"./dist/types/middleware/jsx-renderer/index.d.ts"},"./jsx/dom":{"import":"./dist/jsx/dom/index.js","require":"./dist/cjs/jsx/dom/index.js","types":"./dist/types/jsx/dom/index.d.ts"},"./jsx/dom/client":{"import":"./dist/jsx/dom/client.js","require":"./dist/cjs/jsx/dom/client.js","types":"./dist/types/jsx/dom/client.d.ts"},"./jsx/dom/css":{"import":"./dist/jsx/dom/css.js","require":"./dist/cjs/jsx/dom/css.js","types":"./dist/types/jsx/dom/css.d.ts"},"./jsx/dom/jsx-dev-runtime":{"import":"./dist/jsx/dom/jsx-dev-runtime.js","require":"./dist/cjs/jsx/dom/jsx-dev-runtime.js","types":"./dist/types/jsx/dom/jsx-dev-runtime.d.ts"},"./jsx/dom/jsx-runtime":{"import":"./dist/jsx/dom/jsx-runtime.js","require":"./dist/cjs/jsx/dom/jsx-runtime.js","types":"./dist/types/jsx/dom/jsx-runtime.d.ts"},"./jsx/dom/server":{"import":"./dist/jsx/dom/server.js","require":"./dist/cjs/jsx/dom/server.js","types":"./dist/types/jsx/dom/server.d.ts"},"./jsx/jsx-dev-runtime":{"import":"./dist/jsx/jsx-dev-runtime.js","require":"./dist/cjs/jsx/jsx-dev-runtime.js","types":"./dist/types/jsx/jsx-dev-runtime.d.ts"},"./jsx/jsx-runtime":{"import":"./dist/jsx/jsx-runtime.js","require":"./dist/cjs/jsx/jsx-runtime.js","types":"./dist/types/jsx/jsx-runtime.d.ts"},"./jsx/streaming":{"import":"./dist/jsx/streaming.js","require":"./dist/cjs/jsx/streaming.js","types":"./dist/types/jsx/streaming.d.ts"},"./jwk":{"import":"./dist/middleware/jwk/index.js","require":"./dist/cjs/middleware/jwk/index.js","types":"./dist/types/middleware/jwk/index.d.ts"},"./jwt":{"import":"./dist/middleware/jwt/index.js","require":"./dist/cjs/middleware/jwt/index.js","types":"./dist/types/middleware/jwt/index.d.ts"},"./lambda-edge":{"import":"./dist/adapter/lambda-edge/index.js","require":"./dist/cjs/adapter/lambda-edge/index.js","types":"./dist/types/adapter/lambda-edge/index.d.ts"},"./language":{"import":"./dist/middleware/language/index.js","require":"./dist/cjs/middleware/language/index.js","types":"./dist/types/middleware/language/index.d.ts"},"./logger":{"import":"./dist/middleware/logger/index.js","require":"./dist/cjs/middleware/logger/index.js","types":"./dist/types/middleware/logger/index.d.ts"},"./method-override":{"import":"./dist/middleware/method-override/index.js","require":"./dist/cjs/middleware/method-override/index.js","types":"./dist/types/middleware/method-override/index.d.ts"},"./netlify":{"import":"./dist/adapter/netlify/index.js","require":"./dist/cjs/adapter/netlify/index.js","types":"./dist/types/adapter/netlify/index.d.ts"},"./powered-by":{"import":"./dist/middleware/powered-by/index.js","require":"./dist/cjs/middleware/powered-by/index.js","types":"./dist/types/middleware/powered-by/index.d.ts"},"./pretty-json":{"import":"./dist/middleware/pretty-json/index.js","require":"./dist/cjs/middleware/pretty-json/index.js","types":"./dist/types/middleware/pretty-json/index.d.ts"},"./proxy":{"import":"./dist/helper/proxy/index.js","require":"./dist/cjs/helper/proxy/index.js","types":"./dist/types/helper/proxy/index.d.ts"},"./quick":{"import":"./dist/preset/quick.js","require":"./dist/cjs/preset/quick.js","types":"./dist/types/preset/quick.d.ts"},"./request":{"import":"./dist/request.js","require":"./dist/cjs/request.js","types":"./dist/types/request.d.ts"},"./request-id":{"import":"./dist/middleware/request-id/index.js","require":"./dist/cjs/middleware/request-id/index.js","types":"./dist/types/middleware/request-id/index.d.ts"},"./route":{"import":"./dist/helper/route/index.js","require":"./dist/cjs/helper/route/index.js","types":"./dist/types/helper/route/index.d.ts"},"./router":{"import":"./dist/router.js","require":"./dist/cjs/router.js","types":"./dist/types/router.d.ts"},"./router/linear-router":{"import":"./dist/router/linear-router/index.js","require":"./dist/cjs/router/linear-router/index.js","types":"./dist/types/router/linear-router/index.d.ts"},"./router/pattern-router":{"import":"./dist/router/pattern-router/index.js","require":"./dist/cjs/router/pattern-router/index.js","types":"./dist/types/router/pattern-router/index.d.ts"},"./router/reg-exp-router":{"import":"./dist/router/reg-exp-router/index.js","require":"./dist/cjs/router/reg-exp-router/index.js","types":"./dist/types/router/reg-exp-router/index.d.ts"},"./router/smart-router":{"import":"./dist/router/smart-router/index.js","require":"./dist/cjs/router/smart-router/index.js","types":"./dist/types/router/smart-router/index.d.ts"},"./router/trie-router":{"import":"./dist/router/trie-router/index.js","require":"./dist/cjs/router/trie-router/index.js","types":"./dist/types/router/trie-router/index.d.ts"},"./secure-headers":{"import":"./dist/middleware/secure-headers/index.js","require":"./dist/cjs/middleware/secure-headers/index.js","types":"./dist/types/middleware/secure-headers/index.d.ts"},"./serve-static":{"import":"./dist/middleware/serve-static/index.js","require":"./dist/cjs/middleware/serve-static/index.js","types":"./dist/types/middleware/serve-static/index.d.ts"},"./service-worker":{"import":"./dist/adapter/service-worker/index.js","require":"./dist/cjs/adapter/service-worker/index.js","types":"./dist/types/adapter/service-worker/index.d.ts"},"./ssg":{"import":"./dist/helper/ssg/index.js","require":"./dist/cjs/helper/ssg/index.js","types":"./dist/types/helper/ssg/index.d.ts"},"./streaming":{"import":"./dist/helper/streaming/index.js","require":"./dist/cjs/helper/streaming/index.js","types":"./dist/types/helper/streaming/index.d.ts"},"./testing":{"import":"./dist/helper/testing/index.js","require":"./dist/cjs/helper/testing/index.js","types":"./dist/types/helper/testing/index.d.ts"},"./timeout":{"import":"./dist/middleware/timeout/index.js","require":"./dist/cjs/middleware/timeout/index.js","types":"./dist/types/middleware/timeout/index.d.ts"},"./timing":{"import":"./dist/middleware/timing/index.js","require":"./dist/cjs/middleware/timing/index.js","types":"./dist/types/middleware/timing/index.d.ts"},"./tiny":{"import":"./dist/preset/tiny.js","require":"./dist/cjs/preset/tiny.js","types":"./dist/types/preset/tiny.d.ts"},"./trailing-slash":{"import":"./dist/middleware/trailing-slash/index.js","require":"./dist/cjs/middleware/trailing-slash/index.js","types":"./dist/types/middleware/trailing-slash/index.d.ts"},"./types":{"import":"./dist/types.js","require":"./dist/cjs/types.js","types":"./dist/types/types.d.ts"},"./utils/*":{"import":"./dist/utils/*.js","require":"./dist/cjs/utils/*.js","types":"./dist/types/utils/*.d.ts"},"./utils/jwt":{"import":"./dist/utils/jwt/index.js","require":"./dist/cjs/utils/jwt/index.js","types":"./dist/types/utils/jwt/index.d.ts"},"./validator":{"import":"./dist/validator/index.js","require":"./dist/cjs/validator/index.js","types":"./dist/types/validator/index.d.ts"},"./vercel":{"import":"./dist/adapter/vercel/index.js","require":"./dist/cjs/adapter/vercel/index.js","types":"./dist/types/adapter/vercel/index.d.ts"},"./ws":{"import":"./dist/helper/websocket/index.js","require":"./dist/cjs/helper/websocket/index.js","types":"./dist/types/helper/websocket/index.d.ts"}},"main":"dist/cjs/index.js","name":"hono","type":"module","version":"4.10.8"}}},"ky":{"packages":{"node_modules/ky":{"exports":{"default":"./distribution/index.js","types":"./distribution/index.d.ts"},"main":"./distribution/index.js","name":"ky","type":"module","version":"1.10.0"}}},"undici":{"packages":{"node_modules/undici":{"main":"index.js","name":"undici","version":"7.16.0"}}},"ws":{"packages":{"node_modules/ws":{"exports":{".":{"browser":"./browser.js","import":"./wrapper.mjs","require":"./index.js"},"./package.json":"./package.json"},"main":"index.js","name":"ws","peerDependencies":{"bufferutil":"^4.0.1","utf-8-validate":">=5.0.2"},"peerDependenciesMeta":{"bufferutil":{"optional":true},"utf-8-validate":{"optional":true}},"version":"8.18.3"}}}},"schema":"qaplet.m45.historical-baseline.v1","source_sha256":"71fa8eda59c2c6ec5e51121f8e2fc30f5c91ffa78077c6d9124e5a2fb5e0f49e"}\n
+{
+  "baseline": {
+    "identity": {
+      "inputs": {
+        "m43/npm/inputs.json": "227a25a00cebb100e9754aea5b8510859d5930937a192fa939820998a25108bb"
+      }
+    }
+  },
+  "candidate_sha256": "1c99d06da2a2a51063c9d27a0eb0bae108a8905c56214356c248e186d8929fe1",
+  "m3_lock_sha256": "9a2d9aafbafe4fdb814114ce7fbebcd8298da28f7c4e809b968ab24886acdb95",
+  "projects": {
+    "@clack/prompts": {
+      "packages": {
+        "node_modules/@clack/core": {
+          "dependencies": {
+            "fast-wrap-ansi": "^0.2.0",
+            "sisteransi": "^1.0.5"
+          },
+          "exports": {
+            ".": {
+              "default": "./dist/index.mjs",
+              "types": "./dist/index.d.mts"
+            },
+            "./package.json": "./package.json"
+          },
+          "main": "./dist/index.mjs",
+          "name": "@clack/core",
+          "type": "module",
+          "version": "1.5.1"
+        },
+        "node_modules/@clack/prompts": {
+          "dependencies": {
+            "@clack/core": "1.5.1",
+            "fast-string-width": "^3.0.2",
+            "fast-wrap-ansi": "^0.2.0",
+            "sisteransi": "^1.0.5"
+          },
+          "exports": {
+            ".": {
+              "default": "./dist/index.mjs",
+              "types": "./dist/index.d.mts"
+            },
+            "./package.json": "./package.json"
+          },
+          "main": "./dist/index.mjs",
+          "name": "@clack/prompts",
+          "type": "module",
+          "version": "1.8.1"
+        },
+        "node_modules/fast-string-truncated-width": {
+          "exports": "./dist/index.js",
+          "main": "dist/index.js",
+          "name": "fast-string-truncated-width",
+          "type": "module",
+          "version": "3.0.2"
+        },
+        "node_modules/fast-string-width": {
+          "dependencies": {
+            "fast-string-truncated-width": "^3.0.2"
+          },
+          "exports": "./dist/index.js",
+          "main": "dist/index.js",
+          "name": "fast-string-width",
+          "type": "module",
+          "version": "3.0.2"
+        },
+        "node_modules/fast-wrap-ansi": {
+          "dependencies": {
+            "fast-string-width": "^3.0.2"
+          },
+          "main": "lib/main.js",
+          "name": "fast-wrap-ansi",
+          "type": "module",
+          "version": "0.2.0"
+        },
+        "node_modules/sisteransi": {
+          "main": "src/index.js",
+          "name": "sisteransi",
+          "version": "1.0.5"
+        }
+      }
+    },
+    "axios": {
+      "packages": {
+        "node_modules/asynckit": {
+          "dependencies": {},
+          "main": "index.js",
+          "name": "asynckit",
+          "version": "0.4.0"
+        },
+        "node_modules/axios": {
+          "dependencies": {
+            "follow-redirects": "^1.15.6",
+            "form-data": "^4.0.4",
+            "proxy-from-env": "^1.1.0"
+          },
+          "exports": {
+            ".": {
+              "browser": {
+                "default": "./index.js",
+                "require": "./dist/browser/axios.cjs"
+              },
+              "default": {
+                "default": "./index.js",
+                "require": "./dist/node/axios.cjs"
+              },
+              "react-native": {
+                "default": "./dist/esm/axios.js",
+                "require": "./dist/browser/axios.cjs"
+              },
+              "types": {
+                "default": "./index.d.ts",
+                "require": "./index.d.cts"
+              }
+            },
+            "./dist/browser/axios.cjs": "./dist/browser/axios.cjs",
+            "./dist/node/axios.cjs": "./dist/node/axios.cjs",
+            "./lib/adapters/http.js": "./lib/adapters/http.js",
+            "./lib/adapters/xhr.js": "./lib/adapters/xhr.js",
+            "./package.json": "./package.json",
+            "./unsafe/*": "./lib/*",
+            "./unsafe/adapters/http.js": "./lib/adapters/http.js",
+            "./unsafe/adapters/xhr.js": "./lib/adapters/xhr.js",
+            "./unsafe/core/buildFullPath.js": "./lib/core/buildFullPath.js",
+            "./unsafe/core/settle.js": "./lib/core/settle.js",
+            "./unsafe/helpers/buildURL.js": "./lib/helpers/buildURL.js",
+            "./unsafe/helpers/combineURLs.js": "./lib/helpers/combineURLs.js",
+            "./unsafe/helpers/isAbsoluteURL.js": "./lib/helpers/isAbsoluteURL.js",
+            "./unsafe/utils.js": "./lib/utils.js"
+          },
+          "main": "index.js",
+          "name": "axios",
+          "type": "module",
+          "version": "1.13.2"
+        },
+        "node_modules/call-bind-apply-helpers": {
+          "dependencies": {
+            "es-errors": "^1.3.0",
+            "function-bind": "^1.1.2"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./actualApply": "./actualApply.js",
+            "./applyBind": "./applyBind.js",
+            "./functionApply": "./functionApply.js",
+            "./functionCall": "./functionCall.js",
+            "./package.json": "./package.json",
+            "./reflectApply": "./reflectApply.js"
+          },
+          "main": "index.js",
+          "name": "call-bind-apply-helpers",
+          "version": "1.0.2"
+        },
+        "node_modules/combined-stream": {
+          "dependencies": {
+            "delayed-stream": "~1.0.0"
+          },
+          "main": "./lib/combined_stream",
+          "name": "combined-stream",
+          "version": "1.0.8"
+        },
+        "node_modules/delayed-stream": {
+          "dependencies": {},
+          "main": "./lib/delayed_stream",
+          "name": "delayed-stream",
+          "version": "1.0.0"
+        },
+        "node_modules/dunder-proto": {
+          "dependencies": {
+            "call-bind-apply-helpers": "^1.0.1",
+            "es-errors": "^1.3.0",
+            "gopd": "^1.2.0"
+          },
+          "exports": {
+            "./get": "./get.js",
+            "./package.json": "./package.json",
+            "./set": "./set.js"
+          },
+          "main": false,
+          "name": "dunder-proto",
+          "version": "1.0.1"
+        },
+        "node_modules/es-define-property": {
+          "exports": {
+            ".": "./index.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "es-define-property",
+          "version": "1.0.1"
+        },
+        "node_modules/es-errors": {
+          "exports": {
+            ".": "./index.js",
+            "./eval": "./eval.js",
+            "./package.json": "./package.json",
+            "./range": "./range.js",
+            "./ref": "./ref.js",
+            "./syntax": "./syntax.js",
+            "./type": "./type.js",
+            "./uri": "./uri.js"
+          },
+          "main": "index.js",
+          "name": "es-errors",
+          "version": "1.3.0"
+        },
+        "node_modules/es-object-atoms": {
+          "dependencies": {
+            "es-errors": "^1.3.0"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./RequireObjectCoercible": "./RequireObjectCoercible.js",
+            "./ToObject": "./ToObject.js",
+            "./isObject": "./isObject.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "es-object-atoms",
+          "version": "1.1.1"
+        },
+        "node_modules/es-set-tostringtag": {
+          "dependencies": {
+            "es-errors": "^1.3.0",
+            "get-intrinsic": "^1.2.6",
+            "has-tostringtag": "^1.0.2",
+            "hasown": "^2.0.2"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "es-set-tostringtag",
+          "version": "2.1.0"
+        },
+        "node_modules/follow-redirects": {
+          "main": "index.js",
+          "name": "follow-redirects",
+          "peerDependenciesMeta": {
+            "debug": {
+              "optional": true
+            }
+          },
+          "version": "1.15.11"
+        },
+        "node_modules/form-data": {
+          "dependencies": {
+            "asynckit": "^0.4.0",
+            "combined-stream": "^1.0.8",
+            "es-set-tostringtag": "^2.1.0",
+            "hasown": "^2.0.2",
+            "mime-types": "^2.1.12"
+          },
+          "main": "./lib/form_data",
+          "name": "form-data",
+          "version": "4.0.5"
+        },
+        "node_modules/form-data/node_modules/mime-db": {
+          "name": "mime-db",
+          "version": "1.52.0"
+        },
+        "node_modules/form-data/node_modules/mime-types": {
+          "dependencies": {
+            "mime-db": "1.52.0"
+          },
+          "name": "mime-types",
+          "version": "2.1.35"
+        },
+        "node_modules/function-bind": {
+          "main": "index",
+          "name": "function-bind",
+          "version": "1.1.2"
+        },
+        "node_modules/get-intrinsic": {
+          "dependencies": {
+            "call-bind-apply-helpers": "^1.0.2",
+            "es-define-property": "^1.0.1",
+            "es-errors": "^1.3.0",
+            "es-object-atoms": "^1.1.1",
+            "function-bind": "^1.1.2",
+            "get-proto": "^1.0.1",
+            "gopd": "^1.2.0",
+            "has-symbols": "^1.1.0",
+            "hasown": "^2.0.2",
+            "math-intrinsics": "^1.1.0"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "get-intrinsic",
+          "version": "1.3.0"
+        },
+        "node_modules/get-proto": {
+          "dependencies": {
+            "dunder-proto": "^1.0.1",
+            "es-object-atoms": "^1.0.0"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./Object.getPrototypeOf": "./Object.getPrototypeOf.js",
+            "./Reflect.getPrototypeOf": "./Reflect.getPrototypeOf.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "get-proto",
+          "version": "1.0.1"
+        },
+        "node_modules/gopd": {
+          "exports": {
+            ".": "./index.js",
+            "./gOPD": "./gOPD.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "gopd",
+          "version": "1.2.0"
+        },
+        "node_modules/has-symbols": {
+          "main": "index.js",
+          "name": "has-symbols",
+          "version": "1.1.0"
+        },
+        "node_modules/has-tostringtag": {
+          "dependencies": {
+            "has-symbols": "^1.0.3"
+          },
+          "exports": {
+            ".": [
+              {
+                "default": "./index.js",
+                "types": "./index.d.ts"
+              },
+              "./index.js"
+            ],
+            "./package.json": "./package.json",
+            "./shams": [
+              {
+                "default": "./shams.js",
+                "types": "./shams.d.ts"
+              },
+              "./shams.js"
+            ]
+          },
+          "main": "index.js",
+          "name": "has-tostringtag",
+          "version": "1.0.2"
+        },
+        "node_modules/hasown": {
+          "dependencies": {
+            "function-bind": "^1.1.2"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "hasown",
+          "version": "2.0.2"
+        },
+        "node_modules/math-intrinsics": {
+          "exports": {
+            "./abs": "./abs.js",
+            "./constants/maxArrayLength": "./constants/maxArrayLength.js",
+            "./constants/maxSafeInteger": "./constants/maxSafeInteger.js",
+            "./constants/maxValue": "./constants/maxValue.js",
+            "./floor": "./floor.js",
+            "./isFinite": "./isFinite.js",
+            "./isInteger": "./isInteger.js",
+            "./isNaN": "./isNaN.js",
+            "./isNegativeZero": "./isNegativeZero.js",
+            "./max": "./max.js",
+            "./min": "./min.js",
+            "./mod": "./mod.js",
+            "./package.json": "./package.json",
+            "./pow": "./pow.js",
+            "./round": "./round.js",
+            "./sign": "./sign.js"
+          },
+          "main": false,
+          "name": "math-intrinsics",
+          "version": "1.1.0"
+        },
+        "node_modules/proxy-from-env": {
+          "main": "index.js",
+          "name": "proxy-from-env",
+          "version": "1.1.0"
+        }
+      }
+    },
+    "commander": {
+      "packages": {
+        "node_modules/commander": {
+          "exports": {
+            ".": {
+              "default": "./index.js",
+              "types": "./typings/index.d.ts"
+            }
+          },
+          "main": "./index.js",
+          "name": "commander",
+          "type": "module",
+          "version": "15.0.0"
+        }
+      }
+    },
+    "eventsource": {
+      "packages": {
+        "node_modules/eventsource": {
+          "dependencies": {
+            "eventsource-parser": "^3.0.1"
+          },
+          "exports": {
+            ".": {
+              "bun": "./dist/index.js",
+              "default": "./dist/index.js",
+              "deno": "./dist/index.js",
+              "import": "./dist/index.js",
+              "require": "./dist/index.cjs",
+              "source": "./src/index.ts"
+            },
+            "./package.json": "./package.json"
+          },
+          "main": "./dist/index.cjs",
+          "name": "eventsource",
+          "type": "module",
+          "version": "3.0.7"
+        },
+        "node_modules/eventsource-parser": {
+          "exports": {
+            ".": {
+              "default": "./dist/index.js",
+              "import": "./dist/index.js",
+              "require": "./dist/index.cjs",
+              "source": "./src/index.ts"
+            },
+            "./package.json": "./package.json",
+            "./stream": {
+              "default": "./dist/stream.js",
+              "import": "./dist/stream.js",
+              "require": "./dist/stream.cjs",
+              "source": "./src/stream.ts"
+            }
+          },
+          "main": "./dist/index.cjs",
+          "name": "eventsource-parser",
+          "type": "module",
+          "version": "3.0.6"
+        }
+      }
+    },
+    "express": {
+      "packages": {
+        "node_modules/accepts": {
+          "dependencies": {
+            "mime-types": "^3.0.0",
+            "negotiator": "^1.0.0"
+          },
+          "name": "accepts",
+          "version": "2.0.0"
+        },
+        "node_modules/body-parser": {
+          "dependencies": {
+            "bytes": "^3.1.2",
+            "content-type": "^1.0.5",
+            "debug": "^4.4.3",
+            "http-errors": "^2.0.0",
+            "iconv-lite": "^0.7.0",
+            "on-finished": "^2.4.1",
+            "qs": "^6.14.0",
+            "raw-body": "^3.0.1",
+            "type-is": "^2.0.1"
+          },
+          "name": "body-parser",
+          "version": "2.2.1"
+        },
+        "node_modules/bytes": {
+          "name": "bytes",
+          "version": "3.1.2"
+        },
+        "node_modules/call-bind-apply-helpers": {
+          "dependencies": {
+            "es-errors": "^1.3.0",
+            "function-bind": "^1.1.2"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./actualApply": "./actualApply.js",
+            "./applyBind": "./applyBind.js",
+            "./functionApply": "./functionApply.js",
+            "./functionCall": "./functionCall.js",
+            "./package.json": "./package.json",
+            "./reflectApply": "./reflectApply.js"
+          },
+          "main": "index.js",
+          "name": "call-bind-apply-helpers",
+          "version": "1.0.2"
+        },
+        "node_modules/call-bound": {
+          "dependencies": {
+            "call-bind-apply-helpers": "^1.0.2",
+            "get-intrinsic": "^1.3.0"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "call-bound",
+          "version": "1.0.4"
+        },
+        "node_modules/content-disposition": {
+          "name": "content-disposition",
+          "version": "1.0.1"
+        },
+        "node_modules/content-type": {
+          "name": "content-type",
+          "version": "1.0.5"
+        },
+        "node_modules/cookie": {
+          "main": "index.js",
+          "name": "cookie",
+          "version": "0.7.2"
+        },
+        "node_modules/cookie-signature": {
+          "dependencies": {},
+          "main": "index.js",
+          "name": "cookie-signature",
+          "version": "1.2.2"
+        },
+        "node_modules/debug": {
+          "dependencies": {
+            "ms": "^2.1.3"
+          },
+          "main": "./src/index.js",
+          "name": "debug",
+          "peerDependenciesMeta": {
+            "supports-color": {
+              "optional": true
+            }
+          },
+          "version": "4.4.3"
+        },
+        "node_modules/depd": {
+          "name": "depd",
+          "version": "2.0.0"
+        },
+        "node_modules/dunder-proto": {
+          "dependencies": {
+            "call-bind-apply-helpers": "^1.0.1",
+            "es-errors": "^1.3.0",
+            "gopd": "^1.2.0"
+          },
+          "exports": {
+            "./get": "./get.js",
+            "./package.json": "./package.json",
+            "./set": "./set.js"
+          },
+          "main": false,
+          "name": "dunder-proto",
+          "version": "1.0.1"
+        },
+        "node_modules/ee-first": {
+          "name": "ee-first",
+          "version": "1.1.1"
+        },
+        "node_modules/encodeurl": {
+          "name": "encodeurl",
+          "version": "2.0.0"
+        },
+        "node_modules/es-define-property": {
+          "exports": {
+            ".": "./index.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "es-define-property",
+          "version": "1.0.1"
+        },
+        "node_modules/es-errors": {
+          "exports": {
+            ".": "./index.js",
+            "./eval": "./eval.js",
+            "./package.json": "./package.json",
+            "./range": "./range.js",
+            "./ref": "./ref.js",
+            "./syntax": "./syntax.js",
+            "./type": "./type.js",
+            "./uri": "./uri.js"
+          },
+          "main": "index.js",
+          "name": "es-errors",
+          "version": "1.3.0"
+        },
+        "node_modules/es-object-atoms": {
+          "dependencies": {
+            "es-errors": "^1.3.0"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./RequireObjectCoercible": "./RequireObjectCoercible.js",
+            "./ToObject": "./ToObject.js",
+            "./isObject": "./isObject.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "es-object-atoms",
+          "version": "1.1.1"
+        },
+        "node_modules/escape-html": {
+          "name": "escape-html",
+          "version": "1.0.3"
+        },
+        "node_modules/etag": {
+          "name": "etag",
+          "version": "1.8.1"
+        },
+        "node_modules/express": {
+          "dependencies": {
+            "accepts": "^2.0.0",
+            "body-parser": "^2.2.0",
+            "content-disposition": "^1.0.0",
+            "content-type": "^1.0.5",
+            "cookie": "^0.7.1",
+            "cookie-signature": "^1.2.1",
+            "debug": "^4.4.0",
+            "encodeurl": "^2.0.0",
+            "escape-html": "^1.0.3",
+            "etag": "^1.8.1",
+            "finalhandler": "^2.1.0",
+            "fresh": "^2.0.0",
+            "http-errors": "^2.0.0",
+            "merge-descriptors": "^2.0.0",
+            "mime-types": "^3.0.0",
+            "on-finished": "^2.4.1",
+            "once": "^1.4.0",
+            "parseurl": "^1.3.3",
+            "proxy-addr": "^2.0.7",
+            "qs": "^6.14.0",
+            "range-parser": "^1.2.1",
+            "router": "^2.2.0",
+            "send": "^1.1.0",
+            "serve-static": "^2.2.0",
+            "statuses": "^2.0.1",
+            "type-is": "^2.0.1",
+            "vary": "^1.1.2"
+          },
+          "name": "express",
+          "version": "5.1.0"
+        },
+        "node_modules/finalhandler": {
+          "dependencies": {
+            "debug": "^4.4.0",
+            "encodeurl": "^2.0.0",
+            "escape-html": "^1.0.3",
+            "on-finished": "^2.4.1",
+            "parseurl": "^1.3.3",
+            "statuses": "^2.0.1"
+          },
+          "name": "finalhandler",
+          "version": "2.1.1"
+        },
+        "node_modules/forwarded": {
+          "name": "forwarded",
+          "version": "0.2.0"
+        },
+        "node_modules/fresh": {
+          "name": "fresh",
+          "version": "2.0.0"
+        },
+        "node_modules/function-bind": {
+          "main": "index",
+          "name": "function-bind",
+          "version": "1.1.2"
+        },
+        "node_modules/get-intrinsic": {
+          "dependencies": {
+            "call-bind-apply-helpers": "^1.0.2",
+            "es-define-property": "^1.0.1",
+            "es-errors": "^1.3.0",
+            "es-object-atoms": "^1.1.1",
+            "function-bind": "^1.1.2",
+            "get-proto": "^1.0.1",
+            "gopd": "^1.2.0",
+            "has-symbols": "^1.1.0",
+            "hasown": "^2.0.2",
+            "math-intrinsics": "^1.1.0"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "get-intrinsic",
+          "version": "1.3.0"
+        },
+        "node_modules/get-proto": {
+          "dependencies": {
+            "dunder-proto": "^1.0.1",
+            "es-object-atoms": "^1.0.0"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./Object.getPrototypeOf": "./Object.getPrototypeOf.js",
+            "./Reflect.getPrototypeOf": "./Reflect.getPrototypeOf.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "get-proto",
+          "version": "1.0.1"
+        },
+        "node_modules/gopd": {
+          "exports": {
+            ".": "./index.js",
+            "./gOPD": "./gOPD.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "gopd",
+          "version": "1.2.0"
+        },
+        "node_modules/has-symbols": {
+          "main": "index.js",
+          "name": "has-symbols",
+          "version": "1.1.0"
+        },
+        "node_modules/hasown": {
+          "dependencies": {
+            "function-bind": "^1.1.2"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "hasown",
+          "version": "2.0.2"
+        },
+        "node_modules/http-errors": {
+          "dependencies": {
+            "depd": "~2.0.0",
+            "inherits": "~2.0.4",
+            "setprototypeof": "~1.2.0",
+            "statuses": "~2.0.2",
+            "toidentifier": "~1.0.1"
+          },
+          "name": "http-errors",
+          "version": "2.0.1"
+        },
+        "node_modules/iconv-lite": {
+          "dependencies": {
+            "safer-buffer": ">= 2.1.2 < 3.0.0"
+          },
+          "main": "./lib/index.js",
+          "name": "iconv-lite",
+          "version": "0.7.1"
+        },
+        "node_modules/inherits": {
+          "main": "./inherits.js",
+          "name": "inherits",
+          "version": "2.0.4"
+        },
+        "node_modules/ipaddr.js": {
+          "dependencies": {},
+          "main": "./lib/ipaddr.js",
+          "name": "ipaddr.js",
+          "version": "1.9.1"
+        },
+        "node_modules/is-promise": {
+          "exports": {
+            ".": [
+              {
+                "default": "./index.js",
+                "import": "./index.mjs",
+                "require": "./index.js"
+              },
+              "./index.js"
+            ]
+          },
+          "main": "./index.js",
+          "name": "is-promise",
+          "version": "4.0.0"
+        },
+        "node_modules/math-intrinsics": {
+          "exports": {
+            "./abs": "./abs.js",
+            "./constants/maxArrayLength": "./constants/maxArrayLength.js",
+            "./constants/maxSafeInteger": "./constants/maxSafeInteger.js",
+            "./constants/maxValue": "./constants/maxValue.js",
+            "./floor": "./floor.js",
+            "./isFinite": "./isFinite.js",
+            "./isInteger": "./isInteger.js",
+            "./isNaN": "./isNaN.js",
+            "./isNegativeZero": "./isNegativeZero.js",
+            "./max": "./max.js",
+            "./min": "./min.js",
+            "./mod": "./mod.js",
+            "./package.json": "./package.json",
+            "./pow": "./pow.js",
+            "./round": "./round.js",
+            "./sign": "./sign.js"
+          },
+          "main": false,
+          "name": "math-intrinsics",
+          "version": "1.1.0"
+        },
+        "node_modules/media-typer": {
+          "name": "media-typer",
+          "version": "1.1.0"
+        },
+        "node_modules/merge-descriptors": {
+          "exports": {
+            "default": "./index.js",
+            "types": "./index.d.ts"
+          },
+          "main": "./index.js",
+          "name": "merge-descriptors",
+          "version": "2.0.0"
+        },
+        "node_modules/mime-db": {
+          "name": "mime-db",
+          "version": "1.54.0"
+        },
+        "node_modules/mime-types": {
+          "dependencies": {
+            "mime-db": "^1.54.0"
+          },
+          "name": "mime-types",
+          "version": "3.0.2"
+        },
+        "node_modules/ms": {
+          "main": "./index",
+          "name": "ms",
+          "version": "2.1.3"
+        },
+        "node_modules/negotiator": {
+          "name": "negotiator",
+          "version": "1.0.0"
+        },
+        "node_modules/object-inspect": {
+          "main": "index.js",
+          "name": "object-inspect",
+          "version": "1.13.4"
+        },
+        "node_modules/on-finished": {
+          "dependencies": {
+            "ee-first": "1.1.1"
+          },
+          "name": "on-finished",
+          "version": "2.4.1"
+        },
+        "node_modules/once": {
+          "dependencies": {
+            "wrappy": "1"
+          },
+          "main": "once.js",
+          "name": "once",
+          "version": "1.4.0"
+        },
+        "node_modules/parseurl": {
+          "name": "parseurl",
+          "version": "1.3.3"
+        },
+        "node_modules/path-to-regexp": {
+          "exports": "./dist/index.js",
+          "main": "dist/index.js",
+          "name": "path-to-regexp",
+          "version": "8.3.0"
+        },
+        "node_modules/proxy-addr": {
+          "dependencies": {
+            "forwarded": "0.2.0",
+            "ipaddr.js": "1.9.1"
+          },
+          "name": "proxy-addr",
+          "version": "2.0.7"
+        },
+        "node_modules/qs": {
+          "dependencies": {
+            "side-channel": "^1.1.0"
+          },
+          "main": "lib/index.js",
+          "name": "qs",
+          "version": "6.14.1"
+        },
+        "node_modules/range-parser": {
+          "name": "range-parser",
+          "version": "1.2.1"
+        },
+        "node_modules/raw-body": {
+          "dependencies": {
+            "bytes": "~3.1.2",
+            "http-errors": "~2.0.1",
+            "iconv-lite": "~0.7.0",
+            "unpipe": "~1.0.0"
+          },
+          "name": "raw-body",
+          "version": "3.0.2"
+        },
+        "node_modules/router": {
+          "dependencies": {
+            "debug": "^4.4.0",
+            "depd": "^2.0.0",
+            "is-promise": "^4.0.0",
+            "parseurl": "^1.3.3",
+            "path-to-regexp": "^8.0.0"
+          },
+          "name": "router",
+          "version": "2.2.0"
+        },
+        "node_modules/safer-buffer": {
+          "main": "safer.js",
+          "name": "safer-buffer",
+          "version": "2.1.2"
+        },
+        "node_modules/send": {
+          "dependencies": {
+            "debug": "^4.4.3",
+            "encodeurl": "^2.0.0",
+            "escape-html": "^1.0.3",
+            "etag": "^1.8.1",
+            "fresh": "^2.0.0",
+            "http-errors": "^2.0.1",
+            "mime-types": "^3.0.2",
+            "ms": "^2.1.3",
+            "on-finished": "^2.4.1",
+            "range-parser": "^1.2.1",
+            "statuses": "^2.0.2"
+          },
+          "name": "send",
+          "version": "1.2.1"
+        },
+        "node_modules/serve-static": {
+          "dependencies": {
+            "encodeurl": "^2.0.0",
+            "escape-html": "^1.0.3",
+            "parseurl": "^1.3.3",
+            "send": "^1.2.0"
+          },
+          "name": "serve-static",
+          "version": "2.2.1"
+        },
+        "node_modules/setprototypeof": {
+          "main": "index.js",
+          "name": "setprototypeof",
+          "version": "1.2.0"
+        },
+        "node_modules/side-channel": {
+          "dependencies": {
+            "es-errors": "^1.3.0",
+            "object-inspect": "^1.13.3",
+            "side-channel-list": "^1.0.0",
+            "side-channel-map": "^1.0.1",
+            "side-channel-weakmap": "^1.0.2"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "side-channel",
+          "version": "1.1.0"
+        },
+        "node_modules/side-channel-list": {
+          "dependencies": {
+            "es-errors": "^1.3.0",
+            "object-inspect": "^1.13.3"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "side-channel-list",
+          "version": "1.0.0"
+        },
+        "node_modules/side-channel-map": {
+          "dependencies": {
+            "call-bound": "^1.0.2",
+            "es-errors": "^1.3.0",
+            "get-intrinsic": "^1.2.5",
+            "object-inspect": "^1.13.3"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "side-channel-map",
+          "version": "1.0.1"
+        },
+        "node_modules/side-channel-weakmap": {
+          "dependencies": {
+            "call-bound": "^1.0.2",
+            "es-errors": "^1.3.0",
+            "get-intrinsic": "^1.2.5",
+            "object-inspect": "^1.13.3",
+            "side-channel-map": "^1.0.1"
+          },
+          "exports": {
+            ".": "./index.js",
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "side-channel-weakmap",
+          "version": "1.0.2"
+        },
+        "node_modules/statuses": {
+          "name": "statuses",
+          "version": "2.0.2"
+        },
+        "node_modules/toidentifier": {
+          "name": "toidentifier",
+          "version": "1.0.1"
+        },
+        "node_modules/type-is": {
+          "dependencies": {
+            "content-type": "^1.0.5",
+            "media-typer": "^1.1.0",
+            "mime-types": "^3.0.0"
+          },
+          "name": "type-is",
+          "version": "2.0.1"
+        },
+        "node_modules/unpipe": {
+          "name": "unpipe",
+          "version": "1.0.0"
+        },
+        "node_modules/vary": {
+          "name": "vary",
+          "version": "1.1.2"
+        },
+        "node_modules/wrappy": {
+          "dependencies": {},
+          "main": "wrappy.js",
+          "name": "wrappy",
+          "version": "1.0.2"
+        }
+      }
+    },
+    "hono": {
+      "packages": {
+        "node_modules/hono": {
+          "exports": {
+            ".": {
+              "import": "./dist/index.js",
+              "require": "./dist/cjs/index.js",
+              "types": "./dist/types/index.d.ts"
+            },
+            "./accepts": {
+              "import": "./dist/helper/accepts/index.js",
+              "require": "./dist/cjs/helper/accepts/index.js",
+              "types": "./dist/types/helper/accepts/index.d.ts"
+            },
+            "./adapter": {
+              "import": "./dist/helper/adapter/index.js",
+              "require": "./dist/cjs/helper/adapter/index.js",
+              "types": "./dist/types/helper/adapter/index.d.ts"
+            },
+            "./aws-lambda": {
+              "import": "./dist/adapter/aws-lambda/index.js",
+              "require": "./dist/cjs/adapter/aws-lambda/index.js",
+              "types": "./dist/types/adapter/aws-lambda/index.d.ts"
+            },
+            "./basic-auth": {
+              "import": "./dist/middleware/basic-auth/index.js",
+              "require": "./dist/cjs/middleware/basic-auth/index.js",
+              "types": "./dist/types/middleware/basic-auth/index.d.ts"
+            },
+            "./bearer-auth": {
+              "import": "./dist/middleware/bearer-auth/index.js",
+              "require": "./dist/cjs/middleware/bearer-auth/index.js",
+              "types": "./dist/types/middleware/bearer-auth/index.d.ts"
+            },
+            "./body-limit": {
+              "import": "./dist/middleware/body-limit/index.js",
+              "require": "./dist/cjs/middleware/body-limit/index.js",
+              "types": "./dist/types/middleware/body-limit/index.d.ts"
+            },
+            "./bun": {
+              "import": "./dist/adapter/bun/index.js",
+              "require": "./dist/cjs/adapter/bun/index.js",
+              "types": "./dist/types/adapter/bun/index.d.ts"
+            },
+            "./cache": {
+              "import": "./dist/middleware/cache/index.js",
+              "require": "./dist/cjs/middleware/cache/index.js",
+              "types": "./dist/types/middleware/cache/index.d.ts"
+            },
+            "./client": {
+              "import": "./dist/client/index.js",
+              "require": "./dist/cjs/client/index.js",
+              "types": "./dist/types/client/index.d.ts"
+            },
+            "./cloudflare-pages": {
+              "import": "./dist/adapter/cloudflare-pages/index.js",
+              "require": "./dist/cjs/adapter/cloudflare-pages/index.js",
+              "types": "./dist/types/adapter/cloudflare-pages/index.d.ts"
+            },
+            "./cloudflare-workers": {
+              "import": "./dist/adapter/cloudflare-workers/index.js",
+              "require": "./dist/cjs/adapter/cloudflare-workers/index.js",
+              "types": "./dist/types/adapter/cloudflare-workers/index.d.ts"
+            },
+            "./combine": {
+              "import": "./dist/middleware/combine/index.js",
+              "require": "./dist/cjs/middleware/combine/index.js",
+              "types": "./dist/types/middleware/combine/index.d.ts"
+            },
+            "./compress": {
+              "import": "./dist/middleware/compress/index.js",
+              "require": "./dist/cjs/middleware/compress/index.js",
+              "types": "./dist/types/middleware/compress/index.d.ts"
+            },
+            "./conninfo": {
+              "import": "./dist/helper/conninfo/index.js",
+              "require": "./dist/cjs/helper/conninfo/index.js",
+              "types": "./dist/types/helper/conninfo/index.d.ts"
+            },
+            "./context-storage": {
+              "import": "./dist/middleware/context-storage/index.js",
+              "require": "./dist/cjs/middleware/context-storage/index.js",
+              "types": "./dist/types/middleware/context-storage/index.d.ts"
+            },
+            "./cookie": {
+              "import": "./dist/helper/cookie/index.js",
+              "require": "./dist/cjs/helper/cookie/index.js",
+              "types": "./dist/types/helper/cookie/index.d.ts"
+            },
+            "./cors": {
+              "import": "./dist/middleware/cors/index.js",
+              "require": "./dist/cjs/middleware/cors/index.js",
+              "types": "./dist/types/middleware/cors/index.d.ts"
+            },
+            "./csrf": {
+              "import": "./dist/middleware/csrf/index.js",
+              "require": "./dist/cjs/middleware/csrf/index.js",
+              "types": "./dist/types/middleware/csrf/index.d.ts"
+            },
+            "./css": {
+              "import": "./dist/helper/css/index.js",
+              "require": "./dist/cjs/helper/css/index.js",
+              "types": "./dist/types/helper/css/index.d.ts"
+            },
+            "./deno": {
+              "import": "./dist/adapter/deno/index.js",
+              "require": "./dist/cjs/adapter/deno/index.js",
+              "types": "./dist/types/adapter/deno/index.d.ts"
+            },
+            "./dev": {
+              "import": "./dist/helper/dev/index.js",
+              "require": "./dist/cjs/helper/dev/index.js",
+              "types": "./dist/types/helper/dev/index.d.ts"
+            },
+            "./etag": {
+              "import": "./dist/middleware/etag/index.js",
+              "require": "./dist/cjs/middleware/etag/index.js",
+              "types": "./dist/types/middleware/etag/index.d.ts"
+            },
+            "./factory": {
+              "import": "./dist/helper/factory/index.js",
+              "require": "./dist/cjs/helper/factory/index.js",
+              "types": "./dist/types/helper/factory/index.d.ts"
+            },
+            "./hono-base": {
+              "import": "./dist/hono-base.js",
+              "require": "./dist/cjs/hono-base.js",
+              "types": "./dist/types/hono-base.d.ts"
+            },
+            "./html": {
+              "import": "./dist/helper/html/index.js",
+              "require": "./dist/cjs/helper/html/index.js",
+              "types": "./dist/types/helper/html/index.d.ts"
+            },
+            "./http-exception": {
+              "import": "./dist/http-exception.js",
+              "require": "./dist/cjs/http-exception.js",
+              "types": "./dist/types/http-exception.d.ts"
+            },
+            "./ip-restriction": {
+              "import": "./dist/middleware/ip-restriction/index.js",
+              "require": "./dist/cjs/middleware/ip-restriction/index.js",
+              "types": "./dist/types/middleware/ip-restriction/index.d.ts"
+            },
+            "./jsx": {
+              "import": "./dist/jsx/index.js",
+              "require": "./dist/cjs/jsx/index.js",
+              "types": "./dist/types/jsx/index.d.ts"
+            },
+            "./jsx-renderer": {
+              "import": "./dist/middleware/jsx-renderer/index.js",
+              "require": "./dist/cjs/middleware/jsx-renderer/index.js",
+              "types": "./dist/types/middleware/jsx-renderer/index.d.ts"
+            },
+            "./jsx/dom": {
+              "import": "./dist/jsx/dom/index.js",
+              "require": "./dist/cjs/jsx/dom/index.js",
+              "types": "./dist/types/jsx/dom/index.d.ts"
+            },
+            "./jsx/dom/client": {
+              "import": "./dist/jsx/dom/client.js",
+              "require": "./dist/cjs/jsx/dom/client.js",
+              "types": "./dist/types/jsx/dom/client.d.ts"
+            },
+            "./jsx/dom/css": {
+              "import": "./dist/jsx/dom/css.js",
+              "require": "./dist/cjs/jsx/dom/css.js",
+              "types": "./dist/types/jsx/dom/css.d.ts"
+            },
+            "./jsx/dom/jsx-dev-runtime": {
+              "import": "./dist/jsx/dom/jsx-dev-runtime.js",
+              "require": "./dist/cjs/jsx/dom/jsx-dev-runtime.js",
+              "types": "./dist/types/jsx/dom/jsx-dev-runtime.d.ts"
+            },
+            "./jsx/dom/jsx-runtime": {
+              "import": "./dist/jsx/dom/jsx-runtime.js",
+              "require": "./dist/cjs/jsx/dom/jsx-runtime.js",
+              "types": "./dist/types/jsx/dom/jsx-runtime.d.ts"
+            },
+            "./jsx/dom/server": {
+              "import": "./dist/jsx/dom/server.js",
+              "require": "./dist/cjs/jsx/dom/server.js",
+              "types": "./dist/types/jsx/dom/server.d.ts"
+            },
+            "./jsx/jsx-dev-runtime": {
+              "import": "./dist/jsx/jsx-dev-runtime.js",
+              "require": "./dist/cjs/jsx/jsx-dev-runtime.js",
+              "types": "./dist/types/jsx/jsx-dev-runtime.d.ts"
+            },
+            "./jsx/jsx-runtime": {
+              "import": "./dist/jsx/jsx-runtime.js",
+              "require": "./dist/cjs/jsx/jsx-runtime.js",
+              "types": "./dist/types/jsx/jsx-runtime.d.ts"
+            },
+            "./jsx/streaming": {
+              "import": "./dist/jsx/streaming.js",
+              "require": "./dist/cjs/jsx/streaming.js",
+              "types": "./dist/types/jsx/streaming.d.ts"
+            },
+            "./jwk": {
+              "import": "./dist/middleware/jwk/index.js",
+              "require": "./dist/cjs/middleware/jwk/index.js",
+              "types": "./dist/types/middleware/jwk/index.d.ts"
+            },
+            "./jwt": {
+              "import": "./dist/middleware/jwt/index.js",
+              "require": "./dist/cjs/middleware/jwt/index.js",
+              "types": "./dist/types/middleware/jwt/index.d.ts"
+            },
+            "./lambda-edge": {
+              "import": "./dist/adapter/lambda-edge/index.js",
+              "require": "./dist/cjs/adapter/lambda-edge/index.js",
+              "types": "./dist/types/adapter/lambda-edge/index.d.ts"
+            },
+            "./language": {
+              "import": "./dist/middleware/language/index.js",
+              "require": "./dist/cjs/middleware/language/index.js",
+              "types": "./dist/types/middleware/language/index.d.ts"
+            },
+            "./logger": {
+              "import": "./dist/middleware/logger/index.js",
+              "require": "./dist/cjs/middleware/logger/index.js",
+              "types": "./dist/types/middleware/logger/index.d.ts"
+            },
+            "./method-override": {
+              "import": "./dist/middleware/method-override/index.js",
+              "require": "./dist/cjs/middleware/method-override/index.js",
+              "types": "./dist/types/middleware/method-override/index.d.ts"
+            },
+            "./netlify": {
+              "import": "./dist/adapter/netlify/index.js",
+              "require": "./dist/cjs/adapter/netlify/index.js",
+              "types": "./dist/types/adapter/netlify/index.d.ts"
+            },
+            "./powered-by": {
+              "import": "./dist/middleware/powered-by/index.js",
+              "require": "./dist/cjs/middleware/powered-by/index.js",
+              "types": "./dist/types/middleware/powered-by/index.d.ts"
+            },
+            "./pretty-json": {
+              "import": "./dist/middleware/pretty-json/index.js",
+              "require": "./dist/cjs/middleware/pretty-json/index.js",
+              "types": "./dist/types/middleware/pretty-json/index.d.ts"
+            },
+            "./proxy": {
+              "import": "./dist/helper/proxy/index.js",
+              "require": "./dist/cjs/helper/proxy/index.js",
+              "types": "./dist/types/helper/proxy/index.d.ts"
+            },
+            "./quick": {
+              "import": "./dist/preset/quick.js",
+              "require": "./dist/cjs/preset/quick.js",
+              "types": "./dist/types/preset/quick.d.ts"
+            },
+            "./request": {
+              "import": "./dist/request.js",
+              "require": "./dist/cjs/request.js",
+              "types": "./dist/types/request.d.ts"
+            },
+            "./request-id": {
+              "import": "./dist/middleware/request-id/index.js",
+              "require": "./dist/cjs/middleware/request-id/index.js",
+              "types": "./dist/types/middleware/request-id/index.d.ts"
+            },
+            "./route": {
+              "import": "./dist/helper/route/index.js",
+              "require": "./dist/cjs/helper/route/index.js",
+              "types": "./dist/types/helper/route/index.d.ts"
+            },
+            "./router": {
+              "import": "./dist/router.js",
+              "require": "./dist/cjs/router.js",
+              "types": "./dist/types/router.d.ts"
+            },
+            "./router/linear-router": {
+              "import": "./dist/router/linear-router/index.js",
+              "require": "./dist/cjs/router/linear-router/index.js",
+              "types": "./dist/types/router/linear-router/index.d.ts"
+            },
+            "./router/pattern-router": {
+              "import": "./dist/router/pattern-router/index.js",
+              "require": "./dist/cjs/router/pattern-router/index.js",
+              "types": "./dist/types/router/pattern-router/index.d.ts"
+            },
+            "./router/reg-exp-router": {
+              "import": "./dist/router/reg-exp-router/index.js",
+              "require": "./dist/cjs/router/reg-exp-router/index.js",
+              "types": "./dist/types/router/reg-exp-router/index.d.ts"
+            },
+            "./router/smart-router": {
+              "import": "./dist/router/smart-router/index.js",
+              "require": "./dist/cjs/router/smart-router/index.js",
+              "types": "./dist/types/router/smart-router/index.d.ts"
+            },
+            "./router/trie-router": {
+              "import": "./dist/router/trie-router/index.js",
+              "require": "./dist/cjs/router/trie-router/index.js",
+              "types": "./dist/types/router/trie-router/index.d.ts"
+            },
+            "./secure-headers": {
+              "import": "./dist/middleware/secure-headers/index.js",
+              "require": "./dist/cjs/middleware/secure-headers/index.js",
+              "types": "./dist/types/middleware/secure-headers/index.d.ts"
+            },
+            "./serve-static": {
+              "import": "./dist/middleware/serve-static/index.js",
+              "require": "./dist/cjs/middleware/serve-static/index.js",
+              "types": "./dist/types/middleware/serve-static/index.d.ts"
+            },
+            "./service-worker": {
+              "import": "./dist/adapter/service-worker/index.js",
+              "require": "./dist/cjs/adapter/service-worker/index.js",
+              "types": "./dist/types/adapter/service-worker/index.d.ts"
+            },
+            "./ssg": {
+              "import": "./dist/helper/ssg/index.js",
+              "require": "./dist/cjs/helper/ssg/index.js",
+              "types": "./dist/types/helper/ssg/index.d.ts"
+            },
+            "./streaming": {
+              "import": "./dist/helper/streaming/index.js",
+              "require": "./dist/cjs/helper/streaming/index.js",
+              "types": "./dist/types/helper/streaming/index.d.ts"
+            },
+            "./testing": {
+              "import": "./dist/helper/testing/index.js",
+              "require": "./dist/cjs/helper/testing/index.js",
+              "types": "./dist/types/helper/testing/index.d.ts"
+            },
+            "./timeout": {
+              "import": "./dist/middleware/timeout/index.js",
+              "require": "./dist/cjs/middleware/timeout/index.js",
+              "types": "./dist/types/middleware/timeout/index.d.ts"
+            },
+            "./timing": {
+              "import": "./dist/middleware/timing/index.js",
+              "require": "./dist/cjs/middleware/timing/index.js",
+              "types": "./dist/types/middleware/timing/index.d.ts"
+            },
+            "./tiny": {
+              "import": "./dist/preset/tiny.js",
+              "require": "./dist/cjs/preset/tiny.js",
+              "types": "./dist/types/preset/tiny.d.ts"
+            },
+            "./trailing-slash": {
+              "import": "./dist/middleware/trailing-slash/index.js",
+              "require": "./dist/cjs/middleware/trailing-slash/index.js",
+              "types": "./dist/types/middleware/trailing-slash/index.d.ts"
+            },
+            "./types": {
+              "import": "./dist/types.js",
+              "require": "./dist/cjs/types.js",
+              "types": "./dist/types/types.d.ts"
+            },
+            "./utils/*": {
+              "import": "./dist/utils/*.js",
+              "require": "./dist/cjs/utils/*.js",
+              "types": "./dist/types/utils/*.d.ts"
+            },
+            "./utils/jwt": {
+              "import": "./dist/utils/jwt/index.js",
+              "require": "./dist/cjs/utils/jwt/index.js",
+              "types": "./dist/types/utils/jwt/index.d.ts"
+            },
+            "./validator": {
+              "import": "./dist/validator/index.js",
+              "require": "./dist/cjs/validator/index.js",
+              "types": "./dist/types/validator/index.d.ts"
+            },
+            "./vercel": {
+              "import": "./dist/adapter/vercel/index.js",
+              "require": "./dist/cjs/adapter/vercel/index.js",
+              "types": "./dist/types/adapter/vercel/index.d.ts"
+            },
+            "./ws": {
+              "import": "./dist/helper/websocket/index.js",
+              "require": "./dist/cjs/helper/websocket/index.js",
+              "types": "./dist/types/helper/websocket/index.d.ts"
+            }
+          },
+          "main": "dist/cjs/index.js",
+          "name": "hono",
+          "type": "module",
+          "version": "4.10.8"
+        }
+      }
+    },
+    "ky": {
+      "packages": {
+        "node_modules/ky": {
+          "exports": {
+            "default": "./distribution/index.js",
+            "types": "./distribution/index.d.ts"
+          },
+          "main": "./distribution/index.js",
+          "name": "ky",
+          "type": "module",
+          "version": "1.10.0"
+        }
+      }
+    },
+    "undici": {
+      "packages": {
+        "node_modules/undici": {
+          "main": "index.js",
+          "name": "undici",
+          "version": "7.16.0"
+        }
+      }
+    },
+    "ws": {
+      "packages": {
+        "node_modules/ws": {
+          "exports": {
+            ".": {
+              "browser": "./browser.js",
+              "import": "./wrapper.mjs",
+              "require": "./index.js"
+            },
+            "./package.json": "./package.json"
+          },
+          "main": "index.js",
+          "name": "ws",
+          "peerDependencies": {
+            "bufferutil": "^4.0.1",
+            "utf-8-validate": ">=5.0.2"
+          },
+          "peerDependenciesMeta": {
+            "bufferutil": {
+              "optional": true
+            },
+            "utf-8-validate": {
+              "optional": true
+            }
+          },
+          "version": "8.18.3"
+        }
+      }
+    }
+  },
+  "schema": "qaplet.m45.historical-baseline.v1",
+  "source_sha256": "71fa8eda59c2c6ec5e51121f8e2fc30f5c91ffa78077c6d9124e5a2fb5e0f49e",
+  "node_version": "v24.21.0",
+  "node_flags": [
+    "--require-module",
+    "--no-addons",
+    "--unhandled-rejections=throw"
+  ],
+  "node_sha256": "ba4e6d110e8c1592a1ecd390f6b05f3da124b13871a5be62b341a07a853c6c32",
+  "runner_sha256": "64d07646afe209e4d21c7e00138ef0e3469145fc82dd9b9f0aaf499cefc656b0"
+}
