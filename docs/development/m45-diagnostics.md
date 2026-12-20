@@ -180,3 +180,23 @@ and the CLI digest above. The current code applies the existing `path_bytes`
 bound as one total budget to the complete `url.parse` input. ADR 0022 and the
 boundary contract tests make this explicit without changing the existing
 32 KiB boundary. A separate larger URL budget remains out of scope.
+
+### Resource contract and rebuild gate
+
+ADR 0022 now defines the effective `path_bytes` value as one total `url.parse`
+input budget. The budget covers the normalized complete input and is checked
+once. It is not reapplied independently to pathname, query, fragment or auth,
+so the implementation keeps the existing 32 KiB boundary without multiplying
+it across components.
+
+The boundary fixture is registered as `m45-url-parse-budget` and the local
+bundle contract now covers 0, 1, 32 KiB - 1, 32 KiB, 32 KiB + 1, and oversized
+query, fragment and auth inputs. These are source/bundle checks only.
+
+A strict rebuild of the current commit
+`cc5ee5957959b2b5e8c63159ec55b6b6699efad8` was attempted with
+`scripts/dev.py build-sdk` using the repository cache and a D-drive temporary
+root. It stopped before any compiler command with the recorded reason
+`Frozen builds and native checks require Ubuntu`. The raw report is
+`out/m45-rebuild-cc5/workflow.json`. No old CLI, QJB or APE has been promoted
+as evidence for this commit.
