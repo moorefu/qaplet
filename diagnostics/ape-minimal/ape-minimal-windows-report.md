@@ -51,6 +51,16 @@ The public release bytes were not modified. ZIP and `qaplet.com` identities are:
 
 The Alpha.1 six-command matrix was `--version`, `inspect connected-local.qjb`, `verify connected-local.qjb --portable`, `connected-local.com`, `local-service.com`, and `m4-download.com`. Historical raw observations remain under `.cache/alpha1-diagnosis/` and are not release inputs.
 
+GNU `objdump -f` identified all three supplied `qaplet.com` files as `pei-x86-64`, architecture `i386:x86-64`, executable, with these entry points:
+
+| Release | Format | Entry point |
+|---|---|---|
+| Alpha.1 | `pei-x86-64` | `0x0000000004222214` |
+| Alpha.2 | `pei-x86-64` | `0x0000000004221054` |
+| Alpha.3 | `pei-x86-64` | `0x0000000004221614` |
+
+This is the available PE/APE header observation. No external `ape-x86_64.elf` loader was used for the Windows runs.
+
 ## Classification
 
 **可复现但根因未定位**
