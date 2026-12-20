@@ -36,3 +36,5 @@ class MatrixIdentityContract(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+# CI rerun marker after rebase onto current main.
