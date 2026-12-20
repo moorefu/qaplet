@@ -197,7 +197,7 @@ jobs:
           printf 'version_exit=%s\\n' "$version_status"
           mkdir -p out/m45-replay-linux/cli-smoke/source
           printf 'console.log("m45-smoke")\\n' > out/m45-replay-linux/cli-smoke/source/main.mjs
-          printf '{"type":"module"}\\n' > out/m45-replay-linux/cli-smoke/source/package.json
+          printf '{"type":"module","dependencies":{}}\\n' > out/m45-replay-linux/cli-smoke/source/package.json
           "$tool" pack out/m45-replay-linux/cli-smoke/source -o out/m45-replay-linux/cli-smoke/smoke.qjb
           "$tool" verify out/m45-replay-linux/cli-smoke/smoke.qjb --portable
       - name: Run the 28-case replay with current CLI, QJB and APE
