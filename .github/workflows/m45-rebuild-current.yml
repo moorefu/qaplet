@@ -66,6 +66,17 @@ jobs:
             --temp-root "$GITHUB_WORKSPACE/.cache/m45-rebuild-temp" \
             --min-temp-free-bytes 67108864 \
             --timeout 1800
+      - name: Build the current portable Builder CLI from the same source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/qjb_preview.py build --m4-provider --check-builtins \
+            -o out/m45-rebuild-current-preview
+          test -f out/m45-rebuild-current-preview/qaplet.com
+          test -f out/m45-rebuild-current-preview/app-host.com
+          test -f out/m45-rebuild-current-preview/qaplet-one.com
+          mkdir -p out/m45-rebuild-current/portable-cli
+          cp -a out/m45-rebuild-current-preview/. out/m45-rebuild-current/portable-cli/
       - name: Create SHA256SUMS and source index
         if: ${{ always() }}
         shell: bash
@@ -128,7 +139,6 @@ jobs:
             out/m45-rebuild-current-prebuild/
           if-no-files-found: error
           retention-days: 14
-
   replay-linux:
     needs: rebuild
     runs-on: ubuntu-24.04
@@ -169,7 +179,7 @@ jobs:
         run: |
           set -euo pipefail
           artifact="out/rebuild-artifact/m45-rebuild-current/artifacts"
-          tool="$GITHUB_WORKSPACE/$artifact/qaplet.com"
+          tool="$GITHUB_WORKSPACE/out/rebuild-artifact/m45-rebuild-current/portable-cli/qaplet.com"
           file "$tool" || true
           chmod +x "$tool"
           sha256sum "$tool"
@@ -190,12 +200,13 @@ jobs:
         run: |
           set -euo pipefail
           artifact="out/rebuild-artifact/m45-rebuild-current/artifacts"
-          test -f "$artifact/qaplet.com"
-          sha256sum "$artifact/qaplet.com" > out/m45-replay-linux/cli.sha256
+          tool="$GITHUB_WORKSPACE/out/rebuild-artifact/m45-rebuild-current/portable-cli/qaplet.com"
+          test -f "$tool"
+          sha256sum "$tool" > out/m45-replay-linux/cli.sha256
           python scripts/m45/samples/check.py \
             --cache "$GITHUB_WORKSPACE/.cache" \
             --scan "$HISTORICAL_SCAN" \
-            --tool "$GITHUB_WORKSPACE/$artifact/qaplet.com" \
+            --tool "$tool" \
             --tool-sha256 "$(cut -d' ' -f1 out/m45-replay-linux/cli.sha256)" \
             --kit "$GITHUB_WORKSPACE/out/m45-replay-linux/kit" \
             --out "$GITHUB_WORKSPACE/out/m45-replay-linux/samples" \
@@ -223,7 +234,7 @@ jobs:
           mkdir -p out/m45-replay-linux/url-contract/source
           cp tests/fixtures/network/m45-url-parse-budget.mjs out/m45-replay-linux/url-contract/source/main.mjs
           printf '{"type":"module"}\n' > out/m45-replay-linux/url-contract/source/package.json
-          tool="out/rebuild-artifact/m45-rebuild-current/artifacts/qaplet.com"
+          tool="out/rebuild-artifact/m45-rebuild-current/portable-cli/qaplet.com"
           qjb="out/m45-replay-linux/url-contract/url.qjb"
           ape="out/m45-replay-linux/url-contract/url.com"
           "$tool" pack out/m45-replay-linux/url-contract/source -o "$qjb"
@@ -309,7 +320,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $artifact = (Get-ChildItem out/received -Recurse -Filter qaplet.com | Select-Object -First 1).Directory.FullName
+          $artifact = (Get-ChildItem out/received -Recurse -Directory -Filter portable-cli | Select-Object -First 1).FullName
           $kit = (Get-ChildItem out/received -Recurse -Directory -Filter kit | Select-Object -First 1).FullName
           if (-not $artifact -or -not $kit) { throw 'Exact rebuild artifact or Linux kit was not downloaded' }
           $tool = Join-Path $artifact 'qaplet.com'
@@ -332,7 +343,8 @@ jobs:
           $root = (Get-ChildItem out/received -Recurse -Directory -Filter url-contract | Select-Object -First 1).FullName
           if (-not $root) { throw 'URL contract artifacts were not downloaded' }
           $qjb = Join-Path $root 'url.qjb'; $ape = Join-Path $root 'url.com'
-          $tool = (Get-ChildItem out/received -Recurse -Filter qaplet.com | Select-Object -First 1).FullName
+          $tool = (Get-ChildItem out/received -Recurse -Directory -Filter portable-cli | Select-Object -First 1).FullName
+          $tool = Join-Path $tool 'qaplet.com'
           & $tool run --compat=node $qjb -- 2>$PWD/out/m45-replay-windows/url-qjb.stderr | Out-File -Encoding utf8 $PWD/out/m45-replay-windows/url-qjb.stdout
           $qjbExit = $LASTEXITCODE
           & $ape 2>$PWD/out/m45-replay-windows/url-ape.stderr | Out-File -Encoding utf8 $PWD/out/m45-replay-windows/url-ape.stdout
