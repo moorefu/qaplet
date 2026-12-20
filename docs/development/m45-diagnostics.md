@@ -168,7 +168,7 @@ generated bundle update. The runner completed all 28 cases with `pass=24`,
 `proxy-from-env` still reports the old `TypeError: not a function` because the
 replayed `qaplet-one.com` digest is the pre-repair artifact
 `1c99d06da2a2a51063c9d27a0eb0bae108a8905c56214356c248e186d8929fe1`. The
-source-level generated bundle now passes the five legacy parse assertions for
+source-level generated bundle now passes the six legacy parse assertions for
 empty query, empty fragment, protocol-relative URLs, opaque schemes and empty
 usernames under Node. This is bundle evidence, not QuickJS or product-artifact
 evidence.

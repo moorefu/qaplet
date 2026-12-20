@@ -3438,6 +3438,7 @@ static const char node_url_source[] =
   "      result.protocol=apply(stringSlice,text,[0,protocolEnd+1]);\n"
   "      const opaque=apply(stringSlice,withoutQuery,[protocolEnd+1]),at=apply(indexOf,opaque,['@']);\n"
   "      if(at!==-1){result.auth=decode(apply(stringSlice,opaque,[0,at]));const host=apply(stringSlice,opaque,[at+1]);result.host=host||null;result.hostname=host||null;}\n"
+  "      else if(opaque && opaque[0]!=='/'){result.host=opaque;result.hostname=opaque;}\n"
   "      else result.pathname=opaque||null;\n"
   "      result.hash=hasHash?apply(stringSlice,text,[hashAt]):null;result.search=hasQuery?'?'+apply(stringSlice,withoutHash,[queryAt+1]):null;result.query=hasQuery?apply(stringSlice,withoutHash,[queryAt+1]):null;\n"
   "      result.path=result.pathname||null;return result;\n"

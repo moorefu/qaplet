@@ -42,3 +42,9 @@ if (emptyPassword.auth !== ':pass' || emptyPassword.host !== 'x' ||
     emptyPassword.pathname !== '/a') {
   throw new Error('legacy URL parse empty username fields differ');
 }
+
+const opaqueHost = parse('foo:bar');
+if (opaqueHost.protocol !== 'foo:' || opaqueHost.host !== 'bar' ||
+    opaqueHost.hostname !== 'bar' || opaqueHost.pathname !== null) {
+  throw new Error('legacy URL parse opaque host fields differ');
+}

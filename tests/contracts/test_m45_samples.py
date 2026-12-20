@@ -39,6 +39,7 @@ const cases = [
   [['//host/path', false, true], {protocol: null, slashes: true, host: 'host', pathname: '/path', href: '//host/path'}],
   [['mailto:user@example.com'], {protocol: 'mailto:', auth: 'user', host: 'example.com', hostname: 'example.com', pathname: null}],
   [['http://:pass@x/a'], {auth: ':pass', host: 'x', pathname: '/a'}],
+  [['foo:bar'], {protocol: 'foo:', host: 'bar', hostname: 'bar', pathname: null}],
 ];
 for (const [args, expected] of cases) {
   const actual = url.parse(...args);
