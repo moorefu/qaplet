@@ -176,7 +176,7 @@ evidence.
 The latest raw report is
 `D:/Workspace/dairn/qaplet/out/m45/sample-new-win-982/report.json`. It retains
 the scan digest `71fa8eda59c2c6ec5e51121f8e2fc30f5c91ffa78077c6d9124e5a2fb5e0f49e`
-and the CLI digest above. The current code still applies the existing
-`path_bytes` bound to the complete `url.parse` input. A separate URL budget
-would require an explicit resource-contract decision because it changes the
-existing 32 KiB boundary.
+and the CLI digest above. The current code applies the existing `path_bytes`
+bound as one total budget to the complete `url.parse` input. ADR 0022 and the
+boundary contract tests make this explicit without changing the existing
+32 KiB boundary. A separate larger URL budget remains out of scope.

@@ -51,6 +51,33 @@ for (const [args, expected] of cases) {
                                 capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_generated_url_bundle_total_input_budget(self):
+        script = r'''
+const fs = require('fs'), path = require('path');
+const factory = eval('(' + fs.readFileSync('src/node_url_bundle.js', 'utf8') + ')');
+const limit = 32 * 1024;
+const bounded = value => {
+  if (Buffer.byteLength(value, 'utf8') > limit) {
+    const error = new TypeError('URL input exceeds limit');
+    error.code = 'ERR_QAPLET_LIMIT';
+    throw error;
+  }
+};
+const url = factory(path, bounded, false, () => {}, () => false);
+for (const size of [0, 1, limit - 1, limit]) url.parse('x'.repeat(size));
+let caught;
+try { url.parse('x'.repeat(limit + 1)); } catch (error) { caught = error; }
+if (!caught || caught.code !== 'ERR_QAPLET_LIMIT') throw new Error('missing URL budget rejection');
+for (const part of ['?', '#', '@']) {
+  caught = undefined;
+  try { url.parse('x' + part + 'a'.repeat(limit)); } catch (error) { caught = error; }
+  if (!caught || caught.code !== 'ERR_QAPLET_LIMIT') throw new Error('missing component budget rejection');
+}
+'''
+        result = subprocess.run(['node', '-e', script], cwd=ROOT, text=True,
+                                capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

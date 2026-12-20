@@ -18094,7 +18094,7 @@
       "cases": [
         "m45-proxy-from-env-url-parse"
       ],
-      "difference": "Common legacy decomposition fields are provided for absolute and relative URLs, including protocol-relative, opaque-scheme, authentication, empty-query and empty-fragment cases. The current runtime path_bytes input bound still applies to the complete legacy URL input. Query-string object conversion and the broader deprecated url module surface remain unsupported.",
+      "difference": "Common legacy decomposition fields are provided for absolute and relative URLs, including protocol-relative, opaque-scheme, authentication, empty-query and empty-fragment cases. The current runtime path_bytes input bound is a single total input budget for the complete legacy URL text, without independent component caps. Query-string object conversion and the broader deprecated url module surface remain unsupported.",
       "evidence": []
     },
     {
@@ -18935,7 +18935,7 @@
         "08-c-gc",
         "08-controlled-intrinsics"
       ],
-      "difference": "Parser, params, codecs and temporary data remain under actual engine/backing/native budgets. Legacy url.parse retains the runtime path_bytes input bound. Associated graphs use private JS fields and ordinary cycle-collectible links, no host instance roots; controlled GC is separate from ordinary close/quiescence and negative retained-owner evidence.",
+      "difference": "Parser, params, codecs and temporary data remain under actual engine/backing/native budgets. Legacy url.parse uses path_bytes as one total input budget, with component accounting documented in ADR 0022. Associated graphs use private JS fields and ordinary cycle-collectible links, no host instance roots; controlled GC is separate from ordinary close/quiescence and negative retained-owner evidence.",
       "evidence": []
     },
     {
