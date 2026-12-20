@@ -56,6 +56,7 @@ jobs:
           python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/m45-rebuild-current-prebuild/acquisition.json
           make quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/m45-rebuild-current-prebuild/inputs
           python scripts/ape_helpers.py fetch --report out/m45-rebuild-current-prebuild/ape-helpers.json
+          python scripts/npm_inputs.py fetch --cache .cache/npm-m3-02 --report out/m45-rebuild-current-prebuild/npm-acquisition.json
       - name: Run strict frozen SDK build for the current product commit
         shell: bash
         run: |
