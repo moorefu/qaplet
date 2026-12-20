@@ -154,7 +154,7 @@ jobs:
           mkdir -p "$(dirname "$HISTORICAL_SCAN")"
           git show "$GITHUB_SHA:$HISTORICAL_SCAN" > "$HISTORICAL_SCAN"
           git show "$GITHUB_SHA:scripts/m45/samples/check.py" > scripts/m45/samples/check.py
-          python -c "import os; from pathlib import Path; p=Path(os.environ['HISTORICAL_SCAN']); s=p.read_text(); p.write_text(s[:-2]+chr(10) if s[-2:]==chr(92)+chr(110) else s)"
+          python -c "import os; from pathlib import Path; p=Path(os.environ['HISTORICAL_SCAN']); s=p.read_text().rstrip(chr(10)); s=s[:-2] if s.endswith(chr(92)+chr(110)) else s; p.write_text(s+chr(10))"
       - name: Acquire locked replay inputs and Node Oracle
         shell: bash
         run: |
@@ -267,7 +267,7 @@ jobs:
           New-Item -ItemType Directory -Force (Split-Path $env:HISTORICAL_SCAN) | Out-Null
           git show "$env:GITHUB_SHA`:$env:HISTORICAL_SCAN" | Set-Content -Encoding utf8 $env:HISTORICAL_SCAN
           git show "$env:GITHUB_SHA`:scripts/m45/samples/check.py" | Set-Content -Encoding utf8 scripts/m45/samples/check.py
-          python -c "import os; from pathlib import Path; p=Path(os.environ['HISTORICAL_SCAN']); s=p.read_text(); p.write_text(s[:-2]+chr(10) if s[-2:]==chr(92)+chr(110) else s)"
+          python -c "import os; from pathlib import Path; p=Path(os.environ['HISTORICAL_SCAN']); s=p.read_text().rstrip(chr(10)); s=s[:-2] if s.endswith(chr(92)+chr(110)) else s; p.write_text(s+chr(10))"
       - name: Download exact rebuild and Linux replay artifacts
         uses: actions/download-artifact@v7
         with:
