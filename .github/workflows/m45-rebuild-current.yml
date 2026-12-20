@@ -71,7 +71,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python scripts/qjb_preview.py build --m4-provider --check-builtins \
+          # The strict build-sdk step above is the authoritative M4.5 runtime
+          # build. The portable Builder CLI is an auxiliary packaging tool and
+          # only needs the locked Node crypto builtin for the compatibility
+          # replay. Keeping the M4 provider out of this auxiliary build avoids
+          # requiring a second, unrelated Mbed TLS source acquisition path.
+          python scripts/qjb_preview.py build --node-crypto --check-builtins \
             -o out/m45-rebuild-current-preview
           test -f out/m45-rebuild-current-preview/qaplet.com
           test -f out/m45-rebuild-current-preview/app-host.com
