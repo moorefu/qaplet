@@ -9,7 +9,7 @@ Branch: `codex/cosmopolitan-windows-ape-minimal-diagnosis`
 - PowerShell 7.7.0
 - Working checkout: `D:\Workspace\dairn\qaplet\.cache\worktrees\cosmo-ape-minimal-20261220\qaplet`
 - Current working directory is on the project D: volume. `fsutil` and WMI queries were denied by the managed host, so the filesystem type and detailed OS inventory remain unknown.
-- Windows PATH contains MinGW GCC 13.1.0. No `cosmocc`, `clang`, `clang-cl`, or usable WSL distribution is installed.
+- Windows PATH contains MinGW GCC 13.1.0. The locked `cosmocc` toolchain is not on Windows PATH. WSL is available through `C:\\Program Files\\WSL\\wsl.exe`, with Ubuntu-22.04 WSL2 running kernel `6.6.87.2-microsoft-standard-WSL2`.
 - The repository locks Cosmopolitan 5.1.0, release asset SHA-256 `5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69`, tag commit `3b5cef4ad7a0c6b5e7517491d97eaeae9565278c`.
 
 The repository build entry was attempted with:
@@ -18,17 +18,17 @@ The repository build entry was attempted with:
 python scripts/dev.py build-ape --output-dir diagnostics/ape-minimal/out/qaplet-build
 ```
 
-It refused before compiler execution with `Build/test execution requires Ubuntu; run this entry point inside the Ubuntu checkout`. No Windows Cosmopolitan build was substituted.
+It refused before compiler execution with `Build/test execution requires Ubuntu; run this entry point inside the Ubuntu checkout`. The same command then ran successfully in Ubuntu-22.04 WSL after using a Linux-native temporary checkout and a physical cache bind mount. The first invocation created the two locked Cosmopolitan startup probes.
 
 ## Probe ladder
 
 | Probe | Intended layer | Result | Identity / evidence |
 |---|---|---|---|
 | 0 | ordinary Windows PE | **PASS** | MinGW GCC 13.1.0, `probe0.exe`, PE x86-64, 53,456 bytes, SHA-256 `3e8192b1f8b089781dc73bcb4f05787ce5980045462ab84d21d638aa66d61fb0` was recorded from the generated file. It printed `probe0-ok` and exited 0. |
-| 1 | minimal Cosmopolitan APE without ZIPOS or QuickJS | **NOT BUILT** | Requires the locked Linux cosmocc toolchain, unavailable on this Windows host. |
-| 2 | minimal APE with ZIPOS resource | **NOT BUILT** | Same toolchain boundary. No substitute artifact was used. |
-| 3 | minimal APE with QuickJS | **NOT BUILT** | Same toolchain boundary. |
-| 4 | Qaplet runtime `--version` | **NOT BUILT** | Current M4.5 Windows artifact was not available in the Alpha bundle, and Windows build entry is Ubuntu-only. |
+| 1 | minimal Cosmopolitan APE without ZIPOS or QuickJS | **BUILT, Windows repeat hangs** | WSL build at pinned M4.5 checkout produced `probe1-hello.com`, 758,220 bytes, SHA-256 `ddff0d4c23dded0edc9134a413044e0d2558631f4c803697f43817aed9857b6e`. A first Windows invocation printed `{"probe":"hello","arch":"x86_64","page_size":4096}` and returned quickly. A fresh-copy repeat on the same host stayed silent for 30.0 s, consumed about 29.7 CPU seconds, RSS 4,014,080 bytes, 52 handles and 3 threads. |
+| 2 | minimal APE with ZIPOS resource | **NOT BUILT** | The current producer only emits the hello and QuickJS probes. No ZIPOS substitute was used. |
+| 3 | minimal APE with QuickJS | **BUILT, Windows repeat hangs** | WSL build produced `probe3-quickjs-eval.com`, 2,283,052 bytes, SHA-256 `d746ca10717d0331439172b8468b96de45900e72577cfa5ada25184032797f98`. A first Windows invocation printed `42` and returned quickly. A fresh-copy repeat stayed silent for 30.0 s, consumed about 29.9 CPU seconds, RSS 4,014,080 bytes, 52 handles and 3 threads. |
+| 4 | Qaplet runtime `--version` | **NOT BUILT** | A current M4.5 Windows artifact was not available in the Alpha bundle. |
 | 5 | public Alpha applications | **OBSERVED** | Alpha.1, Alpha.2 and Alpha.3 public artifacts were run as supplied. |
 
 The Probe 0 file was built from `src/probe0.c` with:
@@ -40,6 +40,14 @@ gcc src/probe0.c -O2 -o out/probe0.exe
 PE inspection reported `file format pei-x86-64`, architecture `i386:x86-64`, and an executable entry point. `readelf` correctly rejected it as non-ELF. Probe 0 was a normal PE control, not an APE or Cosmopolitan build.
 
 ## Public Alpha comparison
+
+## WSL follow-up and minimal APE evidence
+
+The initial “no usable WSL” observation came from the restricted Windows agent context. An escalated authorized session found `Ubuntu-22.04` in WSL2 and successfully ran the repository context check with `build_allowed=true`. A Windows worktree could not be consumed directly because its `.git` file contains a Windows path, and the build contract rejects a symlinked cache. A Linux-native temporary checkout plus an isolated bind mount of the existing physical `.cache` satisfied both contracts.
+
+The locked M4.5 Cosmopolitan build completed with `scripts/build_ape.py`, report `logs/wsl-ape-build-report.json`, and toolchain archive SHA-256 `5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69`. The Windows run script and raw observations are `run_minimal_windows.ps1`, `logs/minimal-probes.json`, `logs/probe1-hello.stdout`, `logs/probe1-hello.stderr`, `logs/probe3-quickjs-eval.stdout`, and `logs/probe3-quickjs-eval.stderr`.
+
+The minimal APE layer therefore reproduces the same silent high-CPU behavior after the first successful invocation. This narrows the common failure path to the APE/Cosmopolitan Windows boundary or host interaction, but the one-time successful invocation and the absence of thread stacks or API traces leave the root cause unresolved.
 
 The public release bytes were not modified. ZIP and `qaplet.com` identities are:
 
@@ -65,6 +73,6 @@ This is the available PE/APE header observation. No external `ape-x86_64.elf` lo
 
 **可复现但根因未定位**
 
-Probe 0 passed, so ordinary Windows process creation and stdout are functional. The public Alpha artifacts all fail in a common early path, but Probes 1–4 could not be generated under this host's toolchain boundary. The evidence does not prove an APE Loader, Cosmopolitan Runtime, ZIPOS, QuickJS, Qaplet Runtime, cache, filesystem, security-software, or test-call root cause.
+Probe 0 passed, so ordinary Windows process creation and stdout are functional. Probes 1 and 3 were built in WSL and showed a first successful Windows invocation followed by a reproducible silent high-CPU repeat. The public Alpha artifacts fail in the same broad early path. Probe 2 and Probe 4 remain unavailable. The evidence does not prove an APE Loader, Cosmopolitan Runtime, ZIPOS, QuickJS, Qaplet Runtime, cache, filesystem, security-software, or test-call root cause.
 
 Known gaps include high-CPU thread stacks, module offsets, file-open traces, loader cache traces, Defender state, and a current M4.5 Windows artifact. Existing unrelated high-CPU Qaplet processes were present on the host during this experiment and were not touched or included in the probe measurements.

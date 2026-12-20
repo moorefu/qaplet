@@ -1,0 +1,28 @@
+﻿[
+    {
+        "name":  "probe1-hello",
+        "file":  "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\cosmo-ape-minimal-20261220\\qaplet\\diagnostics\\ape-minimal\\out\\probe1-hello.com",
+        "exited":  false,
+        "exit_code":  null,
+        "elapsed_ms":  30026,
+        "cpu_seconds":  29.734375,
+        "rss_bytes":  4014080,
+        "handles":  52,
+        "threads":  3,
+        "stdout":  null,
+        "stderr":  null
+    },
+    {
+        "name":  "probe3-quickjs-eval",
+        "file":  "D:\\Workspace\\dairn\\qaplet\\.cache\\worktrees\\cosmo-ape-minimal-20261220\\qaplet\\diagnostics\\ape-minimal\\out\\probe3-quickjs-eval.com",
+        "exited":  false,
+        "exit_code":  null,
+        "elapsed_ms":  30021,
+        "cpu_seconds":  29.890625,
+        "rss_bytes":  4014080,
+        "handles":  52,
+        "threads":  3,
+        "stdout":  null,
+        "stderr":  null
+    }
+]
