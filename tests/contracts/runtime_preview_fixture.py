@@ -7,23 +7,30 @@ import shutil
 
 ROOT = Path(__file__).resolve().parents[2]
 MATRIX_SHA256 = "5bb058d1af8fb98486888d7837697f8334b914d6f67f28264179b2a158ffef87"
+HISTORICAL_ROOT = ROOT / "tests/fixtures/runtime-preview-alpha1"
+HISTORICAL_MATRIX = HISTORICAL_ROOT / "compat/matrix.json"
+HISTORICAL_OUTPUTS = (
+    "src/capabilities_generated.h", "src/version_generated.h",
+    "types/cjs-types.d.ts", "types/cjs.d.ts", "types/node-abort.d.ts",
+    "types/node-buffer.d.ts", "types/node-checkpoints.d.ts",
+    "types/node-child_process.d.ts", "types/node-errors.d.ts",
+    "types/node-events.d.ts", "types/node-format.d.ts", "types/node-fs.d.ts",
+    "types/node-module.d.ts", "types/node-os.d.ts", "types/node-path.d.ts",
+    "types/node-performance.d.ts", "types/node-process.d.ts",
+    "types/node-readline.d.ts", "types/node-stream.d.ts", "types/node-timers.d.ts",
+    "types/node-tty.d.ts", "types/node-url.d.ts", "types/node-util.d.ts",
+)
 
 
 def runtime_preview_tree(root):
     from input_lock import MANIFESTS, RECIPE_PATHS
-    import capabilities
 
-    # Reconstruct only the historical projection. The published digest below
-    # still covers every byte, including order and formatting of the old rows.
-    matrix = json.loads((ROOT / "compat/matrix.json").read_bytes())
-    matrix["identity"]["version"] = "0.1.0-alpha.1"
-    later_cases = {"crypto-stream", "crypto-vectors", "crypto-subset", "fsync"}
-    later_entries = {"sync-fsyncSync", "sync-fsync", "sync-FileHandle.prototype.sync"}
-    matrix["cases"] = [case for case in matrix["cases"] if case["id"] not in later_cases]
-    matrix["entries"] = [row for row in matrix["entries"] if row["id"] not in later_entries]
-    raw = (json.dumps(matrix, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    # Read the immutable historical bytes directly. The current main matrix is
+    # a separate contract and must not be projected into the release identity.
+    raw = HISTORICAL_MATRIX.read_bytes()
+    matrix = json.loads(raw)
     if hashlib.sha256(raw).hexdigest() != MATRIX_SHA256:
-        raise ValueError("Expected the original v0.1.0-alpha.1 matrix")
+        raise ValueError("historical release identity mismatch")
     (root / "compat").mkdir(parents=True)
     (root / "compat/matrix.json").write_bytes(raw)
     lock = "toolchains/qaplet.lock.json"
@@ -34,25 +41,23 @@ def runtime_preview_tree(root):
     for name in files:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, root / name)
-    # Recreate the original three export tables only inside the synthetic
-    # checkout. Both initial generation and check_source use the real reader.
-    import node_files_types as fs
-    from unittest.mock import patch
-    generate = capabilities.generate
-
     def headers(check=False):
-        with patch.dict(fs.METHODS), patch.dict(fs.FILE_HANDLE), patch.dict(fs.IMPLEMENTED):
-            for name in ("fsyncSync", "fsync"):
-                del fs.METHODS[name]
-                del fs.IMPLEMENTED["node:fs", name]
-            del fs.FILE_HANDLE["sync"]
-            del fs.IMPLEMENTED["node:fs/promises", "FileHandle.prototype.sync"]
-            generate(check=check, root=root)
-            names = capabilities.outputs(matrix, raw)
+        # Historical generated declarations are immutable release inputs. The
+        # current generator is validated by the current-main contract, while
+        # this reader checks the archived Alpha.1 bytes directly.
+        names = HISTORICAL_OUTPUTS
+        for name in names:
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            expected = HISTORICAL_ROOT / name
+            if not check:
+                shutil.copyfile(expected, target)
+            elif not target.is_file() or target.read_bytes() != expected.read_bytes():
+                raise ValueError("historical release identity mismatch: " + name)
         hashes = {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in names}
         if hashlib.sha256(json.dumps(hashes, sort_keys=True).encode("ascii")).hexdigest() != (
                 "8c0a238f1f945c2a06ef5d4405af19a6b1b67a12a85cbeb56d01e3ca8c96d4a3"):
-            raise ValueError("Historical Runtime Preview output drift")
+            raise ValueError("historical release identity mismatch")
 
     headers()
     return headers
