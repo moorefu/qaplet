@@ -164,6 +164,20 @@ jobs:
           python scripts/m43/npm/inputs.py .cache/m43/npm --fetch
           python scripts/node_oracle.py acquire --target linux-x64 --cache .cache/node-oracle/v24.21.0 --report out/m45-replay-linux/node-oracle-acquisition.json --fetch
           python -c "import sys; from pathlib import Path; sys.path.insert(0, 'scripts'); import node_oracle; node_oracle.oracle_binary(Path('.cache/node-oracle/v24.21.0'), 'linux-x64', node_oracle.load(node_oracle.LOCK))"
+      - name: Smoke current CLI before replay
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact="out/rebuild-artifact/m45-rebuild-current/artifacts"
+          tool="$GITHUB_WORKSPACE/$artifact/qaplet.com"
+          file "$tool" || true
+          sha256sum "$tool"
+          "$tool" --version
+          mkdir -p out/m45-replay-linux/cli-smoke/source
+          printf 'console.log("m45-smoke")\\n' > out/m45-replay-linux/cli-smoke/source/main.mjs
+          printf '{"type":"module"}\\n' > out/m45-replay-linux/cli-smoke/source/package.json
+          "$tool" pack out/m45-replay-linux/cli-smoke/source -o out/m45-replay-linux/cli-smoke/smoke.qjb
+          "$tool" verify out/m45-replay-linux/cli-smoke/smoke.qjb --portable
       - name: Run the 28-case replay with current CLI, QJB and APE
         continue-on-error: true
         shell: bash
