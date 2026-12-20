@@ -163,14 +163,13 @@ jobs:
         with:
           name: ${{ needs.rebuild.outputs.artifact_name }}
           path: out/rebuild-artifact
-      - name: Recover the historical package-closure baseline
+      - name: Verify the historical package-closure baseline
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$(dirname "$HISTORICAL_SCAN")"
-          git show "$GITHUB_SHA:$HISTORICAL_SCAN" > "$HISTORICAL_SCAN"
-          git show "$GITHUB_SHA:scripts/m45/samples/check.py" > scripts/m45/samples/check.py
-          python -c "import os; from pathlib import Path; p=Path(os.environ['HISTORICAL_SCAN']); s=p.read_text().rstrip(chr(10)); s=s[:-2] if s.endswith(chr(92)+chr(110)) else s; p.write_text(s+chr(10))"
+          test -f "$HISTORICAL_SCAN"
+          test -f scripts/m45/samples/check.py
+          test "$(git rev-parse HEAD)" = "$SOURCE_REF"
       - name: Acquire locked replay inputs and Node Oracle
         shell: bash
         run: |
@@ -298,14 +297,15 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - name: Recover the historical package-closure baseline
+      - name: Verify the historical package-closure baseline
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force (Split-Path $env:HISTORICAL_SCAN) | Out-Null
-          git show "$env:GITHUB_SHA`:$env:HISTORICAL_SCAN" | Set-Content -Encoding utf8 $env:HISTORICAL_SCAN
-          git show "$env:GITHUB_SHA`:scripts/m45/samples/check.py" | Set-Content -Encoding utf8 scripts/m45/samples/check.py
-          python -c "import os; from pathlib import Path; p=Path(os.environ['HISTORICAL_SCAN']); s=p.read_text().rstrip(chr(10)); s=s[:-2] if s.endswith(chr(92)+chr(110)) else s; p.write_text(s+chr(10))"
+          git config core.autocrlf false
+          git reset --hard HEAD
+          if (-not (Test-Path $env:HISTORICAL_SCAN)) { throw 'Historical scan baseline missing' }
+          if (-not (Test-Path scripts/m45/samples/check.py)) { throw 'Replay driver missing' }
+          if ((git rev-parse HEAD) -ne $env:SOURCE_REF) { throw 'Unexpected source checkout' }
       - name: Download exact rebuild and Linux replay artifacts
         uses: actions/download-artifact@v7
         with:
