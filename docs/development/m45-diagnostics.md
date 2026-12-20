@@ -118,3 +118,42 @@ The separate Node process selects the test CA with `tls.setDefaultCACertificates
 and rejects an IP that does not match the localhost certificate. These are
 distinct negative controls. Neither accepts an HTTP request on the rejected
 connection. No verification bypass or persistent trust change is used.
+
+## M4.5 follow-up · `proxy-from-env` and Windows startup
+
+The fixed `proxy-from-env@1.1.0` closure imports `require('url').parse` from
+`index.js:3`. The M4.5 runtime previously registered `node:url` without that
+export. The resulting error was a generic `TypeError: not a function` at
+`index.js:25:53` in the source, QJB and APE forms. This is a shared
+`node:url` compatibility gap, so the repair adds a bounded legacy decomposition
+function and does not special-case the package.
+
+The repair exports `parse` from `node:url` and the bare `url` alias, records the
+surface in `compat/matrix.json`, refreshes the generated URL bundle and
+capability declarations, and adds an assertion-only fixture for absolute and
+relative URL fields. `parseQueryString` remains deliberately unsupported as an
+object conversion option. The broader deprecated URL API remains outside this
+change.
+
+Local checks for this repair passed with `node --check src/node_url_bundle.js`,
+the embedded-source and capability generators in `--check` mode, and the M4.5
+packaged-identity contract. A rebuilt Qaplet artifact was not available on the
+current Windows host, so the new runtime behavior remains pending product
+execution evidence.
+
+The requested 28-case replay was attempted with the original scan digest
+`71fa8eda59c2c6ec5e51121f8e2fc30f5c91ffa78077c6d9124e5a2fb5e0f49e` and the
+matching `eco8/qaplet-one.com` digest
+`1c99d06da2a2a51063c9d27a0eb0bae108a8905c56214356c248e186d8929fe1`.
+The runner accepted the identities, but all 28 candidate invocations timed out
+without stdout or stderr on this Windows host. The result is retained at
+`out/m45/sample-new-win/report.json` as `pass=0`, `gap=0`, `unknown=28`.
+It is a platform or supplied-artifact startup failure until a compatible
+Ubuntu build or verified Windows artifact can reproduce the cases.
+
+The separate Windows pressure probe also remains unresolved. A direct replay
+of `edges.mjs` with the recorded `dev8/qaplet-one.com` artifact timed out after
+20 seconds without output, matching `out/m45/ar13-runtime.log`. Direct
+`--version` invocation on the same artifact did not complete either. This
+prevents a product attribution and keeps the failure in the runner/artifact
+investigation queue rather than changing the network contract.

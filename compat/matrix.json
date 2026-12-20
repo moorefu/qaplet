@@ -2744,6 +2744,11 @@
       "id": "fsync",
       "source": "tests/fixtures/node-fsync/main.mjs",
       "seam": "Private logical fd and FileHandle sync, with read-only QJB resource rejection"
+    },
+    {
+      "id": "m45-proxy-from-env-url-parse",
+      "source": "tests/fixtures/network/m45-proxy-from-env-url-parse.mjs",
+      "seam": "public node:url legacy parse fields exercised by the fixed proxy-from-env compatibility sample"
     }
   ],
   "entries": [
@@ -18935,6 +18940,31 @@
         "fsync"
       ],
       "difference": "Runtime-owned descriptors only. Synchronous operations reject pending work with EBUSY first. Otherwise QJB resources reject sync with EROFS. Host durability depends on the filesystem and OS.",
+      "evidence": []
+    },
+    {
+      "id": "08-node-url-parse",
+      "module": "node:url",
+      "dimension": "export",
+      "path": "parse",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(url: string, parseQueryString?: boolean, slashesDenoteHost?: boolean) => LegacyUrl",
+      "cases": [
+        "m45-proxy-from-env-url-parse"
+      ],
+      "difference": "Common legacy decomposition fields are provided for absolute and relative URLs. Query-string object conversion and the broader deprecated url module surface remain unsupported.",
       "evidence": []
     }
   ],

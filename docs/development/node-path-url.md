@@ -1,6 +1,6 @@
 # Selected Path and WHATWG URL provider
 
-Node compatibility mode supplies `node:path`, `node:path/posix`, `node:path/win32`, `node:url` and their bare aliases. The selected constructors are also globals. Registered module identity does not imply complete Node support: legacy URL functions, Blob registries, URL validation extras, glob matching and deprecated Path aliases are absent. Old module URL and CJS resolution policies remain separate.
+Node compatibility mode supplies `node:path`, `node:path/posix`, `node:path/win32`, `node:url` and their bare aliases. The selected constructors are also globals. The legacy `node:url.parse` surface is provided for common URL decomposition used by compatible packages. Blob registries, URL validation extras, glob matching and deprecated Path aliases remain absent. Old module URL and CJS resolution policies remain separate.
 
 Path uses the official Node v24.21.0 lexical source retained with its complete license and byte identities in `third_party/node-path/`. `scripts/embed_node_path_url.py` checks the original source and explicitly adapts imports, trusted intrinsics, private current-instance cwd/per-drive queries, budget boundaries and the selected surface. The lexical algorithms remain verbatim. Public process method replacement cannot replace the private native view. No process-wide chdir or environment mutation implements Path resolution.
 

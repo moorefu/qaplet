@@ -3399,6 +3399,25 @@ function load(id){if(cache[id])return cache[id].exports;const module=create(null
     const encoded=encodePath(resolved,windows);
     return new URL('file://'+(encoded[0]==='/'?'':'/')+encoded);
   }
+  function legacyParse(input,parseQueryString=false,slashesDenoteHost=false){
+    const text=usv(input);bounded(text);const result=_qObject({protocol:null,slashes:null,auth:null,host:null,port:null,hostname:null,hash:null,search:null,query:null,pathname:null,path:null,href:text});
+    let parsed;
+    try{parsed=new URL(text);}catch{}
+    if(!parsed && slashesDenoteHost && apply(startsWith,text,['//'])){try{parsed=new URL('http:'+text);}catch{}}
+    if(parsed){
+      const protocol=parsed.protocol,host=parsed.host,search=parsed.search,hash=parsed.hash,pathname=parsed.pathname;
+      result.protocol=protocol||null;result.slashes=apply(indexOf,text,['//'])!==-1 && apply(indexOf,text,['//'])<apply(indexOf,text,[':'])+3;
+      result.auth=parsed.username ? decode(parsed.username)+(parsed.password!==''?':'+decode(parsed.password):'') : null;
+      result.host=host||null;result.hostname=parsed.hostname||null;result.port=parsed.port||null;
+      result.hash=hash||null;result.search=search||null;result.query=search?apply(stringSlice,search,[1]):null;
+      result.pathname=pathname||null;result.path=(pathname||'')+(search||'')||null;result.href=parsed.href;
+      return result;
+    }
+    const hashAt=apply(indexOf,text,['#']),withoutHash=hashAt===-1?text:apply(stringSlice,text,[0,hashAt]);
+    const queryAt=apply(indexOf,withoutHash,['?']),pathname=queryAt===-1?withoutHash:apply(stringSlice,withoutHash,[0,queryAt]),query=queryAt===-1?null:apply(stringSlice,withoutHash,[queryAt+1]);
+    result.hash=hashAt===-1?null:apply(stringSlice,text,[hashAt]);result.search=queryAt===-1?null:'?'+query;result.query=query;
+    result.pathname=pathname||null;result.path=(pathname||'')+(result.search||'')||null;return result;
+  }
   setModuleService(input=>URLImpl.canParse(usv(input)));
-  return {URL,URLSearchParams,fileURLToPath,pathToFileURL};
+  return {URL,URLSearchParams,fileURLToPath,pathToFileURL,parse:legacyParse};
 })

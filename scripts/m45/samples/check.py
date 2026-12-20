@@ -20,7 +20,7 @@ SCAN = "71fa8eda59c2c6ec5e51121f8e2fc30f5c91ffa78077c6d9124e5a2fb5e0f49e"
 
 def portable(args, project, packages, m3_hash):
     from application import application
-    name = project.replace("@", "_at_").replace("/", "__")
+    name = project_slug(project)
     work = args.out / 'portable' / name
     work.mkdir(parents=True)
     source = work / 'source'

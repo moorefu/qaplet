@@ -33,6 +33,9 @@ def main():
         else:
             cases=['08-params','08-url-errors'] if name.startswith('URLSearchParams.prototype.') else ['08-url-mutators','08-url-representative'] if name.startswith('URL.prototype.') else ['08-file-conversion','08-file-errors','08-file-getters'] if name in ('fileURLToPath','pathToFileURL') else ['08-identity','08-identity-cjs','08-url-construction']
             difference=url_difference
+            if name=='parse':
+                cases=['m45-proxy-from-env-url-parse']
+                difference='Common legacy decomposition fields are provided for absolute and relative URLs. Query-string object conversion and the broader deprecated url module surface remain unsupported.'
         entry('08-'+module.replace(':','-').replace('/','-')+'-'+name.replace('.','-'),module,'method' if '.prototype.' in name else 'export',name,shape,declaration,cases,difference)
     entry('08-path-data-budgets','node:path','profile','finite strict path data','object','',['08-path-budgets','08-c-limits','08-c-native','08-c-precheck-heap'],'Path prechecks throw recoverable RangeError/ERR_QAPLET_LIMIT; raw Buffer paths are rejected. UTF-16 lower-bound check precedes any bounded UTF-8 temporary. Native allocations retain the existing finite instance cap; SDK/engine allocator refusal is independently fatal. Helpers do not promise OS acceptance.')
     entry('08-url-coupled-ownership','node:url','profile','finite URL/query graphs and ownership','object','',['08-path-budgets','08-c-isolation','08-c-pending','08-c-stop','08-c-heap','08-c-gc','08-controlled-intrinsics'],'No path-derived 32KiB query cap. Parser, params, codecs and temporary data remain under actual engine/backing/native budgets. Associated graphs use private JS fields and ordinary cycle-collectible links, no host instance roots; controlled GC is separate from ordinary close/quiescence and negative retained-owner evidence.')
