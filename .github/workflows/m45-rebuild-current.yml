@@ -154,7 +154,7 @@ jobs:
           mkdir -p "$(dirname "$HISTORICAL_SCAN")"
           git show "$GITHUB_SHA:$HISTORICAL_SCAN" > "$HISTORICAL_SCAN"
           git show "$GITHUB_SHA:scripts/m45/samples/check.py" > scripts/m45/samples/check.py
-          python -c "import os; from pathlib import Path; p=Path(os.environ['HISTORICAL_SCAN']); s=p.read_text(); p.write_text(s[:-2]+'\\n' if s.endswith(r'\\n') else s)"
+          python -c "import os; from pathlib import Path; p=Path(os.environ['HISTORICAL_SCAN']); s=p.read_text(); p.write_text(s[:-2]+'\\n' if s.endswith('\\\\n') else s)"
       - name: Acquire locked replay inputs and Node Oracle
         shell: bash
         run: |
