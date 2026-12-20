@@ -30,6 +30,11 @@
           "run": "set -euo pipefail\nmkdir -p out/m45-rebuild-current-meta\nchecked_out=\"$(git rev-parse HEAD)\"\ntest \"$checked_out\" = \"10c4536e40e0cbd69d593f2eca2d27027fa73b96\"\ngit diff --exit-code\ngit status --porcelain=v1 > out/m45-rebuild-current-meta/working-tree-status.txt\n{\n  printf 'workflow_ref=%s\\n' \"$GITHUB_REF\"\n  printf 'workflow_sha=%s\\n' \"$GITHUB_SHA\"\n  printf 'source_ref=10c4536e40e0cbd69d593f2eca2d27027fa73b96\\n'\n  printf 'checked_out_commit=%s\\n' \"$checked_out\"\n  printf 'runner_os=%s\\n' \"$(uname -a)\"\n  printf 'distribution=%s\\n' \"$(. /etc/os-release && printf '%s %s' \"$NAME\" \"$VERSION_ID\")\"\n  printf 'python=%s\\n' \"$(python --version 2>&1)\"\n  printf 'cosmocc_present=%s\\n' \"$(command -v cosmocc || true)\"\n  printf 'toolchain_lock_sha256=%s\\n' \"$(sha256sum toolchains/qaplet.lock.json | cut -d' ' -f1)\"\n} > out/m45-rebuild-current-meta/source-identity.txt"
         },
         {
+          "name": "Acquire exact locked inputs for the frozen build",
+          "shell": "bash",
+          "run": "set -euo pipefail\nmkdir -p out/m45-rebuild-current-prebuild\npython scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/m45-rebuild-current-prebuild/acquisition.json\nmake quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/m45-rebuild-current-prebuild/inputs\npython scripts/ape_helpers.py fetch --report out/m45-rebuild-current-prebuild/ape-helpers.json"
+        },
+        {
           "name": "Run strict frozen SDK build for the current product commit",
           "shell": "bash",
           "run": "set -euo pipefail\npython scripts/dev.py build-sdk --source-ref 10c4536e40e0cbd69d593f2eca2d27027fa73b96 --output-dir out/m45-rebuild-current --temp-root \"$GITHUB_WORKSPACE/.cache/m45-rebuild-temp\" --min-temp-free-bytes 67108864 --timeout 1800"
@@ -46,7 +51,7 @@
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m45-rebuild-current-${{ github.run_id }}-10c4536e",
-            "path": "out/m45-rebuild-current/",
+            "path": "out/m45-rebuild-current/\nout/m45-rebuild-current-prebuild/",
             "if-no-files-found": "error",
             "retention-days": 14
           }
