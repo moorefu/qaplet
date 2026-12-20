@@ -147,6 +147,12 @@ jobs:
         with:
           name: ${{ needs.rebuild.outputs.artifact_name }}
           path: out/rebuild-artifact
+      - name: Recover the historical package-closure baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$HISTORICAL_SCAN")"
+          git show "$GITHUB_SHA:$HISTORICAL_SCAN" > "$HISTORICAL_SCAN"
       - name: Acquire locked replay inputs and Node Oracle
         shell: bash
         run: |
@@ -235,6 +241,12 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
+      - name: Recover the historical package-closure baseline
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force (Split-Path $env:HISTORICAL_SCAN) | Out-Null
+          git show "$env:GITHUB_SHA`:$env:HISTORICAL_SCAN" | Set-Content -Encoding utf8 $env:HISTORICAL_SCAN
       - name: Download exact rebuild and Linux replay artifacts
         uses: actions/download-artifact@v7
         with:
