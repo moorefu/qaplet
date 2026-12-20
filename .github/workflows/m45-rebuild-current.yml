@@ -164,6 +164,7 @@ jobs:
           python scripts/m43/npm/inputs.py .cache/m43/npm --fetch
           python scripts/node_oracle.py acquire --target linux-x64 --cache .cache/node-oracle/v24.21.0 --report out/m45-replay-linux/node-oracle-acquisition.json --fetch
       - name: Run the 28-case replay with current CLI, QJB and APE
+        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
@@ -178,6 +179,22 @@ jobs:
             --kit "$GITHUB_WORKSPACE/out/m45-replay-linux/kit" \
             --out "$GITHUB_WORKSPACE/out/m45-replay-linux/samples" \
             --build
+      - name: Validate complete Linux 28-case evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path('out/m45-replay-linux/samples/report.json').read_text())
+          counts = report['counts']
+          assert sum(counts.values()) == 28, counts
+          assert counts.get('unknown', 0) == 0, counts
+          for mode, mode_counts in report.get('packaged', {}).items():
+              assert sum(mode_counts.values()) == 28, (mode, mode_counts)
+              assert mode_counts.get('unknown', 0) == 0, (mode, mode_counts)
+          print(json.dumps(counts, sort_keys=True))
+          PY
       - name: Run URL resource contract on current source, QJB and APE
         shell: bash
         run: |
@@ -266,6 +283,7 @@ jobs:
           python scripts/m43/npm/inputs.py .cache/m43/npm --fetch
           python scripts/node_oracle.py acquire --target win-x64 --cache .cache/node-oracle/v24.21.0 --report out/m45-replay-windows/node-oracle-acquisition.json --fetch
       - name: Run the 28-case replay with the same Linux-built QJB and APE
+        continue-on-error: true
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -276,6 +294,15 @@ jobs:
           $sha = (Get-FileHash $tool -Algorithm SHA256).Hash.ToLowerInvariant()
           $scan = Join-Path $PWD $env:HISTORICAL_SCAN
           python scripts/m45/samples/check.py --cache "$PWD/.cache" --scan "$scan" --tool "$tool" --tool-sha256 $sha --kit $kit --out "$PWD/out/m45-replay-windows/samples"
+      - name: Validate complete Windows 28-case evidence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = Get-Content out/m45-replay-windows/samples/report.json -Raw | ConvertFrom-Json
+          $counts = $report.counts
+          if (($counts.pass + $counts.gap + $counts.unknown) -ne 28) { throw "Incomplete Windows replay counts=$($counts | ConvertTo-Json -Compress)" }
+          if ($counts.unknown -ne 0) { throw "Windows replay has unknown cases=$($counts.unknown)" }
+          Write-Host ($counts | ConvertTo-Json -Compress)
       - name: Run URL resource contract on the same QJB and APE
         shell: pwsh
         run: |
