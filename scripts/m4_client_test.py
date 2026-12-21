@@ -204,8 +204,7 @@ def suite(tool, root):
             edge_output = invoke(root, tool, 'run', '--compat=node', fixtures / 'edges.mjs', '--', base, *ca)
             expected_edges = edge_receipt(bool(ca))
             observed_edges = edge_output.decode(errors='replace').replace('\r\n', '\n')
-            if observed_edges.endswith('
-'):
+            if observed_edges.endswith('\n'):
                 observed_edges = observed_edges[:-1]
             if observed_edges != expected_edges:
                 raise RuntimeError('Unexpected complete edge receipt')
@@ -223,4 +222,3 @@ if __name__ == '__main__':
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         suite(args.tool.resolve(), Path(tmp))
-
