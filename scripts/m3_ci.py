@@ -235,6 +235,11 @@ def native_supply(args, report, output):
                             'origin': 'unchanged official cosmocc loader'}
         path.chmod(path.stat().st_mode | 0o111)
         loader = [str(path)]
+    # Artifact extraction does not guarantee executable mode bits. Restore
+    # them after identity verification without changing loader bytes or SHA.
+    for path in loader:
+        selected = Path(path)
+        selected.chmod(selected.stat().st_mode | 0o111)
     report.update(lineage=identity(supply / LINEAGE), source=args.commit, recipe=lineage['recipe'], sdk=lineage['sdk'])
     return supply, lineage, loader
 
