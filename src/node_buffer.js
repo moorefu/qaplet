@@ -129,6 +129,16 @@
     if(typeof n!=='number' || !isFinite(n) || n<=0)return fresh(0);
     const result=fresh(limit(trunc(n)));for(let i=0;i<len(result);i++)result[i]=value[i];return result;
   };
+  // TypedArray methods request fresh storage by length. ArrayBuffer views
+  // share the original backing under the same limits and adoption as from().
+  function FastBuffer(value=0,start,length) {
+    if(!new.target)throw type('Buffer species requires new');
+    if(typeof value==='number')return fresh(size(value));
+    if(abSize(value)<0)throw type('Expected an ArrayBuffer or size');
+    return from(value,start,length);
+  }
+  FastBuffer.prototype=Buffer.prototype;
+  define(Buffer,Symbol.species,{get(){return FastBuffer;},configurable:true});
   const hasInstance=Function.prototype[Symbol.hasInstance];
   Buffer.isBuffer=v=>apply(hasInstance,Buffer,[v]);
   Buffer.isEncoding=name=>{if(typeof name!=='string'||!name)return false;try{encoding(name);return true;}catch(e){return false;}};

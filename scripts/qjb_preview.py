@@ -125,7 +125,7 @@ def add_installer_capabilities(matrix):
 
 def add_network_capabilities(matrix):
     import capabilities
-    matrix["identity"]["version"] = "0.3.0-alpha.1"
+    matrix["identity"]["version"] = "0.3.0-dev"
     case = "network-client"
     matrix["cases"].append(dict(id=case, source="tests/fixtures/network/client.mjs",
                                 seam="Opt-in local client, explicit PEM trust, bounded HTTP/1.1"))
@@ -155,7 +155,8 @@ def crypto_headers(work, *, installer=False, m4=False):
             modes=["node"], profiles=["qaplet-node-initial"], platforms=["all"],
             status="partial", execution="not_run", shape=shape, callable=shape == "function",
             declaration=declaration, cases=["crypto-stream", "crypto-vectors", "crypto-subset"], evidence=[],
-            difference=("Network build SHA-256/384/512. " if m4 else "Portable opt-in SHA-256. ") +
+            difference="Network synchronous random bytes only, 0 to 4096 bytes." if name == "randomBytes" else
+                       ("Network build SHA-256/384/512. " if m4 else "Portable opt-in SHA-256. ") +
                        "UTF-8 strings, Buffer or Uint8Array input, hex or Buffer output. "
                        "Detached views rejected. After digest, TypeError instead of Node Error."))
     if installer:
@@ -181,6 +182,7 @@ def crypto_headers(work, *, installer=False, m4=False):
         declarations.extend([
             'declare module "' + name + '" {',
             '  export const createHash: ' + exports["createHash"][1] + ';',
+            *(['  export const randomBytes: ' + exports["randomBytes"][1] + ';'] if m4 else []),
             '  const crypto: ' + exports["default"][1] + ';',
             '  export default crypto;',
             '}',

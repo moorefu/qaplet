@@ -150,7 +150,7 @@ def check_supply():
     return digest
 
 
-VERSION = 'qaplet 0.3.0-alpha.1 (Embed SDK ABI 1)'
+VERSION = 'qaplet 0.3.0-dev (Embed SDK ABI 1)'
 PROBES = ('crypto_provider', 'dns_lookup', 'tcp_client', 'tcp_transport')
 SSE = 'SSE line, event, UTF-8, CRLF and callback close passed'
 
@@ -369,3 +369,4 @@ def verify():
 
 if __name__ == '__main__':
     {'build': build, 'test': test, 'verify': verify}[sys.argv[1]]()
+

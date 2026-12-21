@@ -19,8 +19,9 @@ def main():
     report={'scope':'path-url-controlled-public-intrinsic-hardening' if a.product_only else 'path-url-ordinary-public-file-fixtures','controlled_intrinsic_fixture':a.product_only,'host':platform.platform(),
             'runner':identity(Path(__file__)),'artifact':identity(a.artifact),'oracle':identity(a.oracle),
             'oracle_lock':identity(ROOT/'toolchains/node-oracle.lock.json'),'oracle_flags':FLAGS,'removed_child_environment':['NODE_OPTIONS','NODE_PATH'],'cases':[]}
-    for name in a.case or sorted(f.name for f in (ROOT/'tests/fixtures/node-path-url').glob('*') if f.suffix in ('.mjs','.cjs') and not f.name.startswith(('controlled-','host-','support-'))):
-        fixture=ROOT/'tests/fixtures/node-path-url'/name
+    default_cases=sorted(f.name for f in (ROOT/'tests/fixtures/node-path-url').glob('*') if f.suffix in ('.mjs','.cjs') and not f.name.startswith(('controlled-','host-','support-')))
+    for name in a.case or default_cases:
+        fixture=(ROOT/'tests/fixtures/network'/name) if name in ('m45-proxy-from-env-url-parse.mjs','m45-url-parse-budget.mjs') else ROOT/'tests/fixtures/node-path-url'/name
         if fixture.stem=='windows-current' and platform.system()!='Windows':
             report['cases'].append({'id':'08-windows-current','fixture':identity(fixture),'status':'not_run','required':False,'reason':'Actual Windows C/D/root-relative/UNC fixture is not applicable on this host'});continue
         x=run([*([a.loader] if a.loader else []),a.artifact,'run','--compat=node',fixture],a.output_dir,name+'-qaplet')

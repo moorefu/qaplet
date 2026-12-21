@@ -29,13 +29,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             super().handle()
         except (ConnectionAbortedError, ConnectionResetError):
-            # The pressure and ALPN refusal cases deliberately drop the loopback peer.
             self.close_connection = True
 
     def parse_request(self):
-        # edges.mjs also uses this listener for a raw TCP write followed by
-        # destroy on drain. Only the exact NUL block is a sink. Replying HTTP
-        # 400 after the peer FIN races EPIPE in the HTTP server thread.
         if self.raw_requestline == RAW_PRESSURE_BLOCK:
             self.close_connection = True
             return False

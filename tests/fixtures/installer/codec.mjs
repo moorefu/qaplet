@@ -56,7 +56,7 @@ for (const [mode, data] of [['gunzip', gz], ['xz', xz]]) {
   for (const width of [data.length, extra.length])
     rejects(() => transform(mode, extra, width), /Trailing/);
 }
-rejects(() => createCodec('invalid'), /Expected/);
+rejects(() => createCodec('invalid'), /Unsupported/);
 rejects(() => createCodec('xz', {maxOutputBytes: -1}), /maxOutputBytes/);
 const empty = transform('gzip', Buffer.alloc(0), 1);
 check(transform('gunzip', empty, 1, {maxOutputBytes: 0}).length === 0, 'Empty stream');
