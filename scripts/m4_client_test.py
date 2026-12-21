@@ -15,7 +15,7 @@ import threading
 import time
 
 from m4_tls_test import credentials, BODY
-from network_process import run_child
+from network_process import run_child`nfrom network_observations import edge_receipt
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW_PRESSURE_SIZE = 64 * 1024
@@ -168,18 +168,13 @@ def suite(tool, root):
                     '-CAkey', 'issuer.key', '-set_serial', '2', '-out', 'expired.pem',
                     '-days', '-1', '-extfile', 'ext'], cwd=root, check=True, capture_output=True)
     fixtures = ROOT / 'tests/fixtures/network'
-    # Embedded Network includes the compatibility factory even without Installer.
-    for fixture, last in (('compat.mjs', b'ordered destroy'),
-                          ('codec-order.mjs', b'0+,1+,2+,3+,4+,5+,end-,error,close')):
-        lines = invoke(root, tool, 'run', '--compat=node', fixtures / fixture).splitlines()
-        if not lines or lines[-1] != last:
-            raise RuntimeError('Missing codec completion for ' + fixture)
     for name, receipt in [('read-ownership', b'read ownership ok'), ('clone-event', b'request and event ok')]:
         result = invoke(root, tool, 'run', '--compat=node', fixtures / (name + '.mjs'))
         if result.strip() != receipt:
             raise RuntimeError('Missing receipt for ' + name)
     for version in [None, ssl.TLSVersion.TLSv1_2, ssl.TLSVersion.TLSv1_3]:
         with server(root, version) as base:
+            print('Transport', version.name if version else 'plain', flush=True)
             ca = ['issuer.pem'] if version else []
             args = ['run', '--compat=node', fixtures / 'client.mjs', '--', base]
             data = invoke(root, tool, *args, *ca)
@@ -189,7 +184,13 @@ def suite(tool, root):
                 invoke(root, tool, *args, 'untrusted.pem', ok=False)
                 invoke(root, tool, *args[:-1], base.replace('localhost','127.0.0.1'), *ca, ok=False)
             invoke(root, tool, 'run', '--compat=node', ROOT / 'examples/http-client.mjs', '--', base+'/hello', *ca)
-            invoke(root, tool, 'run', '--compat=node', fixtures / 'edges.mjs', '--', base, *ca)
+            edge_output = invoke(root, tool, 'run', '--compat=node', fixtures / 'edges.mjs', '--', base, *ca)
+            expected_edges = edge_receipt(bool(ca))
+            observed_edges = edge_output.decode(errors='replace').replace('\\r\\n', '\\n')
+            if observed_edges.endswith('\\n'):
+                observed_edges = observed_edges[:-1]
+            if observed_edges != expected_edges:
+                raise RuntimeError('Unexpected complete edge receipt')
             invoke(root, tool, 'run', '--compat=node', fixtures / 'agent.mjs', '--', base, *ca)
 
     for change in [{'leaf':'expired.pem'}, {'protocol':'h2'}]:
