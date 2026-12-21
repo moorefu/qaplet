@@ -195,3 +195,4 @@ int main(void) {
   if (!failed) puts("crypto provider vectors passed");
   return failed;
 }
+#endif
