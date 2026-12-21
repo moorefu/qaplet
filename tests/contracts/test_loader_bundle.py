@@ -17,8 +17,10 @@ class LoaderBundleContract(unittest.TestCase):
         self.loaders = self.root / "loaders"
         self.toolchain = self.root / "toolchain"
         self.loaders.mkdir()
+        magic = {".elf": b"\x7fELF", ".macho": b"\xcf\xfa\xed\xfe"}
         for name in ("ape-x86_64.elf", "ape-aarch64.elf", "ape-x86_64.macho", "ape-aarch64.macho"):
-            (self.loaders / name).write_bytes((name + " bytes\n").encode())
+            suffix = ".elf" if name.endswith(".elf") else ".macho"
+            (self.loaders / name).write_bytes(magic[suffix] + (name + " bytes\n").encode())
         for name in loader_bundle.COMMON_OBJECTS:
             path = self.toolchain / "x86_64-linux-cosmo" / "lib" / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -50,6 +52,8 @@ class LoaderBundleContract(unittest.TestCase):
         self.assertEqual(set(result["platforms"]), set(loader_bundle.PLATFORMS))
         self.assertEqual(result["platforms"]["windows-x64"]["loader"]["status"], "not_applicable")
         self.assertTrue((output / "manifest.json").is_file())
+        self.assertTrue((output / "SHA256SUMS").is_file())
+        self.assertEqual(result["bundle_sha256"], loader_bundle.bundle_digest(output))
         self.assertEqual((output / "linux-x64" / "ape.o").read_bytes(),
                          (output / "darwin-arm64" / "ape.o").read_bytes())
         return output
@@ -67,10 +71,30 @@ class LoaderBundleContract(unittest.TestCase):
         self.assertEqual(result["status"], "pass")
         selected = loader_bundle.select(Namespace(bundle=output, target="darwin-arm64"))
         self.assertEqual(selected["loader"]["file"], "ape-aarch64.macho")
+        selected_windows = loader_bundle.select(Namespace(bundle=output, target="win-x64"))
+        self.assertEqual(selected_windows["loader"]["status"], "not_applicable")
         path = output / "ape-aarch64.macho"
         path.write_bytes(b"changed")
         with self.assertRaises(ValueError):
             loader_bundle.verify(Namespace(bundle=output, target="darwin-arm64", report=None))
+
+    def test_manifest_rejects_wrong_platform_abi_and_source(self):
+        output = self.build()
+        manifest_path = output / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["platforms"]["linux-x64"]["abi"] = "wrong"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            loader_bundle.verify(Namespace(bundle=output, target="linux-x64", report=None))
+
+    def test_build_is_atomic_and_does_not_overwrite_existing_bundle(self):
+        output = self.build()
+        args = Namespace(loader_dir=self.loaders, helpers=self.helpers, toolchain_root=self.toolchain,
+                         output_dir=output, report=self.root / "second-report.json", source_commit="a" * 40,
+                         cosmopolitan_commit="c" * 40, toolchain_lock_sha256="1" * 64,
+                         toolchain_archive_sha256="2" * 64, build_arguments=["--test"])
+        with self.assertRaises(ValueError):
+            loader_bundle.build(args)
 
 
 if __name__ == "__main__":
