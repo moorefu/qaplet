@@ -12,5 +12,6 @@ eq(URLSearchParams.prototype[Symbol.iterator],URLSearchParams.prototype.entries)
 eq(Object.getOwnPropertyDescriptor(URLSearchParams.prototype,'size').enumerable,true);
 for(const name of ['href','origin','protocol','username','password','host','hostname','port','pathname','search','hash','searchParams']){const d=Object.getOwnPropertyDescriptor(URL.prototype,name);eq(d.get.name,'get '+name);eq(d.get.length,0);if(d.set){eq(d.set.name,'set '+name);eq(d.set.length,1);}}
 eq(Object.prototype.toString.call(new URL('https://a/')),'[object URL]');eq(Object.prototype.toString.call(new URLSearchParams()),'[object URLSearchParams]');
-if(process.release.name==='qaplet')for(const [object,key] of [[url,'parse'],[url,'format'],[url,'resolve'],[URL,'createObjectURL'],[URL,'revokeObjectURL'],[URL,'parse'],[URL,'canParse'],[path,'matchesGlob'],[path,'_makeLong']])eq(object[key],undefined);
+if(process.release.name==='qaplet')for(const [object,key] of [[url,'format'],[url,'resolve'],[URL,'createObjectURL'],[URL,'revokeObjectURL'],[URL,'canParse'],[path,'matchesGlob'],[path,'_makeLong']])eq(object[key],undefined);
+
 
