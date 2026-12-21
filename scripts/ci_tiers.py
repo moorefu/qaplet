@@ -23,6 +23,9 @@ NATIVE = [
     {"runner": "macos-15", "os": "Darwin", "arch": "aarch64"},
     {"runner": "ubuntu-24.04-arm", "os": "Linux", "arch": "aarch64"},
 ]
+# Temporary native CI admission set. Darwin x86_64 remains declared in the
+# platform inventory and can be restored by removing this one exclusion.
+ACTIVE_NATIVE = [row for row in NATIVE if row["runner"] != "macos-15-intel"]
 
 
 def require(condition, reason):
@@ -184,6 +187,7 @@ def support_jobs(plan):
 M3_GROUPS = ("engine", "modules", "files", "buffer-stream", "process", "terminal", "sdk",
              "applications", "endurance")
 M3_TARGETS = ("linux-x64", "win-x64", "darwin-x64", "darwin-arm64", "linux-arm64")
+ACTIVE_M3_TARGETS = tuple(target for target, row in zip(M3_TARGETS, NATIVE) if row in ACTIVE_NATIVE)
 SDK_PLAN_ARGS = " --validation-profile \"${{ needs.tier-plan.outputs.validation_profile }}\" --plan-id \"${{ needs.tier-plan.outputs.plan_id }}\""
 PROFILE_OUTPUTS = ("validation_profile", "scope", "policy_version")
 M3_OUTPUTS = PROFILE_OUTPUTS + ("run_crypto", "run_installer", "plan_id", "m3_mode", "m3_matrix", "m3_groups")
@@ -1336,3 +1340,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

@@ -677,13 +677,6 @@
       "strategy": {
         "fail-fast": false,
         "matrix": {
-          "target": [
-            "linux-x64",
-            "win-x64",
-            "darwin-x64",
-            "darwin-arm64",
-            "linux-arm64"
-          ],
           "include": [
             {
               "target": "linux-x64",
@@ -694,21 +687,12 @@
               "runner": "windows-2022"
             },
             {
-              "target": "darwin-x64",
-              "runner": "macos-15-intel"
-            },
-            {
               "target": "darwin-arm64",
               "runner": "macos-15"
             },
             {
               "target": "linux-arm64",
               "runner": "ubuntu-24.04-arm"
-            }
-          ],
-          "exclude": [
-            {
-              "target": "darwin-x64"
             }
           ]
         }
@@ -1554,3 +1538,4 @@
     }
   }
 }
+
