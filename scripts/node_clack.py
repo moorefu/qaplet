@@ -124,7 +124,9 @@ def verified_product(args, report, host):
                   source_commit=producer['sdk_recipe']['git_commit'], sdk_recipe=producer['sdk_recipe']['sha256'])
     loader = []
     if os.name != 'nt':
-        if args.ci_supply:
+        if args.ci_supply and args.ci_loader:
+            loader = [args.ci_loader]
+        elif args.ci_supply:
             arch = host['execution_arch']
             linux = host['os'] == 'Linux'
             official_arm = linux and arch == 'aarch64' and host['page_size'] != 65536
@@ -158,7 +160,11 @@ def main():
     parser.add_argument('--controlled-probe', action='store_true')
     parser.add_argument('--loader', type=lambda p: Path(p).resolve())
     parser.add_argument('--loader-manifest', type=lambda p: Path(p).resolve())
+    parser.add_argument('--ci-loader', type=lambda p: Path(p).resolve(),
+                        help='loader selected and verified by the parent CI lane')
     args = parser.parse_args()
+    if args.ci_loader and not args.ci_supply:
+        parser.error('--ci-loader requires CI supply mode')
     if (args.loader or args.loader_manifest) and not args.controlled_probe:
         parser.error('Explicit native loaders require a controlled probe')
     if args.loader and args.toolchain_cache:

@@ -796,6 +796,8 @@ def run_clack(args, report, output, supply, loader):
     argv = [sys.executable, ROOT / 'scripts/node_clack.py', '--ci-supply', '--supply', supply, '--work', work,
             '--npm-cache', args.npm_cache, '--oracle-cache', args.oracle_cache,
             '--oracle-acquisition', args.oracle_receipt.resolve()]
+    if loader:
+        argv += ['--ci-loader', loader[0]]
     result = work / 'clack.json'
     report['exit_code'] = invoke(argv, report)
     report['result'] = identity(result)
