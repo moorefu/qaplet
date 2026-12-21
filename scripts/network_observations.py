@@ -14,9 +14,9 @@ EDGES = """pass /chunk
 pass /gzip
 pass /to
 rejected /trickle HTTP timeout
-rejected /invalid Invalid or duplicate framing header
-rejected /slow HTTP timeout
-rejected /hello Invalid or excessive response length
+rejected /invalid fetch failed: Invalid or duplicate framing header
+rejected /slow fetch failed: HTTP timeout
+rejected /hello fetch failed: Invalid or excessive response length
 rejected /hello This operation was aborted
 gzip, request body cancellation and transport limits passed
 small queue pressure, ordered callbacks and buffered abort passed"""
