@@ -5,8 +5,8 @@ from zipfile import ZipFile
 
 import node_oracle
 from core_gate import interval
-from m3_checkpoint_c import (ROOT, blob, checked_sdk, fingerprint, host_logs, record_path, require,
-                             selected_file, verify_host, verify_receipt_lineage)
+from m3_checkpoint_c import (ROOT, blob, checked_sdk, fingerprint, host_logs, loader_helpers_path,
+                             record_path, require, selected_file, verify_host, verify_receipt_lineage)
 from m3_signals_cli import map_signed_originals, preflight_oracle_profile, stage_oracle, verify_oracle
 from node_buffer_acceptance import node_environment
 from startup import check_ci_commit
@@ -142,11 +142,8 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
         host = lane['host']
         system, arch = node_oracle.TARGETS[target]
         require((loader['os'], loader['arch']) == (system, arch), 'NaN profile loader metadata differs from native host')
-        official_arm = target == 'linux-arm64' and host['page_size'] != 65536
-        loader_dir = supply / ('official-arm64' if official_arm else 'loaders')
-        suffix = '.macho' if system == 'Darwin' else '.elf'
-        selected_file(originals, manifest, supply / 'loaders/helpers.json')
-        selected_file(originals, loader, loader_dir / ('ape-' + arch + suffix))
+        selected_file(originals, manifest, loader_helpers_path(supply, manifest))
+        selected_file(originals, loader, record_path(loader['path']))
         validate_loader(originals, target, host, handoff, loader, manifest)
         loader_prefix = [loader['path']]
     oracle = verified_oracle(originals, lane, directory, target, acquisition)

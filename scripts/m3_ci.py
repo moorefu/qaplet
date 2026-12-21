@@ -227,15 +227,28 @@ def native_supply(args, report, output):
     measured_host(options, report, output)
     loader = select_loader(options, report)
     if system == 'Linux' and arch == 'aarch64' and report['host']['page_size'] != 65536:
-        path = (bundle_dir / 'ape-aarch64.official.elf'
-                if bundle_manifest.is_file() and (bundle_dir / 'ape-aarch64.official.elf').is_file()
-                else supply / 'official-arm64' / ARM_LOADER)
+        # Keep the 4 KiB route on the unchanged official helper directory. The
+        # bundle copy is verified above, but exposing the bundle directory to
+        # child selectors would let the source-built ARM helper win by name.
+        path = supply / 'official-arm64' / ARM_LOADER
         report['loader'] = {**require_identity(path, official_arm_loader()), 'os': system, 'arch': arch,
                             'origin': 'unchanged official cosmocc loader'}
         path.chmod(path.stat().st_mode | 0o111)
         loader = [str(path)]
     report.update(lineage=identity(supply / LINEAGE), source=args.commit, recipe=lineage['recipe'], sdk=lineage['sdk'])
     return supply, lineage, loader
+
+
+def child_loader_dir(supply, report, loader):
+    """Keep child routes on the exact loader selected by the parent lane."""
+    if (loader and report['host']['os'] == 'Linux' and
+            report['host']['execution_arch'] == 'aarch64' and
+            report['host']['page_size'] != 65536):
+        # The 4 KiB route uses the unchanged official helper. Its filename is
+        # shared with the source-built ARM helper, so avoid exposing the bundle
+        # directory where select_loader would choose the other file.
+        return supply / 'official-arm64'
+    return Path(loader[0]).parent if loader else supply / 'loaders'
 
 
 def build_public_c(args):
@@ -360,7 +373,7 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
         producer_id, producer, fixture_id, artifact = verify_cycle_supply(supply, lineage, evidence)
         report.update(producer=producer_id, fixture=fixture_id, artifact=artifact, cycles={})
         system = report['host']['os']
-        loader_dir = Path(loader[0]).parent if loader else supply / 'loaders'
+        loader_dir = child_loader_dir(supply, report, loader)
         for mode, count in (('lifecycle', 1000), ('mixed', 100)):
             row = report['cycles'][mode] = {'status': 'fail', 'requested': count}
             result = output / (mode + '.json')
@@ -387,9 +400,11 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
                             child.get('loader_manifest') is None, 'C9 Windows requires the native PE route')
                 else:
                     keys = ('path', 'sha256', 'size_bytes', 'os', 'arch')
-                    require(all(child['loader'][key] == report['loader'][key] for key in keys) and
-                            child.get('loader_manifest') == (report.get('loader_manifest')
-                            if loader_dir == supply / 'loaders' else None), 'C9 child used a different native loader')
+                    require(all(child['loader'][key] == report['loader'][key] for key in keys),
+                            'C9 child used a different native loader')
+                    expected_manifest = report.get('loader_manifest') if (loader_dir / 'helpers.json').is_file() else None
+                    require(child.get('loader_manifest') == expected_manifest,
+                            'C9 child used a different loader manifest')
                 case, = child['cases']
                 recorded = case['command']
                 report_id = child['report_id']
@@ -578,7 +593,7 @@ def run(args, *, group=None):
             launch = oracle_launch = [*launch, *manifest]
         elif args.target == 'linux-arm64' and report['host']['page_size'] == 65536:
             oracle_launch = [*launch, *manifest]
-        loader_dir = Path(loader[0]).parent if loader else supply / 'loaders'
+        loader_dir = child_loader_dir(supply, report, loader)
         common = ['--expected-os', report['host']['os'], '--expected-arch', report['host']['execution_arch'],
                   '--runner-label', args.runner, '--loader-dir', loader_dir]
         child = {'startup': ['startup.py', 'run', *common, '--build-report', supply / BOOTSTRAP,

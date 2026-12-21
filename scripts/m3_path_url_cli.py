@@ -114,8 +114,6 @@ def run(output, supply, loader, report, handoff, originals):
     host = report["host"]
     report.update(evidence_directory=str(output), host_logs=host_logs(report["commands"]),
                   cli=executable, source_fixture=identity(source), cases={})
-    if host["os"] == "Darwin" or (report["target"] == "linux-arm64" and host["page_size"] == 65536):
-        report["loader_manifest"] = identity(supply / "loaders/helpers.json")
     launch = [*loader, executable["path"], "run", "--compat=node", "{fixture}"]
     report["cases"][INTRINSICS] = node_oracle.observe(
         launch, source, STDIO, output / INTRINSICS, TIMEOUT, node_environment(), LIMIT)

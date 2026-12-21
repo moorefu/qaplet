@@ -132,6 +132,13 @@ def selected_file(originals, record, expected):
     return bound_file(originals, record, expected)
 
 
+def loader_helpers_path(supply, manifest):
+    """Resolve the helpers manifest in the layout selected by a native lane."""
+    recorded = record_path(manifest['path'])
+    directory = 'loader-bundle' if 'loader-bundle' in recorded.parts else 'loaders'
+    return supply / directory / 'helpers.json'
+
+
 def verify_interval(record):
     require(all(isinstance(record.get(field), str) for field in ('started_at', 'finished_at')),
             'Checkpoint command timestamps must be strings')
@@ -492,14 +499,11 @@ def native_launcher(originals, lane, handoff, target):
         validate_loader(originals, target, lane['host'], handoff, loader, lane.get('loader_manifest'))
         require((loader['os'], loader['arch']) == (lane['host']['os'], lane['host']['execution_arch']),
                 'Checkpoint loader metadata differs from native host')
-        system, arch = loader['os'], loader['arch']
-        official_arm = system == 'Linux' and arch == 'aarch64' and lane['host']['page_size'] != 65536
-        loader_dir = native_build.parent / ('official-arm64' if official_arm else 'loaders')
-        suffix = '.macho' if system == 'Darwin' else '.elf'
-        expected = loader_dir / ('ape-' + arch + suffix)
+        expected = record_path(loader['path'])
         selected_file(originals, loader, expected)
         if lane.get('loader_manifest'):
-            selected_file(originals, lane['loader_manifest'], native_build.parent / 'loaders/helpers.json')
+            selected_file(originals, lane['loader_manifest'],
+                         loader_helpers_path(native_build.parent, lane['loader_manifest']))
         launcher = [loader['path']]
     return directory, native_build, launcher
 

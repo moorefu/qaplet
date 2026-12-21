@@ -78,9 +78,6 @@ def verify_result(originals, observed, expected_files):
 def run(output, supply, loader, report, lineage, originals):
     executable = identity(supply / CLI)
     report.update(cli=executable, evidence_directory=str(output), host_logs=host_logs(report['commands']), cases={})
-    host = report['host']
-    if host['os'] == 'Darwin' or (report['target'] == 'linux-arm64' and host['page_size'] == 65536):
-        report['loader_manifest'] = identity(supply / 'loaders/helpers.json')
     parent = output / 'cases'
     parent.mkdir()
     argv = [*loader, executable['path'], 'run', '--compat=node', '{fixture}']
