@@ -240,6 +240,9 @@ def native_supply(args, report, output):
     for path in loader:
         selected = Path(path)
         selected.chmod(selected.stat().st_mode | 0o111)
+        legacy = supply / 'loaders' / selected.name
+        if legacy.is_file():
+            legacy.chmod(legacy.stat().st_mode | 0o111)
     report.update(lineage=identity(supply / LINEAGE), source=args.commit, recipe=lineage['recipe'], sdk=lineage['sdk'])
     return supply, lineage, loader
 
