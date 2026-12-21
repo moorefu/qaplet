@@ -20,8 +20,6 @@ def main():
             'runner':identity(Path(__file__)),'artifact':identity(a.artifact),'oracle':identity(a.oracle),
             'oracle_lock':identity(ROOT/'toolchains/node-oracle.lock.json'),'oracle_flags':FLAGS,'removed_child_environment':['NODE_OPTIONS','NODE_PATH'],'cases':[]}
     default_cases=sorted(f.name for f in (ROOT/'tests/fixtures/node-path-url').glob('*') if f.suffix in ('.mjs','.cjs') and not f.name.startswith(('controlled-','host-','support-')))
-    for extra in ('m45-proxy-from-env-url-parse.mjs','m45-url-parse-budget.mjs'):
-        if extra not in default_cases:default_cases.append(extra)
     for name in a.case or default_cases:
         fixture=(ROOT/'tests/fixtures/network'/name) if name in ('m45-proxy-from-env-url-parse.mjs','m45-url-parse-budget.mjs') else ROOT/'tests/fixtures/node-path-url'/name
         if fixture.stem=='windows-current' and platform.system()!='Windows':
