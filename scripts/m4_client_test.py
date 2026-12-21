@@ -15,7 +15,8 @@ import threading
 import time
 
 from m4_tls_test import credentials, BODY
-from network_process import run_child`nfrom network_observations import edge_receipt
+from network_process import run_child
+from network_observations import edge_receipt
 
 ROOT = Path(__file__).resolve().parents[1]
 RAW_PRESSURE_SIZE = 64 * 1024
@@ -205,3 +206,4 @@ if __name__ == '__main__':
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         suite(args.tool.resolve(), Path(tmp))
+
