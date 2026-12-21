@@ -15,12 +15,27 @@ import threading
 import time
 
 from m4_tls_test import credentials, BODY
+from network_process import run_child
 
 ROOT = Path(__file__).resolve().parents[1]
+RAW_PRESSURE_SIZE = 64 * 1024
+RAW_PRESSURE_BLOCK = bytes(RAW_PRESSURE_SIZE)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    def handle(self):
+        try:
+            super().handle()
+        except (ConnectionAbortedError, ConnectionResetError):
+            self.close_connection = True
+
+    def parse_request(self):
+        if self.raw_requestline == RAW_PRESSURE_BLOCK:
+            self.close_connection = True
+            return False
+        return super().parse_request()
 
     def log_message(self, *args):
         pass
@@ -129,9 +144,15 @@ def server(work, version=None, files=None, *, leaf='leaf.pem', protocol='http/1.
 def invoke(root, exe, *args, ok=True, timeout=20):
     cmd = [] if os.name == 'nt' else ['/bin/bash']
     start = time.monotonic()
-    p = subprocess.run([*cmd, str(exe), *args], cwd=root, capture_output=True, timeout=timeout)
-    print(exe.name, *args, p.returncode, round(time.monotonic()-start, 3),
-          p.stdout.decode(errors='replace').strip(), p.stderr.decode(errors='replace').strip(), flush=True)
+    p = run_child([*cmd, str(exe), *args], cwd=root, timeout=timeout)
+    record = [exe.name, *args, p.returncode, round(time.monotonic()-start, 3)]
+    stdout = p.stdout.decode(errors='replace').strip()
+    stderr = p.stderr.decode(errors='replace').strip()
+    if stdout:
+        record.append(stdout)
+    if stderr:
+        record.append(stderr)
+    print(*record, flush=True)
     if (ok and p.returncode) or (not ok and p.returncode != 1):
         raise RuntimeError('Unexpected client exit ' + str(p.returncode))
     if not ok and (b"TLS handshake or certificate verification failed" not in p.stderr or
