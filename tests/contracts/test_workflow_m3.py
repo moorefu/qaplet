@@ -683,10 +683,11 @@ class M3WorkflowContract(unittest.TestCase):
         root = 'out/m3-ci/supply'
         c_directories = ('execution-c', 'exit-finish-c', 'process-diagnostics', 'util-console-c',
                          'checkpoint-c', 'abort-engine-c')
-        main_paths = [root + '/', *(f'!{root}/{name}/**' for name in ('sdk', *c_directories))]
+        main_paths = [root + '/', *(f'!{root}/{name}/**' for name in ('sdk', 'loader-bundle', *c_directories))]
         c_paths = [f'{root}/{name}/' for name in c_directories]
         uploads = (
             ('artifact-id', 'upload-supply', 'm3-ubuntu-supply', '\n'.join(main_paths)),
+            ('loader-artifact-id', 'upload-loader-bundle', 'm3-loader-bundle', root + '/loader-bundle/'),
             ('sdk-artifact-id', 'upload-sdk', 'm3-ubuntu-sdk', root + '/sdk/'),
             ('c-artifact-id', 'upload-c-supply', 'm3-ubuntu-c-supply', '\n'.join(c_paths)),
         )
@@ -696,13 +697,16 @@ class M3WorkflowContract(unittest.TestCase):
                 upload, = (step for step in supply['steps'] if step.get('id') == step_id)
                 self.assertTrue(upload['uses'].startswith('actions/upload-artifact@'))
                 self.assertEqual(upload['if'], "${{ always() && steps.seal.outcome == 'success' }}")
-                self.assertEqual(upload['with'], {
+                expected = {
                     'name': artifact + '-${{ github.sha }}-${{ github.run_attempt }}',
                     'path': path,
                     'if-no-files-found': 'error',
                     'retention-days': 7,
                     'include-hidden-files': True,
-                })
+                }
+                if step_id == 'upload-loader-bundle':
+                    expected['compression-level'] = 0
+                self.assertEqual(upload['with'], expected)
 
         for name in ('native', 'extended-endurance', 'targeted'):
             with self.subTest(job=name):
@@ -712,14 +716,17 @@ class M3WorkflowContract(unittest.TestCase):
                 steps = job['steps']
                 sdk, = (step for step in steps if step.get('id') == 'download-sdk')
                 c_supply, = (step for step in steps if step.get('id') == 'download-c-supply')
+                loader_bundle, = (step for step in steps if step.get('id') == 'download-loader-bundle')
                 rest, = (step for step in steps if step.get('id') == 'download-supply')
-                for prerequisite in (sdk, c_supply):
+                for prerequisite in (sdk, c_supply, loader_bundle):
                     self.assertLess(steps.index(prerequisite), steps.index(rest))
                     self.assertNotIn('if', prerequisite)
                 self.assertEqual(rest['if'], "${{ success() && steps.download-sdk.outcome == 'success' "
-                                             "&& steps.download-c-supply.outcome == 'success' }}")
+                                             "&& steps.download-c-supply.outcome == 'success' "
+                                             "&& steps.download-loader-bundle.outcome == 'success' }}")
                 for step, output, path in ((sdk, 'sdk-artifact-id', root + '/sdk'),
                                            (c_supply, 'c-artifact-id', root),
+                                           (loader_bundle, 'loader-artifact-id', root + '/loader-bundle'),
                                            (rest, 'artifact-id', root)):
                     self.assertTrue(step['uses'].startswith('actions/download-artifact@'))
                     self.assertEqual(step['with'], {
@@ -1111,7 +1118,9 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertTrue(steps[-1]['uses'].startswith('actions/upload-artifact@'))
             self.assertEqual(steps[-1]['if'], '${{ always() }}')
             self.assertTrue(all('continue-on-error' not in step for step in steps))
-            other = [step for step in steps if 'run' in step and not step['run'].startswith('python scripts/m3_ci.py run ')]
+            other = [step for step in steps if 'run' in step
+                     and not step['run'].startswith('python scripts/m3_ci.py run ')
+                     and not step['run'].startswith('python scripts/loader_bundle.py verify ')]
             if name == 'native':
                 self.assertCountEqual(lanes, [*m3_ci.NATIVE_PUBLIC_CASES, 'startup', 'legacy', 'lifecycle', 'mixed',
                                               'oracle', 'numeric-nan-profile', 'commander', 'clack', 'signals-cli',

@@ -67,6 +67,7 @@ import m3_stream_budget_c
 import m3_stream_c
 import m3_util_console_c
 import m3_tty
+import loader_bundle as loader_bundle_ci
 from m2_native_matrix import validate_cycle
 from m3_native_matrix import (CURRENT_CI_SCOPE, Originals, TARGETS, catalog, current_ci_suites,
                              recorded_path, same_actual_leaf, verify_profile_probe, verify_signed_acquisition)
@@ -86,6 +87,7 @@ PRODUCER = 'sdk/build.json'
 ARCHIVE = 'sdk/artifacts/qaplet-sdk.zip'
 CLI = 'sdk/artifacts/qaplet.com'
 LOADER_MANIFEST = 'loaders/helpers.json'
+LOADER_BUNDLE = 'loader-bundle'
 BOOTSTRAP = 'startup/build-info.json'
 LINEAGE = 'lineage.json'
 CYCLE_TARGETS = ('linux-x64', 'linux-arm64', 'win-x64')
@@ -212,12 +214,22 @@ def native_supply(args, report, output):
     require(cli['audit']['status'] == 'pass', 'Missing audited product CLI')
     require_identity(supply / CLI, cli)
     system, arch = TARGETS[args.target]
+    bundle_dir = supply / LOADER_BUNDLE
+    bundle_manifest = bundle_dir / 'manifest.json'
+    loader_dir = supply / 'loaders'
+    if bundle_manifest.is_file():
+        loader_bundle_ci.verify(SimpleNamespace(bundle=bundle_dir, target=args.target, report=None,
+                                                source_commit=args.commit))
+        loader_dir = bundle_dir
+        report['loader_bundle'] = identity(bundle_manifest)
     options = SimpleNamespace(expected_os=system, expected_arch=arch, runner_label=args.runner,
-                              timeout=30, loader_dir=supply / 'loaders', loader_manifest=None)
+                              timeout=30, loader_dir=loader_dir, loader_manifest=None)
     measured_host(options, report, output)
     loader = select_loader(options, report)
     if system == 'Linux' and arch == 'aarch64' and report['host']['page_size'] != 65536:
-        path = supply / 'official-arm64' / ARM_LOADER
+        path = (bundle_dir / 'ape-aarch64.official.elf'
+                if bundle_manifest.is_file() and (bundle_dir / 'ape-aarch64.official.elf').is_file()
+                else supply / 'official-arm64' / ARM_LOADER)
         report['loader'] = {**require_identity(path, official_arm_loader()), 'os': system, 'arch': arch,
                             'origin': 'unchanged official cosmocc loader'}
         path.chmod(path.stat().st_mode | 0o111)
