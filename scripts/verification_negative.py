@@ -26,7 +26,17 @@ def execute(plan_path: Path, producer_manifest: Path, output: Path) -> dict:
                   plan_path=plan_path)[0]
 
     raw_root = output / "raw-failure" / "portable_supply"
-    shutil.copytree(producer_manifest.parent, raw_root)
+    raw_root.mkdir(parents=True, exist_ok=True)
+    # Keep the negative evidence artifact small. The SDK executor only consumes
+    # these sealed inputs, while the producer cache is already restored by the
+    # hosted job and must not be duplicated into the receipt bundle.
+    shutil.copy2(producer_manifest, raw_root / "manifest.json")
+    (raw_root / "sdk" / "artifacts").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(producer_manifest.parent / "sdk" / "build.json",
+                 raw_root / "sdk" / "build.json")
+    shutil.copy2(producer_manifest.parent / "sdk" / "artifacts" / "qaplet-host.com",
+                 raw_root / "sdk" / "artifacts" / "qaplet-host.com")
+    shutil.copytree(producer_manifest.parent / "loaders", raw_root / "loaders")
     artifact = raw_root / "sdk" / "artifacts" / "qaplet-host.com"
     data = bytearray(artifact.read_bytes())
     data[-1] ^= 0x01
