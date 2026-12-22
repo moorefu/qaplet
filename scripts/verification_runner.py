@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Execute semantic contracts and emit independently gateable receipts.
+
+The compatibility adapter in this module is deliberately small. It translates
+the contract catalog into existing audited script entry points while the
+catalog migration is completed. Stage names never select an executor.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import platform
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Mapping
+
+from verification_catalog import load_contracts, load_targets
+from verification_model import EvidenceReceipt, SCHEMA_VERSION
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _file_identity(path: Path | None) -> dict[str, Any] | None:
+    if path is None or not path.exists():
+        return None
+    if path.is_dir():
+        entries = []
+        for child in sorted(path.rglob("*")):
+            if child.is_file():
+                entries.append({"file": child.relative_to(path).as_posix(), "sha256": _sha256(child),
+                                "size_bytes": child.stat().st_size})
+        digest = hashlib.sha256(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        return {"path": str(path), "sha256": digest, "file_count": len(entries), "directory": True}
+    return {"path": str(path), "sha256": _sha256(path), "size_bytes": path.stat().st_size}
+
+
+def _manifest_lineage(manifest: str) -> dict[str, Any]:
+    if not manifest:
+        return {}
+    path = Path(manifest)
+    lineage: dict[str, Any] = {"manifest_path": str(path)}
+    if not path.is_file():
+        return lineage
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return lineage
+    for key in ("manifest_sha256", "source_commit", "source_tree", "plan_id", "artifact_kind"):
+        if key in value:
+            lineage[key] = value[key]
+    identity = _file_identity(path)
+    if identity:
+        lineage["manifest_file"] = identity
+    return lineage
+
+
+def _canonical_identity(identity: Mapping[str, Any], root: Path | None) -> dict[str, Any]:
+    result = dict(identity)
+    path = result.get("path")
+    if root is not None and isinstance(path, str):
+        try:
+            result["path"] = Path(path).resolve().relative_to(root.resolve()).as_posix()
+        except (OSError, ValueError):
+            pass
+    return result
+
+
+def _expected_host(target: str) -> tuple[str, str]:
+    spec = load_targets().get(target)
+    if spec is None:
+        raise ValueError("unknown target: " + target)
+    os_name = {"linux": "Linux", "windows": "Windows", "darwin": "Darwin"}.get(spec.os_family, spec.os_family)
+    arch = {"x86_64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}.get(spec.architecture, spec.architecture)
+    return os_name, arch
+
+
+def _path(value: Any, base: Path | None = None) -> Path | None:
+    if not value:
+        return None
+    result = Path(str(value))
+    return result if result.is_absolute() or base is None else base / result
+
+
+def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, producer_manifest: str,
+                    results_dir: Path, context: Mapping[str, Any]) -> tuple[list[str], Path, list[Path], dict[str, Any]]:
+    script = str(config.get("script", ""))
+    operation = str(config.get("operation", ""))
+    if not script or not operation:
+        raise ValueError("contract has no compatibility script and operation: " + contract_id)
+    manifest_path = Path(producer_manifest) if producer_manifest else None
+    supply = manifest_path.parent if manifest_path else None
+    build_report = _path(context.get("build_report", config.get("build_report")), supply)
+    artifact = _path(context.get("artifact", config.get("artifact")), supply)
+    artifact_dir = _path(context.get("artifact_dir", config.get("artifact_dir")), supply)
+    loader_dir = _path(context.get("loader_dir", config.get("loader_dir")), supply)
+    report = results_dir / "_executions" / (contract_id.replace(".", "_") + ".json")
+    output_dir = results_dir / "_executions" / (contract_id.replace(".", "_") + "-output")
+    expected_os, expected_arch = _expected_host(target)
+    command = [sys.executable, str(ROOT / script), operation]
+
+    if script == "scripts/verification_plan.py":
+        command += ["--plan", str(context["plan_path"]), "--report", str(report)]
+    elif script == "scripts/input_lock.py":
+        command += ["--report", str(report)]
+    else:
+        if build_report:
+            command += ["--build-report", str(build_report)]
+        if artifact:
+            command += ["--artifact", str(artifact)]
+        if artifact_dir:
+            command += ["--artifact-dir", str(artifact_dir)]
+        if loader_dir:
+            command += ["--loader-dir", str(loader_dir)]
+        command += ["--expected-os", expected_os, "--expected-arch", expected_arch,
+                    "--runner-label", str(context.get("runner_label", "semantic-runner")),
+                    "--report", str(report)]
+        if script in {"scripts/sdk.py", "scripts/m2_process.py", "scripts/m2_stdio.py"}:
+            command += ["--output-dir", str(output_dir)]
+
+    inputs = [item for item in (_file_identity(path) for path in (build_report, artifact, artifact_dir, loader_dir, manifest_path)) if item]
+    canonical_inputs = [_canonical_identity(item, supply) for item in inputs]
+    input_body = {"contract_id": contract_id, "target": target,
+                  "executor": {"script": script, "operation": operation}, "inputs": canonical_inputs}
+    input_digest = hashlib.sha256(json.dumps(input_body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return command, report, [path for path in (build_report, artifact, artifact_dir, loader_dir) if path], {
+        "input_digest": input_digest, "inputs": inputs, "canonical_inputs": canonical_inputs,
+        "manifest": _manifest_lineage(producer_manifest),
+    }
+
+
+def _report_status(path: Path, returncode: int) -> tuple[str, str, dict[str, str]]:
+    if not path.is_file():
+        return "fail", "executor did not produce a report", {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        return "fail", "executor report is not valid JSON: " + str(error), {}
+    raw = str(value.get("status", "not_run"))
+    if returncode == 0 and (raw == "pass" or "status" not in value):
+        status = "pass"
+    elif raw in {"blocked", "not_run", "not_applicable"}:
+        status = raw
+    else:
+        status = "fail"
+    cases = {str(item.get("case_id", index)): str(item.get("status", status))
+             for index, item in enumerate(value.get("cases", [])) if isinstance(item, Mapping)}
+    return status, str(value.get("reason", raw)), cases
+
+
+def _execute(contract_id: str, contract: Any, target: str, producer_manifest: str, results_dir: Path,
+             context: Mapping[str, Any]) -> tuple[str, str, tuple[str, ...], str, dict[str, Any], dict[str, str]]:
+    try:
+        command, report, required_paths, metadata = _compat_context(contract_id, contract.compatibility, target,
+                                                                     producer_manifest, results_dir, context)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return "blocked", str(error), (), "", {}, {}
+    missing = [str(path) for path in required_paths if not path.exists()]
+    if missing:
+        return "blocked", "required producer input is missing: " + ", ".join(missing), tuple(command), metadata["input_digest"], metadata["manifest"], {}
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.parent.joinpath("command.json").write_text(json.dumps(command, indent=2) + "\n", encoding="utf-8")
+    try:
+        completed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=False)
+    except OSError as error:
+        return "blocked", "executor could not start: " + str(error), tuple(command), metadata["input_digest"], metadata["manifest"], {}
+    status, reason, cases = _report_status(report, completed.returncode)
+    if completed.stdout:
+        report.with_name(report.stem + ".stdout.log").write_text(completed.stdout, encoding="utf-8")
+    if completed.stderr:
+        report.with_name(report.stem + ".stderr.log").write_text(completed.stderr, encoding="utf-8")
+    lineage = dict(metadata["manifest"])
+    lineage["consumed_inputs"] = metadata["canonical_inputs"]
+    return status, reason, tuple(command), metadata["input_digest"], lineage, cases
+
+
+def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_dir: Path,
+        source_commit: str = "", producer_manifest: str = "", dry_run: bool = False,
+        execute: bool = False, context: Mapping[str, Any] | None = None,
+        plan_path: Path | None = None) -> list[dict[str, Any]]:
+    contracts = load_contracts()
+    if target not in plan.get("targets", []):
+        raise ValueError("target is not selected by plan: " + target)
+    intent = str(plan.get("delivery_intent", "developer_feedback"))
+    workload_id = str((plan.get("workloads") or [""])[0])
+    context = dict(context or {})
+    if plan_path:
+        context["plan_path"] = str(plan_path)
+    results = []
+    for contract_id in contract_ids:
+        contract = contracts.get(contract_id)
+        if contract is None:
+            raise ValueError("unknown contract: " + contract_id)
+        applicability = contract.applicability(target)
+        command: tuple[str, ...] = ()
+        input_digest = ""
+        lineage = _manifest_lineage(producer_manifest)
+        cases: dict[str, str] = {}
+        if applicability is None:
+            status, conclusion = "not_applicable", "contract not applicable to target"
+        elif dry_run:
+            status, conclusion = "not_selected", "preview requested; no product command executed"
+        elif not execute:
+            status, conclusion = "not_run", "execution was not enabled"
+        elif not contract.compatibility:
+            status, conclusion = "blocked", "contract has no migrated real executor"
+        else:
+            status, conclusion, command, input_digest, lineage, cases = _execute(
+                contract_id, contract, target, producer_manifest, results_dir, context)
+        host = {"os": platform.system(), "arch": platform.machine(), "target": target}
+        try:
+            expected_os, expected_arch = _expected_host(target)
+            host.update({"expected_os": expected_os, "expected_arch": expected_arch})
+        except ValueError:
+            pass
+        receipt = EvidenceReceipt(contract_id=contract_id, delivery_intent=intent, target=target,
+                                  source_commit=source_commit or str(plan.get("source", {}).get("commit", "")),
+                                  producer_manifest=producer_manifest, executor=contract.executor,
+                                  cases=cases, host=host, status=status, conclusion=conclusion,
+                                  command=command, input_digest=input_digest,
+                                  artifact_lineage=lineage, workload_id=workload_id).to_dict()
+        results.append(receipt)
+        path = results_dir / (target + "-" + contract_id.replace(".", "_") + ".json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return results
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=("run", "build-consumers", "list"))
+    parser.add_argument("--plan", type=Path)
+    parser.add_argument("--target")
+    parser.add_argument("--contracts", default="")
+    parser.add_argument("--results-dir", type=Path)
+    parser.add_argument("--source-commit", default="")
+    parser.add_argument("--producer-manifest", default="")
+    parser.add_argument("--build-report", type=Path)
+    parser.add_argument("--artifact", type=Path)
+    parser.add_argument("--artifact-dir", type=Path)
+    parser.add_argument("--loader-dir", type=Path)
+    parser.add_argument("--runner-label", default="semantic-runner")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--report", type=Path)
+    args = parser.parse_args()
+    try:
+        if args.operation == "list":
+            result = {"schema_version": SCHEMA_VERSION, "contracts": [contract.to_dict() for contract in load_contracts().values()]}
+        else:
+            if not args.plan or not args.target or not args.results_dir:
+                raise ValueError(args.operation + " requires --plan, --target and --results-dir")
+            with args.plan.open(encoding="utf-8") as stream:
+                plan = json.load(stream)
+            ids = [item.strip() for item in args.contracts.split(",") if item.strip()] or [item["id"] for item in plan.get("contracts", [])]
+            context = {key: value for key, value in {"build_report": args.build_report, "artifact": args.artifact,
+                                                      "artifact_dir": args.artifact_dir, "loader_dir": args.loader_dir,
+                                                      "runner_label": args.runner_label}.items() if value is not None}
+            result = {"schema_version": SCHEMA_VERSION, "plan_id": plan.get("plan_id"), "target": args.target,
+                      "receipts": run(plan, args.target, ids, args.results_dir, args.source_commit,
+                                      args.producer_manifest, args.dry_run, args.execute, context, args.plan)}
+        if args.report:
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+            args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        receipts = result.get("receipts")
+        failures = [item for item in (receipts or []) if item.get("status") not in {"pass", "not_applicable"}]
+        status = "fail" if failures else "pass"
+        print(json.dumps({"status": status, "count": len(result.get("receipts", result.get("contracts", []))),
+                          "failures": len(failures)}))
+        return 1 if failures else 0
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        print(json.dumps({"status": "fail", "reason": str(error)}))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

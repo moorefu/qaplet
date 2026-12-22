@@ -146,7 +146,7 @@ def classify(paths):
     return rank, scopes, sorted(set(reasons)), windows_only
 
 
-def plan(args):
+def _legacy_plan(args):
     event = read_json(args.event_json)
     paths = changed_paths(args, event)
     sensitive = [path for path in paths if not path.startswith(("docs/", ".scratch/")) and path not in ("README.md", "GLOSSARY.md", "LICENSE", "AGENTS.md")]
@@ -164,7 +164,11 @@ def plan(args):
     elif name == "push":
         pass
     elif name == "workflow_dispatch":
-        requested = event.get("inputs", {}).get("tier", "cross")
+        inputs = event.get("inputs", {})
+        requested = inputs.get("tier")
+        if requested is None:
+            requested = {"developer_feedback": "fast", "integration": "cross", "qualification": "full",
+                         "release_candidate": "full"}.get(inputs.get("delivery_intent"), "cross")
         require(requested in ("fast", "cross", "full"), "Manual tier must be fast, cross or full")
         tier = max((tier, requested), key=("fast", "cross", "full").index)
         reason = "explicit replay (cannot lower known change risk)"
@@ -197,6 +201,18 @@ def plan(args):
             "native_matrix": {"include": matrix}, "contracts": contracts,
             "release_ready": False, "execution_status": "not_run",
             "cache_key": "locked-inputs-v1-" + identity(ROOT / "toolchains/qaplet.lock.json")["sha256"]}
+
+
+def plan(args):
+    """Compatibility adapter that preserves legacy transport fields.
+
+    New selection logic lives in ``verification_plan``.  The old fields are
+    retained only so existing workflows and archive readers can consume a
+    plan during the migration window.
+    """
+    legacy = _legacy_plan(args)
+    from verification_plan import enrich_legacy_plan
+    return enrich_legacy_plan(legacy)
 
 
 def check_workflow(workflow):

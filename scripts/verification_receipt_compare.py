@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Compare semantic receipts from two hosts without comparing host paths."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+from verification_model import SCHEMA_VERSION
+
+
+def _receipts(root: Path) -> dict[str, dict[str, Any]]:
+    result = {}
+    for path in sorted(root.glob("linux-x64-*.json")):
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if value.get("schema_version") == SCHEMA_VERSION and value.get("contract_id"):
+            result[str(value["contract_id"])] = value
+    return result
+
+
+def _consumed_inputs(receipt: dict[str, Any]) -> dict[str, tuple[str, int | None, bool]]:
+    result = {}
+    for item in receipt.get("artifact_lineage", {}).get("consumed_inputs", []):
+        path = str(item.get("path", ""))
+        result[path] = (str(item.get("sha256", "")), item.get("size_bytes"), bool(item.get("directory", False)))
+    return result
+
+
+def _without_manifest(inputs: dict[str, tuple[str, int | None, bool]]) -> dict[str, tuple[str, int | None, bool]]:
+    """Return product inputs while ignoring the manifest's own file identity.
+
+    A manifest can differ because an archive or build records host metadata while
+    the consumed product artifacts remain identical.  The manifest itself is
+    still reported as a difference, but it does not turn that case into a
+    product-result mismatch on its own.
+    """
+    return {path: identity for path, identity in inputs.items()
+            if Path(path).name != "manifest.json"}
+
+
+def _classify(checks: dict[str, bool], left: dict[str, Any] | None,
+              right: dict[str, Any] | None) -> tuple[str, list[str]]:
+    if not checks["present_on_both"]:
+        return "mismatch", ["missing_receipt"]
+    semantic_checks = ("status", "result_cases", "source_commit", "workload")
+    if not all(checks[name] for name in semantic_checks):
+        reasons = [name for name in semantic_checks if not checks[name]]
+        return "mismatch", reasons
+    left_inputs = _consumed_inputs(left or {})
+    right_inputs = _consumed_inputs(right or {})
+    if _without_manifest(left_inputs) != _without_manifest(right_inputs):
+        return "mismatch", ["consumed_artifact_digest"]
+    if all(checks.values()):
+        return "reproducible_equal", []
+    reasons = [name for name, value in checks.items() if not value and name != "present_on_both"]
+    return "semantically_equivalent", reasons or ["host_path_or_command_ignored"]
+
+
+def compare(left: Path, right: Path) -> dict[str, Any]:
+    left_receipts, right_receipts = _receipts(left), _receipts(right)
+    contracts = sorted(set(left_receipts) | set(right_receipts))
+    rows = []
+    for contract_id in contracts:
+        a, b = left_receipts.get(contract_id), right_receipts.get(contract_id)
+        checks = {
+            "present_on_both": a is not None and b is not None,
+            "status": bool(a and b and a.get("status") == b.get("status")),
+            "result_cases": bool(a and b and a.get("cases") == b.get("cases")),
+            "input_digest": bool(a and b and a.get("input_digest") == b.get("input_digest")),
+            "manifest_body_digest": bool(a and b and a.get("artifact_lineage", {}).get("manifest_sha256") ==
+                                          b.get("artifact_lineage", {}).get("manifest_sha256")),
+            "manifest_file_digest": bool(a and b and a.get("artifact_lineage", {}).get("manifest_file", {}).get("sha256") ==
+                                          b.get("artifact_lineage", {}).get("manifest_file", {}).get("sha256")),
+            "consumed_input_digests": bool(a and b and _consumed_inputs(a) == _consumed_inputs(b)),
+            "source_commit": bool(a and b and a.get("source_commit") == b.get("source_commit")),
+            "workload": bool(a and b and a.get("workload_id") == b.get("workload_id")),
+        }
+        classification, reasons = _classify(checks, a, b)
+        rows.append({"contract_id": contract_id, "checks": checks,
+                     "classification": classification, "reasons": reasons,
+                     "match": classification != "mismatch"})
+    classifications = [row["classification"] for row in rows]
+    if any(value == "mismatch" for value in classifications):
+        overall = "mismatch"
+    elif any(value == "semantically_equivalent" for value in classifications):
+        overall = "semantically_equivalent"
+    else:
+        overall = "reproducible_equal" if rows else "mismatch"
+    return {"schema_version": 1, "left": str(left), "right": str(right),
+            "classification": overall, "all_match": overall == "reproducible_equal",
+            "contracts": rows}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--left", type=Path, required=True)
+    parser.add_argument("--right", type=Path, required=True)
+    parser.add_argument("--report", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        result = compare(args.left, args.right)
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(json.dumps({"status": "pass" if result["classification"] != "mismatch" else "fail",
+                          "classification": result["classification"],
+                          "contracts": len(result["contracts"])}))
+        return 0 if result["classification"] != "mismatch" else 1
+    except (OSError, ValueError, TypeError, json.JSONDecodeError) as error:
+        print(json.dumps({"status": "fail", "reason": str(error)}))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

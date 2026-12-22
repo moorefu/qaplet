@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Create semantic verification plans and target/contract matrices.
+
+This module is the current planning seam.  ``ci_tiers.py`` calls
+``enrich_legacy_plan`` so existing callers keep their transport fields while
+new workflows can consume this module without milestone or boolean fields.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping
+
+from verification_catalog import load_contracts, load_policies, load_targets, load_workloads, validate_catalog
+from verification_model import ContractSelection, SCHEMA_VERSION, VerificationPlan
+
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNNERS = {"linux-x64": "ubuntu-24.04", "win-x64": "windows-2022", "darwin-x64": "macos-15-intel",
+           "darwin-arm64": "macos-15", "linux-arm64": "ubuntu-24.04-arm"}
+
+
+def _git(*args: str) -> str:
+    try:
+        return subprocess.check_output(["git", *args], cwd=ROOT, text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+
+
+def _change_scopes(paths: list[str]) -> tuple[str, ...]:
+    if not paths:
+        return ("unknown",)
+    scopes: set[str] = set()
+    for path in paths:
+        normalized = path.replace("\\", "/")
+        if normalized.startswith(("docs/", ".scratch/")) or normalized in {"README.md", "GLOSSARY.md", "LICENSE", "AGENTS.md"}:
+            scopes.add("docs")
+        elif normalized.startswith(("src/", "include/", "types/")):
+            scopes.add("runtime")
+        elif normalized.startswith(("toolchains/", "third_party/", "patches/")):
+            scopes.add("toolchain")
+        elif normalized.startswith(("apps/", "examples/", "tests/fixtures/")) and "package" in normalized.lower():
+            scopes.add("packaging")
+        elif normalized.startswith(("release/", ".github/release")):
+            scopes.add("release")
+        elif normalized.startswith(("tests/native/", "guests/", "apps/svc/")):
+            scopes.add("platform")
+        elif normalized.startswith(("scripts/", "tests/", ".github/", "Makefile", "GNUmakefile")):
+            scopes.add("platform")
+        else:
+            scopes.add("unknown")
+    return tuple(sorted(scopes))
+
+
+def _intent_and_level(tier: str, event: str, ref: str) -> tuple[str, str, str, str]:
+    if (event == "push" and ref.startswith("refs/tags/")) or event == "schedule":
+        return "qualification", "qualification", "consume", "qualification_gate"
+    values = {
+        "fast": ("developer_feedback", "smoke", "consume", "feedback"),
+        "cross": ("integration", "targeted", "consume", "integration_gate"),
+        "full": ("qualification", "qualification", "consume", "qualification_gate"),
+    }
+    try:
+        return values[tier]
+    except KeyError as error:
+        raise ValueError("unsupported legacy tier: " + str(tier)) from error
+
+
+def _selected_contracts(paths: list[str], intent: str, level: str) -> tuple[ContractSelection, ...]:
+    contracts = load_contracts()
+    ids = ["planner.plan_generation", "input.lock_integrity"]
+    changed = " ".join(paths).lower()
+    if level != "smoke" or any(path.startswith(("src/", "include/", "scripts/", "tests/", ".github/")) for path in paths):
+        ids.extend(["runtime.startup", "sdk.public_abi", "packaging.sdk_external",
+                    "runtime.resource_failure", "process.child_lifecycle", "host.stdio_borrowing",
+                    "host.socket_wake"])
+    if any(token in changed for token in ("path", "file", "url", "filesystem")):
+        ids.append("filesystem.path_resolution")
+    if any(token in changed for token in ("process", "stdio", "tty", "signal", "svc")):
+        ids.append("process.child_lifecycle")
+    if any(token in changed for token in ("sdk", "include/", "types/")):
+        ids.append("sdk.public_abi")
+    if any(token in changed for token in ("package", "qjb", "release")):
+        ids.append("packaging.release_manifest")
+    if any(token in changed for token in ("socket", "waker", "native_io")):
+        ids.append("host.socket_wake")
+    if level in {"qualification", "release"}:
+        ids = [contract_id for contract_id in contracts if contract_id != "evidence.aggregation"]
+    selected = []
+    for contract_id in dict.fromkeys(ids):
+        if contract_id not in contracts:
+            raise ValueError("planner selected unknown contract: " + contract_id)
+        selected.append(ContractSelection(contract_id, True, "selected by semantic scope"))
+    return tuple(selected)
+
+
+def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
+    validate_catalog()
+    paths = list(legacy.get("changed_paths", []))
+    event = str(legacy.get("event", ""))
+    ref = str(legacy.get("ref", ""))
+    tier = str(legacy.get("tier", "fast"))
+    intent, level, execution_mode, evidence_policy = _intent_and_level(tier, event, ref)
+    scopes = _change_scopes(paths)
+    contracts = _selected_contracts(paths, intent, level)
+    policies = load_policies()
+    if level == "smoke":
+        targets = tuple(policies["ordinary_push_targets"])
+    elif level in {"targeted", "standard"}:
+        targets = tuple(policies["integration_targets"])
+    else:
+        targets = tuple(policies["qualification_targets"])
+    if intent == "release_candidate":
+        execution_mode = "assemble"
+    workload = {"smoke": "feedback_short", "targeted": "integration_standard", "standard": "integration_standard",
+                "qualification": "qualification_standard", "release": "release_smoke"}[level]
+    artifacts = ["portable_supply", "native_consumer"]
+    if level == "qualification":
+        artifacts += ["guest_payload", "evidence_bundle"]
+    if intent in {"release_candidate", "publish"}:
+        artifacts += ["release_candidate"]
+    pending = []
+    if evidence_policy in {"integration_gate", "qualification_gate"}:
+        pending.append("qualification_gate")
+    if evidence_policy == "release_gate":
+        pending.append("publish_gate")
+    source = {"commit": legacy.get("commit") or os.environ.get("GITHUB_SHA") or _git("rev-parse", "HEAD"),
+              "tree": _git("rev-parse", "HEAD^{tree}")}
+    body = {"schema_version": SCHEMA_VERSION, "source": source, "change_scope": list(scopes),
+            "delivery_intent": intent, "verification_level": level, "execution_mode": execution_mode,
+            "contracts": [item.to_dict() for item in contracts], "targets": list(targets),
+            "workloads": [workload], "artifacts": artifacts, "pending_requirements": pending,
+            "execution_status": "planned", "release_ready": False}
+    plan_id = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    result = VerificationPlan(SCHEMA_VERSION, plan_id, source, scopes, intent, level, execution_mode,
+                              contracts, targets, (workload,), tuple(artifacts), tuple(pending), "planned", False,
+                              {"legacy_tier": tier, "evidence_policy": evidence_policy}).to_dict()
+    return result
+
+
+def enrich_legacy_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
+    """Attach the semantic object to a legacy plan without changing old fields."""
+    result = dict(legacy)
+    semantic = build_semantic_plan(legacy)
+    result["semantic_plan"] = semantic
+    for key in ("change_scope", "delivery_intent", "verification_level", "execution_mode", "selected_contracts",
+                "selected_targets", "selected_workloads", "artifacts", "pending_requirements"):
+        source_key = {"selected_contracts": "contracts", "selected_targets": "targets", "selected_workloads": "workloads"}.get(key, key)
+        value = semantic[source_key]
+        result[key] = [item["id"] for item in value] if key == "selected_contracts" else value
+    return result
+
+
+def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
+    targets = load_targets()
+    contracts = load_contracts()
+    rows = []
+    for target_id in plan.get("targets", []):
+        if target_id not in targets:
+            raise ValueError("unknown target in plan: " + target_id)
+        applicable = []
+        for selection in plan.get("contracts", []):
+            contract = contracts.get(selection["id"] if isinstance(selection, Mapping) else selection.id)
+            if contract and contract.applicability(target_id) is not None:
+                applicable.append(contract.id)
+        rows.append({"target": target_id, "runner": RUNNERS[target_id], "contracts": applicable,
+                     "workloads": list(plan.get("workloads", []))})
+    return {"schema_version": SCHEMA_VERSION, "plan_id": plan.get("plan_id"), "include": rows}
+
+
+def _legacy_args(args: argparse.Namespace) -> argparse.Namespace:
+    return argparse.Namespace(event_name=args.event_name, event_json=args.event_json, changed_paths=args.changed_paths,
+                              ref=args.ref)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=("plan", "matrix"))
+    parser.add_argument("--event-name")
+    parser.add_argument("--event-json", type=Path)
+    parser.add_argument("--changed-paths", type=Path)
+    parser.add_argument("--ref", default="")
+    parser.add_argument("--plan", type=Path)
+    parser.add_argument("--github-output", type=Path)
+    parser.add_argument("--report", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        if args.operation == "plan":
+            if not args.event_name or not args.event_json:
+                raise ValueError("semantic plan requires event name and payload")
+            from ci_tiers import _legacy_plan
+            result = build_semantic_plan(_legacy_plan(_legacy_args(args)))
+            if args.github_output:
+                with args.github_output.open("a", encoding="utf-8") as stream:
+                    stream.write("plan_id=" + result["plan_id"] + "\n")
+                    stream.write("targets=" + json.dumps(result["targets"], separators=(",", ":")) + "\n")
+                    stream.write("contracts=" + json.dumps([item["id"] for item in result["contracts"]], separators=(",", ":")) + "\n")
+                    stream.write("needs_producer=" + ("false" if result["change_scope"] == ["docs"] else "true") + "\n")
+        else:
+            if not args.plan:
+                raise ValueError("matrix requires --plan")
+            with args.plan.open(encoding="utf-8") as stream:
+                result = matrix(json.load(stream))
+            if args.github_output:
+                with args.github_output.open("a", encoding="utf-8") as stream:
+                    stream.write("matrix=" + json.dumps(result["include"], separators=(",", ":")) + "\n")
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(json.dumps({"status": "pass", "plan_id": result.get("plan_id")}))
+        return 0
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        result = {"status": "fail", "reason": str(error), "schema_version": SCHEMA_VERSION}
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(result))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

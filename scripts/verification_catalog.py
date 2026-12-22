@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Load and query the semantic verification catalog."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Iterable, Mapping, Optional
+
+from verification_model import ContractSpec, TargetSpec, WorkloadSpec
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CATALOG_DIR = Path(__file__).resolve().parent / "catalog"
+
+
+def _read(name: str) -> Mapping:
+    path = CATALOG_DIR / name
+    with path.open(encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+def load_targets() -> dict[str, TargetSpec]:
+    return {item.id: item for item in (TargetSpec.from_dict(value) for value in _read("targets.json")["targets"])}
+
+
+def load_workloads() -> dict[str, WorkloadSpec]:
+    return {item.id: item for item in (WorkloadSpec.from_dict(value) for value in _read("workloads.json")["workloads"])}
+
+
+def load_contracts() -> dict[str, ContractSpec]:
+    return {item.id: item for item in (ContractSpec.from_dict(value) for value in _read("contracts.json")["contracts"])}
+
+
+def load_policies() -> Mapping:
+    return _read("policies.json")
+
+
+def validate_catalog() -> None:
+    targets = load_targets()
+    workloads = load_workloads()
+    contracts = load_contracts()
+    policies = load_policies()
+    for contract in contracts.values():
+        missing_targets = set(contract.targets) - set(targets)
+        if missing_targets:
+            raise ValueError(contract.id + " references unknown targets: " + ", ".join(sorted(missing_targets)))
+        missing_workloads = set(contract.workloads.values()) - set(workloads)
+        if missing_workloads:
+            raise ValueError(contract.id + " references unknown workloads: " + ", ".join(sorted(missing_workloads)))
+        if not contract.executor:
+            raise ValueError(contract.id + " must declare an executor")
+    for key in ("ordinary_push_targets", "integration_targets", "qualification_targets"):
+        unknown = set(policies[key]) - set(targets)
+        if unknown:
+            raise ValueError(key + " references unknown targets: " + ", ".join(sorted(unknown)))
+
+
+def applicable_contracts(contract_ids: Iterable[str], target_id: str, required_only: bool = False) -> list[ContractSpec]:
+    contracts = load_contracts()
+    result = []
+    for contract_id in contract_ids:
+        contract = contracts.get(contract_id)
+        if contract is None:
+            raise ValueError("unknown contract: " + contract_id)
+        if contract.applicability(target_id) is not None:
+            result.append(contract)
+        elif required_only:
+            raise ValueError(contract_id + " is required but not applicable to " + target_id)
+    return result
+
+
+def find_contract(contract_id_or_alias: str) -> ContractSpec:
+    contracts = load_contracts()
+    if contract_id_or_alias in contracts:
+        return contracts[contract_id_or_alias]
+    for contract in contracts.values():
+        if contract_id_or_alias in contract.historical_aliases:
+            return contract
+    raise ValueError("unknown contract or historical alias: " + contract_id_or_alias)
+
+
+def target_ids_for_level(level: str) -> tuple[str, ...]:
+    policies = load_policies()
+    key = {"smoke": "ordinary_push_targets", "targeted": "integration_targets", "standard": "integration_targets",
+           "qualification": "qualification_targets", "release": "integration_targets"}.get(level)
+    if key is None:
+        raise ValueError("unknown verification level: " + level)
+    return tuple(policies[key])

@@ -28,6 +28,14 @@ M3.2 已完成[开发基线 C 的验收](reviews/qaplet-m32-full-validation.md)�
 | CI证据 | `python3 scripts/ci_evidence.py --help`，显式fetch、离线verify、typed summary |
 | 证据保存与迁移 | `scripts/evidence_store.py`、`scripts/evidence_selection.py`；[容量、归档与路径派生](development/evidence.md#证据保存与路径派生) |
 
+### 语义验证入口
+
+新的 CI 计划使用 `scripts/verification_plan.py`，合同、目标和负载来自
+`scripts/catalog/`。普通开发反馈只选择 Linux x64，跨平台和资格目标由目录适用性生成。
+公共供件由 `scripts/verification_producer.py` 生成 `portable_supply` manifest，结果由
+`scripts/verification_evidence.py` 聚合。`scripts/ci_tiers.py` 继续提供旧 CLI 字段的兼容适配，
+新代码不应读取 `run_full`、`run_cross` 或阶段布尔字段。
+
 `make check` 仍为原入口：CI合同、普通回归和真实系统C bootstrap；完整Core判定由显式consumer证据入口签发。CLI `--help` 是参数的权威列表。
 
 ## 按任务查阅
