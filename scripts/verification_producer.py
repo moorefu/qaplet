@@ -41,7 +41,11 @@ def build(plan: dict[str, Any], output_dir: Path, files: list[Path] | None = Non
         if not path.is_file():
             raise ValueError("producer input is not a file: " + str(path))
         sha256, size = _sha256(path)
-        entries.append({"name": path.name, "sha256": sha256, "size_bytes": size})
+        try:
+            name = path.resolve().relative_to(output_dir.resolve()).as_posix()
+        except ValueError:
+            name = path.name
+        entries.append({"name": name, "sha256": sha256, "size_bytes": size})
     manifest_body = {"schema_version": 1, "artifact_kind": "portable_supply",
                      "source_commit": plan.get("source", {}).get("commit", os.environ.get("GITHUB_SHA", "")),
                      "source_tree": plan.get("source", {}).get("tree", ""),
