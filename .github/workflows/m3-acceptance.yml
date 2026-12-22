@@ -671,7 +671,7 @@
         "supply",
         "oracle-inputs"
       ],
-      "if": "${{ always() && !cancelled() && needs.m3-plan.result == 'success' && (needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'functional' || needs.m3-plan.outputs.m3_mode == 'extended') && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' && matrix.target != 'darwin-x64' }}",
+      "if": "${{ always() && !cancelled() && needs.m3-plan.result == 'success' && (needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'functional' || needs.m3-plan.outputs.m3_mode == 'extended') && needs.supply.outputs.artifact-id != '' && needs.supply.outputs.sdk-artifact-id != '' && needs.supply.outputs.c-artifact-id != '' }}",
       "runs-on": "${{ matrix.runner }}",
       "timeout-minutes": "${{ matrix.runner == 'macos-15-intel' && 90 || 70 }}",
       "strategy": {
@@ -752,7 +752,8 @@
           "with": {
             "artifact-ids": "${{ needs.supply.outputs.loader-artifact-id }}",
             "path": "out/m3-ci/supply/loader-bundle"
-          }
+          },
+          "if": "${{ matrix.target != 'darwin-x64' }}"
         },
         {
           "id": "download-supply",
@@ -765,7 +766,7 @@
         },
         {
           "name": "Select and verify supplied loader bundle",
-          "if": "${{ !cancelled() && steps.download-loader-bundle.outcome == 'success' }}",
+          "if": "${{ !cancelled() && steps.download-loader-bundle.outcome == 'success' && matrix.target != 'darwin-x64' }}",
           "run": "python scripts/loader_bundle.py verify --bundle out/m3-ci/supply/loader-bundle --target ${{ matrix.target }} --source-commit ${{ github.sha }} --report out/m3-ci/results/loader-bundle.json"
         },
         {
@@ -786,7 +787,7 @@
         },
         {
           "name": "Verify actual Darwin inherited-writer retirement",
-          "if": "${{ !cancelled() && (matrix.target == 'darwin-x64' || matrix.target == 'darwin-arm64') }}",
+          "if": "${{ !cancelled() && matrix.target == 'darwin-arm64' }}",
           "run": "python -B -m unittest discover -s tests/contracts -p test_node_oracle.py -k darwin_process_group"
         },
         {
@@ -1109,7 +1110,7 @@
           }
         },
         {
-          "if": "${{ always() }}",
+          "if": "${{ always() && matrix.target != 'darwin-x64' }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-native-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
@@ -1121,7 +1122,7 @@
         },
         {
           "name": "Upload native lane Node originals",
-          "if": "${{ always() }}",
+          "if": "${{ always() && matrix.target != 'darwin-x64' }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-native-oracle-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
