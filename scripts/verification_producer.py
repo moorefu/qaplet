@@ -137,7 +137,10 @@ def _input_summary(output_dir: Path, plan: dict[str, Any]) -> dict[str, Any]:
     ]
     ape_source = ape_report.get("source") or {}
     ape_files = [
-        {key: item.get(key) for key in ("path", "sha256", "size_bytes", "git_blob_sha1")}
+        {
+            key: (_path_token(str(item.get(key, "")), root) if key == "path" else item.get(key))
+            for key in ("path", "sha256", "size_bytes", "git_blob_sha1")
+        }
         for item in ape_source.get("files", []) if isinstance(item, dict)
     ]
     loader_acquisition = loaders_report.get("acquisition") or {}
