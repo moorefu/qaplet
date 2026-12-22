@@ -392,7 +392,12 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
             "Unexpected pull_request_previous_merge")
     supplies, workflow_sha, lock_uploaded = workflow_roles(repo, source_commit)
     suffix = f"-{source_commit}-{provider['attempt']}"
-    pairs = {target: tuple(f"m3-native-{part}{target}{suffix}" for part in ("", "oracle-")) for target in TARGETS}
+    selected_targets = tuple(selected.get("native_targets", TARGETS.keys()))
+    require(selected_targets and all(target in TARGETS for target in selected_targets) and
+            len(set(selected_targets)) == len(selected_targets),
+            "Native provider selection has an invalid execution target set")
+    pairs = {target: tuple(f"m3-native-{part}{target}{suffix}" for part in ("", "oracle-"))
+             for target in selected_targets}
     supply_names = tuple(role + suffix for role in supplies)
     names = {name for pair in pairs.values() for name in pair} | set(supply_names)
     selected_names = {item["name"] for item in artifacts}
@@ -472,6 +477,7 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
     scope = "m3-local-useful-cli-provider-supplies" if local_useful_cli_only else "m3-native-provider-originals"
     return {"schema_version": 1, "scope": scope, "status": "verified",
             "provider": provider, "provider_catalog": catalog_identity, "selection": selection_identity,
+            "native_targets": list(selected_targets),
             **events,
             "workflow": {"path": WORKFLOW, "sha256": workflow_sha, "oracle_lock_uploaded": lock_uploaded},
             "artifact_count": len(verified),

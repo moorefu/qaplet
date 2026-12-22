@@ -339,14 +339,16 @@ def check_native_verdict(path, context, manifest, toolchain):
             and report["product"]["toolchain_archive"] == toolchain
             and verified["status"] == "verified" and verified["selection"] == identity(manifest)
             and len({"pull_request_event", "push_event", "dispatch_event"} & context.keys()) == 1
-            and verified["artifact_count"] == 16 and verified["provider_catalog"] == identity(manifest.parent / "provider-catalog.json")
+            and verified["artifact_count"] == len(SUPPLY_ROLES) + 2 * len(verified.get("native_targets", provider.TARGETS))
+            and verified["provider_catalog"] == identity(manifest.parent / "provider-catalog.json")
             and report["legacy_continuity"]["source"] == context["source_commit"]
             and report["native_evidence"]["status"] == "replayed" and report["native_acceptance"]["status"] == "pass"
             and report["legacy_continuity"]["status"] == "pass",
             "Strict M3 verdict incomplete or unrelated")
     for section in ("native_evidence", "legacy_continuity"):
         rows = report[section]["targets"]
-        require(len(rows) == len(provider.TARGETS) and {row["target"] for row in rows} == set(provider.TARGETS)
+        targets = tuple(verified.get("native_targets", provider.TARGETS))
+        require(len(rows) == len(targets) and {row["target"] for row in rows} == set(targets)
                 and all(row["status"] == "pass" and not row.get("replay_errors") for row in rows),
                 "Incomplete native target coverage")
     return report
@@ -610,7 +612,11 @@ def replay(output, receipt, token, actual, cases, run_actual, mode, phase=None, 
     extended = [item for item in originals if item["name"].startswith("m3-soak-")]
     native_inputs = [item for item in originals if not item["name"].startswith("m3-soak-")]
     manifest = output / "provider.json"
+    execution = (plan or {}).get("native_execution_matrix", {}).get("include", [])
+    native_targets = [row["target"] for row in execution
+                      if row.get("status") == "selected" and row.get("required") is True]
     write_json(manifest, {"schema_version": 1, **context, "provider_catalog": catalog_ref,
+                          "native_targets": native_targets or list(provider.TARGETS),
                           "artifacts": native_inputs}, exclusive=True)
     if phase:
         supplies = originals[:len(SUPPLY_ROLES)]
