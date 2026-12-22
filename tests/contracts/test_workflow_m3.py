@@ -931,7 +931,7 @@ class M3WorkflowContract(unittest.TestCase):
             inputs += (f" && (!contains(needs.m3-plan.outputs.m3_groups, '{group}') || "
                        f"needs.{provider}.outputs.{kind}-artifact-id != '')")
         planned = "${{ always() && !cancelled() && needs.m3-plan.result == 'success' && "
-        self.assertEqual(jobs['native']['if'], planned + f'({native} || {functional} || {extended}) && {supply}' + ' }}')
+        self.assertEqual(jobs['native']['if'], planned + f"({native} || {functional} || {extended}) && {supply} && matrix.target != 'darwin-x64'" + ' }}')
         self.assertEqual(jobs['extended-endurance']['if'], planned +
                          "github.event_name == 'workflow_dispatch' && github.event.inputs.workload == 'native-and-soak' && " +
                          f'{extended} && {supply}' + ' }}')
@@ -1096,6 +1096,7 @@ class M3WorkflowContract(unittest.TestCase):
                             if step.get('with', {}).get('name', '').startswith('m3-ubuntu-failed-')]
         self.assertEqual(failure_upload['if'], '${{ failure() }}')
         native = jobs['native']
+        self.assertIn("matrix.target != 'darwin-x64'", native['if'])
         inventory = m3_ci.catalog()
         self.assertIn(PROMISE_HOOKS, m3_ci.current_ci_suites('linux-x64', inventory))
         for target in ('win-x64', 'darwin-x64', 'darwin-arm64', 'linux-arm64'):
