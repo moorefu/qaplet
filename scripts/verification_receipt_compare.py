@@ -59,6 +59,30 @@ def _classify(checks: dict[str, bool], left: dict[str, Any] | None,
     return "semantically_equivalent", reasons or ["host_path_or_command_ignored"]
 
 
+def _difference_kind(checks: dict[str, bool], classification: str) -> str:
+    """Explain a non-equal comparison without turning every digest into failure.
+
+    Product bytes that differ under the same source commit are recorded as a
+    reproducibility issue. A changed source or workload is an input mismatch,
+    while equal consumed inputs with changed manifest identities indicate
+    archive or environment metadata.
+    """
+    if classification == "reproducible_equal":
+        return "none"
+    if not checks["present_on_both"]:
+        return "missing_receipt"
+    if not checks["status"] or not checks["result_cases"]:
+        return "contract_result_mismatch"
+    if not checks["source_commit"] or not checks["workload"]:
+        return "true_input_mismatch"
+    if not checks["consumed_input_digests"]:
+        return "build_non_reproducible"
+    if (not checks["input_digest"] or not checks["manifest_body_digest"] or
+            not checks["manifest_file_digest"]):
+        return "archive_or_environment_metadata"
+    return "host_metadata_or_command"
+
+
 def compare(left: Path, right: Path) -> dict[str, Any]:
     left_receipts, right_receipts = _receipts(left), _receipts(right)
     contracts = sorted(set(left_receipts) | set(right_receipts))
@@ -81,6 +105,7 @@ def compare(left: Path, right: Path) -> dict[str, Any]:
         classification, reasons = _classify(checks, a, b)
         rows.append({"contract_id": contract_id, "checks": checks,
                      "classification": classification, "reasons": reasons,
+                     "difference_kind": _difference_kind(checks, classification),
                      "match": classification != "mismatch"})
     classifications = [row["classification"] for row in rows]
     if any(value == "mismatch" for value in classifications):

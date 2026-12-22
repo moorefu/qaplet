@@ -48,12 +48,23 @@ The input digest is canonicalized to producer-relative input identities so
 stores `artifact_lineage.consumed_inputs` with SDK/Core/M2 artifact digests and
 the loader directory digest.
 
-The hosted Ubuntu job is now wired in `.github/workflows/ci.yml` with the same
-seven-contract command and an independent gate. A hosted run and WSL/hosted
-digest comparison remain pending until the workflow is available on GitHub.
+The hosted Ubuntu job is wired in `.github/workflows/ci.yml` with the same
+seven-contract command and an independent gate. Run `51048408585` completed the
+producer, all seven real contracts, hosted gate, lineage check and negative
+checks. The downloaded evidence is retained under
+`out/batch2-hosted-run6/`, including `results/linux-x64/`, `gate.json`,
+`lineage.json` and `negative/summary.json`.
+
+The WSL2 comparison reran the same plan and source commit under
+`out/batch2-wsl-hosted-plan/`. `out/batch2-receipt-compare-run6.json` classifies
+the comparison as `mismatch` with `difference_kind=build_non_reproducible` for
+all seven contracts. The contract status, source commit, workload and result
+cases agree, while the consumed producer artifact digests differ. This is
+recorded as a reproducibility/input finding and is not reported as a contract
+result failure.
 
 ## Follow-up
 
-M3 public C lanes remain P2. Oracle, legacy, C9, endurance and soak lanes stay
-qualification-only until their contracts, target matrices and receipts are
-registered.
+M3 public C lanes remain P2 and were not started. Oracle, legacy, C9, endurance
+and soak lanes stay qualification-only until their contracts, target matrices
+and receipts are registered.

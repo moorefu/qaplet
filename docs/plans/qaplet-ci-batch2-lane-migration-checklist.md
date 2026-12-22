@@ -133,8 +133,8 @@
 - [x] M0 基础 lane 的 run 已绑定 producer manifest、command 和 input digest。
 - [x] WSL2 已完成唯一 producer 真实构建，七条 P1 receipt 均通过本地 gate，完整 lineage 检查通过。
 - [x] 缺件、原始报告失败、未选择三类负向测试分别生成 `blocked`、`fail`、`not_selected` receipt。
-- [ ] 至少 runtime、host、SDK、packaging 的真实 receipt 通过 gate。需在 Ubuntu producer/consumer CI 完成一轮实跑后勾选。
-- [ ] hosted receipt 与 WSL receipt 的 input digest、consumed artifact digest 和结果一致。比较命令为 `python scripts/verification_receipt_compare.py --left out/batch2-wsl/results/linux-x64-final --right out/batch2-hosted/results/linux-x64 --report out/batch2-compare.json`。
+- [x] 至少 runtime、host、SDK、packaging 的真实 receipt 通过 hosted Ubuntu gate。run `51048408585` 的 `batch2_hosted` job 生成七条 pass receipt、pass gate 和完整 lineage。
+- [ ] hosted receipt 与 WSL receipt 的 input digest、consumed artifact digest 和结果完全一致。run `51048408585` 的 hosted receipt 与 `out/batch2-wsl-hosted-plan/results/linux-x64` 已比较，结果为 `mismatch`，每条合同的 `difference_kind=build_non_reproducible`。七条合同的 status、source commit、workload 和 result cases 相同，producer artifact digest 不同，因此未将它们标记为可复现一致。
 - [x] receipt 含 command、input、lineage、target facts、workload 和状态。
 - [x] `not_selected` 只由 planner 产生，不能由 runner 伪造通过。
 - [ ] `sdk.py matrix`、`startup.py matrix`、`full-core` 没有新的产品 executor。
