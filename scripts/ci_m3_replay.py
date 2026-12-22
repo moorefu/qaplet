@@ -185,8 +185,8 @@ def required_names(context, mode, plan=None):
     roles = list(SUPPLY_ROLES)
     if mode != "targeted":
         targets = provider.TARGETS
-        if plan is not None:
-            execution = plan.get("native_execution_matrix", {}).get("include", [])
+        if plan is not None and "native_execution_matrix" in plan:
+            execution = plan["native_execution_matrix"].get("include", [])
             targets = tuple(row["target"] for row in execution
                             if row.get("status") == "selected" and row.get("required") is True)
         roles.extend(prefix + target for target in targets
