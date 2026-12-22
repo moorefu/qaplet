@@ -147,7 +147,12 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
         # size.  Trusting loader['path'] here would allow a replay to select a
         # different loader and would make the path contract ineffective.
         official_arm = target == 'linux-arm64' and host['page_size'] != 65536
-        loader_dir = supply / ('official-arm64' if official_arm else 'loaders')
+        if official_arm:
+            loader_dir = supply / 'official-arm64'
+        elif manifest and 'loader-bundle' in record_path(manifest['path']).parts:
+            loader_dir = record_path(manifest['path']).parent
+        else:
+            loader_dir = supply / 'loaders'
         suffix = '.macho' if system == 'Darwin' else '.elf'
         expected = loader_dir / ('ape-' + arch + suffix)
         selected_file(originals, loader, expected)
