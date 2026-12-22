@@ -55,15 +55,17 @@ checks. The downloaded evidence is retained under
 `out/batch2-hosted-run6/`, including `results/linux-x64/`, `gate.json`,
 `lineage.json` and `negative/summary.json`.
 
-The authoritative comparison uses the current-source WSL2 producer receipts
-under `out/batch2-wsl-current/results/linux-x64/` and the hosted receipts under
-`out/batch2-hosted-run7/results/linux-x64/`. The report
-`out/batch2-receipt-compare-current.json` classifies all seven contracts as
-`mismatch` with `difference_kind=build_non_reproducible`. Both sides use source
-commit `935f6346f1ff51de00aaa36d7f1c8cd8741eb3c1`, and the contract status,
-workload and result cases agree. The producer input and consumed artifact
-digests differ, so reproducible equality remains open as a build-input finding
-rather than a contract result failure.
+The latest authoritative comparison uses source commit
+`6639fc8b6024dd7207f29d443bcd0ab9702b5feb`, the same fixed
+`SOURCE_DATE_EPOCH`, WSL2 receipts under
+`out/p15-wsl-epoch/results/linux-x64/` and hosted receipts under
+`out/p15-hosted-epoch/batch2/results/linux-x64/`. The report
+`out/p15-repro/wsl-vs-hosted-epoch.json` classifies all seven contracts as
+`mismatch` with `difference_kind=build_non_reproducible`. Contract status,
+source commit, workload, result cases and lineage checks agree. Producer and
+consumed artifact digests still differ, so reproducible equality remains open
+as a build-input and filesystem/toolchain-output finding rather than a contract
+result failure.
 
 ## Follow-up
 
