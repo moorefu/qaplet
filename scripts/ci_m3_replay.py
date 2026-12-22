@@ -339,7 +339,7 @@ def check_native_verdict(path, context, manifest, toolchain):
             and report["product"]["toolchain_archive"] == toolchain
             and verified["status"] == "verified" and verified["selection"] == identity(manifest)
             and len({"pull_request_event", "push_event", "dispatch_event"} & context.keys()) == 1
-            and verified["artifact_count"] == len(SUPPLY_ROLES) + 2 * len(verified.get("native_targets", provider.TARGETS))
+            and verified["artifact_count"] == len(verified.get("supplies", SUPPLY_ROLES)) + 2 * len(verified.get("native_targets", provider.TARGETS))
             and verified["provider_catalog"] == identity(manifest.parent / "provider-catalog.json")
             and report["legacy_continuity"]["source"] == context["source_commit"]
             and report["native_evidence"]["status"] == "replayed" and report["native_acceptance"]["status"] == "pass"
@@ -599,6 +599,8 @@ def replay(output, receipt, token, actual, cases, run_actual, mode, phase=None, 
     toolchain = provider.checked_identity(archive, InputLock().component("cosmocc")["archive"])
     receipt["stage"] = "catalog"
     names = required_names(context, "targeted" if phase == "guest" else mode, plan)
+    if provider.loader_bundle_declared(ROOT, context["source_commit"]):
+        names.insert(len(SUPPLY_ROLES), provider.LOADER_BUNDLE + f"-{context['source_commit']}-{context['attempt']}")
     if phase == "verify":
         names.append(f"m3-guest-{context['source_commit']}-{context['attempt']}")
     with timed(timings, "catalog"):

@@ -28,6 +28,7 @@ SUPPLIES = ("m3-ubuntu-supply", "m3-ubuntu-sdk", "m3-ubuntu-c-supply")
 INPUTS = ("m3-oracle-inputs", "m3-npm-inputs")
 LOCAL_CLI_SUPPLIES = SUPPLIES[:2] + INPUTS
 TYPESCRIPT = "m3-typescript-inputs"
+LOADER_BUNDLE = "m3-loader-bundle"
 ORACLE_LOCK = "toolchains/node-oracle.lock.json"
 RC_TAG = re.compile(r"refs/tags/(v[^/]*(?:rc|RC)[^/]*)")
 
@@ -91,6 +92,22 @@ def workflow_roles(repository, commit):
                       and step["with"]["name"] == INPUTS[0] + TAIL)
     lock_uploaded = any(path.strip() == ORACLE_LOCK for path in oracle_upload.get("path", "").splitlines())
     return SUPPLIES + required_inputs, hashlib.sha256(raw).hexdigest(), lock_uploaded
+
+
+def loader_bundle_declared(repository, commit):
+    """Return whether the reviewed workflow publishes the strict loader bundle."""
+    try:
+        raw = reviewed_object(repository, "blob", f"{commit}^{{commit}}:{WORKFLOW}",
+                             "Reviewed M3 workflow is absent from local Git")
+        jobs = json.loads(raw)
+    except (OSError, ValueError, TypeError, KeyError, AssertionError, subprocess.TimeoutExpired):
+        return False
+    return any(
+        step.get("uses", "").startswith("actions/upload-artifact@")
+        and step.get("with", {}).get("name") == LOADER_BUNDLE + TAIL
+        for job in jobs.get("jobs", {}).values()
+        for step in job.get("steps", [])
+    )
 
 
 def selected_file(value, base, *, basename=None, allow_missing=False):
@@ -343,7 +360,12 @@ def member_sizes(bundle, files):
 
 
 def stage_supply(role, archive, output):
-    root = output / "m3-ubuntu-supply/sdk" if role == "m3-ubuntu-sdk" else output / role
+    if role == LOADER_BUNDLE:
+        # Native jobs download the bundle into the Ubuntu supply root. Keep the
+        # same layout during replay so recorded loader paths remain meaningful.
+        root = output / "m3-ubuntu-supply/loader-bundle"
+    else:
+        root = output / "m3-ubuntu-supply/sdk" if role == "m3-ubuntu-sdk" else output / role
     path = Path(archive["path"])
     files = unpack(path, root, 8 * 1024**3,
                    portable_names=role in {"m3-ubuntu-supply", "m3-ubuntu-c-supply"})
@@ -398,9 +420,15 @@ def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_on
             "Native provider selection has an invalid execution target set")
     pairs = {target: tuple(f"m3-native-{part}{target}{suffix}" for part in ("", "oracle-"))
              for target in selected_targets}
-    supply_names = tuple(role + suffix for role in supplies)
-    names = {name for pair in pairs.values() for name in pair} | set(supply_names)
     selected_names = {item["name"] for item in artifacts}
+    loader_name = LOADER_BUNDLE + suffix
+    loader_declared = loader_bundle_declared(repo, source_commit)
+    supply_names = tuple(role + suffix for role in supplies)
+    if loader_declared and not local_useful_cli_only:
+        require(loader_name in selected_names,
+                "Reviewed workflow declares loader bundle but provider selection omits " + loader_name)
+        supply_names += (loader_name,)
+    names = {name for pair in pairs.values() for name in pair} | set(supply_names)
     if local_useful_cli_only:
         supply_names = tuple(role + suffix for role in LOCAL_CLI_SUPPLIES)
         require(selected_names in (names, set(supply_names)),
