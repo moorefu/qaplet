@@ -48,6 +48,10 @@ def _classify(checks: dict[str, bool], left: dict[str, Any] | None,
     semantic_checks = ("status", "result_cases", "source_commit", "workload")
     if not all(checks[name] for name in semantic_checks):
         reasons = [name for name in semantic_checks if not checks[name]]
+        reasons.extend(name for name in ("input_digest", "manifest_body_digest",
+                                         "manifest_file_digest") if not checks[name])
+        if not checks["consumed_input_digests"]:
+            reasons.append("consumed_artifact_digest")
         return "mismatch", reasons
     left_inputs = _consumed_inputs(left or {})
     right_inputs = _consumed_inputs(right or {})

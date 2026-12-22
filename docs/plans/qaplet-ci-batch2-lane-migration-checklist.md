@@ -134,7 +134,7 @@
 - [x] WSL2 已完成唯一 producer 真实构建，七条 P1 receipt 均通过本地 gate，完整 lineage 检查通过。
 - [x] 缺件、原始报告失败、未选择三类负向测试分别生成 `blocked`、`fail`、`not_selected` receipt。
 - [x] 至少 runtime、host、SDK、packaging 的真实 receipt 通过 hosted Ubuntu gate。run `51048408585` 的 `batch2_hosted` job 生成七条 pass receipt、pass gate 和完整 lineage。
-- [ ] hosted receipt 与 WSL receipt 的 input digest、consumed artifact digest 和结果完全一致。run `51048408585` 的 hosted receipt 与 `out/batch2-wsl-hosted-plan/results/linux-x64` 已比较，结果为 `mismatch`，每条合同的 `difference_kind=build_non_reproducible`。七条合同的 status、source commit、workload 和 result cases 相同，producer artifact digest 不同，因此未将它们标记为可复现一致。
+- [ ] hosted receipt 与 WSL receipt 的 input digest、consumed artifact digest 和结果完全一致。run `51048408585` 的 hosted receipt 与原始 WSL receipt `out/batch2-wsl/results/linux-x64-final` 已比较，结果为 `mismatch`，每条合同的 `difference_kind=true_input_mismatch`。原始 WSL producer 的 source commit 是 `a8964e999024827b8ac9ff4b73f7acfff0bd1576`，hosted producer 的 source commit 是 `4b203d7af4699331acbf25fb0c04b9b628156aca`，因此 input 和 artifact digest 检查不能宣称一致。七条合同的 status、workload 和 result cases 相同。
 - [x] receipt 含 command、input、lineage、target facts、workload 和状态。
 - [x] `not_selected` 只由 planner 产生，不能由 runner 伪造通过。
 - [ ] `sdk.py matrix`、`startup.py matrix`、`full-core` 没有新的产品 executor。

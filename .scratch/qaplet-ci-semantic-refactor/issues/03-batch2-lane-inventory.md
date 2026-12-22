@@ -55,13 +55,18 @@ checks. The downloaded evidence is retained under
 `out/batch2-hosted-run6/`, including `results/linux-x64/`, `gate.json`,
 `lineage.json` and `negative/summary.json`.
 
-The WSL2 comparison reran the same plan and source commit under
-`out/batch2-wsl-hosted-plan/`. `out/batch2-receipt-compare-run6.json` classifies
-the comparison as `mismatch` with `difference_kind=build_non_reproducible` for
-all seven contracts. The contract status, source commit, workload and result
-cases agree, while the consumed producer artifact digests differ. This is
-recorded as a reproducibility/input finding and is not reported as a contract
-result failure.
+The authoritative comparison uses the original WSL2 producer receipts under
+`out/batch2-wsl/results/linux-x64-final/` and the hosted receipts under
+`out/batch2-hosted-run6/results/linux-x64/`. The report
+`out/batch2-receipt-compare-source-mismatch.json` classifies all seven
+contracts as `mismatch` with `difference_kind=true_input_mismatch`. The WSL
+producer source commit is `a8964e999024827b8ac9ff4b73f7acfff0bd1576`, while
+the hosted producer source commit is `4b203d7af4699331acbf25fb0c04b9b628156aca`.
+Input and consumed artifact digests therefore cannot be claimed equal. The
+contract status, workload and result cases agree, so this is recorded as an
+input/lineage mismatch rather than a contract result failure. The intermediate
+resealed comparison under `out/batch2-wsl-hosted-plan/` is retained for
+diagnosis and is not used as the authoritative same-source proof.
 
 ## Follow-up
 
