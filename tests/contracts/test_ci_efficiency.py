@@ -101,12 +101,17 @@ class EfficiencyContract(unittest.TestCase):
         value = self.plan(["tests/native/sdk_process_winchild.c"])
         self.assertEqual(value["tier"], "fast")
         self.assertEqual(value["native_matrix"]["include"],
-                         [{"runner": "windows-2022", "os": "Windows", "arch": "x86_64"}])
+                         [{"target": "win-x64", "runner": "windows-2022", "os": "Windows",
+                           "arch": "x86_64", "status": "selected", "required": True}])
         self.assertEqual(len(self.plan(["src/process.c"])["native_matrix"]["include"]), 5)
 
     def test_targeted_sdk_matrix_keeps_missing_target_blocked_and_full_cannot_narrow(self):
         selected = self.plan(["src/node_files_windows.inc"], "workflow_dispatch", inputs={"tier": "cross"})
-        selected["native_matrix"]["include"] = [r for r in selected["native_matrix"]["include"] if r["os"] == "Windows"]
+        disabled = [r for r in selected["native_matrix"]["include"] if r["target"] == "darwin-x64"]
+        selected["native_matrix"]["include"] = [r for r in selected["native_matrix"]["include"]
+                                                   if r["os"] == "Windows"] + disabled
+        selected["native_execution_matrix"]["include"] = [r for r in selected["native_execution_matrix"]["include"]
+                                                            if r["os"] == "Windows"]
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
             plan_path, report = work / "plan.json", work / "matrix.json"

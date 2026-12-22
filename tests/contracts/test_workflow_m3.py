@@ -23,6 +23,19 @@ from m3_native_matrix import PROMISE_HOOKS, evaluate
 
 
 class M3WorkflowContract(unittest.TestCase):
+    def test_strict_replay_uses_the_execution_matrix_and_excludes_disabled_intel(self):
+        import ci_m3_replay
+        context = {"source_commit": "a" * 40, "attempt": "1"}
+        plan = {"native_execution_matrix": {"include": [
+            {"target": "linux-x64", "status": "selected", "required": True},
+            {"target": "win-x64", "status": "selected", "required": True},
+            {"target": "darwin-arm64", "status": "selected", "required": True},
+            {"target": "linux-arm64", "status": "selected", "required": True},
+        ]}}
+        names = ci_m3_replay.required_names(context, "functional", plan)
+        self.assertIn("m3-native-linux-x64-" + "a" * 40 + "-1", names)
+        self.assertNotIn("m3-native-darwin-x64-" + "a" * 40 + "-1", names)
+
     def test_endurance_loader_label_follows_lock_and_probe_scope(self):
         import sdk_node_endurance as endurance
         loader = endurance.identity(Path(__file__))

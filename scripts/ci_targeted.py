@@ -39,7 +39,16 @@ def inputs(jobs):
     return ids
 
 
-def binding(jobs, commit, target, runner):
+def binding(jobs, commit, target, runner, **matrix_metadata):
+    """Bind one targeted host row.
+
+    Planner rows carry execution metadata such as ``os``, ``arch``, ``status``
+    and ``required``.  The provider identity only needs the target and runner,
+    so accept the remaining row fields explicitly at this boundary instead of
+    making callers strip planner metadata.
+    """
+    allowed = {"os", "arch", "status", "required", "reason", "restore_task"}
+    require(set(matrix_metadata) <= allowed, "Unknown targeted matrix metadata")
     plan, supply = (jobs[name]["outputs"] for name in ("m3-plan", "supply"))
     run, attempt = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]
     require(all(re.fullmatch("[1-9][0-9]*", i) for i in (run, attempt)) and commit

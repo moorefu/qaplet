@@ -143,7 +143,14 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
         system, arch = node_oracle.TARGETS[target]
         require((loader['os'], loader['arch']) == (system, arch), 'NaN profile loader metadata differs from native host')
         selected_file(originals, manifest, loader_helpers_path(supply, manifest))
-        selected_file(originals, loader, record_path(loader['path']))
+        # Derive the expected loader route from the measured target and page
+        # size.  Trusting loader['path'] here would allow a replay to select a
+        # different loader and would make the path contract ineffective.
+        official_arm = target == 'linux-arm64' and host['page_size'] != 65536
+        loader_dir = supply / ('official-arm64' if official_arm else 'loaders')
+        suffix = '.macho' if system == 'Darwin' else '.elf'
+        expected = loader_dir / ('ape-' + arch + suffix)
+        selected_file(originals, loader, expected)
         validate_loader(originals, target, host, handoff, loader, manifest)
         loader_prefix = [loader['path']]
     oracle = verified_oracle(originals, lane, directory, target, acquisition)
