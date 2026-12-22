@@ -67,6 +67,7 @@ import m3_stream_budget_c
 import m3_stream_c
 import m3_util_console_c
 import m3_tty
+import loader_bundle as loader_bundle_ci
 from m2_native_matrix import validate_cycle
 from m3_native_matrix import (CURRENT_CI_SCOPE, Originals, TARGETS, catalog, current_ci_suites,
                              recorded_path, same_actual_leaf, verify_profile_probe, verify_signed_acquisition)
@@ -86,6 +87,7 @@ PRODUCER = 'sdk/build.json'
 ARCHIVE = 'sdk/artifacts/qaplet-sdk.zip'
 CLI = 'sdk/artifacts/qaplet.com'
 LOADER_MANIFEST = 'loaders/helpers.json'
+LOADER_BUNDLE = 'loader-bundle'
 BOOTSTRAP = 'startup/build-info.json'
 LINEAGE = 'lineage.json'
 CYCLE_TARGETS = ('linux-x64', 'linux-arm64', 'win-x64')
@@ -152,6 +154,23 @@ def official_arm_loader():
     return loader_inputs(locked)['bin/' + ARM_LOADER]
 
 
+def verified_loader_bundle(supply, commit, target):
+    """Require the immutable loader bundle and verify the selected platform."""
+    bundle_dir = supply / LOADER_BUNDLE
+    bundle_manifest = bundle_dir / 'manifest.json'
+    if not bundle_dir.is_dir():
+        raise ValueError(f'Missing loader bundle for commit {commit}: {bundle_dir}')
+    if not bundle_manifest.is_file():
+        raise ValueError(f'Missing loader bundle manifest for commit {commit}: {bundle_manifest}')
+    try:
+        loader_bundle_ci.verify(SimpleNamespace(bundle=bundle_dir, target=target, report=None,
+                                                source_commit=commit))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(f'Loader bundle verification failed for commit {commit} '
+                         f'target {target}: {error}') from error
+    return bundle_dir, bundle_manifest
+
+
 def seal(args):
     supply = args.supply.resolve()
     target = supply / LINEAGE
@@ -212,18 +231,41 @@ def native_supply(args, report, output):
     require(cli['audit']['status'] == 'pass', 'Missing audited product CLI')
     require_identity(supply / CLI, cli)
     system, arch = TARGETS[args.target]
+    bundle_dir, bundle_manifest = verified_loader_bundle(supply, args.commit, args.target)
+    loader_dir = bundle_dir
+    report['loader_bundle'] = identity(bundle_manifest)
     options = SimpleNamespace(expected_os=system, expected_arch=arch, runner_label=args.runner,
-                              timeout=30, loader_dir=supply / 'loaders', loader_manifest=None)
+                              timeout=30, loader_dir=loader_dir, loader_manifest=None)
     measured_host(options, report, output)
     loader = select_loader(options, report)
     if system == 'Linux' and arch == 'aarch64' and report['host']['page_size'] != 65536:
+        # Keep the 4 KiB route on the unchanged official helper directory. The
+        # bundle copy is verified above, but exposing the bundle directory to
+        # child selectors would let the source-built ARM helper win by name.
         path = supply / 'official-arm64' / ARM_LOADER
         report['loader'] = {**require_identity(path, official_arm_loader()), 'os': system, 'arch': arch,
                             'origin': 'unchanged official cosmocc loader'}
         path.chmod(path.stat().st_mode | 0o111)
         loader = [str(path)]
+    # Artifact extraction does not guarantee executable mode bits. Restore
+    # them after identity verification without changing loader bytes or SHA.
+    for path in loader:
+        selected = Path(path)
+        selected.chmod(selected.stat().st_mode | 0o111)
     report.update(lineage=identity(supply / LINEAGE), source=args.commit, recipe=lineage['recipe'], sdk=lineage['sdk'])
     return supply, lineage, loader
+
+
+def child_loader_dir(supply, report, loader):
+    """Keep child routes on the exact loader selected by the parent lane."""
+    if (loader and report['host']['os'] == 'Linux' and
+            report['host']['execution_arch'] == 'aarch64' and
+            report['host']['page_size'] != 65536):
+        # The 4 KiB route uses the unchanged official helper. Its filename is
+        # shared with the source-built ARM helper, so avoid exposing the bundle
+        # directory where select_loader would choose the other file.
+        return supply / 'official-arm64'
+    return Path(loader[0]).parent if loader else supply / 'loaders'
 
 
 def build_public_c(args):
@@ -348,7 +390,7 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
         producer_id, producer, fixture_id, artifact = verify_cycle_supply(supply, lineage, evidence)
         report.update(producer=producer_id, fixture=fixture_id, artifact=artifact, cycles={})
         system = report['host']['os']
-        loader_dir = Path(loader[0]).parent if loader else supply / 'loaders'
+        loader_dir = child_loader_dir(supply, report, loader)
         for mode, count in (('lifecycle', 1000), ('mixed', 100)):
             row = report['cycles'][mode] = {'status': 'fail', 'requested': count}
             result = output / (mode + '.json')
@@ -375,9 +417,11 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
                             child.get('loader_manifest') is None, 'C9 Windows requires the native PE route')
                 else:
                     keys = ('path', 'sha256', 'size_bytes', 'os', 'arch')
-                    require(all(child['loader'][key] == report['loader'][key] for key in keys) and
-                            child.get('loader_manifest') == (report.get('loader_manifest')
-                            if loader_dir == supply / 'loaders' else None), 'C9 child used a different native loader')
+                    require(all(child['loader'][key] == report['loader'][key] for key in keys),
+                            'C9 child used a different native loader')
+                    expected_manifest = report.get('loader_manifest') if (loader_dir / 'helpers.json').is_file() else None
+                    require(child.get('loader_manifest') == expected_manifest,
+                            'C9 child used a different loader manifest')
                 case, = child['cases']
                 recorded = case['command']
                 report_id = child['report_id']
@@ -566,7 +610,7 @@ def run(args, *, group=None):
             launch = oracle_launch = [*launch, *manifest]
         elif args.target == 'linux-arm64' and report['host']['page_size'] == 65536:
             oracle_launch = [*launch, *manifest]
-        loader_dir = Path(loader[0]).parent if loader else supply / 'loaders'
+        loader_dir = child_loader_dir(supply, report, loader)
         common = ['--expected-os', report['host']['os'], '--expected-arch', report['host']['execution_arch'],
                   '--runner-label', args.runner, '--loader-dir', loader_dir]
         child = {'startup': ['startup.py', 'run', *common, '--build-report', supply / BOOTSTRAP,
@@ -761,6 +805,8 @@ def run_clack(args, report, output, supply, loader):
     argv = [sys.executable, ROOT / 'scripts/node_clack.py', '--ci-supply', '--supply', supply, '--work', work,
             '--npm-cache', args.npm_cache, '--oracle-cache', args.oracle_cache,
             '--oracle-acquisition', args.oracle_receipt.resolve()]
+    if loader:
+        argv += ['--ci-loader', loader[0]]
     result = work / 'clack.json'
     report['exit_code'] = invoke(argv, report)
     report['result'] = identity(result)

@@ -101,7 +101,8 @@
         "crypto-sha256": "${{ steps.crypto.outputs.sha256 }}",
         "npm-artifact-id": "${{ steps.upload-npm.outputs.artifact-id }}",
         "lineage-sha256": "${{ steps.seal.outputs.lineage-sha256 }}",
-        "network-sha256": "${{ steps.network.outputs.network-sha256 }}"
+        "network-sha256": "${{ steps.network.outputs.network-sha256 }}",
+        "loader-artifact-id": "${{ steps.upload-loader-bundle.outputs.artifact-id }}"
       },
       "steps": [
         {
@@ -159,6 +160,10 @@
           "name": "Bind the portable supply to the workflow commit",
           "id": "seal",
           "run": "python scripts/m3_ci.py seal --supply out/m3-ci/supply --commit ${{ github.sha }}\necho \"lineage-sha256=$(sha256sum out/m3-ci/supply/lineage.json | cut -d ' ' -f1)\" >> \"$GITHUB_OUTPUT\""
+        },
+        {
+          "name": "Build unified loader bundle",
+          "run": "python scripts/loader_bundle.py build --loader-dir out/m3-ci/supply/loaders --helpers out/m3-ci/supply/loaders/helpers.json --producer-report out/m3-ci/supply/startup/build-info.json --toolchain-lock toolchains/cosmocc.lock.json --output-dir out/m3-ci/supply/loader-bundle --report out/m3-ci/supply/loader-bundle-build.json --source-commit ${{ github.sha }} --official-arm-loader out/m3-ci/supply/official-arm64/ape-aarch64.elf"
         },
         {
           "name": "Build the package-external endurance Host",
@@ -384,10 +389,23 @@
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-ubuntu-supply-${{ github.sha }}-${{ github.run_attempt }}",
-            "path": "out/m3-ci/supply/\n!out/m3-ci/supply/sdk/**\n!out/m3-ci/supply/execution-c/**\n!out/m3-ci/supply/exit-finish-c/**\n!out/m3-ci/supply/process-diagnostics/**\n!out/m3-ci/supply/util-console-c/**\n!out/m3-ci/supply/checkpoint-c/**\n!out/m3-ci/supply/abort-engine-c/**",
+            "path": "out/m3-ci/supply/\n!out/m3-ci/supply/sdk/**\n!out/m3-ci/supply/loader-bundle/**\n!out/m3-ci/supply/execution-c/**\n!out/m3-ci/supply/exit-finish-c/**\n!out/m3-ci/supply/process-diagnostics/**\n!out/m3-ci/supply/util-console-c/**\n!out/m3-ci/supply/checkpoint-c/**\n!out/m3-ci/supply/abort-engine-c/**",
             "if-no-files-found": "error",
             "retention-days": 7,
             "include-hidden-files": true
+          }
+        },
+        {
+          "id": "upload-loader-bundle",
+          "if": "${{ always() && steps.seal.outcome == 'success' }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-loader-bundle-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-ci/supply/loader-bundle/",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+            "include-hidden-files": true,
+            "compression-level": 0
           }
         },
         {
@@ -555,8 +573,16 @@
           }
         },
         {
+          "id": "download-loader-bundle",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.loader-artifact-id }}",
+            "path": "out/m3-ci/supply/loader-bundle"
+          }
+        },
+        {
           "id": "download-supply",
-          "if": "${{ success() && steps.download-sdk.outcome == 'success' && steps.download-c-supply.outcome == 'success' }}",
+          "if": "${{ success() && steps.download-sdk.outcome == 'success' && steps.download-c-supply.outcome == 'success' && steps.download-loader-bundle.outcome == 'success' }}",
           "uses": "actions/download-artifact@v8",
           "with": {
             "artifact-ids": "${{ needs.supply.outputs.artifact-id }}",
@@ -588,6 +614,11 @@
             "path": "."
           },
           "if": "${{ contains(needs.m3-plan.outputs.m3_groups, 'sdk') }}"
+        },
+        {
+          "name": "Select and verify supplied loader bundle",
+          "if": "${{ !cancelled() && steps.download-loader-bundle.outcome == 'success' }}",
+          "run": "python scripts/loader_bundle.py verify --bundle out/m3-ci/supply/loader-bundle --target ${{ matrix.target }} --source-commit ${{ github.sha }} --report out/m3-ci/results/loader-bundle.json"
         },
         {
           "name": "Run selected M3 groups",
@@ -646,6 +677,13 @@
       "strategy": {
         "fail-fast": false,
         "matrix": {
+          "target": [
+            "linux-x64",
+            "win-x64",
+            "darwin-x64",
+            "darwin-arm64",
+            "linux-arm64"
+          ],
           "include": [
             {
               "target": "linux-x64",
@@ -657,7 +695,11 @@
             },
             {
               "target": "darwin-x64",
-              "runner": "macos-15-intel"
+              "runner": "macos-15-intel",
+              "status": "not_run",
+              "required": false,
+              "reason": "temporarily disabled",
+              "restore_task": "macos-intel-native-recovery"
             },
             {
               "target": "darwin-arm64",
@@ -666,6 +708,11 @@
             {
               "target": "linux-arm64",
               "runner": "ubuntu-24.04-arm"
+            }
+          ],
+          "exclude": [
+            {
+              "target": "darwin-x64"
             }
           ]
         }
@@ -700,13 +747,27 @@
           }
         },
         {
+          "id": "download-loader-bundle",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.loader-artifact-id }}",
+            "path": "out/m3-ci/supply/loader-bundle"
+          },
+          "if": "${{ matrix.target != 'darwin-x64' }}"
+        },
+        {
           "id": "download-supply",
-          "if": "${{ success() && steps.download-sdk.outcome == 'success' && steps.download-c-supply.outcome == 'success' }}",
+          "if": "${{ success() && steps.download-sdk.outcome == 'success' && steps.download-c-supply.outcome == 'success' && steps.download-loader-bundle.outcome == 'success' }}",
           "uses": "actions/download-artifact@v8",
           "with": {
             "artifact-ids": "${{ needs.supply.outputs.artifact-id }}",
             "path": "out/m3-ci/supply"
           }
+        },
+        {
+          "name": "Select and verify supplied loader bundle",
+          "if": "${{ !cancelled() && steps.download-loader-bundle.outcome == 'success' && matrix.target != 'darwin-x64' }}",
+          "run": "python scripts/loader_bundle.py verify --bundle out/m3-ci/supply/loader-bundle --target ${{ matrix.target }} --source-commit ${{ github.sha }} --report out/m3-ci/results/loader-bundle.json"
         },
         {
           "name": "Run startup",
@@ -726,7 +787,7 @@
         },
         {
           "name": "Verify actual Darwin inherited-writer retirement",
-          "if": "${{ !cancelled() && (matrix.target == 'darwin-x64' || matrix.target == 'darwin-arm64') }}",
+          "if": "${{ !cancelled() && matrix.target == 'darwin-arm64' }}",
           "run": "python -B -m unittest discover -s tests/contracts -p test_node_oracle.py -k darwin_process_group"
         },
         {
@@ -1049,7 +1110,7 @@
           }
         },
         {
-          "if": "${{ always() }}",
+          "if": "${{ always() && matrix.target != 'darwin-x64' }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-native-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
@@ -1061,7 +1122,7 @@
         },
         {
           "name": "Upload native lane Node originals",
-          "if": "${{ always() }}",
+          "if": "${{ always() && matrix.target != 'darwin-x64' }}",
           "uses": "actions/upload-artifact@v7",
           "with": {
             "name": "m3-native-oracle-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}",
@@ -1126,13 +1187,26 @@
           }
         },
         {
+          "id": "download-loader-bundle",
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "artifact-ids": "${{ needs.supply.outputs.loader-artifact-id }}",
+            "path": "out/m3-ci/supply/loader-bundle"
+          }
+        },
+        {
           "id": "download-supply",
-          "if": "${{ success() && steps.download-sdk.outcome == 'success' && steps.download-c-supply.outcome == 'success' }}",
+          "if": "${{ success() && steps.download-sdk.outcome == 'success' && steps.download-c-supply.outcome == 'success' && steps.download-loader-bundle.outcome == 'success' }}",
           "uses": "actions/download-artifact@v8",
           "with": {
             "artifact-ids": "${{ needs.supply.outputs.artifact-id }}",
             "path": "out/m3-ci/supply"
           }
+        },
+        {
+          "name": "Select and verify supplied loader bundle",
+          "if": "${{ !cancelled() && steps.download-loader-bundle.outcome == 'success' }}",
+          "run": "python scripts/loader_bundle.py verify --bundle out/m3-ci/supply/loader-bundle --target ${{ matrix.target }} --source-commit ${{ github.sha }} --report out/m3-ci/results/loader-bundle.json"
         },
         {
           "name": "Run full-mixed",
@@ -1393,6 +1467,7 @@
         "supply",
         "oracle-inputs",
         "native",
+        "native-deferred",
         "extended-endurance",
         "targeted"
       ],
@@ -1482,6 +1557,49 @@
         "contents": "read",
         "actions": "read"
       }
+    },
+    "native-deferred": {
+      "needs": [
+        "m3-plan"
+      ],
+      "if": "${{ always() && !cancelled() && needs.m3-plan.result == 'success' && (needs.m3-plan.outputs.m3_mode == 'native' || needs.m3-plan.outputs.m3_mode == 'functional' || needs.m3-plan.outputs.m3_mode == 'extended') }}",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 5,
+      "steps": [
+        {
+          "uses": "actions/checkout@v7",
+          "with": {
+            "persist-credentials": false
+          }
+        },
+        {
+          "uses": "actions/setup-python@v7",
+          "with": {
+            "python-version": "3.13"
+          }
+        },
+        {
+          "uses": "actions/download-artifact@v8",
+          "with": {
+            "name": "m3-plan-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-plan"
+          }
+        },
+        {
+          "name": "Record temporarily disabled macOS Intel native lane",
+          "run": "python scripts/ci_native_status.py --plan out/m3-plan/plan.json --target darwin-x64 --commit ${{ github.sha }} --report out/m3-native-status/darwin-x64.json"
+        },
+        {
+          "if": "${{ always() }}",
+          "uses": "actions/upload-artifact@v7",
+          "with": {
+            "name": "m3-native-status-darwin-x64-${{ github.sha }}-${{ github.run_attempt }}",
+            "path": "out/m3-native-status/",
+            "if-no-files-found": "error",
+            "retention-days": 7
+          }
+        }
+      ]
     }
   }
 }

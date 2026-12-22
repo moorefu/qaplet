@@ -207,9 +207,13 @@ class Profile(unittest.TestCase):
             selected.append("pr-replay")
         if selection["validation_profile"] == "full" or selection["m3_mode"] == "functional":
             selected.extend(("early-guest", "pr-replay"))
-        for name in ("early-guest", "supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"):
+        for name in ("early-guest", "supply", "oracle-inputs", "targeted", "native",
+                     "native-deferred", "extended-endurance", "pr-replay"):
             run = name in selected or bool(selected) and name in ("supply", "oracle-inputs")
             jobs[name] = {"result": "success" if run else "skipped"}
+        if any(row.get("target") == ci_tiers.DISABLED_NATIVE_TARGET and not row.get("required", True)
+               for row in selection["m3_matrix"]["include"]):
+            jobs["native-deferred"]["result"] = "success"
         jobs["early-guest"]["outputs"] = {"plan_id": selection["plan_id"], "mode": selection["m3_mode"]}
         jobs["pr-replay"]["outputs"] = {"plan_id": selection["plan_id"], "mode": selection["m3_mode"]}
         for name, prefixes, start in (("supply", ("", "sdk-", "c-", "npm-"), 1), ("oracle-inputs", ("", "typescript-"), 5)):

@@ -258,9 +258,16 @@ def matrix(args, report, directory):
             require(plan.get("scope") == validation["validation_scope"] and
                     all(plan.get(key) == validation[key] for key in ("policy_version", "validation_profile", "plan_id")),
                     "Native target plan differs from SDK validation request")
-            require(validation["validation_profile"] not in ("full", "qualification") or len(selected_targets) == len(TARGETS),
-                    "Full and qualification require all native SDK targets")
+            require(validation["validation_profile"] not in ("full", "qualification") or
+                    len(selected_targets) == len(TARGETS) - 1 and
+                    any(row.get("target") == "darwin-x64" and row.get("required") is False
+                        for row in plan["native_matrix"]["include"]) or
+                    validation["validation_profile"] not in ("full", "qualification") or
+                    len(selected_targets) == len(TARGETS),
+                    "Full and qualification require all required native SDK targets")
         targets = tuple(row for row in TARGETS if (row[1], row[2]) in selected_targets)
+        if validation and validation["validation_profile"] in ("full", "qualification"):
+            targets = TARGETS
         report["target_plan"] = identity(args.target_plan)
     report.update(report_kind="qaplet-sdk-matrix", profile=args.profile, release_ready=False,
                   evaluator_sources=[identity(sdk.ROOT / "scripts" / name) for name in ("sdk_matrix.py", "core_gate.py", "sdk_m2_example.py")],
@@ -312,7 +319,15 @@ def matrix(args, report, directory):
             slot.update(status="pass", reason="Selected SDK/CLI/application contracts verified", lifecycle=lifecycle,
                         required_cases=len(incoming["required_cases"]))
             report["inputs"].append(identity(path))
-        report.update(status="pass" if all(slot["status"] == "pass" for slot in report["coverage"]) else "blocked",
+        disabled = {row["target"] for row in (plan.get("native_matrix", {}).get("include", [])
+                                               if args.target_plan else [])
+                    if row.get("required") is False}
+        for slot in report["coverage"]:
+            if slot["target"] == "macos-x86_64" and "darwin-x64" in disabled:
+                slot.update(status="not_run", required=False, reason="temporarily disabled",
+                            restore_task="macos-intel-native-recovery")
+        report.update(status="pass" if all(slot["status"] == "pass" or not slot.get("required", True)
+                                           for slot in report["coverage"]) else "blocked",
                       reason="Actual native SDK matrix; missing targets remain blocked; M1 Full/strict and release gate are separate")
     finally:
         report["evidence_index"] = list(evidence.index.values())

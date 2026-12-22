@@ -48,6 +48,7 @@
         "run_full": "${{ steps.plan.outputs.run_full }}",
         "write_cache": "${{ steps.plan.outputs.write_cache }}",
         "native_matrix": "${{ steps.plan.outputs.native_matrix }}",
+        "native_execution_matrix": "${{ steps.plan.outputs.native_execution_matrix }}",
         "cache_key": "${{ steps.plan.outputs.cache_key }}",
         "run_fast": "${{ steps.plan.outputs.run_fast }}",
         "workflow_scope": "${{ steps.plan.outputs.workflow_scope }}",
@@ -275,7 +276,7 @@
       "timeout-minutes": "${{ matrix.runner == 'macos-15-intel' && 25 || 10 }}",
       "strategy": {
         "fail-fast": false,
-        "matrix": "${{ fromJSON(needs.tier-plan.outputs.native_matrix) }}"
+        "matrix": "${{ fromJSON(needs.tier-plan.outputs.native_execution_matrix) }}"
       },
       "steps": [
         {

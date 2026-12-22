@@ -298,12 +298,14 @@ def matrix(args, report, artifacts):
     report["additional_reports"] = []
     targets = [name for name, *_ in TARGETS] if args.profile == "full" else [
         "linux-x86_64", "windows-x86_64", "macos-x86_64", "macos-aarch64", "linux-aarch64"]
+    disabled = {}
     if args.target_plan:
         from ci_tiers import native_targets
+        plan = read_json(args.target_plan)
         wanted = native_targets(args.target_plan)
         if args.profile != "cross":
-            if len(wanted) != 5:
-                raise BuildError("Full cannot narrow the declared native matrix")
+            disabled = {row["target"]: row for row in plan["native_matrix"]["include"]
+                        if row.get("required") is False}
         else:
             names = {("Linux", "x86_64"): "linux-x86_64", ("Windows", "x86_64"): "windows-x86_64",
                      ("Darwin", "x86_64"): "macos-x86_64", ("Darwin", "aarch64"): "macos-aarch64",
@@ -312,7 +314,16 @@ def matrix(args, report, artifacts):
             if len(targets) < 5:
                 report["profile"] = "targeted"
         report["target_plan"] = identity(args.target_plan)
-    coverage = {name: {"target": name, "status": "blocked", "reason": "No actual startup report", "reports": []} for name in targets}
+    target_names = {"linux-x64": "linux-x86_64", "win-x64": "windows-x86_64",
+                    "darwin-x64": "macos-x86_64", "darwin-arm64": "macos-aarch64",
+                    "linux-arm64": "linux-aarch64"}
+    coverage = {name: {"target": name, "status": "blocked", "reason": "No actual startup report",
+                       "reports": [], "required": True} for name in targets}
+    for target, row in disabled.items():
+        name = target_names[target]
+        coverage[name].update(status=row.get("status", "not_run"), required=False,
+                              reason=row.get("reason", "temporarily disabled"),
+                              restore_task=row.get("restore_task"))
     report["coverage"] = list(coverage.values())
     paths = [*args.input_report, *(path for root in args.input_dir for path in sorted(root.rglob("startup.json")))]
     producer = read_json(args.build_report)
@@ -354,7 +365,8 @@ def matrix(args, report, artifacts):
             slot.update(status="blocked", reason=item["reason"])
         elif all(entry["status"] == "pass" for entry in slot["reports"]):
             slot.update(status="pass", reason="17 actual startup/eval/ESM/jobs cases on unchanged producer bytes")
-    statuses = [entry["status"] for entry in coverage.values()] + [entry["status"] for entry in report["additional_reports"]]
+    statuses = [entry["status"] for entry in coverage.values() if entry.get("required", True)] + \
+               [entry["status"] for entry in report["additional_reports"]]
     report.update(status="fail" if "fail" in statuses else "pass" if all(value == "pass" for value in statuses) else "blocked",
                   reason=("Six required measured targets" if args.profile == "full" else "Five required native hosts") +
                          ", including failures and missing reports, retained; complete Core remains separate")

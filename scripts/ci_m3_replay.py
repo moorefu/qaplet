@@ -179,12 +179,18 @@ def catalog(output, context, token, names):
             time.sleep(1.0)
 
 
-def required_names(context, mode):
+def required_names(context, mode, plan=None):
     commit, attempt = context["source_commit"], context["attempt"]
     suffix = f"-{commit}-{attempt}"
     roles = list(SUPPLY_ROLES)
     if mode != "targeted":
-        roles.extend(prefix + target for target in provider.TARGETS for prefix in ("m3-native-", "m3-native-oracle-"))
+        targets = provider.TARGETS
+        if plan is not None and "native_execution_matrix" in plan:
+            execution = plan["native_execution_matrix"].get("include", [])
+            targets = tuple(row["target"] for row in execution
+                            if row.get("status") == "selected" and row.get("required") is True)
+        roles.extend(prefix + target for target in targets
+                     for prefix in ("m3-native-", "m3-native-oracle-"))
     if mode == "extended":
         roles.extend("m3-soak-" + target for target in FULL_TARGETS)
     return [role + suffix for role in roles]
@@ -333,14 +339,16 @@ def check_native_verdict(path, context, manifest, toolchain):
             and report["product"]["toolchain_archive"] == toolchain
             and verified["status"] == "verified" and verified["selection"] == identity(manifest)
             and len({"pull_request_event", "push_event", "dispatch_event"} & context.keys()) == 1
-            and verified["artifact_count"] == 16 and verified["provider_catalog"] == identity(manifest.parent / "provider-catalog.json")
+            and verified["artifact_count"] == len(verified.get("supplies", SUPPLY_ROLES)) + 2 * len(verified.get("native_targets", provider.TARGETS))
+            and verified["provider_catalog"] == identity(manifest.parent / "provider-catalog.json")
             and report["legacy_continuity"]["source"] == context["source_commit"]
             and report["native_evidence"]["status"] == "replayed" and report["native_acceptance"]["status"] == "pass"
             and report["legacy_continuity"]["status"] == "pass",
             "Strict M3 verdict incomplete or unrelated")
     for section in ("native_evidence", "legacy_continuity"):
         rows = report[section]["targets"]
-        require(len(rows) == len(provider.TARGETS) and {row["target"] for row in rows} == set(provider.TARGETS)
+        targets = tuple(verified.get("native_targets", provider.TARGETS))
+        require(len(rows) == len(targets) and {row["target"] for row in rows} == set(targets)
                 and all(row["status"] == "pass" and not row.get("replay_errors") for row in rows),
                 "Incomplete native target coverage")
     return report
@@ -406,6 +414,7 @@ def check_plan(context, mode, profile, plan_id):
     require(plan["plan_id"] == plan_id and plan["m3_mode"] == mode and plan["commit"] == context["source_commit"]
             and all(plan[key] == value for key, value in ci_profiles.describe(profile, True).items()),
             "Guest profile differs from the event plan")
+    return plan
 
 
 def supply_binding(context, head, supplies, mode, profile, plan_id):
@@ -572,6 +581,7 @@ def verify_development(output, binding, prepared, actual, cases, receipt):
 
 def replay(output, receipt, token, actual, cases, run_actual, mode, phase=None, profile=None, plan_id=None):
     timings = receipt["timings_seconds"] = {}
+    plan = None
     if phase:
         require((mode, profile) in (("targeted", "full"), ("functional", "qualification"))
                 and re.fullmatch("[0-9a-f]{64}", plan_id or "") and not (actual or cases or run_actual),
@@ -581,14 +591,16 @@ def replay(output, receipt, token, actual, cases, run_actual, mode, phase=None, 
         require(mode != "targeted" and not (profile or plan_id), "Development guests require a split plan")
     context, head = current_run(output, token, profile)
     if phase:
-        check_plan(context, mode, profile, plan_id)
+        plan = check_plan(context, mode, profile, plan_id)
     receipt.update(source_commit=context["source_commit"], run_id=context["run_id"], attempt=context["attempt"], mode=mode)
     require(mode in ("functional", "extended") or not (actual or cases or run_actual), "Native replay excludes Full supplements")
     receipt["stage"] = "toolchain"
     archive = provider.selected_file(str(ROOT / ".cache/downloads/cosmocc.zip"), ROOT)
     toolchain = provider.checked_identity(archive, InputLock().component("cosmocc")["archive"])
     receipt["stage"] = "catalog"
-    names = required_names(context, "targeted" if phase == "guest" else mode)
+    names = required_names(context, "targeted" if phase == "guest" else mode, plan)
+    if provider.loader_bundle_declared(ROOT, context["source_commit"]):
+        names.insert(len(SUPPLY_ROLES), provider.LOADER_BUNDLE + f"-{context['source_commit']}-{context['attempt']}")
     if phase == "verify":
         names.append(f"m3-guest-{context['source_commit']}-{context['attempt']}")
     with timed(timings, "catalog"):
@@ -602,7 +614,11 @@ def replay(output, receipt, token, actual, cases, run_actual, mode, phase=None, 
     extended = [item for item in originals if item["name"].startswith("m3-soak-")]
     native_inputs = [item for item in originals if not item["name"].startswith("m3-soak-")]
     manifest = output / "provider.json"
+    execution = (plan or {}).get("native_execution_matrix", {}).get("include", [])
+    native_targets = [row["target"] for row in execution
+                      if row.get("status") == "selected" and row.get("required") is True]
     write_json(manifest, {"schema_version": 1, **context, "provider_catalog": catalog_ref,
+                          "native_targets": native_targets or list(provider.TARGETS),
                           "artifacts": native_inputs}, exclusive=True)
     if phase:
         supplies = originals[:len(SUPPLY_ROLES)]

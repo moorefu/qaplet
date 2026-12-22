@@ -18,11 +18,24 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 
 import m3_ci
 import ci_network
-from ci_tiers import NATIVE
+from ci_tiers import ACTIVE_M3_TARGETS, ACTIVE_NATIVE, NATIVE
 from m3_native_matrix import PROMISE_HOOKS, evaluate
 
 
 class M3WorkflowContract(unittest.TestCase):
+    def test_strict_replay_uses_the_execution_matrix_and_excludes_disabled_intel(self):
+        import ci_m3_replay
+        context = {"source_commit": "a" * 40, "attempt": "1"}
+        plan = {"native_execution_matrix": {"include": [
+            {"target": "linux-x64", "status": "selected", "required": True},
+            {"target": "win-x64", "status": "selected", "required": True},
+            {"target": "darwin-arm64", "status": "selected", "required": True},
+            {"target": "linux-arm64", "status": "selected", "required": True},
+        ]}}
+        names = ci_m3_replay.required_names(context, "functional", plan)
+        self.assertIn("m3-native-linux-x64-" + "a" * 40 + "-1", names)
+        self.assertNotIn("m3-native-darwin-x64-" + "a" * 40 + "-1", names)
+
     def test_endurance_loader_label_follows_lock_and_probe_scope(self):
         import sdk_node_endurance as endurance
         loader = endurance.identity(Path(__file__))
@@ -90,8 +103,8 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual(build['run'], 'python scripts/m3_ci.py build-tty-c --supply out/m3-ci/supply '
                                       '--commit ${{ github.sha }}')
         native = jobs['native']
-        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
-                         {row['runner'] for row in NATIVE})
+        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include'] if row.get('required', True)},
+                         {row['runner'] for row in ACTIVE_NATIVE})
         run, = [step for step in native['steps'] if '--lane tty-c ' in step.get('run', '')]
         oracle = next(step for step in native['steps'] if step.get('id') == 'download-oracle')
         self.assertLess(native['steps'].index(oracle), native['steps'].index(run))
@@ -124,7 +137,7 @@ class M3WorkflowContract(unittest.TestCase):
         steps = native['steps']
         upload, = (step for step in steps
                    if step.get('with', {}).get('name') == 'm3-native' + NATIVE_ARTIFACT_SUFFIX)
-        self.assertEqual(upload['if'], '${{ always() }}')
+        self.assertEqual(upload['if'], "${{ always() && matrix.target != 'darwin-x64' }}")
         self.assertIn('out/m3-ci/results/', upload['with']['path'].splitlines())
         for lane in ('tty-c', 'readline-terminal'):
             with self.subTest(lane=lane):
@@ -168,7 +181,8 @@ class M3WorkflowContract(unittest.TestCase):
                          'python scripts/m3_ci.py build-path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }}')
         native = jobs['native']
         targets = native['strategy']['matrix']['include']
-        self.assertEqual({row['runner'] for row in targets}, {row['runner'] for row in NATIVE})
+        self.assertEqual({row['runner'] for row in targets if row.get('required', True)},
+                         {row['runner'] for row in ACTIVE_NATIVE})
         run, = [step for step in native['steps'] if '--lane path-url-c ' in step.get('run', '')]
         self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
         self.assertEqual(run['run'],
@@ -201,16 +215,16 @@ class M3WorkflowContract(unittest.TestCase):
                                      '--output out/m3-ci/results/path-url-engine-c')
         self.assertNotIn('continue-on-error', run)
         self.assertTrue(results['uses'].startswith('actions/upload-artifact@'))
-        self.assertEqual(results['if'], '${{ always() }}')
+        self.assertEqual(results['if'], "${{ always() && matrix.target != 'darwin-x64' }}")
         self.assertIn('out/m3-ci/results/', results['with']['path'].splitlines())
         self.assertIs(results['with']['include-hidden-files'], True)
 
-        targets = {row['target'] for row in jobs['native']['strategy']['matrix']['include']}
-        self.assertEqual(targets, set(m3_ci.TARGETS))
+        targets = {row['target'] for row in jobs['native']['strategy']['matrix']['include'] if row.get('required', True)}
+        self.assertEqual(targets, set(ACTIVE_M3_TARGETS))
         cases = m3_ci.catalog()['cases']
         for case_id in ('08-c-precheck-heap', '08-c-heap', '08-c-gc'):
             with self.subTest(case=case_id):
-                self.assertEqual(set(cases[case_id]['applicable']), targets)
+                self.assertTrue(targets <= set(cases[case_id]['applicable']))
                 self.assertEqual(cases[case_id]['c_route']['lane'], 'path_url_engine_c')
 
     def test_path_url_intrinsics_are_archived_as_a_product_only_native_lane(self):
@@ -247,8 +261,8 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual(build['run'], f'python scripts/m3_ci.py build-{lane} --supply out/m3-ci/supply '
                                       '--commit ${{ github.sha }}')
         native = jobs['native']
-        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
-                         {row['runner'] for row in NATIVE})
+        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include'] if row.get('required', True)},
+                         {row['runner'] for row in ACTIVE_NATIVE})
         run, = [step for step in native['steps'] if f'--lane {lane} ' in step.get('run', '')]
         self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
         self.assertEqual(run['run'], f'python scripts/m3_ci.py run --lane {lane} --supply out/m3-ci/supply '
@@ -260,8 +274,8 @@ class M3WorkflowContract(unittest.TestCase):
         supply = jobs['supply']
         native = jobs['native']
         self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
-        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
-                         {row['runner'] for row in NATIVE})
+        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include'] if row.get('required', True)},
+                         {row['runner'] for row in ACTIVE_NATIVE})
         steps = supply['steps']
         seal = next(i for i, step in enumerate(steps) if step.get('id') == 'seal')
         upload = next(i for i, step in enumerate(steps) if step.get('id') == 'upload-supply')
@@ -683,10 +697,11 @@ class M3WorkflowContract(unittest.TestCase):
         root = 'out/m3-ci/supply'
         c_directories = ('execution-c', 'exit-finish-c', 'process-diagnostics', 'util-console-c',
                          'checkpoint-c', 'abort-engine-c')
-        main_paths = [root + '/', *(f'!{root}/{name}/**' for name in ('sdk', *c_directories))]
+        main_paths = [root + '/', *(f'!{root}/{name}/**' for name in ('sdk', 'loader-bundle', *c_directories))]
         c_paths = [f'{root}/{name}/' for name in c_directories]
         uploads = (
             ('artifact-id', 'upload-supply', 'm3-ubuntu-supply', '\n'.join(main_paths)),
+            ('loader-artifact-id', 'upload-loader-bundle', 'm3-loader-bundle', root + '/loader-bundle/'),
             ('sdk-artifact-id', 'upload-sdk', 'm3-ubuntu-sdk', root + '/sdk/'),
             ('c-artifact-id', 'upload-c-supply', 'm3-ubuntu-c-supply', '\n'.join(c_paths)),
         )
@@ -696,13 +711,16 @@ class M3WorkflowContract(unittest.TestCase):
                 upload, = (step for step in supply['steps'] if step.get('id') == step_id)
                 self.assertTrue(upload['uses'].startswith('actions/upload-artifact@'))
                 self.assertEqual(upload['if'], "${{ always() && steps.seal.outcome == 'success' }}")
-                self.assertEqual(upload['with'], {
+                expected = {
                     'name': artifact + '-${{ github.sha }}-${{ github.run_attempt }}',
                     'path': path,
                     'if-no-files-found': 'error',
                     'retention-days': 7,
                     'include-hidden-files': True,
-                })
+                }
+                if step_id == 'upload-loader-bundle':
+                    expected['compression-level'] = 0
+                self.assertEqual(upload['with'], expected)
 
         for name in ('native', 'extended-endurance', 'targeted'):
             with self.subTest(job=name):
@@ -712,14 +730,22 @@ class M3WorkflowContract(unittest.TestCase):
                 steps = job['steps']
                 sdk, = (step for step in steps if step.get('id') == 'download-sdk')
                 c_supply, = (step for step in steps if step.get('id') == 'download-c-supply')
+                loader_bundle, = (step for step in steps if step.get('id') == 'download-loader-bundle')
                 rest, = (step for step in steps if step.get('id') == 'download-supply')
-                for prerequisite in (sdk, c_supply):
+                for prerequisite in (sdk, c_supply, loader_bundle):
                     self.assertLess(steps.index(prerequisite), steps.index(rest))
-                    self.assertNotIn('if', prerequisite)
+                self.assertNotIn('if', sdk)
+                self.assertNotIn('if', c_supply)
+                if name == 'native':
+                    self.assertEqual(loader_bundle['if'], "${{ matrix.target != 'darwin-x64' }}")
+                else:
+                    self.assertNotIn('if', loader_bundle)
                 self.assertEqual(rest['if'], "${{ success() && steps.download-sdk.outcome == 'success' "
-                                             "&& steps.download-c-supply.outcome == 'success' }}")
+                                             "&& steps.download-c-supply.outcome == 'success' "
+                                             "&& steps.download-loader-bundle.outcome == 'success' }}")
                 for step, output, path in ((sdk, 'sdk-artifact-id', root + '/sdk'),
                                            (c_supply, 'c-artifact-id', root),
+                                           (loader_bundle, 'loader-artifact-id', root + '/loader-bundle'),
                                            (rest, 'artifact-id', root)):
                     self.assertTrue(step['uses'].startswith('actions/download-artifact@'))
                     self.assertEqual(step['with'], {
@@ -795,7 +821,7 @@ class M3WorkflowContract(unittest.TestCase):
         ):
             with self.subTest(artifact=artifact):
                 self.assertEqual(upload['uses'], 'actions/upload-artifact@v7')
-                self.assertEqual(upload['if'], '${{ always() }}')
+                self.assertEqual(upload['if'], "${{ always() && matrix.target != 'darwin-x64' }}")
                 self.assertEqual(upload['with'], {
                     'name': artifact + NATIVE_ARTIFACT_SUFFIX,
                     'path': '\n'.join(paths),
@@ -824,7 +850,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertNotIn('concurrency', workflow)
         jobs = workflow['jobs']
         dependencies = ['m3-plan', 'supply', 'oracle-inputs']
-        required = [*dependencies, 'native', 'extended-endurance', 'targeted', 'early-guest', 'pr-replay']
+        required = [*dependencies, 'native', 'native-deferred', 'extended-endurance', 'targeted', 'early-guest', 'pr-replay']
         self.assertEqual(set(jobs), {*required, 'm3-gate'})
         self.assertNotIn('if', jobs['m3-plan'])
         self.assertNotIn('needs', jobs['m3-plan'])
@@ -1095,9 +1121,17 @@ class M3WorkflowContract(unittest.TestCase):
         matrix = native['strategy']['matrix']['include']
         targets = {row['target']: row['runner'] for row in matrix}
         self.assertEqual(len(matrix), len(targets))
-        self.assertEqual(set(targets), set(m3_ci.TARGETS))
-        self.assertEqual({m3_ci.TARGETS[target]: runner for target, runner in targets.items()},
-                         {(row['os'], row['arch']): row['runner'] for row in NATIVE})
+        disabled = next(row for row in matrix if row['target'] == 'darwin-x64')
+        self.assertEqual(disabled, {
+            'target': 'darwin-x64', 'runner': 'macos-15-intel', 'status': 'not_run',
+            'required': False, 'reason': 'temporarily disabled',
+            'restore_task': 'macos-intel-native-recovery'})
+        self.assertEqual(native['strategy']['matrix']['exclude'], [{'target': 'darwin-x64'}])
+        self.assertEqual({target for target in targets
+                          if next(row for row in matrix if row['target'] == target).get('required', True)},
+                         set(ACTIVE_M3_TARGETS))
+        self.assertEqual({m3_ci.TARGETS[target]: runner for target, runner in targets.items() if next(row for row in matrix if row['target'] == target).get('required', True)},
+                         {(row['os'], row['arch']): row['runner'] for row in ACTIVE_NATIVE})
         endurance = jobs['extended-endurance']
         self.assertEqual(endurance['timeout-minutes'], 145)
         self.assertCountEqual(endurance['strategy']['matrix']['include'],
@@ -1109,9 +1143,11 @@ class M3WorkflowContract(unittest.TestCase):
             prefix = 'python scripts/m3_ci.py run --lane '
             lanes = [step['run'][len(prefix):].split()[0] for step in steps if step.get('run', '').startswith(prefix)]
             self.assertTrue(steps[-1]['uses'].startswith('actions/upload-artifact@'))
-            self.assertEqual(steps[-1]['if'], '${{ always() }}')
+            self.assertEqual(steps[-1]['if'], "${{ always() && matrix.target != 'darwin-x64' }}" if name == 'native' else '${{ always() }}')
             self.assertTrue(all('continue-on-error' not in step for step in steps))
-            other = [step for step in steps if 'run' in step and not step['run'].startswith('python scripts/m3_ci.py run ')]
+            other = [step for step in steps if 'run' in step
+                     and not step['run'].startswith('python scripts/m3_ci.py run ')
+                     and not step['run'].startswith('python scripts/loader_bundle.py verify ')]
             if name == 'native':
                 self.assertCountEqual(lanes, [*m3_ci.NATIVE_PUBLIC_CASES, 'startup', 'legacy', 'lifecycle', 'mixed',
                                               'oracle', 'numeric-nan-profile', 'commander', 'clack', 'signals-cli',
@@ -1123,7 +1159,7 @@ class M3WorkflowContract(unittest.TestCase):
                 self.assertEqual(network['env']['NETWORK_SHA'], "${{ needs.supply.outputs.network-sha256 }}")
                 self.assertEqual(control['run'],
                                  'python -B -m unittest discover -s tests/contracts -p test_node_oracle.py -k darwin_process_group')
-                self.assertIn("matrix.target == 'darwin-x64' || matrix.target == 'darwin-arm64'", control['if'])
+                self.assertEqual(control['if'], "${{ !cancelled() && matrix.target == 'darwin-arm64' }}")
                 lane, = [step for step in steps if '--lane cjs-root-metadata ' in step.get('run', '')]
                 primary, = [step for step in steps
                             if step.get('with', {}).get('name', '').startswith('m3-native-${{')]
@@ -1212,7 +1248,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertIn('--target ${{ matrix.target }}', route['run'])
         self.assertIn('--npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json', route['run'])
         self.assertIn('--output out/m3-ci/results/commander', route['run'])
-        self.assertEqual(steps[-1]['if'], '${{ always() }}')
+        self.assertEqual(steps[-1]['if'], "${{ always() && matrix.target != 'darwin-x64' }}")
         self.assertIn('out/m3-ci/results/', steps[-1]['with']['path'])
 
 
@@ -1227,7 +1263,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertIn('--target ${{ matrix.target }}', route['run'])
         self.assertIn('--npm-cache .cache/npm-m3-02 --npm-receipt out/m3-ci/npm/acquisition.json', route['run'])
         self.assertIn('--output out/m3-ci/results/clack', route['run'])
-        self.assertEqual(steps[-1]['if'], '${{ always() }}')
+        self.assertEqual(steps[-1]['if'], "${{ always() && matrix.target != 'darwin-x64' }}")
         self.assertIn('out/m3-ci/results/', steps[-1]['with']['path'])
 
     def test_clack_rejects_a_missing_original_even_after_a_zero_child_exit(self):

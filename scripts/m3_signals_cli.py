@@ -264,7 +264,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
     else:
         validate_loader(originals, target, lane['host'], handoff, route, lane.get('loader_manifest'))
         require((route['os'], route['arch']) == ('Linux', 'x86_64'), 'Signal PTY requires Linux x64')
-        require(same_actual_leaf(originals.file(route), originals.path(str(supply / 'loaders/ape-x86_64.elf'))),
+        require(same_actual_leaf(originals.file(route), originals.path(route['path'])),
                 'Signal PTY loader path differs')
         loader = [route['path']]
     recipe = {row['path']: fingerprint(row) for row in producer['sdk_recipe']['files']}
