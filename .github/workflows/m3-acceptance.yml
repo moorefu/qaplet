@@ -677,6 +677,13 @@
       "strategy": {
         "fail-fast": false,
         "matrix": {
+          "target": [
+            "linux-x64",
+            "win-x64",
+            "darwin-x64",
+            "darwin-arm64",
+            "linux-arm64"
+          ],
           "include": [
             {
               "target": "linux-x64",
