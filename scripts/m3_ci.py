@@ -154,6 +154,23 @@ def official_arm_loader():
     return loader_inputs(locked)['bin/' + ARM_LOADER]
 
 
+def verified_loader_bundle(supply, commit, target):
+    """Require the immutable loader bundle and verify the selected platform."""
+    bundle_dir = supply / LOADER_BUNDLE
+    bundle_manifest = bundle_dir / 'manifest.json'
+    if not bundle_dir.is_dir():
+        raise ValueError(f'Missing loader bundle for commit {commit}: {bundle_dir}')
+    if not bundle_manifest.is_file():
+        raise ValueError(f'Missing loader bundle manifest for commit {commit}: {bundle_manifest}')
+    try:
+        loader_bundle_ci.verify(SimpleNamespace(bundle=bundle_dir, target=target, report=None,
+                                                source_commit=commit))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(f'Loader bundle verification failed for commit {commit} '
+                         f'target {target}: {error}') from error
+    return bundle_dir, bundle_manifest
+
+
 def seal(args):
     supply = args.supply.resolve()
     target = supply / LINEAGE
@@ -214,14 +231,9 @@ def native_supply(args, report, output):
     require(cli['audit']['status'] == 'pass', 'Missing audited product CLI')
     require_identity(supply / CLI, cli)
     system, arch = TARGETS[args.target]
-    bundle_dir = supply / LOADER_BUNDLE
-    bundle_manifest = bundle_dir / 'manifest.json'
-    loader_dir = supply / 'loaders'
-    if bundle_manifest.is_file():
-        loader_bundle_ci.verify(SimpleNamespace(bundle=bundle_dir, target=args.target, report=None,
-                                                source_commit=args.commit))
-        loader_dir = bundle_dir
-        report['loader_bundle'] = identity(bundle_manifest)
+    bundle_dir, bundle_manifest = verified_loader_bundle(supply, args.commit, args.target)
+    loader_dir = bundle_dir
+    report['loader_bundle'] = identity(bundle_manifest)
     options = SimpleNamespace(expected_os=system, expected_arch=arch, runner_label=args.runner,
                               timeout=30, loader_dir=loader_dir, loader_manifest=None)
     measured_host(options, report, output)
@@ -240,9 +252,6 @@ def native_supply(args, report, output):
     for path in loader:
         selected = Path(path)
         selected.chmod(selected.stat().st_mode | 0o111)
-        legacy = supply / 'loaders' / selected.name
-        if legacy.is_file():
-            legacy.chmod(legacy.stat().st_mode | 0o111)
     report.update(lineage=identity(supply / LINEAGE), source=args.commit, recipe=lineage['recipe'], sdk=lineage['sdk'])
     return supply, lineage, loader
 
@@ -1011,3 +1020,4 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
+

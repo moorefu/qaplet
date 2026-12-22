@@ -96,6 +96,20 @@ class LoaderBundleContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             loader_bundle.build(args)
 
+    def test_native_supply_requires_verified_bundle_without_legacy_fallback(self):
+        import m3_ci
+        legacy = self.root / "loaders"
+        legacy.mkdir(exist_ok=True)
+        (legacy / "ape-x86_64.elf").write_bytes(b"legacy loader")
+        commit = "a" * 40
+        with self.assertRaisesRegex(ValueError, "Missing loader bundle.*" + commit):
+            m3_ci.verified_loader_bundle(self.root, commit, "linux-x64")
+        bundle = self.root / "loader-bundle"
+        bundle.mkdir()
+        with self.assertRaisesRegex(ValueError, "Missing loader bundle manifest.*" + commit):
+            m3_ci.verified_loader_bundle(self.root, commit, "linux-x64")
+
 
 if __name__ == "__main__":
     unittest.main()
+

@@ -90,7 +90,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual(build['run'], 'python scripts/m3_ci.py build-tty-c --supply out/m3-ci/supply '
                                       '--commit ${{ github.sha }}')
         native = jobs['native']
-        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
+        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include'] if row.get('required', True)},
                          {row['runner'] for row in ACTIVE_NATIVE})
         run, = [step for step in native['steps'] if '--lane tty-c ' in step.get('run', '')]
         oracle = next(step for step in native['steps'] if step.get('id') == 'download-oracle')
@@ -168,7 +168,8 @@ class M3WorkflowContract(unittest.TestCase):
                          'python scripts/m3_ci.py build-path-url-c --supply out/m3-ci/supply --commit ${{ github.sha }}')
         native = jobs['native']
         targets = native['strategy']['matrix']['include']
-        self.assertEqual({row['runner'] for row in targets}, {row['runner'] for row in ACTIVE_NATIVE})
+        self.assertEqual({row['runner'] for row in targets if row.get('required', True)},
+                         {row['runner'] for row in ACTIVE_NATIVE})
         run, = [step for step in native['steps'] if '--lane path-url-c ' in step.get('run', '')]
         self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
         self.assertEqual(run['run'],
@@ -205,7 +206,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertIn('out/m3-ci/results/', results['with']['path'].splitlines())
         self.assertIs(results['with']['include-hidden-files'], True)
 
-        targets = {row['target'] for row in jobs['native']['strategy']['matrix']['include']}
+        targets = {row['target'] for row in jobs['native']['strategy']['matrix']['include'] if row.get('required', True)}
         self.assertEqual(targets, set(ACTIVE_M3_TARGETS))
         cases = m3_ci.catalog()['cases']
         for case_id in ('08-c-precheck-heap', '08-c-heap', '08-c-gc'):
@@ -247,7 +248,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual(build['run'], f'python scripts/m3_ci.py build-{lane} --supply out/m3-ci/supply '
                                       '--commit ${{ github.sha }}')
         native = jobs['native']
-        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
+        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include'] if row.get('required', True)},
                          {row['runner'] for row in ACTIVE_NATIVE})
         run, = [step for step in native['steps'] if f'--lane {lane} ' in step.get('run', '')]
         self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
@@ -260,7 +261,7 @@ class M3WorkflowContract(unittest.TestCase):
         supply = jobs['supply']
         native = jobs['native']
         self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
-        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
+        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include'] if row.get('required', True)},
                          {row['runner'] for row in ACTIVE_NATIVE})
         steps = supply['steps']
         seal = next(i for i, step in enumerate(steps) if step.get('id') == 'seal')
@@ -831,7 +832,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertNotIn('concurrency', workflow)
         jobs = workflow['jobs']
         dependencies = ['m3-plan', 'supply', 'oracle-inputs']
-        required = [*dependencies, 'native', 'extended-endurance', 'targeted', 'early-guest', 'pr-replay']
+        required = [*dependencies, 'native', 'native-deferred', 'extended-endurance', 'targeted', 'early-guest', 'pr-replay']
         self.assertEqual(set(jobs), {*required, 'm3-gate'})
         self.assertNotIn('if', jobs['m3-plan'])
         self.assertNotIn('needs', jobs['m3-plan'])
@@ -1102,8 +1103,16 @@ class M3WorkflowContract(unittest.TestCase):
         matrix = native['strategy']['matrix']['include']
         targets = {row['target']: row['runner'] for row in matrix}
         self.assertEqual(len(matrix), len(targets))
-        self.assertEqual(set(targets), set(ACTIVE_M3_TARGETS))
-        self.assertEqual({m3_ci.TARGETS[target]: runner for target, runner in targets.items()},
+        disabled = next(row for row in matrix if row['target'] == 'darwin-x64')
+        self.assertEqual(disabled, {
+            'target': 'darwin-x64', 'runner': 'macos-15-intel', 'status': 'not_run',
+            'required': False, 'reason': 'temporarily disabled',
+            'restore_task': 'macos-intel-native-recovery'})
+        self.assertEqual(native['strategy']['matrix']['exclude'], [{'target': 'darwin-x64'}])
+        self.assertEqual({target for target in targets
+                          if next(row for row in matrix if row['target'] == target).get('required', True)},
+                         set(ACTIVE_M3_TARGETS))
+        self.assertEqual({m3_ci.TARGETS[target]: runner for target, runner in targets.items() if next(row for row in matrix if row['target'] == target).get('required', True)},
                          {(row['os'], row['arch']): row['runner'] for row in ACTIVE_NATIVE})
         endurance = jobs['extended-endurance']
         self.assertEqual(endurance['timeout-minutes'], 145)
@@ -1391,3 +1400,4 @@ class M3WorkflowContract(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+

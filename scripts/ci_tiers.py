@@ -23,9 +23,13 @@ NATIVE = [
     {"runner": "macos-15", "os": "Darwin", "arch": "aarch64"},
     {"runner": "ubuntu-24.04-arm", "os": "Linux", "arch": "aarch64"},
 ]
-# Temporary native CI admission set. Darwin x86_64 remains declared in the
-# platform inventory and can be restored by removing this one exclusion.
+# Darwin x86_64 remains declared in every plan. It is represented explicitly
+# in evidence while its native runner is temporarily outside the required gate.
 ACTIVE_NATIVE = [row for row in NATIVE if row["runner"] != "macos-15-intel"]
+DISABLED_NATIVE_TARGET = "darwin-x64"
+DISABLED_NATIVE_RUNNER = "macos-15-intel"
+DISABLED_NATIVE_REASON = "temporarily disabled"
+DISABLED_NATIVE_RESTORE_TASK = "macos-intel-native-recovery"
 
 
 def require(condition, reason):
@@ -164,12 +168,20 @@ def required_suite(loader, tests, pattern, *, module=None):
 
 def native_targets(path):
     value = read_json(path)
-    rows = value["native_matrix"]["include"]
+    declared = value["native_matrix"]["include"]
+    rows = value.get("native_execution_matrix", {"include": declared})["include"]
     require(value.get("report_kind") == "ci-tier-plan" and value.get("status") == "pass" and
             value.get("run_cross") is True and rows, "Actual selected Cross plan required")
-    require(all(row in NATIVE for row in rows) and len({row["runner"] for row in rows}) == len(rows),
+    require(all(row.get("target") in M3_TARGETS and row.get("required") is True and
+                row.get("status") == "selected" for row in rows) and
+            len({row["runner"] for row in rows}) == len(rows),
             "Selected native targets must be unique declared OS/architectures")
-    require(not value["run_full"] or rows == NATIVE, "Full cannot narrow the declared native matrix")
+    require(all(row.get("target") in M3_TARGETS for row in declared) and
+            any(row.get("target") == DISABLED_NATIVE_TARGET and row.get("required") is False and
+                row.get("status") == "not_run" for row in declared),
+            "Declared native matrix must retain the disabled macOS Intel evidence row")
+    require(not value["run_full"] or {row["target"] for row in declared} == set(M3_TARGETS),
+            "Full cannot narrow the declared native matrix")
     return [(row["os"], row["arch"]) for row in rows]
 
 
@@ -184,6 +196,24 @@ def support_jobs(plan):
     return jobs
 
 
+def native_plan_row(target, row):
+    """Return the declared platform row and its admission/evidence state."""
+    result = {"target": target, **row}
+    if row["runner"] == DISABLED_NATIVE_RUNNER:
+        result.update(status="not_run", required=False,
+                      reason=DISABLED_NATIVE_REASON,
+                      restore_task=DISABLED_NATIVE_RESTORE_TASK)
+    else:
+        result.update(status="selected", required=True)
+    return result
+
+
+def native_plan_rows(targets, *, execution=False):
+    rows = [native_plan_row(target, row) for target, row in zip(M3_TARGETS, NATIVE)
+            if target in targets]
+    return [row for row in rows if row["required"]] if execution else rows
+
+
 M3_GROUPS = ("engine", "modules", "files", "buffer-stream", "process", "terminal", "sdk",
              "applications", "endurance")
 M3_TARGETS = ("linux-x64", "win-x64", "darwin-x64", "darwin-arm64", "linux-arm64")
@@ -192,7 +222,7 @@ SDK_PLAN_ARGS = " --validation-profile \"${{ needs.tier-plan.outputs.validation_
 PROFILE_OUTPUTS = ("validation_profile", "scope", "policy_version")
 M3_OUTPUTS = PROFILE_OUTPUTS + ("run_crypto", "run_installer", "plan_id", "m3_mode", "m3_matrix", "m3_groups")
 TIER_OUTPUTS = PROFILE_OUTPUTS + ("m3_mode", "tier", "run_fast", "run_cross", "run_full", "run_cli", "write_cache",
-                "native_matrix", "cache_key", "workflow_scope", "plan_id")
+                "native_matrix", "native_execution_matrix", "cache_key", "workflow_scope", "plan_id")
 WINDOWS_PATHS = {"tests/native/sdk_process_winchild.c", "scripts/m2_process_pe.py",
                  "src/node_files_windows.inc", "src/node_file_remove_windows.inc"}
 DOCUMENTATION = {"README.md", "CHANGELOG.md", "docs/INDEX.md", "GLOSSARY.md", "AGENTS.md"}
@@ -613,6 +643,7 @@ def decision(args, event, commit, retained_base=None):
     if dev_full:
         contracts.append({"id": "sdk-and-node-64k-samples", "state": "implemented", "stage": "M0/M3", "required": True})
     matrix = [row for row in NATIVE if not windows_only or tier == "full" or row["os"] == "Windows"]
+    matrix_targets = [target for target, row in zip(M3_TARGETS, NATIVE) if row in matrix]
     cli_paths = any(path.startswith(('src/', 'include/', 'examples/', 'scripts/sdk', 'scripts/m2_cli',
                                      'tests/native/sdk_cli', 'tests/fixtures/modules/')) or path in ('scripts/m2_process_pe.py', 'tests/native/sdk_process_winchild.c')
                     for path in paths)
@@ -651,8 +682,7 @@ def decision(args, event, commit, retained_base=None):
                  {} if mode == "extended" else {"endurance": "Manual native-and-soak only. Stable qualification remains separate."}),
             "stage": stage, "admission_tier": admission, "pending_required": pending,
             "deleted_paths": deleted, "added_paths": added, "m3_mode": mode, "m3_groups": ",".join(sorted(groups)),
-            "m3_matrix": {"include": [{"target": target, "runner": row["runner"]}
-                                      for target, row in zip(M3_TARGETS, NATIVE) if target in targets]},
+            "m3_matrix": {"include": native_plan_rows(targets)},
             "planned_groups": ["network", "packaging", "large-assets"],
             "unselected_groups": sorted(set(M3_GROUPS) - groups),
             "extended_targets": ["linux-x64", "win-x64"] if mode == "extended" else [],
@@ -662,7 +692,9 @@ def decision(args, event, commit, retained_base=None):
             "run_cross": scopes["m0"] and tier in ("cross", "full"), "run_full": scopes["m0"] and tier == "full", "write_cache": trusted,
             "run_cli": run_cli,
             "workflow_scope": scopes, "risk_reasons": risks,
-            "native_matrix": {"include": matrix}, "contracts": contracts,
+            "native_matrix": {"include": native_plan_rows(matrix_targets)},
+            "native_execution_matrix": {"include": native_plan_rows(matrix_targets, execution=True)},
+            "contracts": contracts,
             "release_ready": False, "execution_status": "not_run",
             "cache_key": "locked-inputs-v1-" + lock_digest}
     return result
@@ -698,8 +730,8 @@ def check_workflow(workflow):
             if re.search(r"build-ape|(?:build_ape|native_io|pages64k|startup_loaders|m2_waker|m2_stdio|m2_process|m2_tty)\.py\s+build|cosmocc", step.get("run", "")):
                 raise ValueError("Test job must consume distributed bytes without recompilation: " + name)
     native = workflow["jobs"].get("native-startup", {})
-    if native.get("strategy", {}).get("matrix") != "${{ fromJSON(needs.tier-plan.outputs.native_matrix) }}":
-        raise ValueError("Native startup must consume the shared risk-directed matrix; Full declares all five")
+    if native.get("strategy", {}).get("matrix") != "${{ fromJSON(needs.tier-plan.outputs.native_execution_matrix) }}":
+        raise ValueError("Native startup must consume the required execution matrix; disabled platforms remain in the plan evidence")
     if native.get("needs") != ["tier-plan", "portable-build"] or native.get("strategy", {}).get("fail-fast") is not False:
         raise ValueError("Native startup requires one distributed build and must retain every host result")
     native_steps = native.get("steps", [])
@@ -1101,13 +1133,17 @@ def m3_gate(args):
     import ci_targeted
 
     results = job_results(args)
-    expected = {"early-guest", "m3-plan", "supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"}
+    expected = {"early-guest", "m3-plan", "supply", "oracle-inputs", "targeted", "native",
+                "native-deferred", "extended-endurance", "pr-replay"}
     require(isinstance(results, dict) and set(results) == expected, "Incomplete M3 job results")
     selection = selected_plan(args, results, "m3-plan", M3_OUTPUTS)
     mode = selection["m3_mode"]
     selected = {"m3-plan"}
     if mode != "none":
         selected.update(("supply", "oracle-inputs", "targeted" if mode == "targeted" else "native"))
+        if any(row.get("target") == DISABLED_NATIVE_TARGET and not row.get("required", True)
+               for row in selection["m3_matrix"].get("include", [])):
+            selected.add("native-deferred")
         if mode == "extended":
             selected.add("extended-endurance")
         if selection["validation_profile"] == "full" or mode == "functional":
@@ -1340,3 +1376,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

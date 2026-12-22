@@ -340,6 +340,13 @@ class CITiersContract(unittest.TestCase):
                 ("macos-15-intel", "Darwin", "x86_64"), ("macos-15", "Darwin", "aarch64"),
                 ("ubuntu-24.04-arm", "Linux", "aarch64"),
             })
+            intel = next(row for row in rows if row["target"] == "darwin-x64")
+            self.assertEqual(intel["status"], "not_run")
+            self.assertFalse(intel["required"])
+            self.assertEqual(intel["reason"], "temporarily disabled")
+            self.assertEqual(intel["restore_task"], "macos-intel-native-recovery")
+            execution = json.loads(report.read_text(encoding="utf-8"))["native_execution_matrix"]["include"]
+            self.assertNotIn("darwin-x64", {row["target"] for row in execution})
 
     def test_replay_catalog_and_cache_trust_are_explicit(self):
         with tempfile.TemporaryDirectory(prefix="qaplet-replay-") as temp:
@@ -418,3 +425,4 @@ class CITiersContract(unittest.TestCase):
             self.assertEqual(elevated["m3_mode"], "targeted")
             self.assertFalse(elevated["write_cache"])
             self.assertEqual(elevated["sensitive_paths"], ["src/cli.c"])
+
