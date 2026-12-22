@@ -41,6 +41,32 @@ def _without_manifest(inputs: dict[str, tuple[str, int | None, bool]]) -> dict[s
             if Path(path).name != "manifest.json"}
 
 
+def _manifest_summary(path: Path | None) -> dict[str, Any] | None:
+    if path is None:
+        return None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    summary = value.get("input_summary")
+    return summary if isinstance(summary, dict) else None
+
+
+def _compare_manifest_summaries(left: dict[str, Any] | None,
+                                right: dict[str, Any] | None) -> dict[str, Any]:
+    if left is None or right is None:
+        return {"available": False, "equal": None, "changed_fields": []}
+    fields = (
+        "source_tree_digest", "submodule_state_digest", "toolchain_lock_digest",
+        "toolchain_archive_digest", "toolchain_expanded_tree_digest", "quickjs_tree_digest",
+        "patchset_digest", "ape_helper_digest", "loader_input_digest", "build_script_digest",
+        "recipe_digest", "compiler_identity_digest", "linker_identity_digest",
+        "normalized_environment_digest", "normalized_path_digest",
+    )
+    changed = [field for field in fields if left.get(field) != right.get(field)]
+    return {"available": True, "equal": not changed, "changed_fields": changed}
+
+
 def _classify(checks: dict[str, bool], left: dict[str, Any] | None,
               right: dict[str, Any] | None) -> tuple[str, list[str]]:
     if not checks["present_on_both"]:
@@ -87,7 +113,8 @@ def _difference_kind(checks: dict[str, bool], classification: str) -> str:
     return "host_metadata_or_command"
 
 
-def compare(left: Path, right: Path) -> dict[str, Any]:
+def compare(left: Path, right: Path, left_manifest: Path | None = None,
+            right_manifest: Path | None = None) -> dict[str, Any]:
     left_receipts, right_receipts = _receipts(left), _receipts(right)
     contracts = sorted(set(left_receipts) | set(right_receipts))
     rows = []
@@ -118,19 +145,24 @@ def compare(left: Path, right: Path) -> dict[str, Any]:
         overall = "semantically_equivalent"
     else:
         overall = "reproducible_equal" if rows else "mismatch"
+    input_summary = _compare_manifest_summaries(_manifest_summary(left_manifest), _manifest_summary(right_manifest))
+    if input_summary["available"] and not input_summary["equal"] and overall == "reproducible_equal":
+        overall = "mismatch"
     return {"schema_version": 1, "left": str(left), "right": str(right),
             "classification": overall, "all_match": overall == "reproducible_equal",
-            "contracts": rows}
+            "manifest_input_summary": input_summary, "contracts": rows}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--left", type=Path, required=True)
     parser.add_argument("--right", type=Path, required=True)
+    parser.add_argument("--left-manifest", type=Path)
+    parser.add_argument("--right-manifest", type=Path)
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     try:
-        result = compare(args.left, args.right)
+        result = compare(args.left, args.right, args.left_manifest, args.right_manifest)
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(json.dumps({"status": "pass" if result["classification"] != "mismatch" else "fail",

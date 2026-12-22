@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,158 @@ def _sha256(path: Path) -> tuple[str, int]:
             size += len(chunk)
             digest.update(chunk)
     return digest.hexdigest(), size
+
+
+def _json_digest(value: Any) -> str:
+    """Return a stable digest for a JSON-compatible value."""
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def _path_token(value: str, root: Path) -> str:
+    """Make environment values independent of the checkout location."""
+    text = value.replace("\\", "/")
+    replacements = {
+        root.resolve().as_posix(): "<repo>",
+        (root / "out").resolve().as_posix(): "<out>",
+        (root / ".cache").resolve().as_posix(): "<cache>",
+    }
+    for source, token in sorted(replacements.items(), key=lambda item: len(item[0]), reverse=True):
+        text = text.replace(source, token)
+    return text
+
+
+_ENVIRONMENT_KEYS = (
+    "AR", "CC", "CFLAGS", "CPPFLAGS", "CXX", "LANG", "LC_ALL", "LD", "LDFLAGS",
+    "MAKEFLAGS", "PYTHONHASHSEED", "RANLIB", "SOURCE_DATE_EPOCH", "STRIP", "TZ",
+    "ZIG",
+)
+
+
+def _normalized_environment(root: Path) -> dict[str, Any]:
+    values = {key: _path_token(os.environ.get(key, ""), root) for key in _ENVIRONMENT_KEYS}
+    # PATH is useful for diagnosing compiler selection, but must be logical rather
+    # than an absolute runner-specific string.
+    normalized_path = os.pathsep.join(
+        _path_token(part, root) for part in os.environ.get("PATH", "").split(os.pathsep)
+    )
+    return {"values": values, "path_digest": _json_digest(normalized_path),
+            "digest": _json_digest({"values": values, "path": normalized_path})}
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _file_digest(path: Path) -> str:
+    if not path.is_file():
+        return ""
+    return _sha256(path)[0]
+
+
+def _git_submodule_digest(root: Path) -> str:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "submodule", "status", "--recursive"],
+            check=False, capture_output=True, text=True,
+        )
+        state = "\n".join(line.strip() for line in result.stdout.splitlines() if line.strip())
+    except OSError:
+        state = "git-unavailable"
+    return _json_digest(state)
+
+
+def _build_script_digest(root: Path) -> str:
+    paths = [
+        "GNUmakefile", "Makefile", "scripts/verification_producer.py",
+        "scripts/build_ape.py", "scripts/startup_loaders.py", "scripts/sdk.py",
+        "scripts/m2_waker.py", "scripts/m2_stdio.py", "scripts/m2_process.py",
+        "scripts/fetch_locked_toolchain.py", "scripts/quickjs_source.py",
+    ]
+    values = {path: _file_digest(root / path) for path in paths}
+    return _json_digest(values)
+
+
+def _input_summary(output_dir: Path, plan: dict[str, Any]) -> dict[str, Any]:
+    """Capture logical producer inputs separately from output file inventory.
+
+    Build reports contain runner paths, timestamps and report UUIDs.  This summary
+    deliberately selects the locked identities and content digests so a comparison
+    can distinguish input drift from ordinary report metadata differences.
+    """
+    root = _repo_root()
+    toolchain_report = _read_json(output_dir / "inputs" / "nightly-toolchain.json") or {}
+    toolchain_acquisition = _read_json(output_dir / "toolchain-acquisition.json") or {}
+    quickjs_report = _read_json(output_dir / "inputs" / "quickjs-source.json") or {}
+    ape_report = _read_json(output_dir / "ape-helpers.json") or {}
+    loaders_report = _read_json(output_dir / "loaders-acquisition.json") or {}
+
+    toolchain = toolchain_report.get("toolchain") or {}
+    archive = (toolchain_acquisition.get("artifact") or {}).get("sha256")
+    if not archive:
+        archive = (toolchain.get("archive") or {}).get("sha256", "")
+    expanded_files = [
+        {key: item.get(key) for key in ("path", "sha256", "size_bytes", "executable", "kind")}
+        for item in toolchain.get("files", []) if isinstance(item, dict)
+    ]
+    expanded_digest = _json_digest(expanded_files)
+
+    source = quickjs_report.get("source") or {}
+    patches = [
+        {key: item.get(key) for key in ("path", "sha256")}
+        for item in source.get("patches", []) if isinstance(item, dict)
+    ]
+    ape_source = ape_report.get("source") or {}
+    ape_files = [
+        {key: item.get(key) for key in ("path", "sha256", "size_bytes", "git_blob_sha1")}
+        for item in ape_source.get("files", []) if isinstance(item, dict)
+    ]
+    loader_acquisition = loaders_report.get("acquisition") or {}
+    compiler_identity = {
+        key: value for key, value in toolchain.items()
+        if key in {"compiler", "compilers", "versions", "version", "binutils", "zig"}
+    }
+    linker_identity = {
+        key: value for key, value in toolchain.items()
+        if "link" in key.lower() or key in {"ld", "lld"}
+    }
+    env = _normalized_environment(root)
+    lock_path = root / "toolchains" / "cosmocc.lock.json"
+    source_tree = plan.get("source", {}).get("tree", "")
+    return {
+        "schema_version": 1,
+        "source_tree_digest": _json_digest(source_tree),
+        "submodule_state_digest": _git_submodule_digest(root),
+        "toolchain_lock_digest": _file_digest(lock_path),
+        "toolchain_archive_digest": archive or "",
+        "toolchain_expanded_tree_digest": expanded_digest,
+        "quickjs_tree_digest": source.get("git_tree_oid", ""),
+        "patchset_digest": _json_digest(patches),
+        "ape_helper_digest": _json_digest({"commit": ape_source.get("commit", ""), "files": ape_files}),
+        "loader_input_digest": _json_digest({
+            "sha256": loader_acquisition.get("sha256", ""),
+            "size_bytes": loader_acquisition.get("size_bytes", 0),
+            "url": loader_acquisition.get("url", ""),
+        }),
+        "build_script_digest": _build_script_digest(root),
+        "recipe_digest": _json_digest({
+            "cosmocc": _read_json(lock_path),
+            "quickjs": {"lock_sha256": source.get("lock_sha256", ""), "commit": source.get("commit", "")},
+            "patches": patches,
+        }),
+        "compiler_identity_digest": _json_digest(compiler_identity),
+        "linker_identity_digest": _json_digest(linker_identity),
+        "normalized_environment": env["values"],
+        "normalized_path_digest": env["path_digest"],
+        "normalized_environment_digest": env["digest"],
+    }
 
 
 def build(plan: dict[str, Any], output_dir: Path, files: list[Path] | None = None, scan: bool = False) -> dict[str, Any]:
@@ -54,6 +207,7 @@ def build(plan: dict[str, Any], output_dir: Path, files: list[Path] | None = Non
                      "selected_targets": list(plan.get("targets", [])),
                      "workloads": list(plan.get("workloads", [])),
                      "delivery_intent": plan.get("delivery_intent"), "verification_level": plan.get("verification_level")}
+    manifest_body["input_summary"] = _input_summary(output_dir, plan)
     manifest_body["manifest_sha256"] = hashlib.sha256(json.dumps(manifest_body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     path = output_dir / "manifest.json"
     path.write_text(json.dumps(manifest_body, indent=2, sort_keys=True) + "\n", encoding="utf-8")

@@ -70,3 +70,26 @@ rather than a contract result failure.
 M3 public C lanes remain P2 and were not started. Oracle, legacy, C9, endurance
 and soak lanes stay qualification-only until their contracts, target matrices
 and receipts are registered.
+
+## P1.5 failure inventory
+
+The full qualification evidence bundle from run `51055925126` contains 41 gate
+failures. The gate recorded every item as `required receipt missing` because the
+merged consumer evidence was not visible at the gate's
+`out/verification/results` path. The downloaded target reports show that this
+is a mixed set, so it is tracked separately from the seven-contract hosted gate.
+
+`out/p15-failure-inventory/failure-inventory.json` has one record per failure and
+retains the gate status, observed report status, command, target facts, producer
+lineage and next action. The current inventory has no unknown records.
+
+| Classification | Count | Interpretation |
+|---|---:|---|
+| `workflow_orchestration_failure` | 29 | A pass receipt exists or the cancelled darwin-arm64 report was not available to the gate. |
+| `not_implemented` | 5 | The contract report explicitly has no migrated executor. |
+| `release_scope_failure` | 2 | Release-manifest validation is outside the current qualification executor set. |
+| `platform_expected_failure` | 5 | Linux ARM64 native-loader identity differs from the sealed manifest. |
+
+This inventory does not authorize P2. The workflow path issue and the native
+loader difference remain open until a new producer and consumer run proves the
+required scope and receipts independently.

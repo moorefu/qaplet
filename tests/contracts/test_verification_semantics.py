@@ -115,6 +115,22 @@ class VerificationSemanticsContract(unittest.TestCase):
             self.assertNotIn("m3", json.dumps(manifest).lower())
             self.assertTrue((output / "manifest.json").is_file())
 
+    def test_producer_manifest_records_logical_input_digests(self):
+        plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        with tempfile.TemporaryDirectory() as temp:
+            manifest = build(plan, Path(temp) / "portable_supply")
+        summary = manifest["input_summary"]
+        for field in (
+            "source_tree_digest", "submodule_state_digest", "toolchain_lock_digest",
+            "toolchain_archive_digest", "toolchain_expanded_tree_digest", "quickjs_tree_digest",
+            "patchset_digest", "ape_helper_digest", "loader_input_digest", "build_script_digest",
+            "recipe_digest", "compiler_identity_digest", "linker_identity_digest",
+            "normalized_environment_digest",
+        ):
+            self.assertIn(field, summary)
+            self.assertRegex(summary[field], r"^[0-9a-f]{64}$|^$")
+        self.assertIsInstance(summary["normalized_environment"], dict)
+
     def test_runner_executes_migrated_adapter_and_records_lineage(self):
         plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
         plan["contracts"] = [{"id": "planner.plan_generation", "required": True,

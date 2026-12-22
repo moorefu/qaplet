@@ -135,6 +135,8 @@
 - [x] 缺件、原始报告失败、未选择三类负向测试分别生成 `blocked`、`fail`、`not_selected` receipt。
 - [x] 至少 runtime、host、SDK、packaging 的真实 receipt 通过 hosted Ubuntu gate。run `51048408585` 的 `batch2_hosted` job 生成七条 pass receipt、pass gate 和完整 lineage。
 - [ ] hosted receipt 与 WSL receipt 的 input digest、consumed artifact digest 和结果完全一致。当前 source commit `935f6346f1ff51de00aaa36d7f1c8cd8741eb3c1` 的 hosted receipt 与 `out/batch2-wsl-current/results/linux-x64` 已比较，报告为 `out/batch2-receipt-compare-current.json`，结果为 `mismatch`，每条合同的 `difference_kind=build_non_reproducible`。七条合同的 status、source commit、workload 和 result cases 相同，producer artifact 和 input digest 不同，因此未将它们标记为可复现一致。
+- [x] P1.5 已生成 producer `input_summary`，分别记录 source tree、submodule、toolchain lock/archive/expanded tree、QuickJS tree、patchset、APE helper、loader、build script、recipe、compiler/linker identity 和规范化环境摘要。新的 producer manifest 必须保留这些字段，旧 manifest 不回填为新证据。
+- [x] P1.5 已将 full qualification gate 的 41 条 failure 逐条登记到 `out/p15-failure-inventory/failure-inventory.json`。41 条均有分类，`unknown_failures=0`。当前分类为 29 条 workflow orchestration、5 条 not implemented、2 条 release scope、5 条 platform expected failure。此清单记录 gate 原始状态和 evidence bundle 中观察到的原始报告状态，不能把这些记录勾选为 gate pass。
 - [x] receipt 含 command、input、lineage、target facts、workload 和状态。
 - [x] `not_selected` 只由 planner 产生，不能由 runner 伪造通过。
 - [ ] `sdk.py matrix`、`startup.py matrix`、`full-core` 没有新的产品 executor。
