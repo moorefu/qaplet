@@ -425,4 +425,3 @@ class CITiersContract(unittest.TestCase):
             self.assertEqual(elevated["m3_mode"], "targeted")
             self.assertFalse(elevated["write_cache"])
             self.assertEqual(elevated["sensitive_paths"], ["src/cli.c"])
-
