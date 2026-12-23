@@ -5,16 +5,17 @@
 from __future__ import annotations
 
 import argparse
-import re
-import os
-from collections import Counter
 import json
+import os
+import re
+from collections import Counter
 from pathlib import Path
 from typing import Any, Mapping
 
 from verification_catalog import find_contract, load_contracts, load_policies, load_targets
 from verification_lineage import _sha256, verify_manifest_inputs
 from verification_model import SCHEMA_VERSION, receipt_from_dict
+from verification_runner import input_digest_for, _report_status
 
 
 def _read_json_files(results_dir: Path) -> list[Mapping[str, Any]]:
@@ -61,7 +62,7 @@ def read_legacy_receipt(value: Mapping[str, Any]) -> dict[str, Any] | None:
             "read_only": True}
 
 
-def _scope(contract, target, policies):
+def _scope(contract, target, policies, targets, current):
     if contract.kind == "release" or contract.test_family in {"release_contracts", "release_validation"}:
         return "release"
     if contract.test_family.startswith("application") or contract.kind == "application":
@@ -72,7 +73,10 @@ def _scope(contract, target, policies):
         return "qualification"
     if target in policies["ordinary_push_targets"]:
         return "core"
-    return "qualification" if load_targets()[target].release_supported else "platform_optional"
+    if not targets[target].release_supported:
+        return "platform_optional"
+    # A supported target selected by an integration plan is a real obligation.
+    return "core" if current == "core" else "qualification"
 
 
 def _problem(plan, contract, target, receipt, manifest, directory):
@@ -100,16 +104,20 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             raw_path = directory / "_executions" / (contract.id.replace(".", "_") + ".json")
             if _sha256(raw_path) != lineage["raw_report"]["sha256"]:
                 return "raw executor report changed"
-            raw = json.loads(raw_path.read_bytes())
-            if contract.kind == "product_behavior" and raw.get("status") != "pass":
-                return "raw product report did not pass"
+            digest = input_digest_for(contract.id, target, contract.compatibility, lineage["consumed_inputs"])
+            if receipt["input_digest"] != digest:
+                return "input digest differs from consumed inputs"
+            status, _, cases = _report_status(raw_path, 0, contract.id)
+            if status != "pass" or cases != receipt["cases"]:
+                return "raw report or case outcomes differ from receipt"
             if "public_c" in contract.capabilities:
                 from verification_public_c import CLIENTS
-                from verification_runner import replay_statuses
+                raw = json.loads(raw_path.read_bytes())
                 client = CLIENTS[contract.id]
                 inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
                 if (raw["source"] != receipt["source_commit"] or raw["build"]["sha256"] != inputs[client.SPEC.receipt]
-                        or replay_statuses(raw, client) != receipt["cases"]
+                        or raw["lineage"]["sha256"] != inputs["public-c-supply.json"]
+                        or raw["loader"]["sha256"] != inputs["loaders/ape-x86_64.elf"]
                         or {case["artifact"]["sha256"] for case in raw["cases"].values()} !=
                            {inputs[f"{client.SCOPE}/artifacts/{name}.com"] for name in client.SPEC.hosts}):
                     return "public C raw replay or executable differs from receipt"
@@ -128,13 +136,15 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
     active = {"core", current}
     if current == "release":
         active.add("qualification")
-    docs = set(plan.get("change_scope", ())) == {"docs"} and current == "core"
+    docs = plan.get("change_scope") == ["docs"] and plan["verification_level"] == "smoke" and current == "core"
     decisions, failures = [], []
     receipts = {}
     legacy_files = 0
 
     def record(cid, target, status, scope, required, classification="", reason=""):
         decision = dict(contract_id=cid, target=target, status=status, gate_scope=scope, required=required)
+        decision["scope_status"] = classification if classification in {
+            "not_implemented", "release_scope", "platform_expected"} else status
         decisions.append(decision)
         if classification:
             failures.append(dict(decision, classification=classification, blocking=required, reason=reason,
@@ -166,11 +176,15 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
         record(name, "workflow", "unknown", "core", True, "unknown", "unknown contract or target")
     pairs = {(cid, t) for cid in selections if cid in contracts and not docs
              for t in plan["targets"] if t in targets and contracts[cid].applicability(t)}
+    if not docs:
+        for cid in sorted(set(selections).intersection(contracts) - {name for name, _ in pairs}):
+            record(cid, "workflow", "not_run", "core", True, "workflow_orchestration_failure",
+                   "selected contract has no applicable target")
     for cid, target in sorted(receipts.keys() - pairs):
         record(cid, target, "unexpected", "core", True, "unknown", "receipt outside selected target and contract")
     for cid, target in sorted(pairs):
         contract = contracts[cid]
-        scope = _scope(contract, target, policies)
+        scope = _scope(contract, target, policies, targets, current)
         required = scope in active and (selections[cid] or scope == "core")
         if scope == "release" and current == "release":
             required = True

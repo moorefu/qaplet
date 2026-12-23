@@ -4,12 +4,14 @@ import json
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from verification_catalog import load_contracts, validate_catalog  # noqa: E402
+from verification_catalog import load_contracts, load_policies, load_targets, validate_catalog  # noqa: E402
 from verification_evidence import evaluate, read_legacy_receipt  # noqa: E402
 from verification_model import EvidenceReceipt  # noqa: E402
 from verification_plan import build_semantic_plan, matrix  # noqa: E402
@@ -225,6 +227,114 @@ class VerificationSemanticsContract(unittest.TestCase):
             self.assertFalse(reserved.intersection(canonical["contracts"]))
             self.assertEqual(len(rows), 5 if event == "schedule" else 1)
             self.assertEqual(set(canonical["contracts"]) | reserved, set(matrix(plan)["include"][0]["contracts"]))
+
+    def failure_decision(self, cid, status, reason, target="linux-x64", scope="core"):
+        plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        plan.update(contracts=[{"id": cid, "required": True}], targets=[target], gate_scope=scope)
+        receipt = EvidenceReceipt(cid, plan["delivery_intent"], target, plan["source"]["commit"],
+                                  "manifest", load_contracts()[cid].executor, {}, {}, status, reason).to_dict()
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+            gate = evaluate(plan, Path(temp))
+        self.assertEqual(gate["required_pass"], 0)
+        failure, = gate["failures"]
+        self.assertEqual(failure["status"], status)
+        self.assertEqual(gate["status"] == "fail", failure["blocking"])
+        return failure
+
+    def test_loader_failure_is_expected_only_on_optional_platform(self):
+        target = "linux-arm64"
+        reason = load_policies()["optional_loader_failures"][target]
+        optional = self.failure_decision("runtime.startup", "fail", reason, target)
+        self.assertFalse(optional["blocking"])
+        self.assertEqual(optional["classification"], "platform_expected")
+        self.assertTrue(self.failure_decision("runtime.startup", "fail", reason)["blocking"])
+        targets = load_targets()
+        targets[target] = replace(targets[target], release_supported=True)
+        with patch("verification_evidence.load_targets", return_value=targets):
+            required = self.failure_decision("runtime.startup", "fail", reason, target, "release")
+        self.assertTrue(required["blocking"])
+        self.assertNotEqual(required["classification"], "platform_expected")
+
+    def test_undeclared_capability_and_release_failure_preserve_raw_status(self):
+        cid = "filesystem.path_resolution"
+        reason = "contract has no migrated real executor"
+        diagnostic = self.failure_decision(cid, "blocked", reason)
+        self.assertEqual(diagnostic["classification"], "not_implemented")
+        self.assertFalse(diagnostic["blocking"])
+        with patch("verification_evidence.load_policies", return_value=dict(load_policies(), release_required_contracts=[cid])):
+            self.assertTrue(self.failure_decision(cid, "blocked", reason)["blocking"])
+        for scope in ("core", "qualification", "release"):
+            row = self.failure_decision("packaging.release_manifest", "blocked", reason, scope=scope)
+            self.assertEqual(row["classification"], "release_scope")
+            self.assertEqual(row["blocking"], scope == "release")
+
+    def test_application_and_qualification_failures_do_not_override_core(self):
+        for scope, family in (("application", "application_validation"), ("qualification", "guest_contracts")):
+            contracts = load_contracts()
+            cid = "runtime.startup"
+            contracts[cid] = replace(contracts[cid], test_family=family)
+            with patch("verification_evidence.load_contracts", return_value=contracts):
+                self.assertFalse(self.failure_decision(cid, "fail", "raw failure")["blocking"])
+                self.assertTrue(self.failure_decision(cid, "fail", "raw failure", scope=scope)["blocking"])
+
+    def test_public_replay_requires_all_cases_and_no_duplicate_group(self):
+        from verification_public_c import CLIENTS
+        from verification_runner import replay_statuses
+        client = CLIENTS["sdk.public_c_json"]
+        ordinary = {name: {"status": "pass"} for name in client.CASES}
+        raw = dict(scope=client.SCOPE, target="linux-x64", cases=dict(ordinary), replay={"ordinary": ordinary})
+        self.assertEqual(set(replay_statuses(raw, client)), set(client.CASES))
+        key = next(iter(ordinary))
+        raw["replay"]["controlled"] = {key: ordinary[key]}
+        self.assertEqual(replay_statuses(raw, client), {})
+        raw["replay"].pop("controlled")
+        ordinary.pop(key)
+        self.assertEqual(replay_statuses(raw, client), {})
+
+    def test_normalization_rejects_duplicate_receipt_across_artifacts(self):
+        from verification_results_layout import normalize
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for source in (root, root / "hosted/results"):
+                target = source / "linux-x64"
+                target.mkdir(parents=True)
+                (target / "linux-x64-runtime_startup.json").write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "duplicate evidence"):
+                normalize(root, root / "results")
+
+    def test_explicit_intent_and_tag_cannot_be_overridden_by_legacy_risk_or_docs(self):
+        from verification_plan import partition
+        request = self.legacy("full", ["docs/development.md"], event="workflow_dispatch")
+        integration = build_semantic_plan(dict(request, delivery_intent="integration"))
+        self.assertEqual(integration["gate_scope"], "core")
+        self.assertEqual(integration["targets"], ["linux-x64", "win-x64"])
+        release = build_semantic_plan(dict(request, event="push", ref="refs/tags/v1.0.0-rc1"))
+        self.assertEqual(release["gate_scope"], "release")
+        rows, hosted = partition(release)
+        self.assertEqual(len(hosted["contracts"]), 7)
+        self.assertTrue(any("packaging.release_manifest" in row["contracts"] for row in rows))
+
+    def test_gate_binds_manifest_raw_report_and_receipt_digest(self):
+        plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        plan["contracts"] = [plan["contracts"][0]]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "plan.json"
+            path.write_text(json.dumps(plan), encoding="utf-8")
+            build(plan, root)
+            manifest = root / "manifest.json"
+            results = root / "results"
+            target = results / "linux-x64"
+            receipt, = run_contracts(plan, "linux-x64", ["planner.plan_generation"], target,
+                                     producer_manifest=str(manifest), execute=True, plan_path=path)
+            self.assertEqual(evaluate(plan, results, manifest)["status"], "pass")
+            stored = target / "linux-x64-planner_plan_generation.json"
+            stored.write_text(json.dumps(dict(receipt, input_digest="0" * 64)), encoding="utf-8")
+            self.assertEqual(evaluate(plan, results, manifest)["status"], "fail")
+            stored.write_text(json.dumps(receipt), encoding="utf-8")
+            (target / "_executions/planner_plan_generation.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(evaluate(plan, results, manifest)["status"], "fail")
 
     def test_semantic_workflow_does_not_select_by_legacy_flags(self):
         workflow = json.loads((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))

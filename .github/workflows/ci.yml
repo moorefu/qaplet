@@ -109,10 +109,11 @@
         {"if": "${{ always() && needs.plan.outputs.needs_producer == 'true' }}", "uses": "actions/download-artifact@v7", "with": {"name": "batch2-hosted-${{ github.sha }}", "path": "out/verification/hosted"}},
         {"if": "${{ always() && needs.plan.outputs.needs_producer == 'true' }}", "name": "Normalize merged verification result layout", "run": "python scripts/verification_results_layout.py --root out/verification --results out/verification/results"},
         {"if": "${{ always() }}", "name": "Evaluate semantic evidence gate", "env": {"CI_JOB_RESULTS": "${{ toJSON(needs) }}"}, "run": "python scripts/verification_evidence.py gate --workflow --plan out/verification/plan.json --results out/verification/results --producer-manifest out/verification/hosted/manifest.json --report out/verification/gate.json"},
+        {"if": "${{ always() && needs.plan.outputs.needs_producer == 'true' && needs.plan.outputs.gate_scope == 'core' }}", "name": "Verify canonical receipt lineage", "run": "python scripts/verification_lineage.py --plan out/verification/plan.json --results out/verification/results/linux-x64 --producer-manifest out/verification/hosted/manifest.json --report out/verification/lineage.json"},
         {"if": "${{ always() }}", "name": "Inventory full gate failures", "run": "python scripts/verification_failure_inventory.py --gate out/verification/gate.json --plan out/verification/plan.json --evidence-root out/verification --report out/verification/failure-inventory.json"},
         {"if": "${{ always() }}", "name": "Write CI scope report", "run": "python scripts/verification_scope_report.py --plan out/verification/plan.json --gate out/verification/gate.json --report out/verification/ci-scope-report.json"},
         {"if": "${{ always() }}", "name": "Write public C migration report", "run": "python scripts/verification_migration_report.py --root out/verification"},
-        {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "evidence-bundle-${{ github.sha }}", "path": "out/verification/", "include-hidden-files": true, "if-no-files-found": "error", "retention-days": 7}}
+        {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "evidence-bundle-${{ github.sha }}", "path": "out/verification/*.json\nout/verification/results/\nout/verification/hosted/*.json\nout/verification/hosted/negative/", "include-hidden-files": true, "if-no-files-found": "error", "retention-days": 7}}
       ]
     }
   }

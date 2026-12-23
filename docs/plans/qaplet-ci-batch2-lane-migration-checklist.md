@@ -59,7 +59,7 @@
 | `clack` | `compatibility.clack_oracle` | x64 Oracle applicability | PTY/Oracle receipt | P3 | Qualification/RC |
 | `signals-cli` | `host.signals_cli` | Linux x64、Windows x64 | signal/PTY receipt | P2 | 需接入 |
 | `m2-c9` | `compatibility.c9_cycles` | Linux x64、Linux ARM64、Windows x64 | historical 1000/100 cycles | P3 | 只读兼容 |
-| `format-c` | `runtime.format` | native applicability | C receipt | P2 | 需接入 |
+| `format-c` | `sdk.public_c_module_format` | linux-x64 canonical | 22 cases + raw report | P2-A | hosted pass [51344932801](https://github.com/moorefu/qaplet/actions/runs/51344932801) |
 | `format-faults-c` | `runtime.format_faults` | native applicability | controlled failure receipt | P2 | 需接入 |
 | `process-view-c` | `process.child_view` | native applicability | process receipt | P2 | 需接入 |
 | `event-listeners-c` | `runtime.event_listeners` | native applicability | event receipt | P2 | 需接入 |
@@ -71,10 +71,10 @@
 | `checkpoint-c` | `runtime.checkpoint` | native applicability | checkpoint receipt | P2 | 需接入 |
 | `path-url-c` | `filesystem.path_url` | native applicability | filesystem receipt | P2 | 需接入 |
 | `path-url-engine-c` | `filesystem.path_url_engine` | native applicability | engine pressure receipt | P2 | 需接入 |
-| `exit-finish-c` | `runtime.exit_finish` | native applicability | exit receipt | P2 | 需接入 |
+| `exit-finish-c` | `runtime.public_c_exit_finish` | linux-x64 canonical | 27 cases + raw report | P2-A | hosted pass [51344932801](https://github.com/moorefu/qaplet/actions/runs/51344932801) |
 | `exception-c` | `runtime.exception` | native applicability | exception receipt | P2 | 需接入 |
 | `resource-termination-c` | `runtime.resource_termination` | native applicability | resource receipt | P2 | 需接入 |
-| `json-c` | `runtime.json` | native applicability | C receipt | P2 | 需接入 |
+| `json-c` | `sdk.public_c_json` | linux-x64 canonical | 8 cases + raw report | P2-A | hosted pass [51344932801](https://github.com/moorefu/qaplet/actions/runs/51344932801) |
 | `abort-c` | `runtime.abort` | native applicability | abort receipt | P2 | 需接入 |
 | `abort-engine-c` | `runtime.abort_engine` | native applicability | memory/GC receipt | P2 | 需接入 |
 | `package-c` | `packaging.package_resolution` | native applicability | package receipt | P2 | 需接入 |
@@ -122,6 +122,10 @@
 ### P2，接入公共 C 和平台差异 lane
 
 按 runtime、host、filesystem、process、sdk、packaging 分组迁移，先 catalog 再 executor。每组迁移后验证同一 `contract_id + target_id + input_digest` 只产生一个 receipt。
+
+- [x] [Core 门禁](https://github.com/moorefu/qaplet/actions/runs/51332482556)通过后启动第一组公共 C 迁移。Linux x64 的七条 P1 合同只由 hosted job 执行，聚合门禁合并它们和矩阵中其余合同的 receipt。
+- [x] [公共 C 验收](https://github.com/moorefu/qaplet/actions/runs/51344932801)在 `530d5bee` 通过上表三条 P2-A 合同。Ubuntu producer 使用同一 SDK 编译五个可执行文件，Linux x64 consumer 执行 57 个用例。兼容 CLI 与新 runner 共用驱动。命令、摘要和 receipt 路径见证据包内的 `public-c-migration.json`。
+- [ ] 其余 33 个公共 C consumer 待逐项分类和迁移。其他直接执行路径与平台支持范围保持不变。
 
 ### P3，最后迁移兼容和长测 lane
 

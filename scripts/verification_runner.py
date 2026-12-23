@@ -95,6 +95,12 @@ def _path(value: Any, base: Path | None = None) -> Path | None:
     return result if result.is_absolute() or base is None else base / result
 
 
+def input_digest_for(contract_id, target, config, inputs):
+    body = {"contract_id": contract_id, "target": target,
+            "executor": {"script": config["script"], "operation": config["operation"]}, "inputs": inputs}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, producer_manifest: str,
                     results_dir: Path, context: Mapping[str, Any]) -> tuple[list[str], Path, list[Path], dict[str, Any]]:
     script = str(config.get("script", ""))
@@ -148,9 +154,7 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
     required = [p for p in (build_report, artifact, artifact_dir, loader_dir, *extra, manifest_path) if p]
     inputs = [item for path in required if (item := _file_identity(path))]
     canonical_inputs = [_canonical_identity(item, supply) for item in inputs]
-    input_body = {"contract_id": contract_id, "target": target,
-                  "executor": {"script": script, "operation": operation}, "inputs": canonical_inputs}
-    input_digest = hashlib.sha256(json.dumps(input_body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    input_digest = input_digest_for(contract_id, target, config, canonical_inputs)
     return command, report, required, {
         "input_digest": input_digest, "inputs": inputs, "canonical_inputs": canonical_inputs,
         "manifest": _manifest_lineage(producer_manifest),
@@ -175,8 +179,11 @@ def _report_status(path: Path, returncode: int, contract_id: str = "") -> tuple[
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         return "fail", "executor report is not valid JSON: " + str(error), {}
+    if not isinstance(value, dict):
+        return "fail", "executor report is not an object", {}
     raw = str(value.get("status", "not_run"))
-    if returncode == 0 and (raw == "pass" or (contract_id == "planner.plan_generation" and "include" in value and "status" not in value)):
+    matrix = contract_id == "planner.plan_generation" and value.get("include") and "status" not in value
+    if returncode == 0 and (raw == "pass" or matrix):
         status = "pass"
     elif raw in {"blocked", "not_run", "not_applicable"}:
         status = raw

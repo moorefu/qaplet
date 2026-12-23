@@ -106,8 +106,14 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     ref = str(legacy.get("ref", ""))
     tier = str(legacy.get("tier", "fast"))
     intent, level, execution_mode, evidence_policy = _intent_and_level(tier, event, ref)
-    if event == "workflow_dispatch" and legacy.get("delivery_intent") == "release_candidate":
-        intent, level, execution_mode, evidence_policy = "release_candidate", "release", "assemble", "release_gate"
+    if event == "workflow_dispatch" and legacy.get("delivery_intent"):
+        intent = legacy["delivery_intent"]
+        level, execution_mode, evidence_policy = {
+            "developer_feedback": ("smoke", "consume", "feedback"),
+            "integration": ("targeted", "consume", "integration_gate"),
+            "qualification": ("qualification", "consume", "qualification_gate"),
+            "release_candidate": ("release", "assemble", "release_gate"),
+        }[intent]
     scopes = _change_scopes(paths)
     contracts = _selected_contracts(paths, intent, level)
     policies = load_policies()
@@ -183,7 +189,7 @@ def partition(plan):
     rows = matrix(plan)["include"]
     hosted_ids = load_policies()["hosted_contracts"]
     hosted = [item for item in plan["contracts"] if item["id"] in hosted_ids]
-    if plan["change_scope"] == ["docs"]:
+    if plan["change_scope"] == ["docs"] and plan["verification_level"] == "smoke":
         return [], None
     canonical, = [row for row in rows if row["target"] == "linux-x64"]
     if len(hosted) != len(hosted_ids) or not set(hosted_ids) <= set(canonical["contracts"]):
@@ -223,7 +229,8 @@ def main() -> int:
                     stream.write("targets=" + json.dumps(result["targets"], separators=(",", ":")) + "\n")
                     stream.write("contracts=" + json.dumps([item["id"] for item in result["contracts"]], separators=(",", ":")) + "\n")
                     stream.write("gate_scope=" + result["gate_scope"] + "\n")
-                    stream.write("needs_producer=" + ("false" if result["change_scope"] == ["docs"] else "true") + "\n")
+                    docs_only = result["change_scope"] == ["docs"] and result["verification_level"] == "smoke"
+                    stream.write("needs_producer=" + ("false" if docs_only else "true") + "\n")
         else:
             if not args.plan:
                 raise ValueError("matrix requires --plan")
