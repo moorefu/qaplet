@@ -225,6 +225,8 @@ class EvidenceReceipt:
             raise ValueError("new receipts must use semantic schema version 2")
         _enum(self.delivery_intent, DELIVERY_INTENTS, "delivery_intent")
         _enum(self.status, RESULT_STATUSES, "status")
+        if self.execution_mode and self.execution_mode not in EXECUTION_MODES:
+            raise ValueError("invalid execution mode")
         if not self.contract_id or not self.target:
             raise ValueError("receipt contract_id and target are required")
 

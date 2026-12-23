@@ -3,13 +3,16 @@
 """Build public C clients with the SDK producer and replay them on canonical Linux."""
 
 import argparse
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
 from build_ape import BuildError
 from foundation import host_facts
 from input_lock import consume_identity
-from concurrent.futures import ThreadPoolExecutor
 from m3_ci import PUBLIC_C, Originals, recorded_path, oracle_inputs
 from verification_catalog import load_contracts
 from sdk_node_mixed import require_identity
@@ -122,7 +125,7 @@ def supplier(supply, commit):
 def build(plan, supply):
     commit = plan["source"]["commit"]
     sdk = supplier(supply, commit)
-    handoff = dict(source=commit, workspace=str(ROOT), recipe=sdk["sdk_recipe"]["sha256"],
+    handoff = dict(status="pass", source=commit, workspace=str(ROOT), recipe=sdk["sdk_recipe"]["sha256"],
                    sdk=sdk["sdk"]["sha256"], supplier=identity(supply / "sdk/build.json"),
                    archive=require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", sdk["package"]),
                    primary_artifacts=[identity(supply / CLI)], replay={})
@@ -130,9 +133,9 @@ def build(plan, supply):
     selected = [item["id"] for item in plan["contracts"] if item["id"] in CLIENTS]
     if len(set(selected)) != len(selected):
         raise ValueError("duplicate public consumer")
-    dependencies = {requirement for cid in selected for requirement in load_contracts()[cid].inputs}
+    catalog = load_contracts()
+    dependencies = {requirement for cid in selected for requirement in catalog[cid].inputs}
     if "oracle" in dependencies:
-        import shutil
         from m3_ci import ORACLE_LOCK
         cache = ROOT / ".cache/node-oracle/v24.21.0"
         receipt = supply / "oracle"
@@ -143,10 +146,10 @@ def build(plan, supply):
         for name in (archive, "SHASUMS256.txt", "SHASUMS256.txt.sig"):
             shutil.copy2(cache / name, receipt / "cache" / name)
     if "npm" in dependencies:
-        import subprocess
-        import sys
-        subprocess.run([sys.executable, "scripts/npm_inputs.py", "fetch", "--cache", str(supply / "npm"),
+        npm = ROOT / ".cache/npm-public"
+        subprocess.run([sys.executable, "scripts/npm_inputs.py", "fetch", "--cache", str(npm),
                         "--report", str(supply / "npm-acquisition.json")], check=True)
+        shutil.copytree(npm, supply / "npm")
     ref = identity(supply / HANDOFF)
     options = SimpleNamespace(supply=supply, shared_sdk=sdk)
     from m3_checkpoint_c import check_package, recheck
@@ -192,15 +195,25 @@ def run(args, supply):
         original = recorded_path(handoff["supplier"]["path"]).parent.parent
         originals = Originals([str(original) + "=" + supply.as_posix()])
         invocation = (output, supply, loader, raw, handoff, originals)
+        # Oracle extraction writes executables. Never extract into the sealed supply.
+        cache = ROOT / ".cache/node-oracle" / args.target
+        if "oracle" in load_contracts()[args.contract].inputs:
+            cache.mkdir(parents=True, exist_ok=True)
+            for source in (supply / "oracle/cache").iterdir():
+                if source.is_file():
+                    local = cache / source.name
+                    if not local.exists():
+                        shutil.copyfile(source, local)
+                    require_identity(local, identity(source))
         names = planned_cases(args.contract, args.target, args.workload)
         if args.contract in {"runtime.execution_limits", "runtime.module_format_failures",
                               "runtime.event_listener_lifecycle", "process.child_host_isolation"}:
             client.run(*invocation, selected=names)
         elif args.contract == "process.warning_diagnostics":
-            client.run(*invocation, oracle_cache=supply / "oracle/cache",
+            client.run(*invocation, oracle_cache=cache,
                        oracle_receipt=supply / "oracle/acquisition.json")
         elif args.contract in {"host.terminal", "host.readline_terminal", "sdk.commander_host"}:
-            client.run(SimpleNamespace(oracle_cache=supply / "oracle/cache", npm_cache=supply / "npm",
+            client.run(SimpleNamespace(oracle_cache=cache, npm_cache=supply / "npm",
                                        oracle_receipt=supply / "oracle/acquisition.json"), *invocation)
         else:
             client.run(*invocation)

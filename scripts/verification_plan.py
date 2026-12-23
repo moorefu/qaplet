@@ -87,6 +87,9 @@ def _selected_contracts(paths: list[str], intent: str, level: str) -> tuple[Cont
     policies = load_policies()
     if level != "smoke" or _change_scopes(paths) != ("docs",):
         ids.extend(policies["hosted_contracts"])
+        ids.extend(policies["native_contracts"])
+        if level != "smoke":
+            ids.append("sdk.cli_consumer")
         ids.extend(c.id for c in contracts.values() if "public_c" in c.capabilities
                    and (level != "smoke" or ("linux-x64" in c.targets and not {"oracle", "npm"}.intersection(c.inputs))))
         ids.extend(policies["release_required_contracts"])
@@ -107,6 +110,8 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     ref = str(legacy.get("ref", ""))
     tier = str(legacy.get("tier", "fast"))
     intent, level, execution_mode, evidence_policy = _intent_and_level(tier, event, ref)
+    if event == "push" and ref.startswith("refs/heads/") and legacy.get("delivery_intent") == "integration":
+        intent, level, execution_mode, evidence_policy = "integration", "targeted", "consume", "integration_gate"
     if event == "workflow_dispatch" and legacy.get("delivery_intent"):
         intent = legacy["delivery_intent"]
         level, execution_mode, evidence_policy = {
@@ -189,6 +194,8 @@ def partition(plan):
     """Reserve the hosted contracts once. The rest of the matrix owns all other pairs."""
     rows = matrix(plan)["include"]
     hosted_ids = load_policies()["hosted_contracts"]
+    if any(item["id"] == "sdk.cli_consumer" for item in plan["contracts"]):
+        hosted_ids = [*hosted_ids, "sdk.cli_consumer"]
     hosted = [item for item in plan["contracts"] if item["id"] in hosted_ids]
     if plan["change_scope"] == ["docs"] and plan["verification_level"] == "smoke":
         return [], None
@@ -223,6 +230,11 @@ def main() -> int:
             legacy = _legacy_plan(_legacy_args(args))
             if args.event_name == "workflow_dispatch":
                 legacy["delivery_intent"] = json.loads(args.event_json.read_text())["inputs"].get("delivery_intent")
+            elif args.event_name == "push":
+                payload = json.loads(args.event_json.read_bytes())
+                message = (payload.get("head_commit") or {}).get("message", "")
+                if message.rstrip().endswith("\n\nVerification-Intent: integration"):
+                    legacy["delivery_intent"] = "integration"
             result = build_semantic_plan(legacy)
             if args.github_output:
                 with args.github_output.open("a", encoding="utf-8") as stream:

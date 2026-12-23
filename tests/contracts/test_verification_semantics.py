@@ -114,7 +114,7 @@ class VerificationSemanticsContract(unittest.TestCase):
         converted = read_legacy_receipt({"schema_version": 1, "report_kind": "qaplet-m3-ci-lane.v1",
                                          "scope": "path-url-c", "target": "linux-x64", "status": "pass"})
         self.assertTrue(converted["legacy"])
-        self.assertEqual(converted["contract_id"], "filesystem.path_resolution")
+        self.assertEqual(converted["contract_id"], "filesystem.path_url")
         self.assertTrue(converted["read_only"])
 
     def test_gate_never_treats_not_selected_as_pass(self):
@@ -216,6 +216,37 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertIn(root / "sdk/artifacts/qaplet-sdk.zip", required)
         self.assertTrue(any(path.suffix == ".com" for path in required))
 
+    def test_differential_plan_uses_unique_public_cases_and_honors_workload(self):
+        from verification_public_c import CLIENTS, planned_cases, recipe
+        from verification_plan import partition
+        from m3_ci import PUBLIC_C
+        request = dict(event="push", ref="refs/heads/work", changed_paths=["scripts/sdk.py"])
+        self.assertEqual(build_semantic_plan(request)["targets"], ["linux-x64"])
+        plan = build_semantic_plan(dict(request, delivery_intent="integration"))
+        rows, hosted = partition(plan)
+        self.assertEqual(set(map(id, CLIENTS.values())), set(map(id, PUBLIC_C.values())))
+        self.assertEqual(len(CLIENTS), len(PUBLIC_C))
+        self.assertIn("sdk.cli_consumer", [item["id"] for item in hosted["contracts"]])
+        for row in rows:
+            selected = set(row["contracts"]) & CLIENTS.keys()
+            if row["target"] != "linux-x64":
+                self.assertLess(len(selected), 6)
+            for cid in selected:
+                self.assertTrue(planned_cases(cid, row["target"], plan["workloads"][0]))
+                self.assertEqual(recipe(CLIENTS[cid]).receipt, load_contracts()[cid].compatibility["build_report"])
+        short = planned_cases("runtime.execution_limits", "linux-x64", "feedback_short")
+        long = planned_cases("runtime.execution_limits", "linux-x64", "qualification_standard")
+        self.assertEqual(len(long - short), 3)
+        self.assertLess(short, long)
+
+    def test_raw_case_loss_and_duplicates_fail_even_on_zero_exit(self):
+        from verification_runner import _report_status
+        with tempfile.TemporaryDirectory() as temp:
+            p = Path(temp) / "raw.json"
+            for rows in ([], [{"case_id": "a", "status": "pass"}] * 2):
+                p.write_text(json.dumps(dict(status="pass", required_cases=["a"], cases=rows)))
+                self.assertEqual(_report_status(p, 0)[0], "fail")
+
     def test_hosted_and_consumer_contracts_are_disjoint(self):
         from verification_plan import partition
         for event in ("push", "pull_request", "schedule"):
@@ -223,7 +254,7 @@ class VerificationSemanticsContract(unittest.TestCase):
             rows, hosted = partition(plan)
             canonical = next(row for row in rows if row["target"] == "linux-x64")
             reserved = {item["id"] for item in hosted["contracts"]}
-            self.assertEqual(len(reserved), 7)
+            self.assertEqual(len(reserved), 8 if event == "schedule" else 7)
             self.assertFalse(reserved.intersection(canonical["contracts"]))
             self.assertEqual(len(rows), 5 if event == "schedule" else 1)
             self.assertEqual(set(canonical["contracts"]) | reserved, set(matrix(plan)["include"][0]["contracts"]))
@@ -257,7 +288,7 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertNotEqual(required["classification"], "platform_expected")
 
     def test_undeclared_capability_and_release_failure_preserve_raw_status(self):
-        cid = "filesystem.path_resolution"
+        cid = "network.protocol_support"
         reason = "contract has no migrated real executor"
         diagnostic = self.failure_decision(cid, "blocked", reason)
         self.assertEqual(diagnostic["classification"], "not_implemented")
@@ -308,11 +339,11 @@ class VerificationSemanticsContract(unittest.TestCase):
         request = self.legacy("full", ["docs/development.md"], event="workflow_dispatch")
         integration = build_semantic_plan(dict(request, delivery_intent="integration"))
         self.assertEqual(integration["gate_scope"], "core")
-        self.assertEqual(integration["targets"], ["linux-x64", "win-x64"])
+        self.assertEqual(integration["targets"], ["linux-x64", "win-x64", "linux-arm64", "darwin-arm64"])
         release = build_semantic_plan(dict(request, event="push", ref="refs/tags/v1.0.0-rc1"))
         self.assertEqual(release["gate_scope"], "release")
         rows, hosted = partition(release)
-        self.assertEqual(len(hosted["contracts"]), 7)
+        self.assertEqual(len(hosted["contracts"]), 8)
         self.assertTrue(any("packaging.release_manifest" in row["contracts"] for row in rows))
 
     def test_gate_binds_manifest_raw_report_and_receipt_digest(self):

@@ -112,12 +112,21 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             status, _, cases = _report_status(raw_path, 0, contract.id)
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"
+            if contract.id == "sdk.public_abi" and target != "linux-x64":
+                from sdk import NATIVE_SMOKE
+                if set(cases) != {"qaplet-host." + suffix for suffix in NATIVE_SMOKE}:
+                    return "incomplete native SDK smoke"
             if "public_c" in contract.capabilities:
                 from verification_public_c import CLIENTS, recipe
                 raw = json.loads(raw_path.read_bytes())
                 spec = recipe(CLIENTS[contract.id])
                 inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
                 images = {name: inputs[f"{spec.scope}/artifacts/{name}.com"] for name in spec.hosts}
+                if _sha256(raw_path.with_suffix(".build.json")) != inputs[spec.receipt]:
+                    return "public consumer build report differs from producer"
+                for case in raw.get("cases", {}).values():
+                    if "artifact" in case and case["artifact"]["sha256"] not in images.values():
+                        return "case executable differs from public build"
                 if (raw["source"] != receipt["source_commit"] or raw["build"]["sha256"] != inputs[spec.receipt]
                         or raw["target"] != target or raw["workload_id"] != receipt["workload_id"]
                         or raw["lineage"]["sha256"] != inputs["public-c-supply.json"]

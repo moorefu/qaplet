@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import json
 import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -159,6 +160,8 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
         command += ["--expected-os", expected_os, "--expected-arch", expected_arch,
                     "--runner-label", str(context.get("runner_label", "semantic-runner")),
                     "--report", str(report)]
+        if contract_id == "sdk.public_abi" and target != "linux-x64":
+            command.append("--native-smoke")
         if script in {"scripts/sdk.py", "scripts/m2_process.py", "scripts/m2_stdio.py"}:
             command += ["--output-dir", str(output_dir)]
 
@@ -212,6 +215,11 @@ def _report_status(path: Path, returncode: int, contract_id: str = "") -> tuple[
     else:
         cases = {str(item.get("case_id", index)): str(item.get("status", status))
                  for index, item in enumerate(raw_cases) if isinstance(item, Mapping)}
+    if status == "pass" and isinstance(raw_cases, list):
+        if len(raw_cases) != len(cases) or any(not item.get("status") for item in raw_cases):
+            return "fail", "duplicate or incomplete raw cases", cases
+        if set(value.get("required_cases", [])) - cases.keys():
+            return "fail", "missing declared cases", cases
     return status, str(value.get("reason", raw)), cases
 
 
@@ -234,6 +242,8 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
         except (KeyError, OSError, ValueError, TypeError) as error:
             return "fail", str(error), tuple(command), metadata["input_digest"], metadata["manifest"], {}
     report.parent.mkdir(parents=True, exist_ok=True)
+    if public_c:
+        shutil.copyfile(required_paths[0], report.with_suffix(".build.json"))
     report.with_suffix(".command.json").write_text(json.dumps(command, indent=2) + "\n", encoding="utf-8")
     try:
         completed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=False)
@@ -268,7 +278,7 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
     context.update(workload_id=workload_id, source_commit=str(plan.get("source", {}).get("commit", "")), plan_id=plan.get("plan_id"))
     if len(set(contract_ids)) != len(contract_ids) or not set(contract_ids) <= {item["id"] for item in plan["contracts"]}:
         raise ValueError("execution requires unique selected contracts")
-    if len(plan["workloads"]) != 1:
+    if not plan.get("execution_mode") or len(plan["workloads"]) != 1:
         raise ValueError("one workload per execution required")
     for cid in contract_ids:
         existing = results_dir / (target + "-" + cid.replace(".", "_") + ".json")

@@ -48,7 +48,7 @@ def load_contracts() -> dict[str, ContractSpec]:
             workloads={"developer_feedback": "feedback_short", "integration": "integration_standard",
                        "qualification": "qualification_standard", "release_candidate": "release_smoke"},
             evidence=["case_receipt", "raw_report", "artifact_lineage"], test_family=item["family"],
-            historical_aliases=[driver, "M3-" + driver],
+            historical_aliases=([driver, "M3-" + driver] + (["filesystem.path_resolution", "M3-files"] if name == "filesystem.path_url" else [])),
             compatibility=dict(script=script, operation="run", driver=driver, build_report=driver + "/build.json"))))
     contracts = {item.id: item for item in rows}
     if len(contracts) != len(rows):
