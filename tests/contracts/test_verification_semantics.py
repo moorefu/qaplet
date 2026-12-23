@@ -276,6 +276,24 @@ class VerificationSemanticsContract(unittest.TestCase):
                 p.write_text(json.dumps(dict(status="pass", required_cases=["a"], cases=rows)))
                 self.assertEqual(_report_status(p, 0)[0], "fail")
 
+            for cases in ({"a": "fail"}, {"b": "pass"}, [{"case_id": "a", "status": "blocked"}]):
+                p.write_text(json.dumps(dict(status="pass", required_cases=["a"], cases=cases)))
+                self.assertEqual(_report_status(p, 0)[0], "fail")
+            p.write_text(json.dumps(dict(status="pass", cases={"a": "pass"})))
+            self.assertEqual(_report_status(p, 0, "sdk.public_c_json")[0], "fail")
+
+    def test_public_subprocesses_keep_order_and_reject_a_second_execution(self):
+        ids = ["runtime.abort_engine_cleanup", "sdk.public_c_json", "runtime.job_checkpoints"]
+        plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        with tempfile.TemporaryDirectory() as temp, patch("verification_runner._execute") as execute:
+            execute.return_value = ("blocked", "missing", (), "", {}, {})
+            results = run_contracts(plan, "linux-x64", ids, Path(temp), execute=True)
+            self.assertEqual([item["contract_id"] for item in results], ids)
+            self.assertEqual([item["status"] for item in results], ["blocked"] * len(ids))
+            with self.assertRaisesRegex(ValueError, "receipt already exists"):
+                run_contracts(plan, "linux-x64", ids, Path(temp), execute=True)
+            self.assertCountEqual([call.args[0] for call in execute.call_args_list], ids)
+
     def test_hosted_and_consumer_contracts_are_disjoint(self):
         from verification_plan import partition
         for event in ("push", "pull_request", "schedule"):

@@ -80,7 +80,7 @@
         {"if": "${{ matrix.target == 'linux-x64' }}", "uses": "actions/download-artifact@v7", "with": {"name": "canonical-clients-${{ github.sha }}", "path": "out/verification/portable_supply"}},
         {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
         {"name": "Run selected contract matrix", "run": "python scripts/verification_runner.py run --plan out/verification/plan.json --target \"${{ matrix.target }}\" --contracts \"${{ join(matrix.contracts, ',') }}\" --results-dir out/verification/results/${{ matrix.target }} --producer-manifest out/verification/portable_supply/manifest.json --execute --collect --runner-label \"${{ matrix.runner }}\" --report out/verification/results/${{ matrix.target }}/matrix-summary.json"},
-        {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "verification-results-${{ matrix.target }}-${{ github.sha }}", "path": "out/verification/results/", "include-hidden-files": true, "if-no-files-found": "error", "retention-days": 7}}
+        {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "verification-results-${{ matrix.target }}-${{ github.sha }}", "path": "out/verification/results/\n!out/verification/results/**/oracle/cache/executables/\n!out/verification/results/**/oracle/cache/*.tar.xz", "include-hidden-files": true, "if-no-files-found": "error", "retention-days": 7}}
       ]
     },
     "linux-core": {

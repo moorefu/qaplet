@@ -16,6 +16,8 @@ import platform
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from itertools import groupby
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -207,9 +209,11 @@ def _report_status(path: Path, returncode: int, contract_id: str = "") -> tuple[
         status = raw
     else:
         status = "fail"
-    if "replay" in value and contract_id:
+    if contract_id and ("replay" in value or (status == "pass" and not matrix)):
         from verification_public_c import DRIVERS
         if contract_id in DRIVERS:
+            if not value.get("replay"):
+                return "fail", "missing public replay", {}
             try:
                 cases = replay_statuses(value, DRIVERS[contract_id])
             except (TypeError, AttributeError, KeyError, ValueError):
@@ -225,9 +229,11 @@ def _report_status(path: Path, returncode: int, contract_id: str = "") -> tuple[
     else:
         cases = {str(item.get("case_id", index)): str(item.get("status", status))
                  for index, item in enumerate(raw_cases) if isinstance(item, Mapping)}
-    if status == "pass" and isinstance(raw_cases, list):
-        if len(raw_cases) != len(cases) or any(not item.get("status") for item in raw_cases):
+    if status == "pass":
+        if isinstance(raw_cases, list) and (len(raw_cases) != len(cases) or any(not item.get("status") for item in raw_cases)):
             return "fail", "duplicate or incomplete raw cases", cases
+        if any(result != "pass" for result in cases.values()):
+            return "fail", "nonpassing raw case", cases
         if set(value.get("required_cases", [])) - cases.keys():
             return "fail", "missing declared cases", cases
     return status, str(value.get("reason", raw)), cases
@@ -294,11 +300,11 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
         existing = results_dir / (target + "-" + cid.replace(".", "_") + ".json")
         if existing.exists():
             raise ValueError("receipt already exists, use a fresh execution directory: " + cid)
-    results = []
-    for contract_id in contract_ids:
-        contract = contracts.get(contract_id)
-        if contract is None:
-            raise ValueError("unknown contract: " + contract_id)
+        if cid not in contracts:
+            raise ValueError("unknown contract: " + cid)
+
+    def execute_one(contract_id):
+        contract = contracts[contract_id]
         applicability = contract.applicability(target)
         command: tuple[str, ...] = ()
         input_digest = ""
@@ -328,10 +334,26 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
                                   command=command, input_digest=input_digest,
                                   artifact_lineage=lineage, workload_id=workload_id,
                                   execution_mode=plan["execution_mode"]).to_dict()
-        results.append(receipt)
         path = results_dir / (target + "-" + contract_id.replace(".", "_") + ".json")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return receipt
+
+    def independent(cid):
+        spec = contracts[cid]
+        # Each C executor owns its output tree and subprocesses. Keep the writable
+        # Oracle cache, terminal probes and timed qualification runs serial.
+        return (target == "linux-x64" and execute and not dry_run
+                and intent in {"integration", "developer_feedback"}
+                and "public_c" in spec.capabilities and not {"oracle", "npm"}.intersection(spec.inputs))
+
+    results = []
+    for parallel, group in groupby(contract_ids, independent):
+        if parallel:
+            with ThreadPoolExecutor(max_workers=3) as workers:
+                results.extend(workers.map(execute_one, group))
+        else:
+            results.extend(map(execute_one, group))
     return results
 
 
