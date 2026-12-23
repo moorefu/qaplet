@@ -384,9 +384,9 @@ def check_m2_probe_transport(workflow):
 
 def check_tier_transport(workflow):
     triggers = workflow.get("on", {})
-    require(set(triggers) == {"push", "pull_request", "schedule", "workflow_dispatch"}, "Tier triggers must include push, PR, daily and manual replay")
+    require(set(triggers) == {"push", "schedule", "workflow_dispatch"}, "Compatibility workflow must be limited to RC, daily and manual replay")
     require(triggers["schedule"] == [{"cron": "17 3 * * *"}], "Full must run daily")
-    require(triggers["push"] == {"branches": ["**"], "tags": ["v*rc*", "v*RC*"]}, "Fast every push and Full RC tags must remain scheduled")
+    require(triggers["push"] == {"tags": ["v*rc*", "v*RC*"]}, "Only RC tags enter compatibility verification on push")
     require(triggers["workflow_dispatch"]["inputs"]["tier"] == {
         "description": "Replay a tier on this exact ref", "type": "choice", "required": True,
         "default": "cross", "options": ["fast", "cross", "full"]}, "Manual replay must select an explicit tier")

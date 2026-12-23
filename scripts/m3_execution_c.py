@@ -218,7 +218,7 @@ def read_lane(originals, receipt):
     return originals.read(receipt)
 
 
-def run(output, supply, loader, report, lineage, originals):
+def run(output, supply, loader, report, lineage, originals, *, selected=None):
     report['host']['measurement'] = HOST_MEASUREMENT
     build_ref = identity(supply / SPEC.receipt)
     report.update(build=build_ref, evidence_directory=str(output), cases={}, host_logs=host_logs(report['commands']))
@@ -230,6 +230,8 @@ def run(output, supply, loader, report, lineage, originals):
         images[host] = identity(image)
     inputs = {name: identity(path) for name, path in fixtures.items()}
     for name, case in CASES.items():
+        if selected is not None and name not in selected:
+            continue
         here = output / 'cases' / name
         here.mkdir(parents=True)
         anchor = here / CWD_ANCHOR
@@ -241,7 +243,7 @@ def run(output, supply, loader, report, lineage, originals):
         command = supervised(argv, here, case.timeout, node_environment(), OUTPUT_LIMIT, stdio='regular-files')
         report['cases'][name] = dict(kind=case.kind, artifact=image, fixture=fixture, cwd_anchor=cwd_anchor,
                                      command=command)
-    results = replay(originals, report, report['lineage'], lineage, report['target'])
+    results = replay(originals, report, report['lineage'], lineage, report['target'], selected=selected)
     report.update(status='pass' if all(row['status'] == 'pass' for row in results['contracts'].values()) else 'fail',
                   replay=results)
 
@@ -314,7 +316,7 @@ def verify_case(originals, row, case, here, target, native_build, artifacts, fix
     return refs
 
 
-def replay(originals, lane, handoff_ref, handoff, target, capture_preflight=None):
+def replay(originals, lane, handoff_ref, handoff, target, capture_preflight=None, *, selected=None):
     require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', SCOPE, target)
             and lane['formal_m3'] is False, 'Select the native public C execution lane')
     verify_receipt_lineage(lane, handoff_ref, handoff)
@@ -324,11 +326,13 @@ def replay(originals, lane, handoff_ref, handoff, target, capture_preflight=None
             'Execution lane used a different workflow supply')
     directory, native_build, launcher = native_launcher(originals, lane, handoff, target)
     if capture_preflight is None:
-        capture_preflight = case_inventory(originals, directory, target)
+        capture_preflight = case_inventory(originals, directory, target, case_names=selected or CASES)
     rows = lane['cases']
     require(isinstance(rows, dict) and rows.keys() <= CASES.keys(), 'Unexpected execution case inventory')
     outcomes = {}
     for name, case in CASES.items():
+        if selected is not None and name not in selected:
+            continue
         result = outcomes[name] = {'kind': case.kind, 'status': 'not_run'}
         if name not in rows:
             continue
@@ -341,7 +345,9 @@ def replay(originals, lane, handoff_ref, handoff, target, capture_preflight=None
             result.update(status='fail', reason=str(error))
     contracts = {}
     for contract, names in CONTRACTS.items():
-        variants = {name: outcomes[name] for name in names}
+        variants = {name: outcomes[name] for name in names if selected is None or name in selected}
+        if not variants:
+            continue
         statuses = {case['status'] for case in variants.values()}
         status = 'fail' if 'fail' in statuses else 'pass' if statuses == {'pass'} else 'not_run'
         contracts[contract] = {'status': status, 'cases': variants}

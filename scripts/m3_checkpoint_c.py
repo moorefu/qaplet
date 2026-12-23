@@ -181,7 +181,9 @@ def build(args, producer, handoff_ref, handoff, spec=CHECKPOINT_BUILD,
     output.mkdir()
     originals = output / 'evidence'
     originals.mkdir()
-    check_package(producer, supply / 'sdk/artifacts')
+    shared = getattr(args, 'shared_sdk', None) is producer
+    if not shared:
+        check_package(producer, supply / 'sdk/artifacts')
     require_identity(supply / 'sdk/build.json', handoff['supplier'])
     archive = supply / 'sdk/artifacts/qaplet-sdk.zip'
     require_identity(archive, handoff['archive'])
@@ -198,7 +200,8 @@ def build(args, producer, handoff_ref, handoff, spec=CHECKPOINT_BUILD,
                   recipe=handoff['recipe'], sdk=handoff['sdk'], supplier=handoff['supplier'],
                   archive=handoff['archive'], commands=[], artifacts=[], inputs={}, build_logs={})
     try:
-        recheck(native, original_tree, locked.component('cosmocc'))
+        if not shared:
+            recheck(native, original_tree, locked.component('cosmocc'))
         main = Path(workspace(ROOT)['main_checkout'])
         with tempfile.TemporaryDirectory(prefix=f'qaplet-m3-{spec.scope}-') as temporary, ZipFile(archive) as sealed:
             external = Path(temporary).resolve()
@@ -223,7 +226,8 @@ def build(args, producer, handoff_ref, handoff, spec=CHECKPOINT_BUILD,
             for name, record in report['inputs'].items():
                 require_identity(external / name, record['actual'])
         report['external_removed'] = not external.exists()
-        recheck(native, original_tree, locked.component('cosmocc'))
+        if not shared:
+            recheck(native, original_tree, locked.component('cosmocc'))
         require_identity(archive, handoff['archive'])
         for command in report['commands']:
             for stream in ('stdout_log', 'stderr_log'):

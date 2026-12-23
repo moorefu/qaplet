@@ -120,17 +120,25 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
 
     extra = []
     if script == "scripts/verification_public_c.py":
-        if not manifest_path or not build_report or target != "linux-x64":
-            raise ValueError("public C execution requires the canonical Linux supply")
-        from verification_public_c import CLIENTS, HANDOFF
-        spec = CLIENTS[contract_id].SPEC
+        if not manifest_path or not build_report:
+            raise ValueError("public C execution requires a producer")
+        from verification_public_c import CLIENTS, HANDOFF, CLI, recipe
+        spec = recipe(CLIENTS[contract_id])
         if build_report != supply / spec.receipt:
             raise ValueError("catalog build input differs from consumer")
         extra = [supply / HANDOFF, supply / "sdk/build.json", supply / "sdk/artifacts/qaplet-sdk.zip",
-                 supply / "loaders/ape-x86_64.elf",
-                 *(build_report.parent / "artifacts" / (host + ".com") for host in spec.hosts)]
+                 supply / CLI, *(build_report.parent / "artifacts" / (host + ".com") for host in spec.hosts)]
+        if expected_os != "Windows":
+            extra.append(supply / "loaders" / ("ape-" + expected_arch + (".macho" if expected_os == "Darwin" else ".elf")))
+        if expected_os == "Darwin":
+            extra.append(supply / "loaders.json")
+        if "oracle" in load_contracts()[contract_id].inputs:
+            extra += [supply / "oracle/acquisition.json", supply / "oracle/cache"]
+        if "npm" in load_contracts()[contract_id].inputs:
+            extra.append(supply / "npm")
         command = [sys.executable, str(ROOT / script), "--supply", str(supply), operation,
                    "--contract", contract_id, "--source-commit", str(context["source_commit"]),
+                   "--target", target, "--workload", context.get("workload_id", "feedback_short"),
                    "--runner-label", str(context.get("runner_label", "semantic-runner")), "--report", str(report)]
     elif script == "scripts/verification_plan.py":
         command += ["--plan", str(context["plan_path"]), "--report", str(report)]
@@ -145,6 +153,9 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
             command += ["--artifact-dir", str(artifact_dir)]
         if loader_dir:
             command += ["--loader-dir", str(loader_dir)]
+            if supply and target in {"linux-arm64", "darwin-arm64", "darwin-x64"}:
+                extra.append(supply / "loaders.json")
+                command += ["--loader-manifest", str(extra[-1])]
         command += ["--expected-os", expected_os, "--expected-arch", expected_arch,
                     "--runner-label", str(context.get("runner_label", "semantic-runner")),
                     "--report", str(report)]
@@ -162,14 +173,8 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
 
 
 def replay_statuses(raw, client):
-    replay = raw.get("replay", {})
-    groups = [replay.get(key, {}) for key in ("ordinary", "controlled")] if "ordinary" in replay else [replay]
-    cases = {key: item.get("status", "not_run") for group in groups for key, item in group.items()}
-    if (raw.get("scope") != client.SCOPE or raw.get("target") != "linux-x64"
-            or set(cases) != set(client.CASES) or set(raw.get("cases", {})) != set(client.CASES)
-            or sum(map(len, groups)) != len(cases)):
-        return {}
-    return cases
+    from verification_public_c import replay_statuses as replay
+    return replay(raw, client)
 
 
 def _report_status(path: Path, returncode: int, contract_id: str = "") -> tuple[str, str, dict[str, str]]:
@@ -192,7 +197,10 @@ def _report_status(path: Path, returncode: int, contract_id: str = "") -> tuple[
     if "replay" in value and contract_id:
         from verification_public_c import CLIENTS
         if contract_id in CLIENTS:
-            cases = replay_statuses(value, CLIENTS[contract_id])
+            try:
+                cases = replay_statuses(value, CLIENTS[contract_id])
+            except (TypeError, AttributeError, KeyError, ValueError):
+                return "fail", "invalid public C replay", {}
             if not cases or any(outcome != "pass" for outcome in cases.values()):
                 return "fail", "incomplete or failed public C replay", cases
             if raw != "pass" or returncode:
@@ -257,9 +265,15 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
     context = dict(context or {})
     if plan_path:
         context["plan_path"] = str(plan_path)
-    context.update(source_commit=str(plan.get("source", {}).get("commit", "")), plan_id=plan.get("plan_id"))
+    context.update(workload_id=workload_id, source_commit=str(plan.get("source", {}).get("commit", "")), plan_id=plan.get("plan_id"))
     if len(set(contract_ids)) != len(contract_ids) or not set(contract_ids) <= {item["id"] for item in plan["contracts"]}:
         raise ValueError("execution requires unique selected contracts")
+    if len(plan["workloads"]) != 1:
+        raise ValueError("one workload per execution required")
+    for cid in contract_ids:
+        existing = results_dir / (target + "-" + cid.replace(".", "_") + ".json")
+        if existing.exists():
+            raise ValueError("receipt already exists, use a fresh execution directory: " + cid)
     results = []
     for contract_id in contract_ids:
         contract = contracts.get(contract_id)
@@ -292,7 +306,8 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
                                   producer_manifest=producer_manifest, executor=contract.executor,
                                   cases=cases, host=host, status=status, conclusion=conclusion,
                                   command=command, input_digest=input_digest,
-                                  artifact_lineage=lineage, workload_id=workload_id).to_dict()
+                                  artifact_lineage=lineage, workload_id=workload_id,
+                                  execution_mode=plan["execution_mode"]).to_dict()
         results.append(receipt)
         path = results_dir / (target + "-" + contract_id.replace(".", "_") + ".json")
         path.parent.mkdir(parents=True, exist_ok=True)

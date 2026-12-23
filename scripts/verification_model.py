@@ -218,6 +218,7 @@ class EvidenceReceipt:
     input_digest: str = ""
     artifact_lineage: Mapping[str, Any] = field(default_factory=dict)
     workload_id: str = ""
+    execution_mode: str = ""
 
     def __post_init__(self) -> None:
         if self.schema_version != SCHEMA_VERSION:
@@ -234,7 +235,7 @@ class EvidenceReceipt:
                 "executor": self.executor, "cases": dict(self.cases), "host": dict(self.host),
                 "status": self.status, "conclusion": self.conclusion, "command": list(self.command),
                 "input_digest": self.input_digest, "artifact_lineage": dict(self.artifact_lineage),
-                "workload_id": self.workload_id}
+                "workload_id": self.workload_id, "execution_mode": self.execution_mode}
 
 
 def receipt_from_dict(value: Mapping[str, Any]) -> EvidenceReceipt:
@@ -256,4 +257,5 @@ def receipt_from_dict(value: Mapping[str, Any]) -> EvidenceReceipt:
                            command=command,
                            input_digest=str(value.get("input_digest", "")),
                            artifact_lineage=lineage,
-                           workload_id=str(value.get("workload_id", "")))
+                           workload_id=str(value.get("workload_id", "")),
+                           execution_mode=str(value.get("execution_mode", "")))

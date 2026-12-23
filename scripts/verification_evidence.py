@@ -96,6 +96,8 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             or not receipt.get("cases") or set(receipt["cases"].values()) != {"pass"}):
         return "incomplete product lineage or nonpassing cases"
     if manifest:
+        if receipt.get("execution_mode") != plan["execution_mode"]:
+            return "execution mode differs from plan"
         try:
             signature = verify_manifest_inputs(manifest, lineage["consumed_inputs"], receipt["source_commit"], plan["plan_id"])
             if (lineage["manifest_sha256"] != signature or lineage["manifest_file"]["sha256"] != _sha256(manifest)
@@ -111,15 +113,17 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"
             if "public_c" in contract.capabilities:
-                from verification_public_c import CLIENTS
+                from verification_public_c import CLIENTS, recipe
                 raw = json.loads(raw_path.read_bytes())
-                client = CLIENTS[contract.id]
+                spec = recipe(CLIENTS[contract.id])
                 inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
-                if (raw["source"] != receipt["source_commit"] or raw["build"]["sha256"] != inputs[client.SPEC.receipt]
+                images = {name: inputs[f"{spec.scope}/artifacts/{name}.com"] for name in spec.hosts}
+                if (raw["source"] != receipt["source_commit"] or raw["build"]["sha256"] != inputs[spec.receipt]
+                        or raw["target"] != target or raw["workload_id"] != receipt["workload_id"]
                         or raw["lineage"]["sha256"] != inputs["public-c-supply.json"]
-                        or raw["loader"]["sha256"] != inputs["loaders/ape-x86_64.elf"]
-                        or {case["artifact"]["sha256"] for case in raw["cases"].values()} !=
-                           {inputs[f"{client.SCOPE}/artifacts/{name}.com"] for name in client.SPEC.hosts}):
+                        or {k: v["sha256"] for k, v in raw["executables"].items()} != images
+                        or (target != "win-x64" and raw["loader"]["sha256"] not in
+                            {v for k, v in inputs.items() if k.startswith("loaders/")})):
                     return "public C raw replay or executable differs from receipt"
         except (KeyError, OSError, TypeError, ValueError, AttributeError) as error:
             return "invalid producer or raw evidence: " + str(error)
@@ -151,7 +155,7 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                                  classification_reason=reason))
 
     if jobs is not None:
-        for name in ("plan", "contracts", "producer", "consumers", "batch2_hosted"):
+        for name in ("plan", "contracts", "producer", "consumers", "linux-core"):
             expected = "skipped" if docs and name not in ("plan", "contracts") else "success"
             actual = jobs.get(name, {}).get("result")
             if actual != expected:

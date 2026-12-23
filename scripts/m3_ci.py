@@ -31,7 +31,9 @@ import m3_child_sdk_c
 import m3_commander_host
 import m3_exception_c
 import m3_exit_finish
-from verification_public_c import CLIENTS as PUBLIC_CLIENTS
+import m3_exit_finish_c
+import m3_format_c
+import m3_json_c
 import m3_execution_c
 import m3_files_c
 import m3_sync_files_c
@@ -96,7 +98,8 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_commander_host.SCOPE: m3_commander_host,
             'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             m3_path_url_engine_c.SCOPE: m3_path_url_engine_c,
-            **{driver.SCOPE: driver for driver in PUBLIC_CLIENTS.values()},
+            m3_format_c.SCOPE: m3_format_c, m3_json_c.SCOPE: m3_json_c,
+            m3_exit_finish_c.SCOPE: m3_exit_finish_c,
             m3_format_faults_c.SCOPE: m3_format_faults_c,
             m3_abort_c.SCOPE: m3_abort_c,
             m3_abort_engine_c.SCOPE: m3_abort_engine_c,
@@ -793,7 +796,7 @@ def oracle_inputs(args):
                                              'key': identity(armor), 'keyring': identity(keyring), 'command': record})
     argv = [sys.executable, str(ROOT / 'scripts/node_oracle.py'), 'acquire', '--cache', str(cache),
             '--keyring', str(keyring), '--report', str(output / 'acquisition.json')]
-    for target in TARGETS:
+    for target in getattr(args, 'targets', TARGETS):
         argv.extend(('--target', target))
     if args.fetch:
         argv.append('--fetch')

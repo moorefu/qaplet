@@ -9,18 +9,100 @@ from types import SimpleNamespace
 from build_ape import BuildError
 from foundation import host_facts
 from input_lock import consume_identity
-from m3_native_matrix import Originals, recorded_path
-import m3_exit_finish_c
-import m3_format_c
-import m3_json_c
+from concurrent.futures import ThreadPoolExecutor
+from m3_ci import PUBLIC_C, Originals, recorded_path, oracle_inputs
+from verification_catalog import load_contracts
 from sdk_node_mixed import require_identity
 from startup import check_ci_commit, ci_facts, measured_host, select_loader
 from workflow_support import identity, read_json, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
-CLIENTS = {"sdk.public_c_module_format": m3_format_c, "sdk.public_c_json": m3_json_c,
-           "runtime.public_c_exit_finish": m3_exit_finish_c}
+CLIENTS = {cid: PUBLIC_C[c.compatibility["driver"]] for cid, c in load_contracts().items()
+           if "public_c" in c.capabilities}
 HANDOFF = "public-c-supply.json"
+CLI = "sdk/artifacts/qaplet.com"
+
+
+def recipe(client):
+    if hasattr(client, "spec"):
+        return client.spec
+    return client.SPEC if hasattr(client, "SPEC") else client.CHECKPOINT_BUILD
+
+
+def planned_cases(cid, target, workload):
+    client = CLIENTS[cid]
+    if hasattr(client, "applicable"):
+        rows = client.applicable(target)
+        if target == "win-x64":
+            return set(rows) - set(client.applicable("linux-x64"))
+        return set(rows)
+    if hasattr(client, "applicable_cases"):
+        rows = client.applicable_cases(target)
+        if target == "win-x64":
+            return {key for key, value in rows.items() if client.applicable_cases("linux-x64").get(key) != value}
+        return set(rows)
+    if hasattr(client, "cases_for"):
+        return set(client.cases_for(target))
+    if cid == "runtime.job_checkpoints":
+        return {"16-c-" + name for name in client.MODES}
+    if cid == "runtime.module_format_failures":
+        return {name for name, case in client.CASES.items()
+                if (case.kind == client.CANONICAL_CLOSE) == (target == "win-x64")}
+    if cid == "runtime.execution_limits" and workload not in {"qualification_standard", "release_smoke"}:
+        return {name for name, case in client.CASES.items() if case.minimum_running < 29}
+    if cid == "sdk.builtin_discovery":
+        return {case for group in client.SCORED.values() for case in group} | {client.MISSING_OBSERVER}
+    if cid == "packaging.relocated_sdk":
+        return {case for group in client.CONTRACTS.values() for case in group}
+    if cid == "sdk.commander_host":
+        return {case for group in client.CONTRACTS.values() for case in group}
+    if hasattr(client, "CASE_IDS"):
+        return set(client.CASE_IDS)
+    if hasattr(client, "CASE"):
+        return {client.CASE}
+    return set(client.CASES if hasattr(client, "CASES") else client.MODES)
+
+
+def replay_statuses(raw, client):
+    cid = next(k for k, d in CLIENTS.items() if d is client)
+    target = raw.get("target")
+    expected = planned_cases(cid, target, raw.get("workload_id"))
+    cases = raw.get("cases", {})
+    replay = raw.get("replay", {})
+    if not expected or raw.get("scope") != recipe(client).scope or target not in load_contracts()[cid].targets:
+        return {}
+    contracts = replay.get("contracts", {})
+    if any(result["status"] != "pass" for result in contracts.values()):
+        return {}
+    if cid == "packaging.relocated_sdk":
+        if set(contracts) != set(client.CONTRACTS):
+            return {}
+        return {key: contracts[group]["status"] for group, names in client.CONTRACTS.items() for key in names}
+    if cid == "runtime.buffer_backing":
+        if set(cases) != {client.EXECUTION}:
+            return {}
+    elif set(cases) != expected:
+        return {}
+    if hasattr(client, "contract"):
+        groups = [contracts[client.contract]["observations"]]
+    elif cid == "runtime.execution_limits":
+        if any(not row["cases"] for row in contracts.values()):
+            return {}
+        results = {key: sub["status"] for row in contracts.values() for key, sub in row["cases"].items()}
+        return results if set(results) == expected else {}
+    elif cid == "sdk.builtin_discovery":
+        if set(contracts) != set(client.SCORED) or set(replay["observers"]) != {client.MISSING_OBSERVER}:
+            return {}
+        return {key: contracts[group]["status"] for group, names in client.SCORED.items() for key in names} | {
+            client.MISSING_OBSERVER: replay["observers"][client.MISSING_OBSERVER]["status"]}
+    elif "ordinary" in replay or "controlled" in replay:
+        groups = [replay.get(key, {}) for key in ("ordinary", "controlled")]
+    else:
+        groups = [contracts or replay]
+    statuses = {key: item["status"] for group in groups for key, item in group.items()}
+    if set(statuses) != expected or sum(map(len, groups)) != len(statuses):
+        return {}
+    return statuses
 
 
 def supplier(supply, commit):
@@ -43,25 +125,56 @@ def build(plan, supply):
     handoff = dict(source=commit, workspace=str(ROOT), recipe=sdk["sdk_recipe"]["sha256"],
                    sdk=sdk["sdk"]["sha256"], supplier=identity(supply / "sdk/build.json"),
                    archive=require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", sdk["package"]),
-                   replay={})
+                   primary_artifacts=[identity(supply / CLI)], replay={})
     write_json(supply / HANDOFF, handoff)
     selected = [item["id"] for item in plan["contracts"] if item["id"] in CLIENTS]
-    for contract_id in selected:
-        client = CLIENTS[contract_id]
-        if client.build(SimpleNamespace(supply=supply), sdk, identity(supply / HANDOFF), handoff):
-            raise ValueError("Public consumer build failed for " + contract_id)
-        if read_json(supply / client.SPEC.receipt)["status"] != "pass":
-            raise ValueError("Incomplete build for " + contract_id)
+    if len(set(selected)) != len(selected):
+        raise ValueError("duplicate public consumer")
+    dependencies = {requirement for cid in selected for requirement in load_contracts()[cid].inputs}
+    if "oracle" in dependencies:
+        import shutil
+        from m3_ci import ORACLE_LOCK
+        cache = ROOT / ".cache/node-oracle/v24.21.0"
+        receipt = supply / "oracle"
+        if oracle_inputs(SimpleNamespace(output=receipt, cache=cache, fetch=True, targets=["linux-x64"])):
+            raise ValueError("Signed Node comparison input unavailable")
+        (receipt / "cache").mkdir()
+        archive = read_json(ORACLE_LOCK)["targets"]["linux-x64"]["archive"]
+        for name in (archive, "SHASUMS256.txt", "SHASUMS256.txt.sig"):
+            shutil.copy2(cache / name, receipt / "cache" / name)
+    if "npm" in dependencies:
+        import subprocess
+        import sys
+        subprocess.run([sys.executable, "scripts/npm_inputs.py", "fetch", "--cache", str(supply / "npm"),
+                        "--report", str(supply / "npm-acquisition.json")], check=True)
+    ref = identity(supply / HANDOFF)
+    options = SimpleNamespace(supply=supply, shared_sdk=sdk)
+    from m3_checkpoint_c import check_package, recheck
+    native = sdk["native_toolchain"]
+    locked = consume_identity(sdk, {}).component("cosmocc")
+    check_package(sdk, supply / "sdk/artifacts")
+    recheck(native, Path(native["original_tree"]), locked)
+
+    def compile_client(cid):
+        client = CLIENTS[cid]
+        if client.build(options, sdk, ref, handoff) or read_json(supply / recipe(client).receipt)["status"] != "pass":
+            raise ValueError("Incomplete build for " + cid)
+
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        list(workers.map(compile_client, selected))
+    recheck(native, Path(native["original_tree"]), locked)
+    require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", handoff["archive"])
 
 
 def run(args, supply):
     client = CLIENTS[args.contract]
+    spec = recipe(client)
     output = args.report.with_suffix("").resolve()
     output.mkdir(parents=True)
     # This is the original replay driver's native report. The runner owns
     # the separate semantic receipt and binds it to these exact bytes.
-    raw = dict(schema="qaplet-m3-ci-lane.v1", formal_m3=False, scope=client.SCOPE, status="fail",
-               target="linux-x64", host=host_facts(), ci=ci_facts(), commands=[], invocations=[],
+    raw = dict(schema="qaplet-m3-ci-lane.v1", formal_m3=False, scope=spec.scope, status="fail",
+               target=args.target, workload_id=args.workload, host=host_facts(), ci=ci_facts(), commands=[], invocations=[],
                workspace=str(ROOT))
     try:
         sdk = supplier(supply, args.source_commit)
@@ -70,13 +183,33 @@ def run(args, supply):
         require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", handoff["archive"])
         raw.update(source=args.source_commit, recipe=sdk["sdk_recipe"]["sha256"],
                    sdk=sdk["sdk"]["sha256"], lineage=identity(supply / HANDOFF))
-        options = SimpleNamespace(expected_os="Linux", expected_arch="x86_64", runner_label=args.runner_label,
-                                  timeout=30, loader_dir=supply / "loaders", loader_manifest=None)
+        from verification_runner import _expected_host
+        system, arch = _expected_host(args.target)
+        options = SimpleNamespace(expected_os=system, expected_arch=arch, runner_label=args.runner_label,
+                                  timeout=30, loader_dir=supply / "loaders", loader_manifest=supply / "loaders.json" if system == "Darwin" else None)
         measured_host(options, raw, output)
         loader = select_loader(options, raw)
         original = recorded_path(handoff["supplier"]["path"]).parent.parent
         originals = Originals([str(original) + "=" + supply.as_posix()])
-        client.run(output, supply, loader, raw, handoff, originals)
+        invocation = (output, supply, loader, raw, handoff, originals)
+        names = planned_cases(args.contract, args.target, args.workload)
+        if args.contract in {"runtime.execution_limits", "runtime.module_format_failures",
+                              "runtime.event_listener_lifecycle", "process.child_host_isolation"}:
+            client.run(*invocation, selected=names)
+        elif args.contract == "process.warning_diagnostics":
+            client.run(*invocation, oracle_cache=supply / "oracle/cache",
+                       oracle_receipt=supply / "oracle/acquisition.json")
+        elif args.contract in {"host.terminal", "host.readline_terminal", "sdk.commander_host"}:
+            client.run(SimpleNamespace(oracle_cache=supply / "oracle/cache", npm_cache=supply / "npm",
+                                       oracle_receipt=supply / "oracle/acquisition.json"), *invocation)
+        else:
+            client.run(*invocation)
+        if raw.get("status") == "pass":
+            results = replay_statuses(raw, client)
+            if set(results) != names or set(results.values()) != {"pass"}:
+                raise ValueError("incomplete or nonpassing public replay")
+            raw["executables"] = {host: identity(supply / spec.scope / "artifacts" / (host + ".com"))
+                                  for host in spec.hosts}
     except (BuildError, KeyError, ValueError, TypeError, OSError) as error:
         raw.update(status="fail", reason=str(error))
     finally:
@@ -91,6 +224,8 @@ def main():
     commands.add_parser("build").add_argument("--plan", type=Path, required=True)
     consumer = commands.add_parser("run")
     consumer.add_argument("--contract", choices=CLIENTS, required=True)
+    consumer.add_argument("--target", required=True)
+    consumer.add_argument("--workload", required=True)
     consumer.add_argument("--source-commit", required=True)
     consumer.add_argument("--runner-label", required=True)
     consumer.add_argument("--report", type=Path, required=True)

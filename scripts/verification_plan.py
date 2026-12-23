@@ -87,7 +87,8 @@ def _selected_contracts(paths: list[str], intent: str, level: str) -> tuple[Cont
     policies = load_policies()
     if level != "smoke" or _change_scopes(paths) != ("docs",):
         ids.extend(policies["hosted_contracts"])
-        ids.extend(c.id for c in contracts.values() if "public_c" in c.capabilities)
+        ids.extend(c.id for c in contracts.values() if "public_c" in c.capabilities
+                   and (level != "smoke" or ("linux-x64" in c.targets and not {"oracle", "npm"}.intersection(c.inputs))))
         ids.extend(policies["release_required_contracts"])
     if level in {"qualification", "release"}:
         ids = [contract_id for contract_id in contracts if contract_id != "evidence.aggregation"]

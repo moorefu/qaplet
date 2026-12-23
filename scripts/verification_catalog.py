@@ -30,7 +30,26 @@ def load_workloads() -> dict[str, WorkloadSpec]:
 
 
 def load_contracts() -> dict[str, ContractSpec]:
-    rows = [ContractSpec.from_dict(value) for value in _read("contracts.json")["contracts"]]
+    catalog = _read("contracts.json")
+    rows = [ContractSpec.from_dict(value) for value in catalog["contracts"]]
+    drivers = set()
+    for item in catalog["public_c"]:
+        name, driver = item["id"], item["driver"]
+        if driver in drivers:
+            raise ValueError("duplicate public consumer: " + driver)
+        drivers.add(driver)
+        script = "scripts/verification_public_c.py"
+        inputs = ["portable_supply", "sdk_archive", "reviewed_public_c_source", "native_consumer", "loader_bundle"]
+        if item.get("dependency"):
+            inputs.append(item["dependency"])
+        rows.append(ContractSpec.from_dict(dict(
+            id=name, executor=script + ":" + name, capabilities=[name.split(".")[0], "public_c"],
+            inputs=inputs, targets=item.get("targets", {"linux-x64": "canonical", **dict.fromkeys(item.get("differences", []), "differential")}),
+            workloads={"developer_feedback": "feedback_short", "integration": "integration_standard",
+                       "qualification": "qualification_standard", "release_candidate": "release_smoke"},
+            evidence=["case_receipt", "raw_report", "artifact_lineage"], test_family=item["family"],
+            historical_aliases=[driver, "M3-" + driver],
+            compatibility=dict(script=script, operation="run", driver=driver, build_report=driver + "/build.json"))))
     contracts = {item.id: item for item in rows}
     if len(contracts) != len(rows):
         raise ValueError("duplicate contract id")
