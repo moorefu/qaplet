@@ -36,16 +36,16 @@ import m3_checkpoint_cli
 import m3_directory_os
 import m3_exception_c
 import m3_exit_finish
-import m3_exit_finish_c
-import m3_execution_c
+import exit_finish
+import public_c_execution
 import m3_files_c
 import m3_sync_files
 import m3_sync_files_c
 import m3_async_files_c
-import m3_format_c
+import module_format
 import m3_format_faults_c
 import m3_inherit_pipe
-import m3_json_c
+import public_json
 import m3_module_format_cli
 import m3_numeric_nan_profile
 import m3_package_c
@@ -228,7 +228,7 @@ SUPPLEMENT = {
 BACKENDS = {
     "12-c-close-canonical": ({"win-x64"}, "Win32 CloseHandle canonical failure and retry"),
     **{f"12-c-{mode}": (set(TARGETS) - {"win-x64"}, "Owned POSIX nonblocking warning pipe")
-       for mode in m3_format_c.POSIX_PIPE_MODES},
+       for mode in module_format.POSIX_PIPE_MODES},
     **{name: ({"win-x64"}, "Controlled Windows x64 NTSTATUS provider")
        for name in m3_process_diagnostics.WIN_CASES},
     "07-cwd-unc": ({"win-x64"}, "Actual Windows UNC directory and per-drive working directory"),
@@ -337,10 +337,10 @@ def catalog():
                           "applicability": "Actual Linux FIFO" if linux_fifo else "All native targets",
                           "route": oracle_cases.get(case_id)}
     for lane, contracts in (("builtin_capabilities", m3_builtin_capabilities.CONTRACTS),
-                            ("exit_finish_c", m3_exit_finish_c.CONTRACTS),
+                            ("exit_finish_c", exit_finish.CONTRACTS),
                             ("exception_c", m3_exception_c.CONTRACTS),
                             ("resource_termination_c", m3_resource_termination_c.CONTRACTS),
-                            ("execution_c", m3_execution_c.CONTRACTS), ("signals_c", m3_signals_c.CONTRACTS),
+                            ("execution_c", public_c_execution.CONTRACTS), ("signals_c", m3_signals_c.CONTRACTS),
                             ("relocated", m3_relocated.CONTRACTS),
                             ("stream_budget_c", m3_stream_budget_c.CONTRACTS)):
         for case_id, modes in contracts.items():
@@ -374,7 +374,7 @@ def catalog():
     cases["04-missing"]["native_route"] = {
         "lane": "builtin_capabilities", "modes": [m3_builtin_capabilities.MISSING_OBSERVER],
     }
-    cases["19-strong-exit"]["c_route"] = {"lane": "exit_finish_c", "modes": list(m3_exit_finish_c.STRONG)}
+    cases["19-strong-exit"]["c_route"] = {"lane": "exit_finish_c", "modes": list(exit_finish.STRONG)}
     for target, (case_id, driver) in m3_signals_cli.BACKENDS.items():
         require(cases[case_id]["route"] is None and cases[case_id]["applicable"] == [target],
                 f"Wrong or overlapping system signal evidence route: {case_id}")
@@ -942,7 +942,7 @@ def owned_directory(originals, root, local, directory):
 
 def case_capture_paths(cwd, target):
     capture = cwd.with_name(cwd.name + "-capture")
-    yield from (capture / name for name in m3_format_c.STREAMS.values())
+    yield from (capture / name for name in module_format.STREAMS.values())
     if TARGETS[target][0] == "Darwin":
         for phase in ("before", "after"):
             for stream in ("stdout", "stderr"):
@@ -1078,7 +1078,7 @@ def preflight_native_c_cleanup(originals, command, target, capture, local_captur
         other = local_capture.with_name(case_name + "-capture")
         if other == local_capture:
             continue
-        for name in (*m3_format_c.STREAMS.values(), *samples):
+        for name in (*module_format.STREAMS.values(), *samples):
             try:
                 info = (other / name).lstat()
             except (FileNotFoundError, NotADirectoryError):
@@ -2360,7 +2360,7 @@ def evaluate(args, *, originals=None):
         m3_typed_capabilities.score(row)
         m3_builtin_capabilities.score_discovery(row)
         m3_builtin_capabilities.score_missing(row, inventory["cases"]["04-missing"])
-        m3_exit_finish_c.score_strong_exit(row, inventory["cases"]["19-strong-exit"])
+        exit_finish.score_strong_exit(row, inventory["cases"]["19-strong-exit"])
         m3_sync_files.score_windows_filemap(row)
         replay_application_cases(originals, provided, target, selection, handoff, supplier, inventory, row,
                                  application_inputs, application_error)
@@ -2432,16 +2432,16 @@ NATIVE_PUBLIC_CASES = (
     ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
     ("path_url_engine_c", m3_path_url_engine_c),
     ("path_url_intrinsics", m3_path_url_cli),
-    ("exit_finish_c", m3_exit_finish_c), ("exception_c", m3_exception_c),
+    ("exit_finish_c", exit_finish), ("exception_c", m3_exception_c),
     ("resource_termination_c", m3_resource_termination_c),
-    ("format_c", m3_format_c),
+    ("format_c", module_format),
     ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
     ("abort_engine_c", m3_abort_engine_c),
     ("package_c", m3_package_c),
     ("package_controlled_c", m3_package_controlled_c),
     ("package_cache_files", m3_package_cache_files),
     ("module_format_os", m3_module_format_os),
-    ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
+    ("json_c", public_json), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
     ("async_files_c", m3_async_files_c), ("cjs_interop_c", m3_cjs_interop_c),
     ("cjs_controlled_c", m3_cjs_controlled_c), ("cjs_root_metadata", m3_cjs_root_metadata),
     ("commander_host", m3_commander_host),
@@ -2450,7 +2450,7 @@ NATIVE_PUBLIC_CASES = (
     ("product_cli", m3_product_cli),
     ("readline_c", m3_readline_c), ("readline_terminal", m3_readline_terminal),
     ("tty_c", m3_tty), ("stdio_c", m3_stdio_c),
-    ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c),
+    ("util_console_c", m3_util_console_c), ("execution_c", public_c_execution),
     ("signals_c", m3_signals_c), ("signals_cli", m3_signals_cli),
     ("child_sdk_c", m3_child_sdk_c),
 )
@@ -2467,7 +2467,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
             require(handoff.get("schema") == CI_SUPPLY, "Public case lane requires its matching Ubuntu CI supply")
             if consumer is m3_signals_cli:
                 require(target in m3_signals_cli.BACKENDS, "No declared system signal route on this target")
-            if consumer in (m3_execution_c, m3_stream_budget_c):
+            if consumer in (public_c_execution, m3_stream_budget_c):
                 result["capture_preflight"] = consumer.preflight_lane(originals, receipt, target)
                 lane = consumer.read_lane(originals, receipt)
                 expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
@@ -2497,16 +2497,16 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 outcomes = consumer.replay(originals, lane, supply_ref, handoff, target, **inputs)
             if consumer is m3_builtin_capabilities:
                 result["ci"] = lane.get("ci")
-            if consumer is m3_format_c:
+            if consumer is module_format:
                 result["cases"] = outcomes
             elif consumer in (m3_checkpoint_c, m3_async_files_c, m3_child_sdk_c):
                 result.update(outcomes)
                 outcomes = outcomes["ordinary"] | outcomes["controlled"]
             else:
                 result.update(outcomes)
-                group = ("contracts" if consumer in (m3_builtin_capabilities, m3_exit_finish_c, m3_readline_c,
+                group = ("contracts" if consumer in (m3_builtin_capabilities, exit_finish, m3_readline_c,
                                                      m3_stdio_c, m3_util_console_c, m3_process_diagnostics,
-                                                     m3_readline_terminal, m3_execution_c, m3_exception_c,
+                                                     m3_readline_terminal, public_c_execution, m3_exception_c,
                                                      m3_resource_termination_c, m3_commander_host,
                                                      m3_event_c.SDK_LISTENERS, m3_event_c.WARNING_RETIREMENT)
                          else "controlled" if consumer in (m3_format_faults_c, m3_abort_engine_c,

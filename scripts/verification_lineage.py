@@ -83,6 +83,7 @@ def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[s
             not duplicate and not reason,
             value.get("target") == "linux-x64" and value.get("host", {}).get("target") == "linux-x64",
             value.get("workload_id") in plan["workloads"],
+            value.get("execution_mode") == plan["execution_mode"],
             value.get("schema_version") == SCHEMA_VERSION,
             contract_id in expected,
             value.get("status") == "pass",

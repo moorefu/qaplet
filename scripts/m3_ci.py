@@ -31,10 +31,10 @@ import m3_child_sdk_c
 import m3_commander_host
 import m3_exception_c
 import m3_exit_finish
-import m3_exit_finish_c
-import m3_format_c
-import m3_json_c
-import m3_execution_c
+import exit_finish
+import module_format
+import public_json
+import public_c_execution
 import m3_files_c
 import m3_sync_files_c
 import m3_async_files_c
@@ -98,8 +98,8 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_commander_host.SCOPE: m3_commander_host,
             'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             m3_path_url_engine_c.SCOPE: m3_path_url_engine_c,
-            m3_format_c.SCOPE: m3_format_c, m3_json_c.SCOPE: m3_json_c,
-            m3_exit_finish_c.SCOPE: m3_exit_finish_c,
+            module_format.SCOPE: module_format, public_json.SCOPE: public_json,
+            exit_finish.SCOPE: exit_finish,
             m3_format_faults_c.SCOPE: m3_format_faults_c,
             m3_abort_c.SCOPE: m3_abort_c,
             m3_abort_engine_c.SCOPE: m3_abort_engine_c,
@@ -114,13 +114,14 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_stream_budget_c.SCOPE: m3_stream_budget_c,
             m3_stdio_c.SCOPE: m3_stdio_c,
             m3_util_console_c.SCOPE: m3_util_console_c, m3_tty.SCOPE: m3_tty,
-            m3_execution_c.SCOPE: m3_execution_c, m3_signals_c.SCOPE: m3_signals_c,
+            public_c_execution.SCOPE: public_c_execution, m3_signals_c.SCOPE: m3_signals_c,
             m3_relocated.SCOPE: m3_relocated, m3_child_sdk_c.SCOPE: m3_child_sdk_c}
 NATIVE_PUBLIC_CASES = {**PUBLIC_C, m3_product_cli.SCOPE: m3_product_cli,
                        m3_path_url_cli.SCOPE: m3_path_url_cli,
                        m3_package_cache_files.SCOPE: m3_package_cache_files,
                        m3_module_format_os.SCOPE: m3_module_format_os,
                        m3_cjs_root_metadata.SCOPE: m3_cjs_root_metadata}
+SIGNED_CLIENTS = {item.SCOPE: item for item in (m3_signals_cli, m3_numeric_nan_profile, m3_typed_capabilities)}
 
 
 def require(condition, text):
@@ -502,17 +503,15 @@ def run(args):
         require(args.lane != 'm2-c9' or args.target in CYCLE_TARGETS,
                 'Historical C9 CI runs on native Linux x64, Linux ARM64 and Windows x64')
         supply, lineage, loader = native_supply(args, report, output)
-        oracle_public = {m3_signals_cli.SCOPE: m3_signals_cli, m3_numeric_nan_profile.SCOPE: m3_numeric_nan_profile,
-                         m3_typed_capabilities.SCOPE: m3_typed_capabilities}
-        if args.lane in NATIVE_PUBLIC_CASES or args.lane in oracle_public:
+        if args.lane in NATIVE_PUBLIC_CASES or args.lane in SIGNED_CLIENTS:
             source_supply = recorded_path(lineage['supplier']['path']).parent.parent
             originals = Originals([str(source_supply) + '=' + supply.as_posix()])
             report['workspace'] = str(ROOT)
             if args.lane in (m3_tty.SCOPE, m3_readline_terminal.SCOPE, m3_package_cache_files.SCOPE,
                              m3_module_format_os.SCOPE, m3_cjs_root_metadata.SCOPE, m3_commander_host.SCOPE):
                 NATIVE_PUBLIC_CASES[args.lane].run(args, output, supply, loader, report, lineage, originals)
-            elif args.lane in oracle_public:
-                oracle_public[args.lane].run(args, output, supply, loader, report, lineage, originals)
+            elif args.lane in SIGNED_CLIENTS:
+                SIGNED_CLIENTS[args.lane].run(args, output, supply, loader, report, lineage, originals)
             else:
                 case_inputs = (dict(oracle_cache=args.oracle_cache, oracle_receipt=args.oracle_receipt)
                                if args.lane == m3_process_diagnostics.SCOPE else {})

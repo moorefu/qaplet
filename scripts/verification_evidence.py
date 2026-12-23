@@ -116,6 +116,16 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                 from sdk import NATIVE_SMOKE
                 if set(cases) != {"qaplet-host." + suffix for suffix in NATIVE_SMOKE}:
                     return "incomplete native SDK smoke"
+            if "sdk_client" in contract.capabilities:
+                raw = json.loads(raw_path.read_bytes())
+                inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
+                if (not raw.get("replay") or raw["source"] != receipt["source_commit"]
+                        or raw["target"] != target or raw["workload_id"] != receipt["workload_id"]
+                        or raw["lineage"]["sha256"] != inputs["public-c-supply.json"]
+                        or raw["executables"]["cli"]["sha256"] != inputs["sdk/artifacts/qaplet.com"]
+                        or raw["loader"]["sha256"] != inputs["loaders/ape-x86_64.elf"]
+                        or raw["loader_manifest"]["sha256"] != inputs["loaders/helpers.json"]):
+                    return "CLI command differs from SDK supply"
             if "public_c" in contract.capabilities:
                 from verification_public_c import CLIENTS, recipe
                 raw = json.loads(raw_path.read_bytes())
@@ -124,13 +134,17 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                 images = {name: inputs[f"{spec.scope}/artifacts/{name}.com"] for name in spec.hosts}
                 if _sha256(raw_path.with_suffix(".build.json")) != inputs[spec.receipt]:
                     return "public consumer build report differs from producer"
+                allowed = set(images.values())
+                if contract.id in {"sdk.builtin_discovery", "host.readline_lifecycle", "runtime.util_console", "sdk.commander_host"}:
+                    allowed.add(inputs["sdk/artifacts/qaplet.com"])
                 for case in raw.get("cases", {}).values():
-                    if "artifact" in case and case["artifact"]["sha256"] not in images.values():
+                    if "artifact" in case and case["artifact"]["sha256"] not in allowed:
                         return "case executable differs from public build"
                 if (raw["source"] != receipt["source_commit"] or raw["build"]["sha256"] != inputs[spec.receipt]
                         or raw["target"] != target or raw["workload_id"] != receipt["workload_id"]
                         or raw["lineage"]["sha256"] != inputs["public-c-supply.json"]
                         or {k: v["sha256"] for k, v in raw["executables"].items()} != images
+                        or (target != "win-x64" and raw["loader_manifest"]["sha256"] != inputs["loaders/helpers.json"])
                         or (target != "win-x64" and raw["loader"]["sha256"] not in
                             {v for k, v in inputs.items() if k.startswith("loaders/")})):
                     return "public C raw replay or executable differs from receipt"

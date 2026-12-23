@@ -90,7 +90,7 @@ def _selected_contracts(paths: list[str], intent: str, level: str) -> tuple[Cont
         ids.extend(policies["native_contracts"])
         if level != "smoke":
             ids.append("sdk.cli_consumer")
-        ids.extend(c.id for c in contracts.values() if "public_c" in c.capabilities
+        ids.extend(c.id for c in contracts.values() if {"public_c", "sdk_client"}.intersection(c.capabilities)
                    and (level != "smoke" or ("linux-x64" in c.targets and not {"oracle", "npm"}.intersection(c.inputs))))
         ids.extend(policies["release_required_contracts"])
     if level in {"qualification", "release"}:

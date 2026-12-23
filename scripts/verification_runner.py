@@ -124,19 +124,24 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
         if not manifest_path or not build_report:
             raise ValueError("public C execution requires a producer")
         from verification_public_c import CLIENTS, HANDOFF, CLI, recipe
-        spec = recipe(CLIENTS[contract_id])
-        if build_report != supply / spec.receipt:
-            raise ValueError("catalog build input differs from consumer")
-        extra = [supply / HANDOFF, supply / "sdk/build.json", supply / "sdk/artifacts/qaplet-sdk.zip",
-                 supply / CLI, *(build_report.parent / "artifacts" / (host + ".com") for host in spec.hosts)]
+        extra = [supply / HANDOFF, supply / "sdk/artifacts/qaplet-sdk.zip", supply / CLI]
+        if contract_id in CLIENTS:
+            spec = recipe(CLIENTS[contract_id])
+            if build_report != supply / spec.receipt:
+                raise ValueError("catalog build input differs from consumer")
+            extra += [supply / "sdk/build.json", *(build_report.parent / "artifacts" / (host + ".com") for host in spec.hosts)]
+            if contract_id == "process.child_host_isolation":
+                extra.append(build_report.parent / "artifacts" / CLIENTS[contract_id].PE_CHILD)
         if expected_os != "Windows":
-            extra.append(supply / "loaders" / ("ape-" + expected_arch + (".macho" if expected_os == "Darwin" else ".elf")))
-        if expected_os == "Darwin":
-            extra.append(supply / "loaders.json")
-        if "oracle" in load_contracts()[contract_id].inputs:
+            extra += [supply / "loaders/helpers.json", supply / "loaders" / ("ape-" + expected_arch +
+                      (".macho" if expected_os == "Darwin" else ".elf"))]
+        dependencies = load_contracts()[contract_id].inputs
+        if "oracle" in dependencies and target == "linux-x64":
             extra += [supply / "oracle/acquisition.json", supply / "oracle/cache"]
-        if "npm" in load_contracts()[contract_id].inputs:
-            extra.append(supply / "npm")
+        if "npm" in dependencies:
+            extra += [supply / "npm", supply / "npm-acquisition.json"]
+        if "typescript" in dependencies:
+            extra.append(supply / "typescript")
         command = [sys.executable, str(ROOT / script), "--supply", str(supply), operation,
                    "--contract", contract_id, "--source-commit", str(context["source_commit"]),
                    "--target", target, "--workload", context.get("workload_id", "feedback_short"),
@@ -154,9 +159,6 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
             command += ["--artifact-dir", str(artifact_dir)]
         if loader_dir:
             command += ["--loader-dir", str(loader_dir)]
-            if supply and target in {"linux-arm64", "darwin-arm64", "darwin-x64"}:
-                extra.append(supply / "loaders.json")
-                command += ["--loader-manifest", str(extra[-1])]
         command += ["--expected-os", expected_os, "--expected-arch", expected_arch,
                     "--runner-label", str(context.get("runner_label", "semantic-runner")),
                     "--report", str(report)]
@@ -198,10 +200,10 @@ def _report_status(path: Path, returncode: int, contract_id: str = "") -> tuple[
     else:
         status = "fail"
     if "replay" in value and contract_id:
-        from verification_public_c import CLIENTS
-        if contract_id in CLIENTS:
+        from verification_public_c import DRIVERS
+        if contract_id in DRIVERS:
             try:
-                cases = replay_statuses(value, CLIENTS[contract_id])
+                cases = replay_statuses(value, DRIVERS[contract_id])
             except (TypeError, AttributeError, KeyError, ValueError):
                 return "fail", "invalid public C replay", {}
             if not cases or any(outcome != "pass" for outcome in cases.values()):
@@ -242,7 +244,7 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
         except (KeyError, OSError, ValueError, TypeError) as error:
             return "fail", str(error), tuple(command), metadata["input_digest"], metadata["manifest"], {}
     report.parent.mkdir(parents=True, exist_ok=True)
-    if public_c:
+    if "public_c" in contract.capabilities:
         shutil.copyfile(required_paths[0], report.with_suffix(".build.json"))
     report.with_suffix(".command.json").write_text(json.dumps(command, indent=2) + "\n", encoding="utf-8")
     try:

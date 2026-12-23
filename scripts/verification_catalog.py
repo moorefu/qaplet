@@ -33,23 +33,28 @@ def load_contracts() -> dict[str, ContractSpec]:
     catalog = _read("contracts.json")
     rows = [ContractSpec.from_dict(value) for value in catalog["contracts"]]
     drivers = set()
-    for item in catalog["public_c"]:
+    for item in catalog["public_c"] + catalog["sdk_clients"]:
+        public = item in catalog["public_c"]
         name, driver = item["id"], item["driver"]
         if driver in drivers:
             raise ValueError("duplicate public consumer: " + driver)
         drivers.add(driver)
         script = "scripts/verification_public_c.py"
-        inputs = ["portable_supply", "sdk_archive", "reviewed_public_c_source", "native_consumer", "loader_bundle"]
+        kind = "public_c" if public else "sdk_client"
+        inputs = ["portable_supply", "sdk_archive", "loader_bundle"]
+        inputs.extend(["reviewed_public_c_source", "native_consumer"] if public else ["sdk_cli"])
+        if item.get("dependency") == "typescript":
+            inputs.append("oracle")
         if item.get("dependency"):
             inputs.append(item["dependency"])
         rows.append(ContractSpec.from_dict(dict(
-            id=name, executor=script + ":" + name, capabilities=[name.split(".")[0], "public_c"],
+            id=name, executor=script + ":" + name, capabilities=[name.split(".")[0], kind],
             inputs=inputs, targets=item.get("targets", {"linux-x64": "canonical", **dict.fromkeys(item.get("differences", []), "differential")}),
             workloads={"developer_feedback": "feedback_short", "integration": "integration_standard",
                        "qualification": "qualification_standard", "release_candidate": "release_smoke"},
             evidence=["case_receipt", "raw_report", "artifact_lineage"], test_family=item["family"],
             historical_aliases=([driver, "M3-" + driver] + (["filesystem.path_resolution", "M3-files"] if name == "filesystem.path_url" else [])),
-            compatibility=dict(script=script, operation="run", driver=driver, build_report=driver + "/build.json"))))
+            compatibility=dict(script=script, operation="run", driver=driver, build_report=driver + "/build.json" if public else "sdk/build.json"))))
     contracts = {item.id: item for item in rows}
     if len(contracts) != len(rows):
         raise ValueError("duplicate contract id")
@@ -65,7 +70,7 @@ def validate_catalog() -> None:
     workloads = load_workloads()
     contracts = load_contracts()
     policies = load_policies()
-    for key in ("hosted_contracts", "not_implemented_contracts", "release_required_contracts"):
+    for key in ("hosted_contracts", "native_contracts", "not_implemented_contracts", "release_required_contracts"):
         if len(set(policies[key])) != len(policies[key]) or set(policies[key]) - contracts.keys():
             raise ValueError("invalid policy selection: " + key)
     for contract in contracts.values():

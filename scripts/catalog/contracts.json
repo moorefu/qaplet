@@ -194,6 +194,15 @@
       "test_family": "release_contracts"
     }
   ],
+  "sdk_clients": [
+    {"id": "runtime.cli_api", "driver": "product-cli", "family": "runtime_contracts"},
+    {"id": "filesystem.path_intrinsics", "driver": "path-url-intrinsics", "family": "host_contracts"},
+    {"id": "filesystem.package_cache", "driver": "package-cache-files", "family": "host_contracts", "dependency": "oracle"},
+    {"id": "filesystem.module_alias_permissions", "driver": "module-format-os", "family": "host_contracts", "dependency": "oracle"},
+    {"id": "runtime.numeric_nan_profile", "driver": "numeric-nan-profile", "family": "runtime_contracts", "dependency": "oracle"},
+    {"id": "process.terminal_signals", "driver": "signals-cli", "family": "host_contracts", "dependency": "oracle"},
+    {"id": "sdk.type_declarations", "driver": "typed-capabilities", "family": "sdk_contracts", "dependency": "typescript"}
+  ],
   "public_c": [
     {"id": "sdk.public_c_module_format", "driver": "format-c", "family": "sdk_contracts"},
     {"id": "sdk.public_c_json", "driver": "json-c", "family": "sdk_contracts"},
@@ -228,7 +237,7 @@
     {"id": "runtime.execution_limits", "driver": "execution-c", "family": "runtime_contracts"},
     {"id": "process.child_host_isolation", "driver": "child-sdk-c", "family": "host_contracts", "targets": {"win-x64": "differential"}},
     {"id": "sdk.commander_host", "driver": "commander-host", "family": "sdk_contracts", "dependency": "npm"},
-    {"id": "process.warning_diagnostics", "driver": "process-diagnostics", "family": "host_contracts", "dependency": "oracle"},
+    {"id": "process.warning_diagnostics", "driver": "process-diagnostics", "family": "host_contracts", "differences": ["win-x64"], "dependency": "oracle"},
     {"id": "host.terminal", "driver": "tty-c", "family": "host_contracts", "dependency": "oracle"},
     {"id": "host.readline_terminal", "driver": "readline-terminal", "family": "host_contracts", "dependency": "oracle"}
   ]

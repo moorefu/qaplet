@@ -40,7 +40,7 @@ ACTIONS = {
 
 def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_root: Path) -> dict[str, Any]:
     from verification_catalog import load_policies
-    hosted_ids = load_policies()["hosted_contracts"]
+    hosted_ids = [*load_policies()["hosted_contracts"], "sdk.cli_consumer"]
     records = []
     for index, failure in enumerate(gate.get("failures", []), start=1):
         contract_id = str(failure.get("contract_id", ""))

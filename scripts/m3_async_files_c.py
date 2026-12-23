@@ -11,7 +11,7 @@ import tempfile
 import m3_checkpoint_c as public_c
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, host_logs, native_launcher,
                              record_path, require, selected_file, verify_interval, verify_receipt_lineage)
-from m3_format_c import STREAMS, compile_consumer
+from module_format import STREAMS, compile_consumer
 from node_buffer_acceptance import node_environment
 from node_oracle import TARGETS, supervised
 from startup import check_ci_commit

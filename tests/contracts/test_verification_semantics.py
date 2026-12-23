@@ -239,6 +239,21 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertEqual(len(long - short), 3)
         self.assertLess(short, long)
 
+    def test_clients_and_transport_match_the_planned_platforms(self):
+        from verification_public_c import CLIENTS, SDK_CLIENTS, planned_cases, recipe, transport_paths
+        plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="integration"))
+        catalog = load_contracts()
+        paths = transport_paths(plan, Path("supply"))
+        self.assertEqual({"!" + path for path in paths["canonical"]},
+                         set(paths["shared"][2:]))
+        for cid, client in CLIENTS.items():
+            self.assertEqual("supply/" + recipe(client).scope in paths["canonical"],
+                             set(catalog[cid].targets) == {"linux-x64"})
+        for cid in SDK_CLIENTS:
+            self.assertEqual(set(catalog[cid].targets), {"linux-x64"})
+            self.assertTrue(planned_cases(cid, "linux-x64", "integration_standard"))
+        self.assertFalse(set(CLIENTS) & set(SDK_CLIENTS))
+
     def test_raw_case_loss_and_duplicates_fail_even_on_zero_exit(self):
         from verification_runner import _report_status
         with tempfile.TemporaryDirectory() as temp:

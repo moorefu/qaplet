@@ -7,7 +7,7 @@ import stat
 import m3_checkpoint_c as public_c
 from m3_checkpoint_c import (ARTIFACTS, HELD, HOST_MEASUREMENT, ORDINARY, host_logs, native_launcher,
                              record_path, require, selected_file, verify_receipt_lineage)
-from m3_format_c import OUTPUT_LIMIT, STREAMS
+from module_format import OUTPUT_LIMIT, STREAMS
 from node_buffer_acceptance import node_environment
 from node_oracle import supervised
 import sdk_node_execution

@@ -13,7 +13,7 @@ import m3_checkpoint_c as public_c
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, TIMEOUT, PackageBuild,
                              fingerprint, host_logs, native_launcher, record_path, require,
                              selected_file, verify_interval, verify_receipt_lineage)
-from m3_format_c import OUTPUT_LIMIT, STREAMS, compile_consumer, verify_fixture_tree
+from module_format import OUTPUT_LIMIT, STREAMS, compile_consumer, verify_fixture_tree
 from node_buffer_acceptance import node_environment
 from node_oracle import supervised
 from startup import check_ci_commit

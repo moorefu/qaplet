@@ -10,7 +10,7 @@ import m3_checkpoint_c as public_c
 from sdk_node_events import GC_FLAGS, GC_HOST, GC_MARKER, GC_SCOPE, GC_SOURCE, GC_WRAPS, LISTENER_HOST
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, PackageBuild, host_logs,
                              native_launcher, record_path, require, selected_file, verify_receipt_lineage)
-from m3_format_c import compile_consumer
+from module_format import compile_consumer
 from m3_process_diagnostics import RETIREMENT_MARKER, preflight_command, verify_command
 from m3_process_view_c import OUTPUT_LIMIT
 from node_buffer_acceptance import node_environment
