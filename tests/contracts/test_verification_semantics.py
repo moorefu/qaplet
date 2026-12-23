@@ -14,7 +14,7 @@ from verification_evidence import evaluate, read_legacy_receipt  # noqa: E402
 from verification_model import EvidenceReceipt  # noqa: E402
 from verification_plan import build_semantic_plan, matrix  # noqa: E402
 from verification_producer import build  # noqa: E402
-from verification_runner import run as run_contracts  # noqa: E402
+from verification_runner import _compat_context, run as run_contracts  # noqa: E402
 from m3_groups import native_matrix, target_lanes  # noqa: E402
 
 
@@ -195,6 +195,22 @@ class VerificationSemanticsContract(unittest.TestCase):
                                     producer_manifest=str(manifest), execute=True)[0]
         self.assertEqual(receipt["status"], "blocked")
         self.assertIn("required producer input is missing", receipt["conclusion"])
+
+    def test_p2_public_c_contracts_use_one_semantic_adapter(self):
+        plan = build_semantic_plan(self.legacy("fast", ["scripts/verification_runner.py"]))
+        ids = {item["id"] for item in plan["contracts"]}
+        self.assertTrue({"sdk.public_c_module_format", "sdk.public_c_json", "runtime.public_c_exit_finish"} <= ids)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps({"artifact_kind": "portable_supply", "manifest_sha256": "a" * 64}), encoding="utf-8")
+            command, report, required, metadata = _compat_context(
+                "sdk.public_c_module_format", load_contracts()["sdk.public_c_module_format"].compatibility,
+                "linux-x64", str(manifest), root / "results", {"runner_label": "ubuntu-24.04", "source_commit": "0" * 40})
+        self.assertIn("verification_m3_consumer.py", " ".join(command))
+        self.assertIn("--lane", command)
+        self.assertEqual(command[command.index("--lane") + 1], "format-c")
+        self.assertFalse(required)
 
     def test_semantic_workflow_does_not_select_by_legacy_flags(self):
         workflow = json.loads((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))

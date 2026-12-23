@@ -111,7 +111,14 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
     expected_os, expected_arch = _expected_host(target)
     command = [sys.executable, str(ROOT / script), operation]
 
-    if script == "scripts/verification_plan.py":
+    if script == "scripts/verification_m3_consumer.py":
+        command += ["--lane", str(config["lane"]), "--portable-root", str(supply),
+                    "--producer-manifest", str(manifest_path), "--work-dir",
+                    str(results_dir / "_m3" / str(config["lane"])),
+                    "--source-commit", str(context.get("source_commit", "")),
+                    "--target", target, "--runner-label", str(context.get("runner_label", "semantic-runner")),
+                    "--report", str(report)]
+    elif script == "scripts/verification_plan.py":
         command += ["--plan", str(context["plan_path"]), "--report", str(report)]
     elif script == "scripts/input_lock.py":
         command += ["--report", str(report)]
@@ -155,8 +162,12 @@ def _report_status(path: Path, returncode: int) -> tuple[str, str, dict[str, str
         status = raw
     else:
         status = "fail"
-    cases = {str(item.get("case_id", index)): str(item.get("status", status))
-             for index, item in enumerate(value.get("cases", [])) if isinstance(item, Mapping)}
+    raw_cases = value.get("cases", [])
+    if isinstance(raw_cases, Mapping):
+        cases = {str(key): str(item) for key, item in raw_cases.items()}
+    else:
+        cases = {str(item.get("case_id", index)): str(item.get("status", status))
+                 for index, item in enumerate(raw_cases) if isinstance(item, Mapping)}
     return status, str(value.get("reason", raw)), cases
 
 
@@ -177,13 +188,25 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
     except OSError as error:
         return "blocked", "executor could not start: " + str(error), tuple(command), metadata["input_digest"], metadata["manifest"], {}
     status, reason, cases = _report_status(report, completed.returncode)
+    input_digest = metadata["input_digest"]
+    lineage = dict(metadata["manifest"])
+    try:
+        executor_report = json.loads(report.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        executor_report = {}
+    if isinstance(executor_report, Mapping):
+        if isinstance(executor_report.get("input_digest"), str) and executor_report["input_digest"]:
+            input_digest = executor_report["input_digest"]
+        if isinstance(executor_report.get("artifact_lineage"), Mapping):
+            lineage.update(dict(executor_report["artifact_lineage"]))
+        if isinstance(executor_report.get("cases"), Mapping):
+            cases = {str(key): str(value) for key, value in executor_report["cases"].items()}
     if completed.stdout:
         report.with_name(report.stem + ".stdout.log").write_text(completed.stdout, encoding="utf-8")
     if completed.stderr:
         report.with_name(report.stem + ".stderr.log").write_text(completed.stderr, encoding="utf-8")
-    lineage = dict(metadata["manifest"])
-    lineage["consumed_inputs"] = metadata["canonical_inputs"]
-    return status, reason, tuple(command), metadata["input_digest"], lineage, cases
+    lineage.setdefault("consumed_inputs", metadata["canonical_inputs"])
+    return status, reason, tuple(command), input_digest, lineage, cases
 
 
 def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_dir: Path,
@@ -198,6 +221,7 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
     context = dict(context or {})
     if plan_path:
         context["plan_path"] = str(plan_path)
+    context.setdefault("source_commit", str(plan.get("source", {}).get("commit", "")))
     results = []
     for contract_id in contract_ids:
         contract = contracts.get(contract_id)

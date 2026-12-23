@@ -86,7 +86,8 @@ def _selected_contracts(paths: list[str], intent: str, level: str) -> tuple[Cont
     if level != "smoke" or any(path.startswith(("src/", "include/", "scripts/", "tests/", ".github/")) for path in paths):
         ids.extend(["runtime.startup", "sdk.public_abi", "packaging.sdk_external",
                     "runtime.resource_failure", "process.child_lifecycle", "host.stdio_borrowing",
-                    "host.socket_wake"])
+                    "host.socket_wake", "sdk.public_c_module_format", "sdk.public_c_json",
+                    "runtime.public_c_exit_finish"])
     if any(token in changed for token in ("path", "file", "url", "filesystem")):
         ids.append("filesystem.path_resolution")
     if any(token in changed for token in ("process", "stdio", "tty", "signal", "svc")):

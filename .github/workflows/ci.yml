@@ -110,6 +110,7 @@
         {"name": "Evaluate semantic evidence gate", "run": "python scripts/verification_evidence.py gate --plan out/verification/plan.json --results out/verification/results --report out/verification/gate.json"},
         {"if": "${{ always() }}", "name": "Inventory full gate failures", "run": "python scripts/verification_failure_inventory.py --gate out/verification/gate.json --plan out/verification/plan.json --evidence-root out/verification --report out/verification/failure-inventory.json"},
         {"if": "${{ always() }}", "name": "Write CI scope report", "run": "python scripts/verification_scope_report.py --plan out/verification/plan.json --gate out/verification/gate.json --report out/verification/ci-scope-report.json"},
+        {"if": "${{ always() }}", "name": "Write P2-A migration report", "run": "python scripts/verification_p2_migration_report.py --plan out/verification/plan.json --evidence-root out/verification/results --report out/verification/p2-a-migration-report.json"},
         {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "evidence-bundle-${{ github.sha }}", "path": "out/verification/", "if-no-files-found": "error", "retention-days": 7}}
       ]
     }
