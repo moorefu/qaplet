@@ -112,10 +112,18 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             status, _, cases = _report_status(raw_path, 0, contract.id)
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"
-            if contract.id == "sdk.public_abi" and target != "linux-x64":
+            if contract.id == "runtime.startup":
+                from startup import CASES
+                if set(cases) != {case[0] for case in CASES}:
+                    return "incomplete startup selection"
+            if contract.id == "sdk.public_abi":
                 from sdk import NATIVE_SMOKE
-                if set(cases) != {"qaplet-host." + suffix for suffix in NATIVE_SMOKE}:
-                    return "incomplete native SDK smoke"
+                from sdk_matrix import catalog
+                host = json.loads(raw_path.read_bytes())["host"]
+                expected = ({row[0] for row in catalog(host)} if target == "linux-x64" else
+                            {"qaplet-host." + suffix for suffix in NATIVE_SMOKE})
+                if set(cases) != expected:
+                    return "incomplete SDK case inventory"
             if "sdk_client" in contract.capabilities:
                 raw = json.loads(raw_path.read_bytes())
                 inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
@@ -134,6 +142,13 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                 images = {name: inputs[f"{spec.scope}/artifacts/{name}.com"] for name in spec.hosts}
                 if _sha256(raw_path.with_suffix(".build.json")) != inputs[spec.receipt]:
                     return "public consumer build report differs from producer"
+                build = json.loads(raw_path.with_suffix(".build.json").read_bytes())
+                for name, link in build.get("reused", {}).items():
+                    owner, host = link["scope"], link["host"]
+                    if (link["build"]["sha256"] != inputs[f"{owner}/build.json"]
+                            or link["image"]["sha256"] != images[name]
+                            or images[name] != inputs[f"{owner}/artifacts/{host}.com"]):
+                        return "shared executable differs from original build"
                 allowed = set(images.values())
                 if contract.id in {"sdk.builtin_discovery", "host.readline_lifecycle", "runtime.util_console", "sdk.commander_host"}:
                     allowed.add(inputs["sdk/artifacts/qaplet.com"])

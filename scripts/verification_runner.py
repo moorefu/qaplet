@@ -130,6 +130,14 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
             if build_report != supply / spec.receipt:
                 raise ValueError("catalog build input differs from consumer")
             extra += [supply / "sdk/build.json", *(build_report.parent / "artifacts" / (host + ".com") for host in spec.hosts)]
+            if build_report.is_file():
+                reused = json.loads(build_report.read_bytes()).get("reused", {})
+                owners = {recipe(client).scope: recipe(client) for client in CLIENTS.values()}
+                for name, link in reused.items():
+                    owner = owners[link["scope"]]
+                    if owner.link_inputs(link["host"]) != spec.link_inputs(name):
+                        raise ValueError("mismatched consumer build inputs")
+                    extra += [supply / owner.receipt, supply / owner.scope / "artifacts" / (link["host"] + ".com")]
             if contract_id == "process.child_host_isolation":
                 extra.append(build_report.parent / "artifacts" / CLIENTS[contract_id].PE_CHILD)
         if expected_os != "Windows":
@@ -167,7 +175,7 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
         if script in {"scripts/sdk.py", "scripts/m2_process.py", "scripts/m2_stdio.py"}:
             command += ["--output-dir", str(output_dir)]
 
-    required = [p for p in (build_report, artifact, artifact_dir, loader_dir, *extra, manifest_path) if p]
+    required = list(dict.fromkeys(p for p in (build_report, artifact, artifact_dir, loader_dir, *extra, manifest_path) if p))
     inputs = [item for path in required if (item := _file_identity(path))]
     canonical_inputs = [_canonical_identity(item, supply) for item in inputs]
     input_digest = input_digest_for(contract_id, target, config, canonical_inputs)

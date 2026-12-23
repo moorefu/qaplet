@@ -230,7 +230,9 @@ class VerificationSemanticsContract(unittest.TestCase):
         for row in rows:
             selected = set(row["contracts"]) & CLIENTS.keys()
             if row["target"] != "linux-x64":
-                self.assertLess(len(selected), 6)
+                self.assertLessEqual(len(selected), 6)
+                if row["target"] == "win-x64":
+                    self.assertIn("filesystem.sync_limits", selected)
             for cid in selected:
                 self.assertTrue(planned_cases(cid, row["target"], plan["workloads"][0]))
                 self.assertEqual(recipe(CLIENTS[cid]).receipt, load_contracts()[cid].compatibility["build_report"])
@@ -253,6 +255,18 @@ class VerificationSemanticsContract(unittest.TestCase):
             self.assertEqual(set(catalog[cid].targets), {"linux-x64"})
             self.assertTrue(planned_cases(cid, "linux-x64", "integration_standard"))
         self.assertFalse(set(CLIENTS) & set(SDK_CLIENTS))
+
+    def test_shared_builds_require_identical_inputs_and_selected_owner(self):
+        from verification_public_c import CLIENTS, recipe, shared_builds
+        owners = shared_builds(CLIENTS)
+        self.assertEqual(sum(map(len, owners.values())), 8)
+        for cid, hosts in owners.items():
+            self.assertFalse(shared_builds([cid]))
+            for name, (owner, original) in hosts.items():
+                self.assertNotEqual(owner.scope, recipe(CLIENTS[cid]).scope)
+                self.assertEqual(owner.link_inputs(original), recipe(CLIENTS[cid]).link_inputs(name))
+        self.assertNotIn("runtime.package_resolution_failures", owners)
+        self.assertNotIn("process.child_host_isolation", owners)
 
     def test_raw_case_loss_and_duplicates_fail_even_on_zero_exit(self):
         from verification_runner import _report_status

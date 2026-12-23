@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Build public C clients with the SDK producer and replay them on canonical Linux."""
+"""Use one sealed SDK to build and replay the selected public C and CLI contracts."""
 
 import argparse
 import os
@@ -15,10 +15,10 @@ from build_ape import BuildError
 from foundation import host_facts
 from input_lock import consume_identity
 from m3_ci import (PUBLIC_C, NATIVE_PUBLIC_CASES, SIGNED_CLIENTS, Originals, recorded_path,
-                   oracle_inputs, ORACLE_LOCK, m3_checkpoint_c as native_evidence)
+                   oracle_inputs, ORACLE_LOCK, m3_checkpoint_c as native_evidence, supplier)
 from verification_catalog import load_contracts
 from sdk_node_mixed import require_identity
-from startup import check_ci_commit, ci_facts, measured_host, select_loader
+from startup import ci_facts, measured_host, select_loader
 from workflow_support import identity, read_json, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -138,18 +138,21 @@ def replay_statuses(raw, client):
     return statuses
 
 
-def supplier(supply, commit):
-    sdk = read_json(supply / "sdk/build.json")
-    recipe = sdk["sdk_recipe"]
-    if (sdk["status"] != "pass" or sdk["host"]["os"] != "Linux" or not commit
-            or recipe["git_commit"] != commit or recipe["working_tree_dirty"] is not False):
-        raise ValueError("Expected the exact clean Ubuntu SDK producer")
-    consume_identity(sdk, {})
-    ci = ci_facts()
-    check_ci_commit(sdk, {"ci": ci})
-    if ci and sdk["ci"]["run_id"] != ci["run_id"]:
-        raise ValueError("SDK belongs to another workflow run")
-    return sdk
+def shared_builds(selected):
+    """Prefer a cross-platform owner. Only share complete link recipes in one SDK build."""
+    catalog = load_contracts()
+    owners, aliases = {}, {}
+    for cid in sorted(selected, key=lambda k: -len(catalog[k].targets)):
+        spec = recipe(CLIENTS[cid])
+        for host in spec.hosts:
+            key = spec.link_inputs(host)
+            if key in owners:
+                owner, other = owners[key]
+                if set(catalog[cid].targets) <= set(catalog[owner].targets) and owner not in aliases:
+                    aliases.setdefault(cid, {})[host] = (recipe(CLIENTS[owner]), other)
+            else:
+                owners[key] = (cid, host)
+    return aliases
 
 
 def build(plan, supply):
@@ -186,7 +189,7 @@ def build(plan, supply):
                         "--report", str(supply / "npm-acquisition.json")], check=True)
         shutil.copytree(npm, supply / "npm")
     ref = identity(supply / HANDOFF)
-    options = SimpleNamespace(supply=supply, shared_sdk=sdk)
+    aliases = shared_builds(selected)
     native = sdk["native_toolchain"]
     locked = consume_identity(sdk, {}).component("cosmocc")
     native_evidence.check_package(sdk, supply / "sdk/artifacts")
@@ -194,11 +197,13 @@ def build(plan, supply):
 
     def compile_client(cid):
         client = CLIENTS[cid]
+        options = SimpleNamespace(supply=supply, shared_sdk=sdk, reuse=aliases.get(cid, {}))
         if client.build(options, sdk, ref, handoff) or read_json(supply / recipe(client).receipt)["status"] != "pass":
             raise ValueError("Incomplete build for " + cid)
 
     with ThreadPoolExecutor(max_workers=3) as workers:
-        list(workers.map(compile_client, selected))
+        list(workers.map(compile_client, [cid for cid in selected if cid not in aliases]))
+        list(workers.map(compile_client, aliases))
     native_evidence.recheck(native, Path(native["original_tree"]), locked)
     require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", handoff["archive"])
 

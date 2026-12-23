@@ -228,7 +228,7 @@
     {"id": "host.stdio_close", "driver": "stdio-c", "family": "host_contracts"},
     {"id": "process.signal_delivery", "driver": "signals-c", "family": "host_contracts"},
     {"id": "filesystem.directory_limits", "driver": "files-c", "family": "host_contracts"},
-    {"id": "filesystem.sync_limits", "driver": "sync-files-c", "family": "host_contracts"},
+    {"id": "filesystem.sync_limits", "driver": "sync-files-c", "family": "host_contracts", "differences": ["win-x64"]},
     {"id": "filesystem.async_ownership", "driver": "async-files-c", "family": "host_contracts", "differences": ["win-x64", "darwin-arm64"]},
     {"id": "runtime.buffer_backing", "driver": "buffer-c", "family": "runtime_contracts"},
     {"id": "runtime.stream_backpressure", "driver": "stream-c", "family": "runtime_contracts"},

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Build and replay the sealed SDK's external public C checkpoint cases."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 import platform
+import shutil
 from pathlib import Path, PurePosixPath
 import stat
 from types import SimpleNamespace
@@ -70,6 +71,14 @@ class PackageBuild:
     @property
     def receipt(self):
         return self.scope + '/build.json'
+
+    def link_inputs(self, name):
+        return (self.hosts[name], self.compile_defines.get(name, ()), self.extra_sources.get(name, ()),
+                self.reviewed_inputs.get("sdk/" + self.hosts[name][0]))
+
+    def excluding(self, hosts):
+        return replace(self, hosts={k: v for k, v in self.hosts.items() if k not in hosts},
+                       extra_sources={k: v for k, v in self.extra_sources.items() if k not in hosts})
 
     def input_sources(self):
         sources = {f'sdk/{source}': f'tests/native/{repo}' for source, repo, _ in self.hosts.values()}
@@ -221,8 +230,19 @@ def build(args, producer, handoff_ref, handoff, spec=CHECKPOINT_BUILD,
                 report['inputs'][name] = {'actual': identity(actual), 'retained': identity(retained)}
             artifacts = output / ARTIFACTS
             artifacts.mkdir()
+            reused = getattr(args, 'reuse', {})
+            if reused:
+                report['reused'] = {}
+                report['packing'] = []
+                for host, (owner, other) in reused.items():
+                    original = supply / owner.scope / ARTIFACTS / (other + '.com')
+                    local = artifacts / (host + '.com')
+                    shutil.copyfile(original, local)
+                    report['reused'][host] = dict(scope=owner.scope, host=other, build=identity(supply / owner.receipt),
+                                                  image=require_identity(local, identity(original)))
             compile_consumers(options, report, originals, tree, helpers,
-                              external / 'sdk', external / 'build', artifacts)
+                              external / 'sdk', external / 'build', artifacts,
+                              **({'spec': spec.excluding(reused)} if reused else {}))
             for name, record in report['inputs'].items():
                 require_identity(external / name, record['actual'])
         report['external_removed'] = not external.exists()
@@ -308,7 +328,23 @@ def verify_build(originals, build_ref, handoff_ref, handoff, spec=CHECKPOINT_BUI
     if driver:
         require(fingerprint(identity(originals.product_checkout / driver)) == fingerprint(recipe[driver]),
                 'Public C build driver differs from the reviewed source recipe')
-    artifacts = verify_artifacts(originals, report, producer, root, external, checkout, spec)
+    reused = report.get("reused", {})
+    artifacts = verify_artifacts(originals, report, producer, root, external, checkout,
+                                 spec.excluding(reused) if reused else spec)
+    if reused:
+        # A borrowed executable must resolve to an independently audited, same-supply build.
+        from verification_public_c import CLIENTS, recipe
+        owners = {recipe(client).scope: recipe(client) for client in CLIENTS.values()}
+        for name, link in reused.items():
+            owner, host = owners[link["scope"]], link["host"]
+            require(owner.scope != spec.scope and owner.link_inputs(host) == spec.link_inputs(name),
+                    "Mismatched public consumer recipe")
+            bound_file(originals, link["build"], supply / owner.receipt)
+            require(not originals.read(link["build"]).get("reused"), "Chained consumer references are invalid")
+            _, compiled, _ = verify_build(originals, link["build"], handoff_ref, handoff, owner, driver=None)
+            image = selected_file(originals, link["image"], root / ARTIFACTS / (name + ".com"))
+            require_identity(image, identity(compiled[host]))
+            artifacts[name] = image
     fixture_members = (str(PurePosixPath(spec.fixtures) / name) for name in spec.fixture_files)
     fixture_inputs = {name: retained[name] for name in fixture_members}
     fixture_inputs.update({name: retained[name] for name in spec.sealed_files})
