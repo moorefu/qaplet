@@ -20,7 +20,7 @@
     "linux-arm64": "Native loader SHA-256/size differs from manifest"
   },
   "ordinary_push_targets": ["linux-x64"],
-  "integration_targets": ["linux-x64", "win-x64", "linux-arm64", "darwin-arm64"],
+  "integration_targets": ["linux-x64", "win-x64", "linux-arm64"],
   "qualification_targets": ["linux-x64", "win-x64", "darwin-x64", "darwin-arm64", "linux-arm64"],
   "excluded_from_developer_feedback": ["compatibility", "endurance", "benchmark", "release"],
   "excluded_from_qualification_default": ["release_endurance", "benchmark"]

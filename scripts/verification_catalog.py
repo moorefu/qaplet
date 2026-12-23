@@ -115,7 +115,7 @@ def find_contract(contract_id_or_alias: str) -> ContractSpec:
 def target_ids_for_level(level: str) -> tuple[str, ...]:
     policies = load_policies()
     key = {"smoke": "ordinary_push_targets", "targeted": "integration_targets", "standard": "integration_targets",
-           "qualification": "qualification_targets", "release": "integration_targets"}.get(level)
+           "qualification": "qualification_targets", "release": "qualification_targets"}.get(level)
     if key is None:
         raise ValueError("unknown verification level: " + level)
     return tuple(policies[key])

@@ -109,7 +109,7 @@ class VerificationSemanticsContract(unittest.TestCase):
     def test_qualification_plan_expands_only_by_catalog(self):
         plan = build_semantic_plan(self.legacy("full", ["include/qaplet.h"], event="schedule", ref="refs/heads/main"))
         self.assertEqual(plan["delivery_intent"], "qualification")
-        self.assertEqual(len(plan["targets"]), 5)
+        self.assertEqual(plan["targets"], ["linux-x64", "win-x64", "linux-arm64"])
         self.assertEqual(plan["workloads"], ["qualification_standard"])
         self.assertIn("sdk.public_abi", {item["id"] for item in plan["contracts"]})
         rows = matrix(plan)["include"]
@@ -345,7 +345,7 @@ class VerificationSemanticsContract(unittest.TestCase):
             reserved = {item["id"] for item in hosted["contracts"]}
             self.assertEqual(len(reserved), 8 if event == "schedule" else 7)
             self.assertFalse(reserved.intersection(canonical["contracts"]))
-            self.assertEqual(len(rows), 5 if event == "schedule" else 1)
+            self.assertEqual(len(rows), 3 if event == "schedule" else 1)
             self.assertEqual(set(canonical["contracts"]) | reserved, set(matrix(plan)["include"][0]["contracts"]))
 
     def failure_decision(self, cid, status, reason, target="linux-x64", scope="core"):
@@ -428,9 +428,12 @@ class VerificationSemanticsContract(unittest.TestCase):
         request = self.legacy("full", ["docs/development.md"], event="workflow_dispatch")
         integration = build_semantic_plan(dict(request, delivery_intent="integration"))
         self.assertEqual(integration["gate_scope"], "core")
-        self.assertEqual(integration["targets"], ["linux-x64", "win-x64", "linux-arm64", "darwin-arm64"])
+        self.assertEqual(integration["targets"], ["linux-x64", "win-x64", "linux-arm64"])
+        explicit = build_semantic_plan(dict(request, delivery_intent="qualification"))
+        self.assertEqual(set(explicit["targets"]), set(load_targets()))
         release = build_semantic_plan(dict(request, event="push", ref="refs/tags/v1.0.0-rc1"))
         self.assertEqual(release["gate_scope"], "release")
+        self.assertEqual(set(release["targets"]), set(load_targets()))
         rows, hosted = partition(release)
         self.assertEqual(len(hosted["contracts"]), 8)
         self.assertTrue(any("packaging.release_manifest" in row["contracts"] for row in rows))
@@ -471,9 +474,12 @@ class VerificationSemanticsContract(unittest.TestCase):
     def test_native_groups_follow_target_applicability(self):
         feedback = native_matrix("developer_feedback")
         self.assertEqual([row["target"] for row in feedback], ["linux-x64"])
+        integration = native_matrix("integration")
+        self.assertEqual([row["target"] for row in integration], ["linux-x64", "win-x64", "linux-arm64"])
+        self.assertFalse(any(row["runner"].startswith("macos-") for row in feedback + integration))
         qualification = native_matrix("qualification")
         self.assertEqual(len(qualification), 5)
-        self.assertNotIn("legacy", target_lanes("darwin-arm64", "integration"))
+        self.assertIn("filesystem.async_ownership", target_lanes("darwin-arm64", "qualification"))
 
 
 if __name__ == "__main__":

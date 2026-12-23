@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
-from verification_catalog import load_contracts, load_policies, load_targets, load_workloads, validate_catalog
+from verification_catalog import load_contracts, load_policies, load_targets, load_workloads, target_ids_for_level, validate_catalog
 from verification_model import ContractSelection, SCHEMA_VERSION, VerificationPlan
 
 
@@ -122,13 +122,9 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         }[intent]
     scopes = _change_scopes(paths)
     contracts = _selected_contracts(paths, intent, level)
-    policies = load_policies()
-    if level == "smoke":
-        targets = tuple(policies["ordinary_push_targets"])
-    elif level in {"targeted", "standard"}:
-        targets = tuple(policies["integration_targets"])
-    else:
-        targets = tuple(policies["qualification_targets"])
+    # Scheduled qualification keeps its workload on the regular integration
+    # hosts. Explicit qualification and release still select every declared host.
+    targets = tuple(load_policies()["integration_targets"]) if event == "schedule" else target_ids_for_level(level)
     if intent == "release_candidate":
         execution_mode = "assemble"
     workload = {"smoke": "feedback_short", "targeted": "integration_standard", "standard": "integration_standard",
