@@ -1037,3 +1037,81 @@ M3 supply 在被 M0 调用时直接下载并验证这个 manifest。只有 `work
 - 普通开发反馈回到分钟级，Qualification 和 Release 保留完整证据深度
 
 这轮工作优先减少正在运行的验证资产，随后才删除仓库中的历史文件。先收回活动面，再清理文件面，最后删除兼容边界，可以同时降低开发成本和误删验证能力的风险。
+
+## 12. 公共消费者和平台差异执行
+
+### 12.1 选择、归属和执行
+
+[迁移清单](qaplet-ci-batch2-lane-migration-checklist.md)按 54 个入口对照实现、构建配方、平台、用例和断言。原有 36 个公共 C 构建项包含在其中。开发分支的普通 Push 和 PR 由 `ci.yml` 执行。原 `m0.yml` 保留手动、定时和 RC 路径，`m3-acceptance.yml` 保留手动和两条历史验收分支。旧 M0 的定时全量验收仍可能独立申请 macOS runner。
+
+- 普通代码变更使用 Linux x64，当前计划为 44 个合同，含 232 个公共 C 用例。纯文档变更只做工程验证，没有产品执行结论。普通 Push 提交末段可单独写 `Verification-Intent: integration` 选择跨平台矩阵。显式触发选择 `delivery_intent=integration`。两种集成入口都只产生 Linux x64、Windows x64 和 Linux ARM64 三行。定时任务沿用这三个目标和资格工作负载，显式资格验收与发布保留五平台。
+- `linux-core` 承接历史 `batch2_hosted` 的七条合同，集成时增加包外 CLI 消费。它和矩阵分别读取同一个 producer 的封存结果。CI 使用一份 manifest，编译缓存仅送 Linux 构建消费方，共用供件送原生平台，Linux 专属程序与签名输入只交给需要它的 Linux 矩阵。冻结的输入和回放产生的缓存副本分开保存。
+- 无 macOS 目标时，producer 直接分发已锁定的 Linux x86_64 ELF 和 Core 提供的 ARM64 ELF。沿用 `loaders/helpers.json` 记录来源、配方和原始输入，操作为 `distribute`。原始构建配方与 v3 锁未改动。Linux 专用供件不能满足 Darwin 或完整资格回放。完整矩阵保留 `startup_loaders.py fetch` 和 `build`，只有该路径需要额外获取 Zig。
+- `scripts/catalog/contracts.json` 提供公共 C 和 CLI 的定义。构建与运行均取同一条目，兼容层从 `m3_ci.py` 取已有实现。新流程不再发起旧 CLI 的运行命令。`public_c_execution.py`、`module_format.py`、`public_json.py`、`exit_finish.py` 已直接移动实现，没有保留一套同名转发模块。
+- 每个合同都记录目标、工作负载、执行模式、输入摘要、producer 摘要和原始报告。共用链接结果必须与原构建的完整参数、报告和程序摘要一致。退出、信号、故障注入等用例仍保留进程边界。只有输出目录独立、输入不依赖 Oracle 或 npm 的 Linux 公共 C 回放可以并行。资格工作负载的用例串行回放，耐久测试仍走原有验收。
+- 合并前检查重复路径，合并后复算计划、原始报告和输入摘要。仅当 GitHub 报告矩阵作业 `abandoned`、缺失的整行全属可选目标且所有必需判定通过时，将该调度失败列入可选范围。状态保留 `abandoned` 与 `not_run`，不会补造 receipt。部分缺件、普通作业失败和必需目标缺件不走这个分支。计划内必需项缺失、原始报告不通过、用例不全、用例重复以及另一工作负载的证据均不能满足门禁。清单、静态合同、矩阵聚合、manifest 和 receipt 复核单独统计。
+
+| 集成目标 | 选择及边界 | 计划 receipt |
+|---|---|---:|
+| Linux x64 | 公共语义、POSIX、ABI、SDK 包消费、C 和 CLI。含两份工程验证 | 54 |
+| Windows x64 | PE 启动、ABI、进程、stdio、句柄、唤醒、终端及六项 C 差异 | 13 |
+| Linux ARM64 | AArch64 启动、loader、ABI、进程和原生 I/O | 7 |
+
+Linux x64 和 Windows x64 是当前发行支持目标。Linux ARM64 保持可选。macOS 的排队耗时不再影响日常验证。Apple Silicon 的 8 项差异验证和 macOS Intel 保留在显式资格与发布计划中。旧 M0 的独立全量验收和 M3 专项回放保持原范围。64 KiB Guest 的专属页大小和 SDK 探针继续由旧链执行，不能用 4 KiB 主机的结果代替。Application、Qualification 和 Release 未选择时不签发通过证据，Job、SCM、服务管理和应用夹具均未进入本批 Core。
+
+### 12.2 实测和证据
+
+仓库内 9 份 workflow、语义 CI 的 6 个作业定义、260 个 Python 脚本和 124 个 `tests/contracts/test_*.py` 文件均未增加。新集成矩阵从四平台的 9 个作业调整为三平台的 8 个作业。4 个实现改为能力命名，`scripts/m3*.py` 从 66 减至 62。相对 `d5866912`，至 `db3e9a0b` 的代码及配置共修改 57 个文件，新增 1,032 行、删除 325 行。按 Git 差异排除空行和纯注释行，净增 665 行，含合同数据和回归测试。这一轮减少了执行入口和编译次数，代码总量仍有增加。
+
+矩阵时间按 Linux x64、Windows x64、Linux ARM64、macOS ARM64 排列。产品用例键为目标、合同和 case ID。公共 C 编译和链接按生产清单中的命令日志计，不含基础工具链和库的内部编译。程序路径统计公共 C 供件内的 `.com` 文件。同一报告中重复嵌套的命令只计一次。APE 启动取可识别的直接命令下界，不推断未记录的子进程。
+
+| Actions | 提交 | 结论 | 作业 | 墙钟 | runner 分钟 | 生产秒 | Linux 基础秒 | 矩阵秒 L / W / A / D | 上传 / 下载秒 | 必需通过 / 失败 | 产品用例 |
+|---|---|---|---:|---|---:|---:|---:|---|---|---|---:|
+| [51355380543](https://github.com/moorefu/qaplet/actions/runs/51355380543) | `d5866912` | success | 6 | 13m 04s | 14.42 | 397 | 327 | 81 | 75 / 96 | 12 / 0 | 503 |
+| [51375709376](https://github.com/moorefu/qaplet/actions/runs/51375709376) | `8d812a56` | failure | 9 | 24m 00s | 24.27 | 402 | 204 | 598 / 82 / 18 / 未分配 | 159 / 116 | 66 / 1 | 1076 |
+| [51381586769](https://github.com/moorefu/qaplet/actions/runs/51381586769) | `197ba3dd` | failure | 9 | 28m 10s | 36.03 | 716 | 324 | 636 / 91 / 22 / 238 | 165 / 137 | 66 / 1 | 1188 |
+| [51387059331](https://github.com/moorefu/qaplet/actions/runs/51387059331) | `f4a42865` | success | 9 | 37m 28s | 32.48 | 965 | 303 | 283 / 91 / 22 / 161 | 141 / 109 | 67 / 0 | 1189 |
+| [51396089421](https://github.com/moorefu/qaplet/actions/runs/51396089421) | `33859d4d` | success | 8 | 26m 02s | 33.0 | 1120 | 307 | 378 / 88 / 15 | 102 / 130 | 67 / 0 | 1077 |
+| [51403340262](https://github.com/moorefu/qaplet/actions/runs/51403340262) | `db3e9a0b` | success | 8 | 12m 22s | 19.08 | 355 | 301 | 314 / 75 / 20 | 106 / 94 | 67 / 0 | 1077 |
+
+| 运行 | 公共 C 编译 / 链接 | 程序路径 / 不同摘要 | 直接 APE 启动下界 / 其中公共 C | 不同用例键 | 重复 receipt | 未知 | 编排失败 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 51355380543 | 5 / 5 | 5 / 5 | 469 / 57 | 503 | 0 | 0 | 0 |
+| 51375709376 | 62 / 59 | 59 / 50 | 812 / 245 | 1076 | 0 | 0 | 9 |
+| 51381586769 | 54 / 51 | 59 / 50 | 840 / 247 | 1188 | 0 | 0 | 0 |
+| 51387059331 | 54 / 51 | 59 / 50 | 840 / 247 | 1189 | 0 | 0 | 0 |
+| 51396089421 | 54 / 51 | 59 / 50 | 813 / 246 | 1077 | 0 | 0 | 0 |
+| 51403340262 | 54 / 51 | 59 / 50 | 813 / 246 | 1077 | 0 | 0 | 0 |
+
+首次集成在 macOS ARM64 排队 15 分钟后被 GitHub 放弃，未分配 runner。8 份可选证据缺席，矩阵作业失败又阻断了总门禁。这次失败保留原门禁结果。第二次在 `macos-15` 实测 16 KiB 页，Windows x64 和 Linux ARM64 均为 4 KiB。Windows 的 `26-public-c` 与 `26-windows-filemap` 原始判定一致，原适配器只接受一项，真实 receipt 为 fail。修复后核对同一捕获、五份专属夹具和两个判定，只计一个用例。上一轮四平台复核使用 [GitHub 列出的 ARM64 镜像](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) `macos-26`，旧验收镜像和产品支持声明保持不变。
+
+在 Ubuntu 22.04 WSL2 的独立检出中，`8d812a56`、`197ba3dd`、`adfa4d2f`、`f4a42865`、`33859d4d` 和 `db3e9a0b` 各有 54 份通过的 receipt，840 个 Linux 产品用例逐个相同。8 组构建复用使公共 C 编译从 62 次减为 54 次，链接从 59 次减为 51 次。两次本地供件约为 2,769 MB 和 2,520 MB。以第一条命令记录至最后一份 receipt 的文件时间估算，46 项 Linux 矩阵从串行 371 秒降到并行 219 秒。保留必要的 APE 进程隔离。另将七份重复的 Node 解包缓存排除在回放上传范围外，保留 producer 的签名归档、原始日志和报告。
+
+四平台提交 `f4a42865` 首次执行时，macOS 在队列中超时。67 个必需项全部通过，8 项可选检查未执行，总门禁通过但 GitHub 运行失败。单独重试该作业及其聚合门禁后，下载[重试证据包](https://github.com/moorefu/qaplet/actions/runs/51387059331/artifacts/17689031177)复算，82 份 receipt 和 1,189 个产品用例均通过。首轮[未分配记录](https://github.com/moorefu/qaplet/actions/runs/51387059331/artifacts/17688876032)与重试分开保存，墙钟时间包含等待和重试，runner 分钟包含两次聚合。新主流程不再等待这两个 macOS 目标，前次的 112 个 Apple Silicon 平台用例仅归属原提交。
+
+同次迁移中，从 `197ba3dd` 到 `f4a42865`，Linux 矩阵的上传包从 554 MB 降至 10.8 MB，消费时间从 636 秒降至 283 秒。前三个集成提交的共享 Core、SDK、loader 与探针构建分别耗时 218、549 和 756 秒，公共 C 构建为 70、63 和 84 秒。三平台提交 `33859d4d` 的 [producer 日志](https://github.com/moorefu/qaplet/actions/runs/51396089421/job/158803091348)显示单独获取 Zig 耗时较长。Core 完成至 `startup_loaders.py fetch` 返回历时约 817 秒，包含下载和树校验。Zig 用于编译 Apple Silicon 的 Mach-O loader。
+
+三平台连续两次成功，分别为 [33859d4d 的证据包](https://github.com/moorefu/qaplet/actions/runs/51396089421/artifacts/17689479612)和 [db3e9a0b 的证据包](https://github.com/moorefu/qaplet/actions/runs/51403340262/artifacts/17693955776)。后者对应 `db3e9a0be10ef2d1ae2221cddb1f04ac2b59e5b8`。GitHub 报告完整 loader 构建未触发。精简包的两个 ELF 与上一份完整包中的同名文件摘要一致。完整包校验拒绝仅含 Linux 的供件。公共 C 构建耗时 83 秒。producer 从 18 分 40 秒降至 5 分 55 秒，整轮从 26 分 02 秒降至 12 分 22 秒，runner 分钟从 33.00 降至 19.08。集成用时达到目标，尚未取得迁移后普通代码 Push 和 PR 的实测时长。
+
+两份下载包均通过 GitHub 摘要校验。逐项复算得到 74 份通过的 receipt，其中必需 67 份、可选 7 份。1,077 个产品用例两轮结果相同，含 Linux x64 的 840 个、Windows x64 的 126 个和 Linux ARM64 的 111 个。基线 503 项全部保留。36 个公共 C 驱动执行 257 项。未发现重复用例键、重复执行身份、缺件、未知失败和编排失败。缺件、失败报告和未选择三类负向测试各自产生 `blocked`、`fail` 和 `not_selected`。用真实模块格式 receipt 的内存副本分别模拟缺失、重复、错误工作负载、错误执行模式、缺少一个用例、输入摘要变化和三种非通过状态，九次均拒绝。
+
+最新同源 WSL2 与 hosted 之间的 54 份 Linux receipt 在提交、工作负载、状态及逐例结果上相同。59 个公共 C 程序路径、两份 Linux ELF 和 SDK 的 `qaplet.com` 均逐项同摘要。四层摘要仍不同，比较结论为 `mismatch`。同名制品中 `native-io.com`、`qaplet-host.com`、`qaplet-host.aarch64.elf` 和 `qaplet-sdk.zip` 的 SHA-256 不同，尚无证据将差异全部归因于归档时间戳。保留发行制品的复现待办。
+
+本地分组运行了 491 项工程检查，470 项通过、21 项按既有条件跳过。另用 WSL2 的真实 Core 和精简 loader 包运行 `test_input_lock` 与 `test_startup`，22 项通过，1 项因没有可用的 `noexec` 挂载点跳过。Windows 的附加输入锁测试仍有 3 个失败判定，在优化前的 `33859d4d` 也能复现。`native_io.py`、`pages64k.py` 先给出 Ubuntu 构建限制，Windows 的 PE 直启不经过 Linux loader 校验。另一次输入候选迁移测试受同进程 Git 环境影响，隔离复跑通过。未放宽断言和跳过条件。
+
+计时取 Actions 的创建、结束和各步骤时间。runner 分钟为已分配作业时长求和，排队不计入，未套用计费倍率。上传、下载和 consumer 计时横跨并行作业，不能直接加到墙钟时间。五分钟 Push 和十五分钟集成仍是优化目标。基线是普通开发反馈，扩展运行是集成，工作负载不同。
+
+使用各运行的 `evidence-bundle-<sha>` 复核。先查 `plan.json`、`matrix.json` 和 `hosted/manifest.json`，逐份检查 `results/<target>/<target>-<contract>.json` 与同目录 `_executions` 下的原始报告、构建命令和日志。再查 `lineage.json`、`hosted/negative/summary.json`、`public-c-migration.json`、`failure-inventory.json`、`ci-scope-report.json` 和 `gate.json`。聚合包仅保留七天。下载后在相同提交的工作区执行以下命令，`B` 指向解包目录，`W` 指向另存的 WSL 证据目录。独立 gate 复算只检查收到的证据，作业状态仍须读原始门禁和 Actions 记录。
+
+```sh
+python scripts/verification_evidence.py gate --plan "$B/plan.json" --results "$B/results" --producer-manifest "$B/hosted/manifest.json" --report out/review-gate.json
+python scripts/verification_lineage.py --plan "$B/plan.json" --results "$B/results/linux-x64" --producer-manifest "$B/hosted/manifest.json" --report out/review-lineage.json
+python scripts/verification_receipt_compare.py --left "$W/results/linux-x64" --right "$B/results/linux-x64" --left-manifest "$W/manifest.json" --right-manifest "$B/hosted/manifest.json" --report out/review-comparison.json
+```
+
+### 12.3 旧链退出条件
+
+1. 旧的四个实现路径已由直接移动替代。普通 Push/PR 的旧 M0 触发器已经退出。没有另一个可以整体删除的 workflow。旧 M0 的 Guest、无网重建、Windows CLI 诊断、RC 门禁和证据读取仍须保留。
+2. `m3_ci.py` 的公共 C 命令别名可在最后一个历史调用者改用新 runner 后撤下。共享实现、构建审计和原始报告校验仍然被调用。`m3_checkpoint_c.py`、`m3_native_matrix.py` 以及历史原生回放模块必须等归档复核和一次发布对照完成后再解耦。继续保留旧 schema 读取。
+3. 仍有 9 个独立历史入口。保留 4 项耐久负载、历史兼容周期和两个应用入口的原始结果。根目录隔离需要具备权限边界的环境，完整 Node Oracle 还须接入签名回放及允许差异。Windows Console、UNC、ACL、Guest 及另一分支的网络协议仍有证据缺口。
+4. 同源 WSL 与 hosted 的合同结果可独立比较。缓存预置与在线获取的工具链、QuickJS 和补丁记录不完全相同，规范化环境、路径与配方也会影响摘要。不得以结果等价代替制品复现。45 个诊断文件和 4 个宿主派生文件的历史盘点只覆盖当时的范围，发行制品仍须单独验证完整性与可复现性。
