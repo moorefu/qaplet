@@ -43,6 +43,34 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertNotIn("run_cross", plan)
         self.assertNotIn("m3_mode", plan)
 
+    def test_high_legacy_risk_push_stays_in_core_scope(self):
+        plan = build_semantic_plan(self.legacy("full", [".github/workflows/ci.yml"]))
+        self.assertEqual(plan["gate_scope"], "core")
+        self.assertEqual(plan["targets"], ["linux-x64"])
+        self.assertEqual(plan["verification_level"], "smoke")
+        self.assertNotIn("qualification_gate", plan["pending_requirements"])
+
+    def test_qualification_failures_remain_visible_without_optional_blocking(self):
+        plan = build_semantic_plan(self.legacy("full", ["include/qaplet.h"], event="schedule", ref="refs/heads/main"))
+        with tempfile.TemporaryDirectory() as temp:
+            results = Path(temp)
+            for selection in plan["contracts"]:
+                contract = load_contracts()[selection["id"]]
+                for target in plan["targets"]:
+                    if contract.applicability(target) is None:
+                        continue
+                    receipt = EvidenceReceipt(selection["id"], plan["delivery_intent"], target,
+                                              plan["source"]["commit"], "manifest", contract.executor, {},
+                                              {"target": target}, "blocked", "not migrated",
+                                              command=("executor",), input_digest="a" * 64,
+                                              artifact_lineage={"consumed_inputs": [{}]}, workload_id="qualification_standard").to_dict()
+                    (results / (selection["id"].replace(".", "_") + "-" + target + ".json")).write_text(
+                        json.dumps(receipt), encoding="utf-8")
+            result = evaluate(plan, results)
+        self.assertEqual(result["status"], "fail")
+        self.assertTrue(result["optional_failures"])
+        self.assertTrue(result["release_failures"] or result["not_implemented"] or result["qualification_failures"])
+
     def test_documentation_only_plan_does_not_claim_product_execution(self):
         plan = build_semantic_plan(self.legacy("fast", ["docs/development.md"]))
         with tempfile.TemporaryDirectory() as temp:

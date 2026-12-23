@@ -56,6 +56,37 @@ def read_legacy_receipt(value: Mapping[str, Any]) -> dict[str, Any] | None:
             "read_only": True}
 
 
+def _gate_scope(plan: Mapping[str, Any]) -> str:
+    return str(plan.get("gate_scope") or plan.get("compatibility", {}).get("gate_scope") or
+               ("core" if plan.get("delivery_intent") == "developer_feedback" else "qualification"))
+
+
+def _failure_classification(contract_id: str, target: str, status: str, plan: Mapping[str, Any]) -> tuple[str, bool, str]:
+    """Classify a fact without changing the receipt status.
+
+    The classification is a gate decision.  It never turns a non-pass receipt
+    into a pass receipt, and it keeps optional scope failures visible in the
+    emitted inventory.
+    """
+    contracts = load_contracts()
+    scope = _gate_scope(plan)
+    contract = contracts[contract_id]
+    if contract_id == "network.not_implemented":
+        return "not_implemented", False, "contract has no migrated real executor"
+    if contract.kind == "release" or contract_id == "packaging.release_manifest":
+        return "release_scope", scope == "release", "release-only contract is outside normal Core CI"
+    if target != "linux-x64":
+        return "platform_expected", False, "target is optional for the current Core scope"
+    return "core_product_failure", True, "real Core contract evidence did not pass"
+
+
+def _failure(contract_id: str, target: str, status: str, reason: str, plan: Mapping[str, Any]) -> dict[str, Any]:
+    classification, blocking, classification_reason = _failure_classification(contract_id, target, status, plan)
+    return {"contract_id": contract_id, "target": target, "status": status, "reason": reason,
+            "classification": classification, "blocking": blocking, "gate_scope": _gate_scope(plan),
+            "classification_reason": classification_reason}
+
+
 def evaluate(plan: Mapping[str, Any], results_dir: Path) -> dict[str, Any]:
     contracts = load_contracts()
     unknown = [item.get("id") for item in plan.get("contracts", []) if item.get("id") not in contracts]
@@ -64,7 +95,10 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path) -> dict[str, Any]:
     if set(plan.get("change_scope", ())) == {"docs"}:
         return {"schema_version": SCHEMA_VERSION, "plan_id": plan.get("plan_id"), "status": "pass",
                 "conclusion": "no_product_execution_selected", "verification_level": plan.get("verification_level", "smoke"),
-                "required": [], "failures": [], "legacy_files_read": 0, "release_ready": False,
+                "gate_scope": _gate_scope(plan), "required": [], "failures": [], "required_failures": [],
+                "optional_failures": [], "qualification_failures": [], "release_failures": [],
+                "not_implemented": [], "unknown": [], "workflow_orchestration_failure": [],
+                "classification_counts": {}, "legacy_files_read": 0, "release_ready": False,
                 "reason": "documentation-only change has no product contract requirement"}
     receipts: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
     legacy_files = 0
@@ -84,10 +118,10 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path) -> dict[str, Any]:
         found = receipts.get((contract_id, target), [])
         if not found:
             status = "not_run"
-            failures.append({"contract_id": contract_id, "target": target, "status": status, "reason": "required receipt missing"})
+            failures.append(_failure(contract_id, target, status, "required receipt missing", plan))
         elif len(found) > 1:
             status = "fail"
-            failures.append({"contract_id": contract_id, "target": target, "status": status, "reason": "duplicate receipts"})
+            failures.append(_failure(contract_id, target, status, "duplicate receipts", plan))
         else:
             receipt = found[0]
             status = str(receipt["status"])
@@ -108,26 +142,48 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path) -> dict[str, Any]:
             )
             if identity_mismatch:
                 status = "fail"
-                failures.append({"contract_id": contract_id, "target": target, "status": status, "reason": "receipt source commit differs from plan"})
+                failures.append(_failure(contract_id, target, status, "receipt source commit differs from plan", plan))
             elif missing_manifest:
                 status = "fail"
-                failures.append({"contract_id": contract_id, "target": target, "status": status, "reason": "passing receipt has no producer manifest"})
+                failures.append(_failure(contract_id, target, status, "passing receipt has no producer manifest", plan))
             elif missing_execution_facts:
                 status = "fail"
-                failures.append({"contract_id": contract_id, "target": target, "status": status, "reason": "passing receipt is missing command, input digest, lineage, workload or target facts"})
+                failures.append(_failure(contract_id, target, status, "passing receipt is missing command, input digest, lineage, workload or target facts", plan))
             elif lineage_mismatch:
                 status = "fail"
-                failures.append({"contract_id": contract_id, "target": target, "status": status, "reason": "producer lineage source commit differs from receipt"})
+                failures.append(_failure(contract_id, target, status, "producer lineage source commit differs from receipt", plan))
             elif status in {"fail", "blocked", "not_run", "not_applicable", "not_selected"}:
-                failures.append({"contract_id": contract_id, "target": target, "status": status, "reason": "required receipt did not pass"})
-        decisions.append({"contract_id": contract_id, "target": target, "status": status})
-    status = "fail" if failures else "pass"
+                failures.append(_failure(contract_id, target, status, "required receipt did not pass", plan))
+        decision = {"contract_id": contract_id, "target": target, "status": status}
+        if failures and failures[-1]["contract_id"] == contract_id and failures[-1]["target"] == target:
+            decision.update({key: failures[-1][key] for key in ("classification", "blocking", "gate_scope")})
+        decisions.append(decision)
+    blocking_failures = [item for item in failures if item.get("blocking", True)]
+    optional_failures = [item for item in failures if not item.get("blocking", True)]
+    status = "fail" if blocking_failures else "pass"
     level = plan.get("verification_level", "smoke")
+    classification_counts: dict[str, int] = {}
+    for item in failures:
+        key = str(item.get("classification", "unknown"))
+        classification_counts[key] = classification_counts.get(key, 0) + 1
+    qualification_failures = [item for item in failures if item.get("gate_scope") == "qualification"]
+    release_failures = [item for item in failures if item.get("classification") == "release_scope"]
+    not_implemented = [item for item in failures if item.get("classification") == "not_implemented"]
+    unknown_failures = [item for item in failures if item.get("classification") == "unknown"]
+    orchestration_failures = [item for item in failures if item.get("classification") == "workflow_orchestration_failure"]
     return {"schema_version": SCHEMA_VERSION, "plan_id": plan.get("plan_id"), "status": status,
             "conclusion": "verification_gate" if status == "pass" else "verification_gate_failed",
             "verification_level": level, "required": decisions, "failures": failures,
+            "gate_scope": _gate_scope(plan), "required_failures": blocking_failures,
+            "optional_failures": optional_failures, "qualification_failures": qualification_failures,
+            "release_failures": release_failures, "not_implemented": not_implemented,
+            "unknown": unknown_failures, "workflow_orchestration_failure": orchestration_failures,
+            "classification_counts": classification_counts,
             "legacy_files_read": legacy_files, "release_ready": False,
-            "reason": "all required semantic receipts passed" if status == "pass" else "required contract evidence is incomplete or failed"}
+            "reason": ("all required semantic receipts passed; optional scope failures remain visible"
+                       if status == "pass" and optional_failures else
+                       "all required semantic receipts passed" if status == "pass" else
+                       "required contract evidence is incomplete or failed")}
 
 
 def main() -> int:

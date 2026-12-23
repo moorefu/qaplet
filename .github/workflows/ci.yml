@@ -26,7 +26,8 @@
         "targets": "${{ steps.plan.outputs.targets }}",
         "contracts": "${{ steps.plan.outputs.contracts }}",
         "matrix": "${{ steps.matrix.outputs.matrix }}",
-        "needs_producer": "${{ steps.plan.outputs.needs_producer }}"
+        "needs_producer": "${{ steps.plan.outputs.needs_producer }}",
+        "gate_scope": "${{ steps.plan.outputs.gate_scope }}"
       },
       "steps": [
         {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "fetch-depth": 0}},
@@ -97,7 +98,7 @@
         {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "batch2-hosted-${{ github.sha }}", "path": "out/verification/batch2-hosted/", "if-no-files-found": "error", "retention-days": 7}}
       ]
     },
-    "evidence-gate": {
+    "core-evidence-gate": {
       "needs": ["plan", "producer", "contracts", "consumers", "batch2_hosted"],
       "if": "${{ always() }}",
       "runs-on": "ubuntu-24.04",
@@ -108,6 +109,7 @@
         {"name": "Normalize merged verification result layout", "run": "python scripts/verification_results_layout.py --root out/verification --results out/verification/results"},
         {"name": "Evaluate semantic evidence gate", "run": "python scripts/verification_evidence.py gate --plan out/verification/plan.json --results out/verification/results --report out/verification/gate.json"},
         {"if": "${{ always() }}", "name": "Inventory full gate failures", "run": "python scripts/verification_failure_inventory.py --gate out/verification/gate.json --plan out/verification/plan.json --evidence-root out/verification --report out/verification/failure-inventory.json"},
+        {"if": "${{ always() }}", "name": "Write CI scope report", "run": "python scripts/verification_scope_report.py --plan out/verification/plan.json --gate out/verification/gate.json --report out/verification/ci-scope-report.json"},
         {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "evidence-bundle-${{ github.sha }}", "path": "out/verification/", "if-no-files-found": "error", "retention-days": 7}}
       ]
     }

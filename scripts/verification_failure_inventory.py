@@ -64,7 +64,11 @@ def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_r
         target = str(failure.get("target", ""))
         raw_path = _contract_file(evidence_root, target, contract_id)
         raw = _read(raw_path)
-        classification, action, blocking = _classification(contract_id, target, raw)
+        classification = str(failure.get("classification", ""))
+        action = str(failure.get("classification_reason", ""))
+        blocking = bool(failure.get("blocking", True))
+        if not classification:
+            classification, action, blocking = _classification(contract_id, target, raw)
         raw_status = raw.get("status") if raw else None
         command = raw.get("command", []) if raw else []
         host = raw.get("host", {}) if raw else {}
@@ -103,7 +107,7 @@ def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_r
             "observed_status": raw_status,
             "target_facts": host,
             "final_classification": classification,
-            "gate_scope": "qualification_required",
+            "gate_scope": failure.get("gate_scope", gate.get("gate_scope", plan.get("gate_scope", "qualification"))),
             "blocking": blocking,
             "owner": "CI verification / contract owner",
             "next_action": action,
@@ -114,7 +118,7 @@ def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_r
             "actual_receipt": actual_receipt,
             "classification": classification,
             "root_cause": root_cause,
-            "blocking_scope": "qualification_required" if blocking else "diagnostic_only",
+            "blocking_scope": str(failure.get("gate_scope", gate.get("gate_scope", "qualification"))) if blocking else "diagnostic_only",
             "fix": action,
             "verification_run": source_commit,
         })

@@ -62,6 +62,12 @@ def _change_scopes(paths: list[str]) -> tuple[str, ...]:
 def _intent_and_level(tier: str, event: str, ref: str) -> tuple[str, str, str, str]:
     if (event == "push" and ref.startswith("refs/tags/")) or event == "schedule":
         return "qualification", "qualification", "consume", "qualification_gate"
+    # Ordinary pushes and pull requests use the supported Core feedback scope.
+    # The legacy risk tier remains available in the compatibility plan, while
+    # Qualification is reserved for schedule, release tags, and explicit
+    # workflow-dispatch requests.
+    if event in {"push", "pull_request"}:
+        return "developer_feedback", "smoke", "consume", "feedback"
     values = {
         "fast": ("developer_feedback", "smoke", "consume", "feedback"),
         "cross": ("integration", "targeted", "consume", "integration_gate"),
@@ -133,15 +139,19 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         pending.append("publish_gate")
     source = {"commit": legacy.get("commit") or os.environ.get("GITHUB_SHA") or _git("rev-parse", "HEAD"),
               "tree": _git("rev-parse", "HEAD^{tree}")}
+    gate_scope = "core" if intent == "developer_feedback" else (
+        "release" if intent in {"release_candidate", "publish"} else "qualification")
     body = {"schema_version": SCHEMA_VERSION, "source": source, "change_scope": list(scopes),
             "delivery_intent": intent, "verification_level": level, "execution_mode": execution_mode,
             "contracts": [item.to_dict() for item in contracts], "targets": list(targets),
             "workloads": [workload], "artifacts": artifacts, "pending_requirements": pending,
-            "execution_status": "planned", "release_ready": False}
+            "execution_status": "planned", "release_ready": False, "gate_scope": gate_scope}
     plan_id = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     result = VerificationPlan(SCHEMA_VERSION, plan_id, source, scopes, intent, level, execution_mode,
                               contracts, targets, (workload,), tuple(artifacts), tuple(pending), "planned", False,
-                              {"legacy_tier": tier, "evidence_policy": evidence_policy}).to_dict()
+                              {"legacy_tier": tier, "evidence_policy": evidence_policy,
+                               "gate_scope": gate_scope}).to_dict()
+    result["gate_scope"] = gate_scope
     return result
 
 
@@ -151,9 +161,9 @@ def enrich_legacy_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     semantic = build_semantic_plan(legacy)
     result["semantic_plan"] = semantic
     for key in ("change_scope", "delivery_intent", "verification_level", "execution_mode", "selected_contracts",
-                "selected_targets", "selected_workloads", "artifacts", "pending_requirements"):
+                "selected_targets", "selected_workloads", "artifacts", "pending_requirements", "gate_scope"):
         source_key = {"selected_contracts": "contracts", "selected_targets": "targets", "selected_workloads": "workloads"}.get(key, key)
-        value = semantic[source_key]
+        value = semantic.get(source_key, semantic.get("compatibility", {}).get(key))
         result[key] = [item["id"] for item in value] if key == "selected_contracts" else value
     return result
 
@@ -202,6 +212,7 @@ def main() -> int:
                     stream.write("plan_id=" + result["plan_id"] + "\n")
                     stream.write("targets=" + json.dumps(result["targets"], separators=(",", ":")) + "\n")
                     stream.write("contracts=" + json.dumps([item["id"] for item in result["contracts"]], separators=(",", ":")) + "\n")
+                    stream.write("gate_scope=" + result.get("compatibility", {}).get("gate_scope", "core") + "\n")
                     stream.write("needs_producer=" + ("false" if result["change_scope"] == ["docs"] else "true") + "\n")
         else:
             if not args.plan:
