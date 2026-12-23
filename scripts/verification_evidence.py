@@ -192,13 +192,6 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
             failures.append(dict(decision, classification=classification, blocking=required, reason=reason,
                                  classification_reason=reason))
 
-    if jobs is not None:
-        for name in ("plan", "contracts", "producer", "consumers", "linux-core"):
-            expected = "skipped" if docs and name not in ("plan", "contracts") else "success"
-            actual = jobs.get(name, {}).get("result")
-            if actual != expected:
-                record(name, "workflow", actual or "missing", "core", True, "workflow_orchestration_failure",
-                       f"job {name} expected {expected}, observed {actual}")
     if not docs:
         for value in _read_json_files(results_dir):
             if value.get("schema_version") == 1:
@@ -233,7 +226,7 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
         found = receipts.get((cid, target), [])
         if len(found) != 1:
             record(cid, target, "fail" if found else "not_run", scope, required, "workflow_orchestration_failure",
-                   "duplicate receipts" if found else "required receipt missing")
+                   "duplicate receipts" if found else ("required receipt missing" if required else "optional receipt missing"))
             continue
         receipt, = found
         status, reason = receipt["status"], receipt.get("conclusion", "")
@@ -256,6 +249,23 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                 kind = "workflow_orchestration_failure"
             record(cid, target, status, scope, required, kind, reason or "receipt did not pass")
 
+    if jobs is not None:
+        for name in ("plan", "contracts", "producer", "consumers", "linux-core"):
+            expected = "skipped" if docs and name not in ("plan", "contracts") else "success"
+            actual = jobs.get(name, {}).get("result")
+            if actual != expected:
+                # A hosted runner can be abandoned before allocation. Keep this
+                # visible only in optional scope if entire optional rows alone
+                # are absent and every required decision has already passed.
+                missing = {t for _, t in pairs} - {t for _, t in receipts}
+                optional = (name == "consumers" and actual == "abandoned" and current == "core"
+                            and bool(missing) and any(d["required"] for d in decisions)
+                            and all(d["status"] == "pass" for d in decisions if d["required"])
+                            and all(d["gate_scope"] == "platform_optional" for d in decisions if d["target"] in missing)
+                            and all(f["target"] in missing for f in failures))
+                record(name, "workflow", actual or "missing", "platform_optional" if optional else "core",
+                       not optional, "workflow_orchestration_failure",
+                       f"job {name} expected {expected}, observed {actual}")
     required_failures = [item for item in failures if item["blocking"]]
     required = [item for item in decisions if item["required"]]
     status = "fail" if required_failures else "pass"

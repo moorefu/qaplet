@@ -24,7 +24,7 @@ from verification_model import ContractSelection, SCHEMA_VERSION, VerificationPl
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNERS = {"linux-x64": "ubuntu-24.04", "win-x64": "windows-2022", "darwin-x64": "macos-15-intel",
-           "darwin-arm64": "macos-15", "linux-arm64": "ubuntu-24.04-arm"}
+           "darwin-arm64": "macos-26", "linux-arm64": "ubuntu-24.04-arm"}
 
 
 def _git(*args: str) -> str:

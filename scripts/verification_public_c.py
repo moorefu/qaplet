@@ -111,6 +111,21 @@ def replay_statuses(raw, client):
         if set(contracts) != set(client.CONTRACTS):
             return {}
         return {key: contracts[group]["status"] for group, names in client.CONTRACTS.items() for key in names}
+    if cid == "filesystem.sync_limits" and target == client.WINDOWS_TARGET:
+        # The Windows filemap verdict projects the same capture and five fixtures.
+        # Verify both results, but count the full native command only once.
+        outcomes = replay.get("ordinary", {})
+        if (set(cases) != expected or set(replay) != {"ordinary"}
+                or set(outcomes) != {client.CASE, client.WINDOWS_FILEMAP}):
+            return {}
+        mapped = dict(outcomes[client.WINDOWS_FILEMAP])
+        fixtures = cases[client.CASE]["fixtures"]
+        windows = {client.fixture_name(mode) for mode in client.MODES if mode.startswith("windows-")}
+        if (not windows or not windows <= fixtures.keys()
+                or mapped.pop("fixtures", None) != {key: fixtures[key] for key in windows}
+                or mapped != outcomes[client.CASE]):
+            return {}
+        return {client.CASE: mapped["status"]}
     if cid == "runtime.buffer_backing":
         if set(cases) != {client.EXECUTION}:
             return {}

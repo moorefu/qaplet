@@ -73,6 +73,32 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertTrue(result["optional_failures"])
         self.assertTrue(result["release_failures"] or result["not_implemented"] or result["qualification_failures"])
 
+    def test_abandoned_matrix_only_isolates_unallocated_optional_targets(self):
+        plan = build_semantic_plan(dict(self.legacy("cross", ["src/main.c"]), delivery_intent="integration"))
+        cid = "runtime.startup"
+        plan.update(contracts=[{"id": cid}], targets=["linux-x64", "darwin-arm64"])
+        jobs = {k: {"result": "success"} for k in ("plan", "contracts", "producer", "linux-core")}
+        jobs["consumers"] = {"result": "abandoned"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.assertEqual(evaluate(plan, root, jobs=jobs)["status"], "fail")
+            receipt = EvidenceReceipt(cid, plan["delivery_intent"], "linux-x64", plan["source"]["commit"],
+                                      "manifest", load_contracts()[cid].executor, {"case": "pass"},
+                                      {"target": "linux-x64"}, "pass", "verified", command=("executor",),
+                                      input_digest="a" * 64, workload_id=plan["workloads"][0],
+                                      artifact_lineage={"source_commit": plan["source"]["commit"],
+                                                        "consumed_inputs": [{}]}).to_dict()
+            (root / "fixture.json").write_text(json.dumps(receipt))
+            scope = evaluate(plan, root, jobs=jobs)
+            self.assertEqual(scope["required_pass"], 1)
+            self.assertEqual(scope["required_failures"], [])
+            self.assertEqual({row["status"] for row in scope["optional_failures"]}, {"abandoned", "not_run"})
+            jobs["consumers"]["result"] = "failure"
+            self.assertEqual(evaluate(plan, root, jobs=jobs)["status"], "fail")
+            jobs["consumers"]["result"] = "abandoned"
+            plan["targets"].append("win-x64")
+            self.assertEqual(evaluate(plan, root, jobs=jobs)["status"], "fail")
+
     def test_documentation_only_plan_does_not_claim_product_execution(self):
         plan = build_semantic_plan(self.legacy("fast", ["docs/development.md"]))
         with tempfile.TemporaryDirectory() as temp:
@@ -240,6 +266,22 @@ class VerificationSemanticsContract(unittest.TestCase):
         long = planned_cases("runtime.execution_limits", "linux-x64", "qualification_standard")
         self.assertEqual(len(long - short), 3)
         self.assertLess(short, long)
+
+    def test_windows_filemap_is_a_checked_projection_of_one_native_command(self):
+        from verification_public_c import CLIENTS, replay_statuses
+        client = CLIENTS["filesystem.sync_limits"]
+        fixtures = {client.fixture_name(mode): mode for mode in client.MODES if mode.startswith("windows-")}
+        main = {"status": "pass", "graph": {"files": ["growth-quota.tmp"]}}
+        mapped = dict(main, fixtures=fixtures)
+        outcomes = {client.CASE: main, client.WINDOWS_FILEMAP: mapped}
+        raw = {"target": "win-x64", "scope": client.SCOPE, "cases": {client.CASE: {"fixtures": fixtures}},
+               "replay": {"ordinary": outcomes}}
+        self.assertEqual(replay_statuses(raw, client), {client.CASE: "pass"})
+        for field in (dict(status="fail"), dict(graph={}), dict(fixtures={})):
+            outcomes[client.WINDOWS_FILEMAP] = dict(mapped, **field)
+            self.assertFalse(replay_statuses(raw, client))
+        del outcomes[client.WINDOWS_FILEMAP]
+        self.assertFalse(replay_statuses(raw, client))
 
     def test_clients_and_transport_match_the_planned_platforms(self):
         from verification_public_c import CLIENTS, SDK_CLIENTS, planned_cases, recipe, transport_paths
