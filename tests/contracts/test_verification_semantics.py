@@ -130,6 +130,10 @@ class VerificationSemanticsContract(unittest.TestCase):
             self.assertIn(field, summary)
             self.assertRegex(summary[field], r"^[0-9a-f]{64}$|^$")
         self.assertIsInstance(summary["normalized_environment"], dict)
+        layers = manifest["digest_layers"]
+        for field in ("canonical_input_digest", "portable_artifact_digest",
+                      "host_derived_semantic_digest", "diagnostic_lineage_digest"):
+            self.assertRegex(layers[field], r"^[0-9a-f]{64}$")
 
     def test_runner_executes_migrated_adapter_and_records_lineage(self):
         plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))

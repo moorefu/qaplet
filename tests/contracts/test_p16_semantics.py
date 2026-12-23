@@ -1,0 +1,52 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from verification_artifact_inventory import artifact_class, build_report
+from verification_results_layout import normalize
+
+
+class P16ArtifactSemantics(unittest.TestCase):
+    def test_artifact_classes_keep_product_host_and_diagnostics_separate(self):
+        self.assertEqual(artifact_class("core/artifacts/hello.com"), "portable_canonical")
+        self.assertEqual(artifact_class("loaders/ape-x86_64.elf"), "host_derived")
+        self.assertEqual(artifact_class("core/artifacts/hello.build-commands.log"), "diagnostic_only")
+
+    def test_inventory_reports_unknown_zero_and_blocks_portable_byte_difference(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            left, right = root / "left", root / "right"
+            left.mkdir(); right.mkdir()
+            (left / "core/artifacts").mkdir(parents=True)
+            (right / "core/artifacts").mkdir(parents=True)
+            (left / "core/artifacts/hello.com").write_bytes(b"left")
+            (right / "core/artifacts/hello.com").write_bytes(b"right")
+            entries = [{"name": "core/artifacts/hello.com", "sha256": "x", "size_bytes": 4}]
+            for target, data in ((left, b"left"), (right, b"right")):
+                digest = __import__("hashlib").sha256(data).hexdigest()
+                (target / "manifest.json").write_text(json.dumps({"producer": [{"name": entries[0]["name"], "sha256": digest, "size_bytes": 5}]}), encoding="utf-8")
+            report = build_report(left / "manifest.json", right / "manifest.json", left, right)
+            self.assertEqual(report["unknown_files"], [])
+            self.assertEqual(report["differing_common_files"], 1)
+            self.assertEqual(report["status"], "fail")
+            self.assertEqual(report["blocking_files"], ["core/artifacts/hello.com"])
+
+    def test_layout_copies_only_known_target_directories(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "linux-x64").mkdir()
+            (root / "linux-x64/receipt.json").write_text("{}", encoding="utf-8")
+            (root / "unrelated").mkdir()
+            report = normalize(root, root / "results")
+            self.assertEqual(report["targets"], ["linux-x64"])
+            self.assertTrue((root / "results/linux-x64/receipt.json").is_file())
+            self.assertFalse((root / "results/unrelated").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

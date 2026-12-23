@@ -105,6 +105,7 @@
         {"uses": "actions/checkout@v7", "with": {"persist-credentials": false}},
         {"name": "Require hosted Batch 2 gate", "if": "${{ needs.plan.outputs.needs_producer == 'true' && needs.batch2_hosted.result != 'success' }}", "run": "echo Hosted Batch 2 gate did not pass; refusing the cross-category gate && exit 1"},
         {"uses": "actions/download-artifact@v7", "with": {"pattern": "verification-*-${{ github.sha }}", "merge-multiple": true, "path": "out/verification"}},
+        {"name": "Normalize merged verification result layout", "run": "python scripts/verification_results_layout.py --root out/verification --results out/verification/results"},
         {"name": "Evaluate semantic evidence gate", "run": "python scripts/verification_evidence.py gate --plan out/verification/plan.json --results out/verification/results --report out/verification/gate.json"},
         {"if": "${{ always() }}", "name": "Inventory full gate failures", "run": "python scripts/verification_failure_inventory.py --gate out/verification/gate.json --plan out/verification/plan.json --evidence-root out/verification --report out/verification/failure-inventory.json"},
         {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "evidence-bundle-${{ github.sha }}", "path": "out/verification/", "if-no-files-found": "error", "retention-days": 7}}

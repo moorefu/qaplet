@@ -70,6 +70,21 @@ def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_r
         host = raw.get("host", {}) if raw else {}
         workload = str((raw or {}).get("workload_id") or "qualification_standard")
         source_commit = str((raw or {}).get("source_commit") or plan.get("source", {}).get("commit", ""))
+        if raw is None:
+            root_cause = "artifact_transfer"
+            artifact_input = f"verification-results-{target}-<source_commit>"
+            expected_receipt = str(raw_path)
+            actual_receipt = None
+        elif raw_status == "pass" and failure.get("status") in {"missing", "not_run"}:
+            root_cause = "receipt_aggregation"
+            artifact_input = f"verification-results-{target}-<source_commit>"
+            expected_receipt = str(raw_path)
+            actual_receipt = str(raw_path)
+        else:
+            root_cause = "gate_propagation"
+            artifact_input = f"verification-results-{target}-<source_commit>"
+            expected_receipt = str(raw_path)
+            actual_receipt = str(raw_path) if raw else None
         record_id = f"failure-{index:02d}-{target}-{contract_id.replace('.', '-') }"
         records.append({
             "failure_id": record_id,
@@ -93,6 +108,15 @@ def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_r
             "owner": "CI verification / contract owner",
             "next_action": action,
             "gate_reason": failure.get("reason", ""),
+            "matrix_entry": {"target": target, "contract_id": contract_id, "required": True},
+            "artifact_input": artifact_input,
+            "expected_receipt": expected_receipt,
+            "actual_receipt": actual_receipt,
+            "classification": classification,
+            "root_cause": root_cause,
+            "blocking_scope": "qualification_required" if blocking else "diagnostic_only",
+            "fix": action,
+            "verification_run": source_commit,
         })
     counts: dict[str, int] = {}
     for record in records:

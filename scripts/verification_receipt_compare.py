@@ -52,6 +52,29 @@ def _manifest_summary(path: Path | None) -> dict[str, Any] | None:
     return summary if isinstance(summary, dict) else None
 
 
+def _manifest_layers(path: Path | None) -> dict[str, str] | None:
+    if path is None:
+        return None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    layers = value.get("digest_layers")
+    return layers if isinstance(layers, dict) else None
+
+
+def _compare_digest_layers(left: dict[str, str] | None,
+                           right: dict[str, str] | None) -> dict[str, Any]:
+    fields = ("canonical_input_digest", "portable_artifact_digest",
+              "host_derived_semantic_digest", "diagnostic_lineage_digest")
+    if left is None or right is None:
+        return {"available": False, "equal": None, "changed_fields": []}
+    changed = [field for field in fields if left.get(field) != right.get(field)]
+    return {"available": True, "equal": not changed, "changed_fields": changed,
+            "left": {field: left.get(field, "") for field in fields},
+            "right": {field: right.get(field, "") for field in fields}}
+
+
 def _compare_manifest_summaries(left: dict[str, Any] | None,
                                 right: dict[str, Any] | None) -> dict[str, Any]:
     if left is None or right is None:
@@ -146,11 +169,36 @@ def compare(left: Path, right: Path, left_manifest: Path | None = None,
     else:
         overall = "reproducible_equal" if rows else "mismatch"
     input_summary = _compare_manifest_summaries(_manifest_summary(left_manifest), _manifest_summary(right_manifest))
-    if input_summary["available"] and not input_summary["equal"] and overall == "reproducible_equal":
+    digest_layers = _compare_digest_layers(_manifest_layers(left_manifest), _manifest_layers(right_manifest))
+    if digest_layers["available"]:
+        changed = set(digest_layers["changed_fields"])
+        semantic_contracts_match = all(
+            row["checks"][name] for row in rows
+            for name in ("present_on_both", "status", "result_cases", "source_commit", "workload")
+        )
+        if not semantic_contracts_match or "canonical_input_digest" in changed or "portable_artifact_digest" in changed:
+            overall = "mismatch"
+        elif "host_derived_semantic_digest" in changed:
+            overall = "semantically_equivalent"
+        elif "diagnostic_lineage_digest" in changed:
+            overall = "lineage_equivalent"
+        else:
+            overall = "reproducible_equal"
+        if semantic_contracts_match and overall in {"semantically_equivalent", "lineage_equivalent"}:
+            for row in rows:
+                if row["classification"] == "mismatch":
+                    row["classification"] = overall
+                    row["difference_kind"] = ("host_derived_semantic_difference"
+                                               if overall == "semantically_equivalent"
+                                               else "diagnostic_lineage_difference")
+                    row["reasons"] = ["digest_layer_policy"]
+                    row["match"] = True
+    elif input_summary["available"] and not input_summary["equal"] and overall == "reproducible_equal":
         overall = "mismatch"
     return {"schema_version": 1, "left": str(left), "right": str(right),
             "classification": overall, "all_match": overall == "reproducible_equal",
-            "manifest_input_summary": input_summary, "contracts": rows}
+            "manifest_input_summary": input_summary, "digest_layers": digest_layers,
+            "contracts": rows}
 
 
 def main() -> int:

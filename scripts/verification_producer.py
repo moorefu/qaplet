@@ -12,11 +12,13 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
 
 from verification_model import SCHEMA_VERSION
+from verification_artifact_inventory import artifact_class, _inspection, _semantic_digest
 
 
 def _sha256(path: Path) -> tuple[str, int]:
@@ -49,6 +51,11 @@ def _path_token(value: str, root: Path) -> str:
     }
     for source, token in sorted(replacements.items(), key=lambda item: len(item[0]), reverse=True):
         text = text.replace(source, token)
+    # Reports may be produced in WSL, hosted Ubuntu, or a checked-out worktree.
+    # Keep the logical cache/source identity while removing those runner roots.
+    for marker, token in (("/.cache/", "<cache>/"), ("/out/", "<out>/")):
+        if marker in text:
+            text = text[text.index(marker) + 1:].replace(marker[1:], token, 1)
     return text
 
 
@@ -107,81 +114,78 @@ def _build_script_digest(root: Path) -> str:
 
 
 def _input_summary(output_dir: Path, plan: dict[str, Any]) -> dict[str, Any]:
-    """Capture logical producer inputs separately from output file inventory.
-
-    Build reports contain runner paths, timestamps and report UUIDs.  This summary
-    deliberately selects the locked identities and content digests so a comparison
-    can distinguish input drift from ordinary report metadata differences.
-    """
+    """Capture logical producer inputs separately from output file inventory."""
     root = _repo_root()
     toolchain_report = _read_json(output_dir / "inputs" / "nightly-toolchain.json") or {}
     toolchain_acquisition = _read_json(output_dir / "toolchain-acquisition.json") or {}
     quickjs_report = _read_json(output_dir / "inputs" / "quickjs-source.json") or {}
     ape_report = _read_json(output_dir / "ape-helpers.json") or {}
     loaders_report = _read_json(output_dir / "loaders-acquisition.json") or {}
-
     toolchain = toolchain_report.get("toolchain") or {}
-    archive = (toolchain_acquisition.get("artifact") or {}).get("sha256")
-    if not archive:
-        archive = (toolchain.get("archive") or {}).get("sha256", "")
-    expanded_files = [
-        {key: item.get(key) for key in ("path", "sha256", "size_bytes", "executable", "kind")}
-        for item in toolchain.get("files", []) if isinstance(item, dict)
-    ]
-    expanded_digest = _json_digest(expanded_files)
-
+    archive = (toolchain_acquisition.get("artifact") or {}).get("sha256") or (toolchain.get("archive") or {}).get("sha256", "")
+    expanded_files = [{key: item.get(key) for key in ("path", "sha256", "size_bytes", "executable", "kind")}
+                      for item in toolchain.get("files", []) if isinstance(item, dict)]
     source = quickjs_report.get("source") or {}
-    patches = [
-        {key: item.get(key) for key in ("path", "sha256")}
-        for item in source.get("patches", []) if isinstance(item, dict)
-    ]
+    patches = [{key: item.get(key) for key in ("path", "sha256")}
+               for item in source.get("patches", []) if isinstance(item, dict)]
     ape_source = ape_report.get("source") or {}
-    ape_files = [
-        {
-            key: (_path_token(str(item.get(key, "")), root) if key == "path" else item.get(key))
-            for key in ("path", "sha256", "size_bytes", "git_blob_sha1")
-        }
-        for item in ape_source.get("files", []) if isinstance(item, dict)
-    ]
+    ape_files = [{key: (_path_token(str(item.get(key, "")), root) if key == "path" else item.get(key))
+                  for key in ("path", "sha256", "size_bytes", "git_blob_sha1")}
+                 for item in ape_source.get("files", []) if isinstance(item, dict)]
     loader_acquisition = loaders_report.get("acquisition") or {}
-    compiler_identity = {
-        key: value for key, value in toolchain.items()
-        if key in {"compiler", "compilers", "versions", "version", "binutils", "zig"}
-    }
-    linker_identity = {
-        key: value for key, value in toolchain.items()
-        if "link" in key.lower() or key in {"ld", "lld"}
-    }
+    compiler_identity = {key: value for key, value in toolchain.items()
+                         if key in {"compiler", "compilers", "versions", "version", "binutils", "zig"}}
+    linker_identity = {key: value for key, value in toolchain.items()
+                       if "link" in key.lower() or key in {"ld", "lld"}}
     env = _normalized_environment(root)
     lock_path = root / "toolchains" / "cosmocc.lock.json"
-    source_tree = plan.get("source", {}).get("tree", "")
     return {
         "schema_version": 1,
-        "source_tree_digest": _json_digest(source_tree),
+        "source_tree_digest": _json_digest(plan.get("source", {}).get("tree", "")),
         "submodule_state_digest": _git_submodule_digest(root),
         "toolchain_lock_digest": _file_digest(lock_path),
         "toolchain_archive_digest": archive or "",
-        "toolchain_expanded_tree_digest": expanded_digest,
+        "toolchain_expanded_tree_digest": _json_digest(expanded_files),
         "quickjs_tree_digest": source.get("git_tree_oid", ""),
         "patchset_digest": _json_digest(patches),
         "ape_helper_digest": _json_digest({"commit": ape_source.get("commit", ""), "files": ape_files}),
-        "loader_input_digest": _json_digest({
-            "sha256": loader_acquisition.get("sha256", ""),
-            "size_bytes": loader_acquisition.get("size_bytes", 0),
-            "url": loader_acquisition.get("url", ""),
-        }),
+        "loader_input_digest": _json_digest({"sha256": loader_acquisition.get("sha256", ""),
+                                               "size_bytes": loader_acquisition.get("size_bytes", 0),
+                                               "url": loader_acquisition.get("url", "")}),
         "build_script_digest": _build_script_digest(root),
-        "recipe_digest": _json_digest({
-            "cosmocc": _read_json(lock_path),
-            "quickjs": {"lock_sha256": source.get("lock_sha256", ""), "commit": source.get("commit", "")},
-            "patches": patches,
-        }),
+        "recipe_digest": _json_digest({"cosmocc": _read_json(lock_path),
+                                        "quickjs": {"lock_sha256": source.get("lock_sha256", ""), "commit": source.get("commit", "")},
+                                        "patches": patches}),
         "compiler_identity_digest": _json_digest(compiler_identity),
         "linker_identity_digest": _json_digest(linker_identity),
         "normalized_environment": env["values"],
         "normalized_path_digest": env["path_digest"],
         "normalized_environment_digest": env["digest"],
     }
+
+
+def _digest_entries(entries: list[dict[str, Any]], selected_class: str, output_dir: Path) -> str:
+    values = []
+    for item in entries:
+        if artifact_class(str(item["name"])) != selected_class:
+            continue
+        name = re.sub(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "<uuid>", item["name"])
+        if selected_class == "host_derived":
+            path = output_dir / item["name"]
+            metadata = _inspection(path, item)
+            values.append({"name": name, "semantic_digest": _semantic_digest(path, metadata)})
+        else:
+            values.append({"name": name, "sha256": item["sha256"], "size_bytes": item["size_bytes"]})
+    return _json_digest(values)
+
+
+def _digest_layers(input_summary: dict[str, Any], entries: list[dict[str, Any]], output_dir: Path) -> dict[str, str]:
+    canonical_fields = {key: value for key, value in input_summary.items()
+                        if key not in {"normalized_environment", "normalized_path_digest", "normalized_environment_digest"}}
+    return {"canonical_input_digest": _json_digest(canonical_fields),
+            "portable_artifact_digest": _digest_entries(entries, "portable_canonical", output_dir),
+            "host_derived_semantic_digest": _digest_entries(entries, "host_derived", output_dir),
+            "diagnostic_lineage_digest": _digest_entries(entries, "diagnostic_only", output_dir)}
 
 
 def build(plan: dict[str, Any], output_dir: Path, files: list[Path] | None = None, scan: bool = False) -> dict[str, Any]:
@@ -211,6 +215,7 @@ def build(plan: dict[str, Any], output_dir: Path, files: list[Path] | None = Non
                      "workloads": list(plan.get("workloads", [])),
                      "delivery_intent": plan.get("delivery_intent"), "verification_level": plan.get("verification_level")}
     manifest_body["input_summary"] = _input_summary(output_dir, plan)
+    manifest_body["digest_layers"] = _digest_layers(manifest_body["input_summary"], entries, output_dir)
     manifest_body["manifest_sha256"] = hashlib.sha256(json.dumps(manifest_body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     path = output_dir / "manifest.json"
     path.write_text(json.dumps(manifest_body, indent=2, sort_keys=True) + "\n", encoding="utf-8")
