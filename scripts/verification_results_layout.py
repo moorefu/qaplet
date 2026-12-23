@@ -16,13 +16,18 @@ TARGET_NAMES = {"linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win-x
 def normalize(root: Path, results: Path) -> dict[str, object]:
     results.mkdir(parents=True, exist_ok=True)
     copied: list[str] = []
-    for target in sorted(TARGET_NAMES):
-        source = root / target
-        if not source.is_dir():
-            continue
-        destination = results / target
-        shutil.copytree(source, destination, dirs_exist_ok=True)
-        copied.append(target)
+    for source_root in (root, root / "hosted" / "results"):
+        for target in sorted(TARGET_NAMES):
+            source = source_root / target
+            if not source.is_dir():
+                continue
+            destination = results / target
+            for path in source.rglob("*"):
+                if path.is_file() and (destination / path.relative_to(source)).exists():
+                    raise ValueError("duplicate evidence path: " + str(path.relative_to(source)))
+            shutil.copytree(source, destination, dirs_exist_ok=True)
+            if target not in copied:
+                copied.append(target)
     report = {"schema_version": 1, "root": str(root), "results": str(results), "targets": copied,
               "status": "pass" if copied else "fail"}
     (root / "results-layout.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")

@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import argparse
 import re
+import os
+from collections import Counter
 import json
 from pathlib import Path
 from typing import Any, Mapping
 
-from verification_catalog import find_contract, load_contracts
+from verification_catalog import find_contract, load_contracts, load_policies, load_targets
+from verification_lineage import _sha256, verify_manifest_inputs
 from verification_model import SCHEMA_VERSION, receipt_from_dict
 
 
@@ -19,6 +22,8 @@ def _read_json_files(results_dir: Path) -> list[Mapping[str, Any]]:
         return []
     values = []
     for path in sorted(results_dir.rglob("*.json")):
+        if "_executions" in path.relative_to(results_dir).parts:
+            continue
         try:
             with path.open(encoding="utf-8") as stream:
                 value = json.load(stream)
@@ -56,134 +61,162 @@ def read_legacy_receipt(value: Mapping[str, Any]) -> dict[str, Any] | None:
             "read_only": True}
 
 
-def _gate_scope(plan: Mapping[str, Any]) -> str:
-    return str(plan.get("gate_scope") or plan.get("compatibility", {}).get("gate_scope") or
-               ("core" if plan.get("delivery_intent") == "developer_feedback" else "qualification"))
+def _scope(contract, target, policies):
+    if contract.kind == "release" or contract.test_family in {"release_contracts", "release_validation"}:
+        return "release"
+    if contract.test_family.startswith("application") or contract.kind == "application":
+        return "application"
+    if contract.id in policies["not_implemented_contracts"] and contract.id not in policies["release_required_contracts"]:
+        return "not_implemented"
+    if contract.test_family in {"guest_contracts", "qualification", "compatibility_contracts"}:
+        return "qualification"
+    if target in policies["ordinary_push_targets"]:
+        return "core"
+    return "qualification" if load_targets()[target].release_supported else "platform_optional"
 
 
-def _failure_classification(contract_id: str, target: str, status: str, plan: Mapping[str, Any]) -> tuple[str, bool, str]:
-    """Classify a fact without changing the receipt status.
+def _problem(plan, contract, target, receipt, manifest, directory):
+    if receipt.get("source_commit") != plan["source"]["commit"]:
+        return "receipt source commit differs from plan"
+    if receipt["status"] != "pass":
+        return ""
+    lineage = receipt.get("artifact_lineage") or {}
+    if (not receipt.get("producer_manifest") or not receipt.get("command")
+            or not re.fullmatch(r"[0-9a-f]{64}", str(receipt.get("input_digest", "")))
+            or not lineage or receipt.get("workload_id") not in plan["workloads"]
+            or receipt.get("host", {}).get("target") != target or receipt["executor"] != contract.executor
+            or receipt["delivery_intent"] != plan["delivery_intent"]):
+        return "missing or inconsistent command, executor, target, workload or lineage"
+    if contract.kind == "product_behavior" and (
+            not lineage.get("consumed_inputs") or lineage.get("source_commit") != receipt["source_commit"]
+            or not receipt.get("cases") or set(receipt["cases"].values()) != {"pass"}):
+        return "incomplete product lineage or nonpassing cases"
+    if manifest:
+        try:
+            signature = verify_manifest_inputs(manifest, lineage["consumed_inputs"], receipt["source_commit"], plan["plan_id"])
+            if (lineage["manifest_sha256"] != signature or lineage["manifest_file"]["sha256"] != _sha256(manifest)
+                    or lineage["plan_id"] != plan["plan_id"]):
+                return "receipt does not bind this producer"
+            raw_path = directory / "_executions" / (contract.id.replace(".", "_") + ".json")
+            if _sha256(raw_path) != lineage["raw_report"]["sha256"]:
+                return "raw executor report changed"
+            raw = json.loads(raw_path.read_bytes())
+            if contract.kind == "product_behavior" and raw.get("status") != "pass":
+                return "raw product report did not pass"
+            if "public_c" in contract.capabilities:
+                from verification_public_c import CLIENTS
+                from verification_runner import replay_statuses
+                client = CLIENTS[contract.id]
+                inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
+                if (raw["source"] != receipt["source_commit"] or raw["build"]["sha256"] != inputs[client.SPEC.receipt]
+                        or replay_statuses(raw, client) != receipt["cases"]
+                        or {case["artifact"]["sha256"] for case in raw["cases"].values()} !=
+                           {inputs[f"{client.SCOPE}/artifacts/{name}.com"] for name in client.SPEC.hosts}):
+                    return "public C raw replay or executable differs from receipt"
+        except (KeyError, OSError, TypeError, ValueError, AttributeError) as error:
+            return "invalid producer or raw evidence: " + str(error)
+    return ""
 
-    The classification is a gate decision.  It never turns a non-pass receipt
-    into a pass receipt, and it keeps optional scope failures visible in the
-    emitted inventory.
-    """
-    contracts = load_contracts()
-    scope = _gate_scope(plan)
-    contract = contracts[contract_id]
-    if contract_id == "network.not_implemented":
-        return "not_implemented", False, "contract has no migrated real executor"
-    if contract.kind == "release" or contract_id == "packaging.release_manifest":
-        return "release_scope", scope == "release", "release-only contract is outside normal Core CI"
-    if target != "linux-x64":
-        return "platform_expected", False, "target is optional for the current Core scope"
-    return "core_product_failure", True, "real Core contract evidence did not pass"
 
-
-def _failure(contract_id: str, target: str, status: str, reason: str, plan: Mapping[str, Any]) -> dict[str, Any]:
-    classification, blocking, classification_reason = _failure_classification(contract_id, target, status, plan)
-    return {"contract_id": contract_id, "target": target, "status": status, "reason": reason,
-            "classification": classification, "blocking": blocking, "gate_scope": _gate_scope(plan),
-            "classification_reason": classification_reason}
-
-
-def evaluate(plan: Mapping[str, Any], results_dir: Path) -> dict[str, Any]:
-    contracts = load_contracts()
-    unknown = [item.get("id") for item in plan.get("contracts", []) if item.get("id") not in contracts]
-    if unknown:
-        raise ValueError("plan references unknown contracts: " + ", ".join(map(str, unknown)))
-    if set(plan.get("change_scope", ())) == {"docs"}:
-        return {"schema_version": SCHEMA_VERSION, "plan_id": plan.get("plan_id"), "status": "pass",
-                "conclusion": "no_product_execution_selected", "verification_level": plan.get("verification_level", "smoke"),
-                "gate_scope": _gate_scope(plan), "required": [], "failures": [], "required_failures": [],
-                "optional_failures": [], "qualification_failures": [], "release_failures": [],
-                "not_implemented": [], "unknown": [], "workflow_orchestration_failure": [],
-                "classification_counts": {}, "legacy_files_read": 0, "release_ready": False,
-                "reason": "documentation-only change has no product contract requirement"}
-    receipts: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=None) -> dict[str, Any]:
+    contracts, targets, policies = load_contracts(), load_targets(), load_policies()
+    intent = plan.get("delivery_intent")
+    current = plan.get("gate_scope") or {"qualification": "qualification", "release_candidate": "release",
+                                         "publish": "release"}.get(intent, "core")
+    if intent in {"release_candidate", "publish"}:
+        current = "release"
+    active = {"core", current}
+    if current == "release":
+        active.add("qualification")
+    docs = set(plan.get("change_scope", ())) == {"docs"} and current == "core"
+    decisions, failures = [], []
+    receipts = {}
     legacy_files = 0
-    for value in _read_json_files(results_dir):
-        current = _receipt(value)
-        if current is None:
-            if value.get("schema_version") == 1 or str(value.get("report_kind", "")).startswith("m3"):
-                legacy_files += 1
-            continue
-        receipts.setdefault((current["contract_id"], current["target"]), []).append(current)
 
-    required = {(item["id"], target) for item in plan.get("contracts", []) if item.get("required", True)
-                for target in plan.get("targets", []) if item["id"] in contracts and contracts[item["id"]].applicability(target)}
-    decisions = []
-    failures = []
-    for contract_id, target in sorted(required):
-        found = receipts.get((contract_id, target), [])
-        if not found:
-            status = "not_run"
-            failures.append(_failure(contract_id, target, status, "required receipt missing", plan))
-        elif len(found) > 1:
-            status = "fail"
-            failures.append(_failure(contract_id, target, status, "duplicate receipts", plan))
-        else:
-            receipt = found[0]
-            status = str(receipt["status"])
-            identity_mismatch = bool(plan.get("source", {}).get("commit")) and receipt.get("source_commit") != plan["source"]["commit"]
-            missing_manifest = status == "pass" and not receipt.get("producer_manifest")
-            missing_execution_facts = status == "pass" and (
-                not receipt.get("command") or
-                not re.fullmatch(r"[0-9a-f]{64}", str(receipt.get("input_digest", ""))) or
-                not receipt.get("artifact_lineage") or
-                (contracts[contract_id].kind == "product_behavior" and
-                 not receipt.get("artifact_lineage", {}).get("consumed_inputs")) or
-                not receipt.get("workload_id") or
-                not isinstance(receipt.get("host"), Mapping) or
-                receipt.get("host", {}).get("target") != target
-            )
-            lineage_mismatch = status == "pass" and bool(receipt.get("artifact_lineage", {}).get("source_commit")) and (
-                receipt.get("artifact_lineage", {}).get("source_commit") != receipt.get("source_commit")
-            )
-            if identity_mismatch:
-                status = "fail"
-                failures.append(_failure(contract_id, target, status, "receipt source commit differs from plan", plan))
-            elif missing_manifest:
-                status = "fail"
-                failures.append(_failure(contract_id, target, status, "passing receipt has no producer manifest", plan))
-            elif missing_execution_facts:
-                status = "fail"
-                failures.append(_failure(contract_id, target, status, "passing receipt is missing command, input digest, lineage, workload or target facts", plan))
-            elif lineage_mismatch:
-                status = "fail"
-                failures.append(_failure(contract_id, target, status, "producer lineage source commit differs from receipt", plan))
-            elif status in {"fail", "blocked", "not_run", "not_applicable", "not_selected"}:
-                failures.append(_failure(contract_id, target, status, "required receipt did not pass", plan))
-        decision = {"contract_id": contract_id, "target": target, "status": status}
-        if failures and failures[-1]["contract_id"] == contract_id and failures[-1]["target"] == target:
-            decision.update({key: failures[-1][key] for key in ("classification", "blocking", "gate_scope")})
+    def record(cid, target, status, scope, required, classification="", reason=""):
+        decision = dict(contract_id=cid, target=target, status=status, gate_scope=scope, required=required)
         decisions.append(decision)
-    blocking_failures = [item for item in failures if item.get("blocking", True)]
-    optional_failures = [item for item in failures if not item.get("blocking", True)]
-    status = "fail" if blocking_failures else "pass"
-    level = plan.get("verification_level", "smoke")
-    classification_counts: dict[str, int] = {}
-    for item in failures:
-        key = str(item.get("classification", "unknown"))
-        classification_counts[key] = classification_counts.get(key, 0) + 1
-    qualification_failures = [item for item in failures if item.get("gate_scope") == "qualification"]
-    release_failures = [item for item in failures if item.get("classification") == "release_scope"]
-    not_implemented = [item for item in failures if item.get("classification") == "not_implemented"]
-    unknown_failures = [item for item in failures if item.get("classification") == "unknown"]
-    orchestration_failures = [item for item in failures if item.get("classification") == "workflow_orchestration_failure"]
-    return {"schema_version": SCHEMA_VERSION, "plan_id": plan.get("plan_id"), "status": status,
-            "conclusion": "verification_gate" if status == "pass" else "verification_gate_failed",
-            "verification_level": level, "required": decisions, "failures": failures,
-            "gate_scope": _gate_scope(plan), "required_failures": blocking_failures,
-            "optional_failures": optional_failures, "qualification_failures": qualification_failures,
-            "release_failures": release_failures, "not_implemented": not_implemented,
-            "unknown": unknown_failures, "workflow_orchestration_failure": orchestration_failures,
-            "classification_counts": classification_counts,
-            "legacy_files_read": legacy_files, "release_ready": False,
-            "reason": ("all required semantic receipts passed; optional scope failures remain visible"
-                       if status == "pass" and optional_failures else
-                       "all required semantic receipts passed" if status == "pass" else
-                       "required contract evidence is incomplete or failed")}
+        if classification:
+            failures.append(dict(decision, classification=classification, blocking=required, reason=reason,
+                                 classification_reason=reason))
+
+    if jobs is not None:
+        for name in ("plan", "contracts", "producer", "consumers", "batch2_hosted"):
+            expected = "skipped" if docs and name not in ("plan", "contracts") else "success"
+            actual = jobs.get(name, {}).get("result")
+            if actual != expected:
+                record(name, "workflow", actual or "missing", "core", True, "workflow_orchestration_failure",
+                       f"job {name} expected {expected}, observed {actual}")
+    if not docs:
+        for value in _read_json_files(results_dir):
+            if value.get("schema_version") == 1:
+                legacy_files += 1
+            if value.get("schema_version") != SCHEMA_VERSION or not value.get("contract_id"):
+                continue
+            try:
+                current_receipt = _receipt(value)
+                receipts.setdefault((current_receipt["contract_id"], current_receipt["target"]), []).append(value)
+            except (ValueError, TypeError, KeyError):
+                record(value.get("contract_id"), value.get("target"), "invalid", "core", True,
+                       "workflow_orchestration_failure", "invalid receipt schema")
+    selections = {item["id"]: item.get("required", True) for item in plan["contracts"]}
+    if not selections or len(selections) != len(plan["contracts"]) or not plan["targets"]:
+        record("plan", "workflow", "invalid", "core", True, "workflow_orchestration_failure", "empty or duplicate selection")
+    for name in sorted((set(selections) - contracts.keys()) | (set(plan["targets"]) - targets.keys())):
+        record(name, "workflow", "unknown", "core", True, "unknown", "unknown contract or target")
+    pairs = {(cid, t) for cid in selections if cid in contracts and not docs
+             for t in plan["targets"] if t in targets and contracts[cid].applicability(t)}
+    for cid, target in sorted(receipts.keys() - pairs):
+        record(cid, target, "unexpected", "core", True, "unknown", "receipt outside selected target and contract")
+    for cid, target in sorted(pairs):
+        contract = contracts[cid]
+        scope = _scope(contract, target, policies)
+        required = scope in active and (selections[cid] or scope == "core")
+        if scope == "release" and current == "release":
+            required = True
+        found = receipts.get((cid, target), [])
+        if len(found) != 1:
+            record(cid, target, "fail" if found else "not_run", scope, required, "workflow_orchestration_failure",
+                   "duplicate receipts" if found else "required receipt missing")
+            continue
+        receipt, = found
+        status, reason = receipt["status"], receipt.get("conclusion", "")
+        problem = _problem(plan, contract, target, receipt, manifest, results_dir / target)
+        if problem:
+            record(cid, target, "fail", scope, required, "workflow_orchestration_failure", problem)
+        elif scope == "not_implemented" and status == "blocked" and reason == "contract has no migrated real executor":
+            record(cid, target, status, scope, False, "not_implemented", reason)
+        elif scope == "not_implemented":
+            record(cid, target, status, scope, True, "unknown", "unexpected result for undeclared capability")
+        elif status == "pass":
+            record(cid, target, status, scope, required)
+        elif (scope == "platform_optional" and status in ("blocked", "fail")
+              and reason == policies["optional_loader_failures"].get(target)):
+            record(cid, target, status, scope, False, "platform_expected", reason)
+        else:
+            kind = {"core": "core_product_failure", "release": "release_scope", "application": "application_failure",
+                    "qualification": "qualification_failure", "platform_optional": "optional_platform_failure"}[scope]
+            if status in {"not_selected", "not_run", "not_applicable"}:
+                kind = "workflow_orchestration_failure"
+            record(cid, target, status, scope, required, kind, reason or "receipt did not pass")
+
+    required_failures = [item for item in failures if item["blocking"]]
+    required = [item for item in decisions if item["required"]]
+    status = "fail" if required_failures else "pass"
+    return dict(schema_version=SCHEMA_VERSION, plan_id=plan.get("plan_id"), status=status,
+                conclusion=("verification_gate_failed" if required_failures else
+                            "no_product_execution_selected" if docs else "verification_gate"),
+                gate_scope=current, active_scopes=sorted(active), verification_level=plan["verification_level"],
+                decisions=decisions, required=required, required_pass=sum(row["status"] == "pass" for row in required),
+                failures=failures, required_failures=required_failures,
+                optional_failures=[row for row in failures if not row["blocking"]],
+                qualification_failures=[row for row in failures if row["gate_scope"] == "qualification"],
+                release_failures=[row for row in failures if row["gate_scope"] == "release"],
+                not_implemented=[row for row in failures if row["classification"] == "not_implemented"],
+                unknown=[row for row in failures if row["classification"] == "unknown"],
+                workflow_orchestration_failure=[row for row in failures if row["classification"] == "workflow_orchestration_failure"],
+                classification_counts=dict(Counter(row["classification"] for row in failures)),
+                legacy_files_read=legacy_files, release_ready=False)
 
 
 def main() -> int:
@@ -191,6 +224,8 @@ def main() -> int:
     parser.add_argument("operation", choices=("gate", "read-legacy"))
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--results", type=Path)
+    parser.add_argument("--producer-manifest", type=Path)
+    parser.add_argument("--workflow", action="store_true")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -199,7 +234,8 @@ def main() -> int:
                 raise ValueError("gate requires --plan and --results")
             with args.plan.open(encoding="utf-8") as stream:
                 plan = json.load(stream)
-            result = evaluate(plan, args.results)
+            jobs = json.loads(os.environ["CI_JOB_RESULTS"]) if args.workflow else None
+            result = evaluate(plan, args.results, args.producer_manifest, jobs)
         else:
             if not args.results:
                 raise ValueError("read-legacy requires --results")

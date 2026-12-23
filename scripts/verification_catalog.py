@@ -30,7 +30,11 @@ def load_workloads() -> dict[str, WorkloadSpec]:
 
 
 def load_contracts() -> dict[str, ContractSpec]:
-    return {item.id: item for item in (ContractSpec.from_dict(value) for value in _read("contracts.json")["contracts"])}
+    rows = [ContractSpec.from_dict(value) for value in _read("contracts.json")["contracts"]]
+    contracts = {item.id: item for item in rows}
+    if len(contracts) != len(rows):
+        raise ValueError("duplicate contract id")
+    return contracts
 
 
 def load_policies() -> Mapping:
@@ -42,6 +46,9 @@ def validate_catalog() -> None:
     workloads = load_workloads()
     contracts = load_contracts()
     policies = load_policies()
+    for key in ("hosted_contracts", "not_implemented_contracts", "release_required_contracts"):
+        if len(set(policies[key])) != len(policies[key]) or set(policies[key]) - contracts.keys():
+            raise ValueError("invalid policy selection: " + key)
     for contract in contracts.values():
         missing_targets = set(contract.targets) - set(targets)
         if missing_targets:

@@ -31,14 +31,12 @@ import m3_child_sdk_c
 import m3_commander_host
 import m3_exception_c
 import m3_exit_finish
-import m3_exit_finish_c
+from verification_public_c import CLIENTS as PUBLIC_CLIENTS
 import m3_execution_c
 import m3_files_c
 import m3_sync_files_c
 import m3_async_files_c
-import m3_format_c
 import m3_format_faults_c
-import m3_json_c
 import m3_numeric_nan_profile
 import m3_package_c
 import m3_package_controlled_c
@@ -98,10 +96,11 @@ PUBLIC_C = {m3_builtin_capabilities.SCOPE: m3_builtin_capabilities,
             m3_commander_host.SCOPE: m3_commander_host,
             'checkpoint-c': m3_checkpoint_c, m3_path_url_c.SCOPE: m3_path_url_c,
             m3_path_url_engine_c.SCOPE: m3_path_url_engine_c,
-            'format-c': m3_format_c, m3_format_faults_c.SCOPE: m3_format_faults_c,
-            m3_json_c.SCOPE: m3_json_c, m3_abort_c.SCOPE: m3_abort_c,
+            **{driver.SCOPE: driver for driver in PUBLIC_CLIENTS.values()},
+            m3_format_faults_c.SCOPE: m3_format_faults_c,
+            m3_abort_c.SCOPE: m3_abort_c,
             m3_abort_engine_c.SCOPE: m3_abort_engine_c,
-            m3_exit_finish_c.SCOPE: m3_exit_finish_c, m3_exception_c.SCOPE: m3_exception_c,
+            m3_exception_c.SCOPE: m3_exception_c,
             m3_resource_termination_c.SCOPE: m3_resource_termination_c,
             m3_package_c.SCOPE: m3_package_c,
             m3_package_controlled_c.SCOPE: m3_package_controlled_c,

@@ -21,6 +21,34 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def verify_manifest_inputs(path, consumed, source_commit, plan_id):
+    manifest = json.loads(path.read_bytes())
+    signature = manifest.pop("manifest_sha256")
+    if (manifest["artifact_kind"] != "portable_supply" or signature != _digest(manifest)
+            or manifest["source_commit"] != source_commit or manifest["plan_id"] != plan_id):
+        raise ValueError("producer manifest digest, plan or source differs")
+    files = {item["name"]: item for item in manifest["producer"]}
+    if len(files) != len(manifest["producer"]):
+        raise ValueError("duplicate producer file")
+    files["manifest.json"] = {"sha256": _sha256(path), "size_bytes": path.stat().st_size}
+    if not consumed or len({item["path"] for item in consumed}) != len(consumed):
+        raise ValueError("empty or duplicate consumed input list")
+    for item in consumed:
+        name = item["path"]
+        if item.get("directory"):
+            entries = [{"file": key[len(name)+1:], "sha256": row["sha256"], "size_bytes": row["size_bytes"]}
+                       for key, row in sorted(files.items()) if key.startswith(name + "/")]
+            if not entries or len(entries) != item["file_count"] or item["sha256"] != _digest(entries):
+                raise ValueError("directory differs from producer: " + name)
+        elif name not in files or any(item[key] != files[name][key] for key in ("sha256", "size_bytes")):
+            raise ValueError("input differs from producer: " + name)
+    return signature
+
+
 def _receipt_paths(results: Path) -> list[Path]:
     return sorted(path for path in results.glob("linux-x64-*.json")
                   if path.name not in {"summary.json"})
@@ -38,10 +66,21 @@ def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[s
     for path in _receipt_paths(results):
         value = json.loads(path.read_text(encoding="utf-8"))
         contract_id = str(value.get("contract_id", ""))
+        duplicate = contract_id in found
         found.add(contract_id)
         lineage = value.get("artifact_lineage") if isinstance(value.get("artifact_lineage"), dict) else {}
         consumed = lineage.get("consumed_inputs") if isinstance(lineage.get("consumed_inputs"), list) else []
+        reason = ""
+        try:
+            signature = verify_manifest_inputs(manifest_path, consumed, source_commit, plan["plan_id"])
+            if signature != lineage["manifest_sha256"] or lineage["plan_id"] != plan["plan_id"]:
+                raise ValueError("lineage manifest digest or plan differs")
+        except (OSError, KeyError, ValueError, TypeError) as error:
+            reason = str(error)
         checks = [
+            not duplicate and not reason,
+            value.get("target") == "linux-x64" and value.get("host", {}).get("target") == "linux-x64",
+            value.get("workload_id") in plan["workloads"],
             value.get("schema_version") == SCHEMA_VERSION,
             contract_id in expected,
             value.get("status") == "pass",
@@ -57,11 +96,11 @@ def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[s
             failures.append(contract_id or path.name)
         rows.append({"contract_id": contract_id, "status": value.get("status"),
                      "input_digest": value.get("input_digest"),
-                     "consumed_inputs": consumed, "checks": checks})
+                     "consumed_inputs": consumed, "checks": checks, "reason": reason})
     missing = sorted(expected - found)
     if missing:
         failures.extend(missing)
-    return {"schema_version": 1, "all_checks_pass": not failures and found == expected,
+    return {"schema_version": 1, "all_checks_pass": bool(expected) and not failures and found == expected,
             "source_commit": source_commit, "manifest_file_sha256": manifest_file_sha,
             "manifest_sha256": manifest.get("manifest_sha256", ""),
             "expected_contracts": sorted(expected), "missing_contracts": missing,

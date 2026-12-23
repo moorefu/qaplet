@@ -42,6 +42,7 @@ def _file_identity(path: Path | None) -> dict[str, Any] | None:
             if child.is_file():
                 entries.append({"file": child.relative_to(path).as_posix(), "sha256": _sha256(child),
                                 "size_bytes": child.stat().st_size})
+        entries.sort(key=lambda row: row["file"])
         digest = hashlib.sha256(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         return {"path": str(path), "sha256": digest, "file_count": len(entries), "directory": True}
     return {"path": str(path), "sha256": _sha256(path), "size_bytes": path.stat().st_size}
@@ -111,13 +112,20 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
     expected_os, expected_arch = _expected_host(target)
     command = [sys.executable, str(ROOT / script), operation]
 
-    if script == "scripts/verification_m3_consumer.py":
-        command += ["--lane", str(config["lane"]), "--portable-root", str(supply),
-                    "--producer-manifest", str(manifest_path), "--work-dir",
-                    str(results_dir / "_m3" / str(config["lane"])),
-                    "--source-commit", str(context.get("source_commit", "")),
-                    "--target", target, "--runner-label", str(context.get("runner_label", "semantic-runner")),
-                    "--report", str(report)]
+    extra = []
+    if script == "scripts/verification_public_c.py":
+        if not manifest_path or not build_report or target != "linux-x64":
+            raise ValueError("public C execution requires the canonical Linux supply")
+        from verification_public_c import CLIENTS, HANDOFF
+        spec = CLIENTS[contract_id].SPEC
+        if build_report != supply / spec.receipt:
+            raise ValueError("catalog build input differs from consumer")
+        extra = [supply / HANDOFF, supply / "sdk/build.json", supply / "sdk/artifacts/qaplet-sdk.zip",
+                 supply / "loaders/ape-x86_64.elf",
+                 *(build_report.parent / "artifacts" / (host + ".com") for host in spec.hosts)]
+        command = [sys.executable, str(ROOT / script), "--supply", str(supply), operation,
+                   "--contract", contract_id, "--source-commit", str(context["source_commit"]),
+                   "--runner-label", str(context.get("runner_label", "semantic-runner")), "--report", str(report)]
     elif script == "scripts/verification_plan.py":
         command += ["--plan", str(context["plan_path"]), "--report", str(report)]
     elif script == "scripts/input_lock.py":
@@ -137,18 +145,30 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
         if script in {"scripts/sdk.py", "scripts/m2_process.py", "scripts/m2_stdio.py"}:
             command += ["--output-dir", str(output_dir)]
 
-    inputs = [item for item in (_file_identity(path) for path in (build_report, artifact, artifact_dir, loader_dir, manifest_path)) if item]
+    required = [p for p in (build_report, artifact, artifact_dir, loader_dir, *extra, manifest_path) if p]
+    inputs = [item for path in required if (item := _file_identity(path))]
     canonical_inputs = [_canonical_identity(item, supply) for item in inputs]
     input_body = {"contract_id": contract_id, "target": target,
                   "executor": {"script": script, "operation": operation}, "inputs": canonical_inputs}
     input_digest = hashlib.sha256(json.dumps(input_body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    return command, report, [path for path in (build_report, artifact, artifact_dir, loader_dir) if path], {
+    return command, report, required, {
         "input_digest": input_digest, "inputs": inputs, "canonical_inputs": canonical_inputs,
         "manifest": _manifest_lineage(producer_manifest),
     }
 
 
-def _report_status(path: Path, returncode: int) -> tuple[str, str, dict[str, str]]:
+def replay_statuses(raw, client):
+    replay = raw.get("replay", {})
+    groups = [replay.get(key, {}) for key in ("ordinary", "controlled")] if "ordinary" in replay else [replay]
+    cases = {key: item.get("status", "not_run") for group in groups for key, item in group.items()}
+    if (raw.get("scope") != client.SCOPE or raw.get("target") != "linux-x64"
+            or set(cases) != set(client.CASES) or set(raw.get("cases", {})) != set(client.CASES)
+            or sum(map(len, groups)) != len(cases)):
+        return {}
+    return cases
+
+
+def _report_status(path: Path, returncode: int, contract_id: str = "") -> tuple[str, str, dict[str, str]]:
     if not path.is_file():
         return "fail", "executor did not produce a report", {}
     try:
@@ -156,12 +176,21 @@ def _report_status(path: Path, returncode: int) -> tuple[str, str, dict[str, str
     except (OSError, json.JSONDecodeError) as error:
         return "fail", "executor report is not valid JSON: " + str(error), {}
     raw = str(value.get("status", "not_run"))
-    if returncode == 0 and (raw == "pass" or "status" not in value):
+    if returncode == 0 and (raw == "pass" or (contract_id == "planner.plan_generation" and "include" in value and "status" not in value)):
         status = "pass"
     elif raw in {"blocked", "not_run", "not_applicable"}:
         status = raw
     else:
         status = "fail"
+    if "replay" in value and contract_id:
+        from verification_public_c import CLIENTS
+        if contract_id in CLIENTS:
+            cases = replay_statuses(value, CLIENTS[contract_id])
+            if not cases or any(outcome != "pass" for outcome in cases.values()):
+                return "fail", "incomplete or failed public C replay", cases
+            if raw != "pass" or returncode:
+                return "fail", str(value.get("reason", raw)), cases
+            return "pass", "all public C cases replayed", cases
     raw_cases = value.get("cases", [])
     if isinstance(raw_cases, Mapping):
         cases = {str(key): str(item) for key, item in raw_cases.items()}
@@ -181,32 +210,32 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
     missing = [str(path) for path in required_paths if not path.exists()]
     if missing:
         return "blocked", "required producer input is missing: " + ", ".join(missing), tuple(command), metadata["input_digest"], metadata["manifest"], {}
+    public_c = contract.compatibility["script"] == "scripts/verification_public_c.py"
+    if public_c:
+        from verification_lineage import verify_manifest_inputs
+        try:
+            verify_manifest_inputs(Path(producer_manifest), metadata["canonical_inputs"], context["source_commit"],
+                                   context["plan_id"])
+        except (KeyError, OSError, ValueError, TypeError) as error:
+            return "fail", str(error), tuple(command), metadata["input_digest"], metadata["manifest"], {}
     report.parent.mkdir(parents=True, exist_ok=True)
-    report.parent.joinpath("command.json").write_text(json.dumps(command, indent=2) + "\n", encoding="utf-8")
+    report.with_suffix(".command.json").write_text(json.dumps(command, indent=2) + "\n", encoding="utf-8")
     try:
         completed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=False)
     except OSError as error:
         return "blocked", "executor could not start: " + str(error), tuple(command), metadata["input_digest"], metadata["manifest"], {}
-    status, reason, cases = _report_status(report, completed.returncode)
-    input_digest = metadata["input_digest"]
+    status, reason, cases = _report_status(report, completed.returncode, contract_id)
     lineage = dict(metadata["manifest"])
-    try:
-        executor_report = json.loads(report.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        executor_report = {}
-    if isinstance(executor_report, Mapping):
-        if isinstance(executor_report.get("input_digest"), str) and executor_report["input_digest"]:
-            input_digest = executor_report["input_digest"]
-        if isinstance(executor_report.get("artifact_lineage"), Mapping):
-            lineage.update(dict(executor_report["artifact_lineage"]))
-        if isinstance(executor_report.get("cases"), Mapping):
-            cases = {str(key): str(value) for key, value in executor_report["cases"].items()}
+    lineage["consumed_inputs"] = metadata["canonical_inputs"]
+    if report.is_file():
+        lineage["raw_report"] = _canonical_identity(_file_identity(report), results_dir)
+    if public_c and not cases and status == "pass":
+        status, reason = "fail", "public C executor supplied no replay"
     if completed.stdout:
         report.with_name(report.stem + ".stdout.log").write_text(completed.stdout, encoding="utf-8")
     if completed.stderr:
         report.with_name(report.stem + ".stderr.log").write_text(completed.stderr, encoding="utf-8")
-    lineage.setdefault("consumed_inputs", metadata["canonical_inputs"])
-    return status, reason, tuple(command), input_digest, lineage, cases
+    return status, reason, tuple(command), metadata["input_digest"], lineage, cases
 
 
 def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_dir: Path,
@@ -221,7 +250,9 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
     context = dict(context or {})
     if plan_path:
         context["plan_path"] = str(plan_path)
-    context.setdefault("source_commit", str(plan.get("source", {}).get("commit", "")))
+    context.update(source_commit=str(plan.get("source", {}).get("commit", "")), plan_id=plan.get("plan_id"))
+    if len(set(contract_ids)) != len(contract_ids) or not set(contract_ids) <= {item["id"] for item in plan["contracts"]}:
+        raise ValueError("execution requires unique selected contracts")
     results = []
     for contract_id in contract_ids:
         contract = contracts.get(contract_id)
@@ -278,6 +309,7 @@ def main() -> int:
     parser.add_argument("--runner-label", default="semantic-runner")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--collect", action="store_true", help="retain matrix outcomes for the scoped evidence gate")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     try:
@@ -303,6 +335,8 @@ def main() -> int:
         status = "fail" if failures else "pass"
         print(json.dumps({"status": status, "count": len(result.get("receipts", result.get("contracts", []))),
                           "failures": len(failures)}))
+        if args.collect and args.execute and not args.dry_run and receipts and args.report:
+            return 0  # Only the aggregation job can decide which reported failures block this event.
         return 1 if failures else 0
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
         print(json.dumps({"status": "fail", "reason": str(error)}))

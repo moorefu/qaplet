@@ -60,7 +60,9 @@ def _change_scopes(paths: list[str]) -> tuple[str, ...]:
 
 
 def _intent_and_level(tier: str, event: str, ref: str) -> tuple[str, str, str, str]:
-    if (event == "push" and ref.startswith("refs/tags/")) or event == "schedule":
+    if event == "push" and ref.startswith("refs/tags/"):
+        return "release_candidate", "release", "assemble", "release_gate"
+    if event == "schedule":
         return "qualification", "qualification", "consume", "qualification_gate"
     # Ordinary pushes and pull requests use the supported Core feedback scope.
     # The legacy risk tier remains available in the compatibility plan, while
@@ -82,22 +84,11 @@ def _intent_and_level(tier: str, event: str, ref: str) -> tuple[str, str, str, s
 def _selected_contracts(paths: list[str], intent: str, level: str) -> tuple[ContractSelection, ...]:
     contracts = load_contracts()
     ids = ["planner.plan_generation", "input.lock_integrity"]
-    changed = " ".join(paths).lower()
-    if level != "smoke" or any(path.startswith(("src/", "include/", "scripts/", "tests/", ".github/")) for path in paths):
-        ids.extend(["runtime.startup", "sdk.public_abi", "packaging.sdk_external",
-                    "runtime.resource_failure", "process.child_lifecycle", "host.stdio_borrowing",
-                    "host.socket_wake", "sdk.public_c_module_format", "sdk.public_c_json",
-                    "runtime.public_c_exit_finish"])
-    if any(token in changed for token in ("path", "file", "url", "filesystem")):
-        ids.append("filesystem.path_resolution")
-    if any(token in changed for token in ("process", "stdio", "tty", "signal", "svc")):
-        ids.append("process.child_lifecycle")
-    if any(token in changed for token in ("sdk", "include/", "types/")):
-        ids.append("sdk.public_abi")
-    if any(token in changed for token in ("package", "qjb", "release")):
-        ids.append("packaging.release_manifest")
-    if any(token in changed for token in ("socket", "waker", "native_io")):
-        ids.append("host.socket_wake")
+    policies = load_policies()
+    if level != "smoke" or _change_scopes(paths) != ("docs",):
+        ids.extend(policies["hosted_contracts"])
+        ids.extend(c.id for c in contracts.values() if "public_c" in c.capabilities)
+        ids.extend(policies["release_required_contracts"])
     if level in {"qualification", "release"}:
         ids = [contract_id for contract_id in contracts if contract_id != "evidence.aggregation"]
     selected = []
@@ -115,6 +106,8 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     ref = str(legacy.get("ref", ""))
     tier = str(legacy.get("tier", "fast"))
     intent, level, execution_mode, evidence_policy = _intent_and_level(tier, event, ref)
+    if event == "workflow_dispatch" and legacy.get("delivery_intent") == "release_candidate":
+        intent, level, execution_mode, evidence_policy = "release_candidate", "release", "assemble", "release_gate"
     scopes = _change_scopes(paths)
     contracts = _selected_contracts(paths, intent, level)
     policies = load_policies()
@@ -129,7 +122,7 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     workload = {"smoke": "feedback_short", "targeted": "integration_standard", "standard": "integration_standard",
                 "qualification": "qualification_standard", "release": "release_smoke"}[level]
     artifacts = ["portable_supply", "native_consumer"]
-    if level == "qualification":
+    if level in {"qualification", "release"}:
         artifacts += ["guest_payload", "evidence_bundle"]
     if intent in {"release_candidate", "publish"}:
         artifacts += ["release_candidate"]
@@ -140,7 +133,7 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         pending.append("publish_gate")
     source = {"commit": legacy.get("commit") or os.environ.get("GITHUB_SHA") or _git("rev-parse", "HEAD"),
               "tree": _git("rev-parse", "HEAD^{tree}")}
-    gate_scope = "core" if intent == "developer_feedback" else (
+    gate_scope = "core" if intent in {"developer_feedback", "integration"} else (
         "release" if intent in {"release_candidate", "publish"} else "qualification")
     body = {"schema_version": SCHEMA_VERSION, "source": source, "change_scope": list(scopes),
             "delivery_intent": intent, "verification_level": level, "execution_mode": execution_mode,
@@ -150,8 +143,7 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     plan_id = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     result = VerificationPlan(SCHEMA_VERSION, plan_id, source, scopes, intent, level, execution_mode,
                               contracts, targets, (workload,), tuple(artifacts), tuple(pending), "planned", False,
-                              {"legacy_tier": tier, "evidence_policy": evidence_policy,
-                               "gate_scope": gate_scope}).to_dict()
+                              {"legacy_tier": tier, "evidence_policy": evidence_policy}).to_dict()
     result["gate_scope"] = gate_scope
     return result
 
@@ -164,7 +156,7 @@ def enrich_legacy_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     for key in ("change_scope", "delivery_intent", "verification_level", "execution_mode", "selected_contracts",
                 "selected_targets", "selected_workloads", "artifacts", "pending_requirements", "gate_scope"):
         source_key = {"selected_contracts": "contracts", "selected_targets": "targets", "selected_workloads": "workloads"}.get(key, key)
-        value = semantic.get(source_key, semantic.get("compatibility", {}).get(key))
+        value = semantic[source_key]
         result[key] = [item["id"] for item in value] if key == "selected_contracts" else value
     return result
 
@@ -184,6 +176,20 @@ def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
         rows.append({"target": target_id, "runner": RUNNERS[target_id], "contracts": applicable,
                      "workloads": list(plan.get("workloads", []))})
     return {"schema_version": SCHEMA_VERSION, "plan_id": plan.get("plan_id"), "include": rows}
+
+
+def partition(plan):
+    """Reserve the hosted contracts once. The rest of the matrix owns all other pairs."""
+    rows = matrix(plan)["include"]
+    hosted_ids = load_policies()["hosted_contracts"]
+    hosted = [item for item in plan["contracts"] if item["id"] in hosted_ids]
+    if plan["change_scope"] == ["docs"]:
+        return [], None
+    canonical, = [row for row in rows if row["target"] == "linux-x64"]
+    if len(hosted) != len(hosted_ids) or not set(hosted_ids) <= set(canonical["contracts"]):
+        raise ValueError("incomplete hosted contract selection")
+    canonical["contracts"] = [cid for cid in canonical["contracts"] if cid not in hosted_ids]
+    return [row for row in rows if row["contracts"]], dict(plan, contracts=hosted, targets=["linux-x64"])
 
 
 def _legacy_args(args: argparse.Namespace) -> argparse.Namespace:
@@ -207,22 +213,31 @@ def main() -> int:
             if not args.event_name or not args.event_json:
                 raise ValueError("semantic plan requires event name and payload")
             from ci_tiers import _legacy_plan
-            result = build_semantic_plan(_legacy_plan(_legacy_args(args)))
+            legacy = _legacy_plan(_legacy_args(args))
+            if args.event_name == "workflow_dispatch":
+                legacy["delivery_intent"] = json.loads(args.event_json.read_text())["inputs"].get("delivery_intent")
+            result = build_semantic_plan(legacy)
             if args.github_output:
                 with args.github_output.open("a", encoding="utf-8") as stream:
                     stream.write("plan_id=" + result["plan_id"] + "\n")
                     stream.write("targets=" + json.dumps(result["targets"], separators=(",", ":")) + "\n")
                     stream.write("contracts=" + json.dumps([item["id"] for item in result["contracts"]], separators=(",", ":")) + "\n")
-                    stream.write("gate_scope=" + result.get("compatibility", {}).get("gate_scope", "core") + "\n")
+                    stream.write("gate_scope=" + result["gate_scope"] + "\n")
                     stream.write("needs_producer=" + ("false" if result["change_scope"] == ["docs"] else "true") + "\n")
         else:
             if not args.plan:
                 raise ValueError("matrix requires --plan")
             with args.plan.open(encoding="utf-8") as stream:
-                result = matrix(json.load(stream))
+                plan = json.load(stream)
+                result = matrix(plan)
             if args.github_output:
+                rows, hosted = partition(plan)
+                if hosted:
+                    args.report.with_name("hosted-plan.json").write_text(json.dumps(hosted, indent=2), encoding="utf-8")
+                result["consumers"] = rows
+                result["hosted"] = [item["id"] for item in hosted["contracts"]] if hosted else []
                 with args.github_output.open("a", encoding="utf-8") as stream:
-                    stream.write("matrix=" + json.dumps(result["include"], separators=(",", ":")) + "\n")
+                    stream.write("matrix=" + json.dumps(rows, separators=(",", ":")) + "\n")
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(json.dumps({"status": "pass", "plan_id": result.get("plan_id")}))

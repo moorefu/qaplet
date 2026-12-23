@@ -207,10 +207,24 @@ class VerificationSemanticsContract(unittest.TestCase):
             command, report, required, metadata = _compat_context(
                 "sdk.public_c_module_format", load_contracts()["sdk.public_c_module_format"].compatibility,
                 "linux-x64", str(manifest), root / "results", {"runner_label": "ubuntu-24.04", "source_commit": "0" * 40})
-        self.assertIn("verification_m3_consumer.py", " ".join(command))
-        self.assertIn("--lane", command)
-        self.assertEqual(command[command.index("--lane") + 1], "format-c")
-        self.assertFalse(required)
+        self.assertIn("verification_public_c.py", " ".join(command))
+        self.assertNotIn("--lane", command)
+        self.assertEqual(command[command.index("--contract") + 1], "sdk.public_c_module_format")
+        self.assertIn(root / "format-c/build.json", required)
+        self.assertIn(root / "sdk/artifacts/qaplet-sdk.zip", required)
+        self.assertTrue(any(path.suffix == ".com" for path in required))
+
+    def test_hosted_and_consumer_contracts_are_disjoint(self):
+        from verification_plan import partition
+        for event in ("push", "pull_request", "schedule"):
+            plan = build_semantic_plan(dict(self.legacy("full", ["src/main.c"]), event=event))
+            rows, hosted = partition(plan)
+            canonical = next(row for row in rows if row["target"] == "linux-x64")
+            reserved = {item["id"] for item in hosted["contracts"]}
+            self.assertEqual(len(reserved), 7)
+            self.assertFalse(reserved.intersection(canonical["contracts"]))
+            self.assertEqual(len(rows), 5 if event == "schedule" else 1)
+            self.assertEqual(set(canonical["contracts"]) | reserved, set(matrix(plan)["include"][0]["contracts"]))
 
     def test_semantic_workflow_does_not_select_by_legacy_flags(self):
         workflow = json.loads((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))

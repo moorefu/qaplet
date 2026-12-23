@@ -158,40 +158,40 @@
       "id": "sdk.public_c_module_format",
       "kind": "product_behavior",
       "capabilities": ["sdk", "public_c", "module_format"],
-      "executor": "scripts/verification_m3_consumer.py:format-c",
-      "inputs": ["portable_supply", "sdk_archive", "reviewed_public_c_source"],
+      "executor": "scripts/verification_public_c.py:sdk.public_c_module_format",
+      "inputs": ["portable_supply", "sdk_archive", "reviewed_public_c_source", "native_consumer", "loader_bundle"],
       "targets": {"linux-x64": "canonical"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["case_receipt", "raw_report", "artifact_lineage"],
       "historical_aliases": ["format-c", "M3-format-c"],
       "test_family": "sdk_contracts",
-      "compatibility": {"script": "scripts/verification_m3_consumer.py", "operation": "run", "lane": "format-c"}
+      "compatibility": {"script": "scripts/verification_public_c.py", "operation": "run", "build_report": "format-c/build.json"}
     },
     {
       "id": "sdk.public_c_json",
       "kind": "product_behavior",
       "capabilities": ["sdk", "public_c", "json"],
-      "executor": "scripts/verification_m3_consumer.py:json-c",
-      "inputs": ["portable_supply", "sdk_archive", "reviewed_public_c_source"],
+      "executor": "scripts/verification_public_c.py:sdk.public_c_json",
+      "inputs": ["portable_supply", "sdk_archive", "reviewed_public_c_source", "native_consumer", "loader_bundle"],
       "targets": {"linux-x64": "canonical"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["case_receipt", "raw_report", "artifact_lineage"],
       "historical_aliases": ["json-c", "M3-json-c"],
       "test_family": "sdk_contracts",
-      "compatibility": {"script": "scripts/verification_m3_consumer.py", "operation": "run", "lane": "json-c"}
+      "compatibility": {"script": "scripts/verification_public_c.py", "operation": "run", "build_report": "json-c/build.json"}
     },
     {
       "id": "runtime.public_c_exit_finish",
       "kind": "product_behavior",
       "capabilities": ["runtime", "sdk", "public_c", "exit_finish"],
-      "executor": "scripts/verification_m3_consumer.py:exit-finish-c",
-      "inputs": ["portable_supply", "sdk_archive", "reviewed_public_c_source"],
+      "executor": "scripts/verification_public_c.py:runtime.public_c_exit_finish",
+      "inputs": ["portable_supply", "sdk_archive", "reviewed_public_c_source", "native_consumer", "loader_bundle"],
       "targets": {"linux-x64": "canonical"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["case_receipt", "raw_report", "artifact_lineage"],
       "historical_aliases": ["exit-finish-c", "M3-exit-finish-c"],
       "test_family": "runtime_contracts",
-      "compatibility": {"script": "scripts/verification_m3_consumer.py", "operation": "run", "lane": "exit-finish-c"}
+      "compatibility": {"script": "scripts/verification_public_c.py", "operation": "run", "build_report": "exit-finish-c/build.json"}
     },
     {
       "id": "packaging.release_manifest",

@@ -17,6 +17,11 @@ def assemble(plan: dict, evidence: dict, output_dir: Path) -> dict:
         raise ValueError("release assembly requires qualification or release verification")
     if evidence.get("status") != "pass":
         raise ValueError("release assembly requires a passing semantic gate")
+    if evidence.get("plan_id") != plan.get("plan_id") or evidence.get("release_failures"):
+        raise ValueError("mismatched plan or unresolved release evidence")
+    if not any(row.get("contract_id") == "packaging.release_manifest" and row.get("status") == "pass"
+               for row in evidence.get("decisions", [])):
+        raise ValueError("release manifest evidence is required")
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest = {"schema_version": SCHEMA_VERSION, "artifact_kind": "release_candidate",
                 "source": plan.get("source", {}), "plan_id": plan.get("plan_id"),

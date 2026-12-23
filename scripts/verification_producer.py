@@ -107,7 +107,8 @@ def _build_script_digest(root: Path) -> str:
         "GNUmakefile", "Makefile", "scripts/verification_producer.py",
         "scripts/build_ape.py", "scripts/startup_loaders.py", "scripts/sdk.py",
         "scripts/m2_waker.py", "scripts/m2_stdio.py", "scripts/m2_process.py",
-        "scripts/fetch_locked_toolchain.py", "scripts/quickjs_source.py",
+        "scripts/fetch_locked_toolchain.py", "scripts/quickjs_source.py", "scripts/verification_public_c.py",
+        "scripts/m3_format_c.py", "scripts/m3_json_c.py", "scripts/m3_exit_finish_c.py", "scripts/m3_checkpoint_c.py",
     ]
     values = {path: _file_digest(root / path) for path in paths}
     return _json_digest(values)
