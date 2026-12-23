@@ -438,6 +438,22 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertEqual(len(hosted["contracts"]), 8)
         self.assertTrue(any("packaging.release_manifest" in row["contracts"] for row in rows))
 
+    def test_linux_distribution_cannot_replace_a_full_or_darwin_bundle(self):
+        from startup import check_native_loaders, linux_loader_entries
+        from input_lock import InputLock, check_loader_bundle, loader_inputs
+        locked = InputLock()
+        launcher = loader_inputs(locked.component("cosmocc"))["bin/ape-x86_64.elf"]
+        with self.assertRaises(ValueError):
+            linux_loader_entries(dict(launcher, sha256="0" * 64), {}, locked)
+        bundle = dict(operation="distribute", helpers=[dict(os="Linux", arch=arch)
+                                                      for arch in ("x86_64", "aarch64")])
+        with self.assertRaises(ValueError):
+            check_native_loaders(bundle, locked, "Darwin")
+        with self.assertRaises(ValueError):
+            check_loader_bundle(bundle, locked)
+        with self.assertRaises(ValueError):
+            check_native_loaders(dict(bundle, helpers=bundle["helpers"][:1]), locked, "Linux")
+
     def test_gate_binds_manifest_raw_report_and_receipt_digest(self):
         plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
         plan["contracts"] = [plan["contracts"][0]]

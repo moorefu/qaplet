@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -137,6 +138,9 @@ def _input_summary(output_dir: Path, plan: dict[str, Any]) -> dict[str, Any]:
                   for key in ("path", "sha256", "size_bytes", "git_blob_sha1")}
                  for item in ape_source.get("files", []) if isinstance(item, dict)]
     loader_acquisition = loaders_report.get("acquisition") or {}
+    loaders = _read_json(output_dir / "loaders" / "helpers.json") or {}
+    loader_sources = [{"file": Path(item["path"]).name, "sha256": item["sha256"]}
+                      for item in (loaders.get("source") or {}).get("inputs", [])]
     compiler_identity = {key: value for key, value in toolchain.items()
                          if key in {"compiler", "compilers", "versions", "version", "binutils", "zig"}}
     linker_identity = {key: value for key, value in toolchain.items()
@@ -153,7 +157,7 @@ def _input_summary(output_dir: Path, plan: dict[str, Any]) -> dict[str, Any]:
         "quickjs_tree_digest": source.get("git_tree_oid", ""),
         "patchset_digest": _json_digest(patches),
         "ape_helper_digest": _json_digest({"commit": ape_source.get("commit", ""), "files": ape_files}),
-        "loader_input_digest": _json_digest({"sha256": loader_acquisition.get("sha256", ""),
+        "loader_input_digest": _json_digest({"sources": loader_sources, "sha256": loader_acquisition.get("sha256", ""),
                                                "size_bytes": loader_acquisition.get("size_bytes", 0),
                                                "url": loader_acquisition.get("url", "")}),
         "build_script_digest": _build_script_digest(root),
@@ -226,6 +230,42 @@ def build(plan: dict[str, Any], output_dir: Path, files: list[Path] | None = Non
     return manifest_body
 
 
+def distribute_loaders(plan, supply):
+    from input_lock import consume_identity, check_loader_bundle, same_content
+    from startup import linux_loader_entries
+    from verification_catalog import load_targets
+    from workflow_support import identity, read_json, write_json
+
+    directory = supply / "loaders"
+    targets = load_targets()
+    if not plan["targets"] or "linux-x64" not in plan["targets"] or set(plan["targets"]) - targets.keys():
+        raise ValueError("Invalid native loader selection")
+    producer = read_json(supply / "core/build-info.json")
+    if (producer["status"], producer["report_kind"], producer["host"]["os"]) != ("pass", "ape-build", "Linux"):
+        raise ValueError("Native loaders require the successful Linux APE producer")
+    locked = consume_identity(producer, {})
+    portable = producer["portable_helpers"]
+    if any(targets[t].os_family == "darwin" for t in plan["targets"]):
+        bundle = read_json(directory / "helpers.json")
+        if bundle["status"] != "pass" or bundle["operation"] != "build":
+            raise ValueError("Full loader build required for macOS")
+        consume_identity(bundle, {})
+        check_loader_bundle(bundle, locked, portable["loader"])
+        return
+    launcher = producer["build"]["launcher"]
+    entries = linux_loader_entries(launcher, portable, locked)
+    directory.mkdir()
+    for entry in entries:
+        path = directory / entry["file"]
+        shutil.copyfile(entry["path"], path)
+        if not same_content(identity(path), entry):
+            raise ValueError("Distributed ELF bytes differ from the portable producer")
+    write_json(directory / "helpers.json", dict(
+        schema_version=1, report_kind="ape-loaders", operation="distribute", status="pass",
+        host=producer["host"], input_lock=producer["input_lock"], helpers=entries,
+        source={"launcher": launcher, "inputs": [launcher, portable["loader"]]}))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("build", "build-supply", "verify"))
@@ -242,6 +282,8 @@ def main() -> int:
         if args.operation in {"build", "build-supply"}:
             if not args.output:
                 raise ValueError("build requires --output")
+            if args.operation == "build-supply" and args.scan:
+                distribute_loaders(plan, args.output)
             result = build(plan, args.output, [Path(item) for item in args.file], args.scan)
         else:
             manifest = args.manifest or (args.output / "manifest.json" if args.output else None)

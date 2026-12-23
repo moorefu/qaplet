@@ -75,7 +75,7 @@ import m3_tty
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
-from input_lock import loader_inputs, InputLock, check_loader_bundle, check_portable_helper, consume_scoped_identity
+from input_lock import loader_inputs, InputLock, check_portable_helper, consume_scoped_identity
 from node_child_process_acceptance import (CHILD_PROCESS_TEMPLATE as CHILD_PROCESS, LINUX_HELD_CASES,
                                            read_child_process_template, resolve_child_cases)
 from sdk import check_package, digest
@@ -494,15 +494,17 @@ def validate_loader(originals, target, host, handoff, loader, manifest_ref):
     if manifest_ref:
         if handoff.get("schema") == CI_SUPPLY:
             require(same(manifest_ref, handoff["loaders"]), "Loader manifest differs from the Ubuntu supply")
+        from startup import check_native_loaders
         bundle = originals.read(manifest_ref)
+        operations = {"build"} if handoff.get("schema") == CI_SUPPLY else {"build", "distribute"}
         require(bundle["schema_version"] == 1 and bundle["report_kind"] == "ape-loaders"
-                and bundle["operation"] == "build" and bundle["host"]["os"] == "Linux"
+                and bundle["operation"] in operations and bundle["host"]["os"] == "Linux"
                 and bundle["status"] == "pass" and bundle["input_lock"] == locked.identity(),
                 "Audited Ubuntu ape-loaders v1 manifest required")
         portable = originals.read(handoff["supplier"])["portable_helpers"] if portable_arm else None
         if portable:
             check_portable_helper(portable, locked)
-        check_loader_bundle(bundle, locked, portable["loader"] if portable else None)
+        check_native_loaders(bundle, locked, system, portable["loader"] if portable else None)
     if system == "Darwin" or portable_arm:
         expected, = [entry for entry in bundle["helpers"] if (entry["os"], entry["arch"]) == (system, arch)]
         if portable_arm:

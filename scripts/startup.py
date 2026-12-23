@@ -77,6 +77,32 @@ def measured_host(args, report, directory):
         raise BuildError("Kernel and OS API page-size measurement are required", "blocked")
 
 
+def linux_loader_entries(launcher, portable, locked):
+    """Reuse the portable producer's locked launcher and source-built ARM loader."""
+    official = loader_inputs(locked.component("cosmocc"))["bin/ape-x86_64.elf"]
+    if not same_content(launcher, official):
+        raise ValueError("Linux launcher differs from the locked toolchain")
+    check_portable_helper(portable, locked)
+    digest = hashlib.sha256(json.dumps({k: v for k, v in portable.items() if k != "sha256"},
+                                      sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    if digest != portable["sha256"]:
+        raise ValueError("Portable helper record differs from the producer")
+    return [dict(launcher, os="Linux", arch="x86_64", file="ape-x86_64.elf", origin="official cosmocc lock"),
+            dict(portable["loader"], os="Linux", arch="aarch64", file="ape-aarch64.elf",
+                 origin="source-built ARM64 loader", source=portable["source"], build=portable)]
+
+
+def check_native_loaders(bundle, locked, system, selected=None):
+    if bundle.get("operation") != "distribute":
+        return check_loader_bundle(bundle, locked, selected)
+    if system != "Linux" or len(bundle["helpers"]) != 2:
+        raise ValueError("Native Linux distribution cannot supply a full or Darwin bundle")
+    x64, arm = bundle["helpers"]
+    expected = linux_loader_entries(bundle["source"]["launcher"], arm["build"], locked)
+    if [x64, arm] != expected or (selected and not same_content(arm, selected)):
+        raise ValueError("Distributed ELF identities differ from the portable producer")
+
+
 def loader_bundle(args, report):
     if not args.loader_dir:
         return None
@@ -86,7 +112,7 @@ def loader_bundle(args, report):
         if helpers.get("schema_version") != 1 or helpers.get("report_kind") != "ape-loaders" or helpers.get("status") != "pass":
             raise BuildError("Successful ape-loaders v1 manifest required")
         locked = consume_identity(helpers, report, consumption_purpose("build", getattr(args, "controlled_probe", False)))
-        check_loader_bundle(helpers, locked)
+        check_native_loaders(helpers, locked, report["host"]["os"])
         report["loader_manifest"] = identity(manifest)
         return helpers
     return None
