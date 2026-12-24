@@ -1115,3 +1115,46 @@ python scripts/verification_receipt_compare.py --left "$W/results/linux-x64" --r
 2. `m3_ci.py` 的公共 C 命令别名可在最后一个历史调用者改用新 runner 后撤下。共享实现、构建审计和原始报告校验仍然被调用。`m3_checkpoint_c.py`、`m3_native_matrix.py` 以及历史原生回放模块必须等归档复核和一次发布对照完成后再解耦。继续保留旧 schema 读取。
 3. 仍有 9 个独立历史入口。保留 4 项耐久负载、历史兼容周期和两个应用入口的原始结果。根目录隔离需要具备权限边界的环境，完整 Node Oracle 还须接入签名回放及允许差异。Windows Console、UNC、ACL、Guest 及另一分支的网络协议仍有证据缺口。
 4. 同源 WSL 与 hosted 的合同结果可独立比较。缓存预置与在线获取的工具链、QuickJS 和补丁记录不完全相同，规范化环境、路径与配方也会影响摘要。不得以结果等价代替制品复现。45 个诊断文件和 4 个宿主派生文件的历史盘点只覆盖当时的范围，发行制品仍须单独验证完整性与可复现性。
+
+## 13. 主线集成与开发门禁
+
+### 13.1 产品基线与合并依据
+
+以 main `a2830f13` 创建 `codex/ci-semantic-mainline`，再合并 `0c379998`。共同祖先为 `b4a4f44e`，原分支独有 29 个提交，main 独有 210 个提交。合并提交 `49562f18` 保留 main 的 src、include、apps、原生与 Oracle 测试、依赖锁和发布产品代码。QuickJS 仍为 `1cbb32a0`，产品版本仍为 `0.2.0-alpha.3`。
+
+| 冲突文件 | 取舍 |
+|---|---|
+| scripts/ci_tiers.py | 保留主线对事件、PR 双亲和提交的验证。语义计划消费经核验的差异。 |
+| scripts/ci_profiles.py | 保留主线开发档与资格档的不同轮数。历史别名只在兼容入口解析。 |
+| scripts/m3_groups.py | 复用主线的分组和原始回放。平台矩阵统一由语义计划导出。 |
+| scripts/m3_ci.py | 复用原有应用、Oracle、循环的执行与核验，保留命令别名。 |
+| scripts/sdk.py | 保留主线的动态 SDK 清单、Windows CLI 与开发范围，差异主机选择原生 ABI 冒烟。 |
+
+[三平台对照](https://github.com/moorefu/qaplet/actions/runs/51471864691) 的 8 个作业全部通过。用目标、合同、case ID 与状态逐项比对 [原基线](https://github.com/moorefu/qaplet/actions/runs/51403340262)，1,077 项结果完全一致。67 项 required 通过，74 份 receipt，无重复、遗漏或编排失败。墙钟 739 秒，producer 334 秒，作业合计 18.50 分钟。该次运行先验证合并等价性，未计入后续新增协议断言。
+
+### 13.2 事件与供件
+
+| 事件 | 入口与执行内容 | producer | 目标与门禁 |
+|---|---|---:|---|
+| 纯文档 Push 或 PR | ci.yml 的 plan、contracts、core-evidence-gate | 0 | Ubuntu 工程检查，结论为 no_product_execution_selected |
+| 已知纯运行时小改动 Push | 同一 producer 生成 Core、SDK、生命周期与受影响 C 客户端 | 1 | Linux x64，SDK 只跑四项原生冒烟 |
+| 其他代码、工作流或工具链 Push | 共享 producer、linux-core 与消费者矩阵 | 1 | Linux x64，保留七条基础合同和短负载 |
+| 普通 PR | 同上，受影响 Node API 使用签名 Node 子集 | 1 | Linux x64，应用观察单列 |
+| 网络变动 | 额外构建锁定的协议 profile 和 npm 测试输入 | 1 | Linux 本地协议，平台变动按需追加差异用例 |
+| Windows 或 ARM 专项 PR | 平台文件匹配后追加对应差异行 | 1 | Windows x64 或 Linux ARM64，沿用既有支持声明 |
+| 合入 main 的代码、显式 integration | 完整开发矩阵、隔离根、网络 | 1 | Linux x64、Windows x64、Linux ARM64 |
+| 普通定时 | ci.yml，标准资格负载，保留失败清单 | 1 | 三平台，Qualification |
+| 手动 qualification | 完整声明矩阵、应用与兼容专项 | 1 | 另含两种 Darwin，Qualification |
+| 手动 extended_endurance | 只选补充冒烟、10,000 mixed 和一小时 soak | 1 | Linux 与 Windows x64，独立验收 |
+| RC 标签 | m0.yml 保留原始 build 和 M3 验收 | 旧链 | 保留 Guest、离线重建、专项与原始回放 |
+| 其他 v 标签 | ci.yml 的 release_candidate | 1 | Release 门禁，不执行发布 |
+
+开发流水线的作业名为 plan、contracts、producer、linux-core、consumers 与 core-evidence-gate。三平台时 consumers 展开为三行。没有 paths 级过滤。只在同仓、同 SHA 的 PR 确实存在 CI 运行，且差异、目标、合同和工作负载覆盖 Push 时，才将分支 Push 限定为计划记录。无法核实时保留正常反馈。PR 验证实际合并提交，门禁重新计算事件计划。定时、Integration 和普通开发事件均不申请 macOS，未选择 Darwin 时不获取 Zig。
+
+### 13.3 网络与旧链退出条件
+
+`network.loopback` 复用主线 `ci_network.py` 和现有观测器。在 Linux x64 验证 DNS、TCP、HTTP 客户端与服务端、超时中止、TLS 身份与清理、HTTPS 锁定内容、SSE、WebSocket 升级、背压和生命周期。Windows 追加传输、双栈和中止，ARM64 追加连接与 TLS。使用回环地址、临时端口、本地证书和带摘要的固定输入。WebSocket 故障注入须在执行前把实际工厂填入模板。服务端的完整生产互操作、独立的 ZIPOS 网络资源和 Windows 等待项边界不能据此宣称覆盖。安装器、离线 Windows 网络与外部互操作保留专项。无协议实现的旧占位名只可读历史报告。
+
+Node v24.21.0 使用签名输入和 35 套现行 Linux 对照。443 个清单项中 252 个含 Oracle 路由，剔除由 C 或原生回放负责的重复路由和不适用目标后，Linux 有 243 个直接候选，新增 fsync。已知差异保留原策略，不计为普通 pass。第三方 Commander、Clack 与第一方 Job、SCM、Service Manager 各自隔离。
+
+默认分支当前未配置 required checks 或生效 ruleset。建议先保留原有手动和 RC 回退入口，完成真实 Push、PR 与差异验证，修复未回放的必要专项，再观察并优先要求总门禁 core-evidence-gate。linux-core 在文档事件未选择，不宜单独设为全事件强制项。回退时可手动选择原工作流与相同提交复核，必要时在独立修复提交中恢复之前的触发配置。不得把历史读取器、Guest、离线重建、Windows Console、UNC、ACL 及独立发布完整性检查一并删除。分支保护与正式发布配置维持原状。
