@@ -377,9 +377,11 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertNotEqual(required["classification"], "platform_expected")
 
     def test_undeclared_capability_and_release_failure_preserve_raw_status(self):
-        cid = "network.protocol_support"
+        cid = "network.loopback"
         reason = "contract has no migrated real executor"
-        diagnostic = self.failure_decision(cid, "blocked", reason)
+        self.assertTrue(self.failure_decision(cid, "blocked", reason)["blocking"])
+        with patch("verification_evidence.load_policies", return_value=dict(load_policies(), not_implemented_contracts=[cid])):
+            diagnostic = self.failure_decision(cid, "blocked", reason)
         self.assertEqual(diagnostic["classification"], "not_implemented")
         self.assertFalse(diagnostic["blocking"])
         with patch("verification_evidence.load_policies", return_value=dict(load_policies(), release_required_contracts=[cid])):
@@ -486,6 +488,21 @@ class VerificationSemanticsContract(unittest.TestCase):
         release_text = json.dumps(release)
         self.assertIn("verification_release.py assemble", release_text)
         self.assertNotIn("build-ape", release_text)
+
+    def test_loopback_is_targeted_and_replayed_from_the_bound_image(self):
+        from ci_network import HOST_CASES, PROTOCOLS, replay_profile
+        normal = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        network = build_semantic_plan(self.legacy("fast", ["src/network_http.js"], event="pull_request"))
+        self.assertNotIn("network_profile", normal["artifacts"])
+        self.assertIn("network_profile", network["artifacts"])
+        self.assertEqual(len(PROTOCOLS), len(set(PROTOCOLS.values())))
+        for target in ("win-x64", "linux-arm64"):
+            self.assertLess(set(HOST_CASES[target]), set(HOST_CASES["linux-x64"]))
+        with self.assertRaisesRegex(ValueError, "selection mismatch"):
+            replay_profile(dict(target="linux-x64", observations={}), "linux-x64", {})
+        raw = dict(target="linux-arm64", observations=dict.fromkeys(HOST_CASES["linux-arm64"], dict(image="other")))
+        with self.assertRaisesRegex(ValueError, "executable mismatch"):
+            replay_profile(raw, "linux-arm64", {})
 
     def test_native_groups_follow_target_applicability(self):
         def native_matrix(intent):

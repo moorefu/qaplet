@@ -199,10 +199,13 @@ def build(plan, supply):
         for name in (archive, "SHASUMS256.txt", "SHASUMS256.txt.sig"):
             shutil.copy2(cache / name, receipt / "cache" / name)
     if "npm" in dependencies:
-        npm = ROOT / ".cache/npm-public"
+        npm = ROOT / ".cache/npm-m3-02"
         subprocess.run([sys.executable, "scripts/npm_inputs.py", "fetch", "--cache", str(npm),
                         "--report", str(supply / "npm-acquisition.json")], check=True)
         shutil.copytree(npm, supply / "npm")
+    if "network_profile" in dependencies:
+        from ci_network import build_profile
+        build_profile(supply)
     ref = identity(supply / HANDOFF)
     aliases = shared_builds(selected)
     native = sdk["native_toolchain"]

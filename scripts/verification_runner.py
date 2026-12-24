@@ -156,6 +156,14 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
                    "--contract", contract_id, "--source-commit", str(context["source_commit"]),
                    "--target", target, "--workload", context.get("workload_id", "feedback_short"),
                    "--runner-label", str(context.get("runner_label", "semantic-runner")), "--report", str(report)]
+    elif script == "scripts/ci_network.py":
+        if not manifest_path:
+            raise ValueError("network profile requires a producer")
+        from ci_network import HOST_CASES, profile_image
+        extra = [supply / "network" / profile_image(key) for key in HOST_CASES[target]]
+        if "download" in HOST_CASES[target]:
+            extra.append(supply / "npm")
+        command.extend([str(supply), target, str(report)])
     elif script == "scripts/verification_plan.py":
         command += ["--plan", str(context["plan_path"]), "--report", str(report)]
     elif script == "scripts/input_lock.py":
@@ -250,7 +258,7 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
     if missing:
         return "blocked", "required producer input is missing: " + ", ".join(missing), tuple(command), metadata["input_digest"], metadata["manifest"], {}
     public_c = contract.compatibility["script"] == "scripts/verification_public_c.py"
-    if public_c:
+    if public_c or "network_profile" in contract.inputs:
         from verification_lineage import verify_manifest_inputs
         try:
             verify_manifest_inputs(Path(producer_manifest), metadata["canonical_inputs"], context["source_commit"],

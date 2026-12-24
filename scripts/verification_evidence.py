@@ -112,6 +112,16 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             status, _, cases = _report_status(raw_path, 0, contract.id)
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"
+            if contract.id == "network.loopback":
+                from ci_network import replay_profile
+                from verification_runner import _expected_host
+                raw = json.loads(raw_path.read_bytes())
+                if (raw["host"]["os"], raw["host"]["execution_arch"]) != _expected_host(target):
+                    return "network execution host differs from target"
+                inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
+                if target == "linux-x64" and "npm" not in inputs:
+                    return "missing locked download fixture"
+                replay_profile(raw, target, inputs)
             if contract.id == "runtime.startup":
                 from startup import CASES
                 if set(cases) != {case[0] for case in CASES}:

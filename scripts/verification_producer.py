@@ -111,7 +111,8 @@ def _build_script_digest(root: Path) -> str:
         "scripts/build_ape.py", "scripts/startup_loaders.py", "scripts/sdk.py",
         "scripts/m2_waker.py", "scripts/m2_stdio.py", "scripts/m2_process.py",
         "scripts/fetch_locked_toolchain.py", "scripts/quickjs_source.py", "scripts/verification_public_c.py",
-        "scripts/native_io.py", "scripts/m2_tty.py", "scripts/catalog/contracts.json",
+        "scripts/ci_network.py", "scripts/qjb_preview.py", "scripts/m4_provider.py",
+        "toolchains/m4-tls-candidate.lock.json", "scripts/native_io.py", "scripts/m2_tty.py", "scripts/catalog/contracts.json",
         *("scripts/" + Path(inspect.getfile(client.run)).name for client in DRIVERS.values()),
     ]
     values = {path: _file_digest(root / path) for path in paths}

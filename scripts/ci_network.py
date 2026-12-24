@@ -56,10 +56,11 @@ def run(*args, cwd=ROOT, timeout=150):
     subprocess.run(args, cwd=cwd, check=True, timeout=timeout)
 
 
-def acquire(cache):
+def acquire(cache, *, installer=True):
     from ci_preview import prepare_sources
     from m4_provider import LOCK, checked_archive
-    prepare_sources(cache)
+    if installer:
+        prepare_sources(cache)
     lock = json.loads(LOCK.read_bytes())
     name = 'mbedtls-4.1.2.tar.bz2'
     url = 'https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-4.1.2/' + name
@@ -203,6 +204,8 @@ def operations(folder):
 
 
 EXACT = {
+    'server': 'loopback server, chunked echo, keep-alive, event stream and close passed',
+    'ws-lifecycle': 'ws lifecycle ok',
     'version': VERSION, 'network/sse-bounds': SSE, 'installer/codec': 'codec ok',
     'installer/fs': 'fs registered', 'installer/archive': 'archive registered',
     'crypto_provider': 'crypto provider vectors passed',
@@ -367,5 +370,108 @@ def verify():
         check_receipt(host, digest, json.loads(path.read_bytes()))
     print('Verified Ubuntu supply, Windows and Linux x64 trials', identity(), digest)
 
+# Stable case IDs name product behavior. Historical observer names stay private.
+PROTOCOLS = {
+    'dns_lookup': 'dns.local', 'tcp_client': 'dns.connect', 'tcp_transport': 'tcp.ownership',
+    'tls': 'tls.handshake_cleanup', 'm4_socket_test': 'tcp.dual_stack',
+    'm4_client_test': 'http.framing_timeout_backpressure', 'm4_abort_trust_test': 'http.abort',
+    'm43_trust_test': 'https.trust', 'network/sse-bounds': 'sse.bounds',
+    'm4_ws_test': 'websocket.upgrade', 'm43_echo': 'websocket.backpressure',
+    'server': 'http.server_stream_close', 'ws-lifecycle': 'websocket.lifecycle',
+    'download': 'https.download',
+}
+HOST_CASES = {
+    'linux-x64': tuple(PROTOCOLS),
+    'win-x64': ('tcp_transport', 'm4_socket_test', 'm4_abort_trust_test'),
+    'linux-arm64': ('tcp_client', 'tls'),
+}
+
+
+def build_profile(supply):
+    """Build the standalone network profile once. Keep installer trials in qualification."""
+    cache = Path(workspace(ROOT)['cache_root'])
+    acquire(cache, installer=False)
+    work = supply.parent / 'network-build'
+    run(sys.executable, 'scripts/qjb_preview.py', 'build', '--m4-provider',
+        '--check-builtins', '-o', work, timeout=1100)
+    profile = supply / 'network'
+    (profile / 'probes').mkdir(parents=True)
+    for name in ('qaplet-one.com', 'tls-client.com', 'matrix.json',
+                 'probes/test-tcp_client.com', 'probes/test-tcp_transport.com', 'probes/test-dns_lookup.com'):
+        shutil.copyfile(work / name, profile / name)
+    shutil.copytree(work / 'm4-provider', profile / 'm4-provider')
+
+
+def profile_commands(folder, target, output):
+    commands = dict(operations(folder))
+    for name in ('server', 'ws-lifecycle'):
+        commands[name] = [*LOADER, folder / 'qaplet-one.com', 'run', '--compat=node',
+                          'tests/fixtures/network/' + name + '.mjs']
+    commands['download'] = [*commands['tls'], '--commander-cache', folder.parent / 'npm',
+                            '--received', output]
+    return {key: commands[key] for key in HOST_CASES[target]}
+
+
+def profile_image(key):
+    return ('probes/test-' + key + '.com' if key in PROBES else
+            'tls-client.com' if key in ('tls', 'download') else 'qaplet-one.com')
+
+
+def check_profile_case(key, record):
+    if key == 'download':
+        from npm_inputs import LOCK, read_lock
+        archive = read_lock(LOCK)['packages']['commander']['archive']
+        expected = 'Verified local HTTPS {} {} {}'.format(archive['file'], archive['size_bytes'], archive['sha256'])
+        lines = record['output'].splitlines()
+        require(record['exit'] == 0 and len(lines) == 10 and lines[-1] == expected, 'Incomplete TLS transfer')
+        # The transfer observer checks process exits 41/42 separately.
+        # Every connection here has already negotiated valid TLS.
+        for line in lines[:-1]:
+            require(line.startswith("TLSv1_3 archive localhost issuer b'status=0 tls=0 verify=0 "),
+                    'Wrong transfer verdict')
+    else:
+        check_record('network', key, record)
+
+
+def replay_profile(raw, target, digests):
+    records = raw['observations']
+    require(raw['target'] == target and set(records) == set(HOST_CASES[target]), 'Network selection mismatch')
+    for key, row in records.items():
+        image = 'network/' + profile_image(key)
+        require(row['image'] == image and row['sha256'] == digests[image], 'Network executable mismatch')
+        check_profile_case(key, row['record'])
+    require(raw['cases'] == {PROTOCOLS[k]: 'pass' for k in HOST_CASES[target]}, 'Network case mismatch')
+
+
+def run_profile(supply, target, report):
+    from foundation import host_facts
+    host = host_facts()
+    raw = dict(status='fail', target=target, host=host, cases={}, observations={})
+    try:
+        require((host['os'], host['execution_arch']) == {
+            'linux-x64': ('Linux', 'x86_64'), 'win-x64': ('Windows', 'x86_64'),
+            'linux-arm64': ('Linux', 'aarch64')}[target], 'Unexpected network host')
+        folder = supply / 'network'
+        for key, cmd in profile_commands(folder, target, report.with_suffix('')).items():
+            image = folder / profile_image(key)
+            require(image in cmd, 'Missing network image')
+            if os.name != 'nt':
+                image.chmod(image.stat().st_mode | 0o100)
+            row = dict(image=image.relative_to(supply).as_posix(), sha256=sha(image), argv=list(map(str, cmd)))
+            raw['observations'][key] = row
+            raw['cases'][PROTOCOLS[key]] = 'fail'
+            row['record'] = capture(cmd)
+            check_profile_case(key, row['record'])
+            require(sha(image) == row['sha256'], 'Network image changed')
+            raw['cases'][PROTOCOLS[key]] = 'pass'
+        raw['status'] = 'pass'
+    except (KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        raw['reason'] = str(error)
+    write(report, raw)
+    return int(raw['status'] != 'pass')
+
+
 if __name__ == '__main__':
+    if sys.argv[1] == 'run-profile':
+        sys.exit(run_profile(Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4])))
     {'build': build, 'test': test, 'verify': verify}[sys.argv[1]]()

@@ -158,16 +158,17 @@
       "compatibility": {"script": "scripts/m2_waker.py", "operation": "run", "build_report": "m2-probes/waker/build-info.json", "artifact": "m2-probes/waker/artifacts/m2-waker.com", "loader_dir": "loaders"}
     },
     {
-      "id": "network.protocol_support",
-      "kind": "verification",
-      "capabilities": ["network", "inventory"],
-      "executor": "network:capability_inventory",
-      "inputs": ["execution_plan"],
-      "targets": {"linux-x64": "canonical"},
-      "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
-      "evidence": ["not_implemented_receipt"],
-      "historical_aliases": ["network-lane-inventory", "network.not_implemented"],
-      "test_family": "planner_contracts"
+      "id": "network.loopback",
+      "kind": "product_behavior",
+      "capabilities": ["network", "tcp", "dns", "tls", "http", "sse", "websocket"],
+      "executor": "scripts/ci_network.py:run-profile",
+      "inputs": ["portable_supply", "network_profile", "npm"],
+      "targets": {"linux-x64": "canonical", "win-x64": "differential", "linux-arm64": "smoke"},
+      "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke"},
+      "evidence": ["case_receipt", "host_facts", "raw_report", "artifact_lineage"],
+      "historical_aliases": ["network-lane-inventory", "network.not_implemented", "network.protocol_support"],
+      "test_family": "network_contracts",
+      "compatibility": {"script": "scripts/ci_network.py", "operation": "run-profile"}
     },
     {
       "id": "evidence.aggregation",

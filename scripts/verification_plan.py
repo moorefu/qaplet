@@ -40,6 +40,12 @@ def _change_scopes(paths: list[str]) -> tuple[str, ...]:
         normalized = path.replace("\\", "/")
         if normalized.startswith(("docs/", ".scratch/")) or normalized in {"README.md", "GLOSSARY.md", "LICENSE", "AGENTS.md"}:
             scopes.add("docs")
+        elif normalized.startswith(("src/network", "src/crypto_provider", "src/tcp", "src/dns", "src/tls",
+                                    "src/reactor", "src/socket", "scripts/m4", "scripts/ci_network",
+                                    "scripts/network_", "tests/fixtures/network/", "tests/native/tcp",
+                                    "tests/native/dns", "tests/native/tls", "tests/contracts/test_network",
+                                    "toolchains/m4-tls", "scripts/qjb_preview", "scripts/npm_inputs")):
+            scopes.add("network")
         elif normalized.startswith(("src/", "include/", "types/")):
             scopes.add("runtime")
         elif normalized.startswith(("toolchains/", "third_party/", "patches/")):
@@ -87,6 +93,8 @@ def _selected_contracts(paths: list[str], intent: str, level: str) -> tuple[Cont
     if level != "smoke" or _change_scopes(paths) != ("docs",):
         ids.extend(policies["hosted_contracts"])
         ids.extend(policies["native_contracts"])
+        if level != "smoke" or "network" in _change_scopes(paths):
+            ids.append("network.loopback")
         if level != "smoke":
             ids.append("sdk.cli_consumer")
         ids.extend(c.id for c in contracts.values() if {"public_c", "sdk_client"}.intersection(c.capabilities)
@@ -129,6 +137,8 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     workload = {"smoke": "feedback_short", "targeted": "integration_standard", "standard": "integration_standard",
                 "qualification": "qualification_standard", "release": "release_smoke"}[level]
     artifacts = ["portable_supply", "native_consumer"]
+    if any(item.id == "network.loopback" for item in contracts):
+        artifacts.append("network_profile")
     if level in {"qualification", "release"}:
         artifacts += ["guest_payload", "evidence_bundle"]
     if intent in {"release_candidate", "publish"}:

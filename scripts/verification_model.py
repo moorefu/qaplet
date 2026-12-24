@@ -16,7 +16,7 @@ from typing import Any, Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 
-CHANGE_SCOPES = frozenset({"docs", "runtime", "platform", "toolchain", "packaging", "release", "unknown"})
+CHANGE_SCOPES = frozenset({"docs", "network", "runtime", "platform", "toolchain", "packaging", "release", "unknown"})
 DELIVERY_INTENTS = frozenset({"developer_feedback", "integration", "qualification", "release_candidate", "publish"})
 VERIFICATION_LEVELS = frozenset({"smoke", "targeted", "standard", "qualification", "release"})
 EXECUTION_MODES = frozenset({"build", "consume", "replay", "endurance", "assemble"})
