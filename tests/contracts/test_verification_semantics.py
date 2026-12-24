@@ -514,8 +514,19 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertNotIn("network_profile", normal["artifacts"])
         self.assertIn("network_profile", network["artifacts"])
         self.assertEqual(len(PROTOCOLS), len(set(PROTOCOLS.values())))
-        for target in ("win-x64", "linux-arm64"):
-            self.assertLess(set(HOST_CASES[target]), set(HOST_CASES["linux-x64"]))
+        common = set(HOST_CASES["linux-x64"])
+        self.assertLess(set(HOST_CASES["linux-arm64"]), common)
+        self.assertLess(set(HOST_CASES["win-x64"]) - {"wait_boundary"}, common)
+        self.assertEqual(set(HOST_CASES["win-x64"]) - common, {"wait_boundary"})
+        from ci_network import profile_commands, profile_image, check_profile_case
+        commands = profile_commands(Path("network"), "win-x64", Path("results"))
+        self.assertEqual(commands["wait_boundary"], [*commands["tcp_transport"], "--wait-boundary"])
+        self.assertEqual(profile_image("wait_boundary"), profile_image("tcp_transport"))
+        with self.assertRaises(ValueError):
+            check_profile_case("wait_boundary", {"exit": 0, "output": "M4 TCP loopback: pass"})
+        boundary = build_semantic_plan(self.legacy("fast", ["src/net_wait.h"], event="pull_request"))
+        self.assertIn("win-x64", boundary["targets"])
+        self.assertIn("network_profile", boundary["artifacts"])
         with self.assertRaisesRegex(ValueError, "selection mismatch"):
             replay_profile(dict(target="linux-x64", observations={}), "linux-x64", {})
         raw = dict(target="linux-arm64", observations=dict.fromkeys(HOST_CASES["linux-arm64"], dict(image="other")))

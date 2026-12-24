@@ -212,6 +212,7 @@ EXACT = {
     'dns_lookup': 'M4 DNS local lookup: pass',
     'tcp_client': 'M4.1 DNS to TCP client: pass',
     'tcp_transport': 'M4 TCP loopback: pass',
+    'wait_boundary': 'socket wait 63/64 tail readiness and cleanup passed',
     'm43_echo': 'ten 65528-byte binary frames, 2049 short frames and close passed',
 }
 
@@ -378,11 +379,11 @@ PROTOCOLS = {
     'm43_trust_test': 'https.trust', 'network/sse-bounds': 'sse.bounds',
     'm4_ws_test': 'websocket.upgrade', 'm43_echo': 'websocket.backpressure',
     'server': 'http.server_stream_close', 'ws-lifecycle': 'websocket.lifecycle',
-    'download': 'https.download',
+    'download': 'https.download', 'wait_boundary': 'socket.windows_wait_boundary',
 }
 HOST_CASES = {
-    'linux-x64': tuple(PROTOCOLS),
-    'win-x64': ('tcp_transport', 'm4_socket_test', 'm4_abort_trust_test'),
+    'linux-x64': tuple(key for key in PROTOCOLS if key != 'wait_boundary'),
+    'win-x64': ('tcp_transport', 'wait_boundary', 'm4_socket_test', 'm4_abort_trust_test'),
     'linux-arm64': ('tcp_client', 'tls'),
 }
 
@@ -411,6 +412,7 @@ def websocket_fixture():
 
 def profile_commands(folder, target, output):
     commands = dict(operations(folder))
+    commands['wait_boundary'] = [*commands['tcp_transport'], '--wait-boundary']
     if 'ws-lifecycle' in HOST_CASES[target]:
         generated = output.with_suffix('.ws-lifecycle.mjs')
         generated.write_text(websocket_fixture(), encoding='utf-8')
@@ -423,6 +425,8 @@ def profile_commands(folder, target, output):
 
 
 def profile_image(key):
+    if key == 'wait_boundary':
+        return 'probes/test-tcp_transport.com'
     return ('probes/test-' + key + '.com' if key in PROBES else
             'tls-client.com' if key in ('tls', 'download') else 'qaplet-one.com')
 
@@ -449,6 +453,8 @@ def replay_profile(raw, target, digests):
     for key, row in records.items():
         image = 'network/' + profile_image(key)
         require(row['image'] == image and row['sha256'] == digests[image], 'Network executable mismatch')
+        if key == 'wait_boundary':
+            require(row['argv'][-1] == '--wait-boundary', 'Wait observer was not selected')
         check_profile_case(key, row['record'])
     require(raw['cases'] == {PROTOCOLS[k]: 'pass' for k in HOST_CASES[target]}, 'Network case mismatch')
 

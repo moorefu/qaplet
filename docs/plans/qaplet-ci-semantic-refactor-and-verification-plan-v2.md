@@ -1153,8 +1153,23 @@ python scripts/verification_receipt_compare.py --left "$W/results/linux-x64" --r
 
 ### 13.3 网络与旧链退出条件
 
-`network.loopback` 复用主线 `ci_network.py` 和现有观测器。在 Linux x64 验证 DNS、TCP、HTTP 客户端与服务端、超时中止、TLS 身份与清理、HTTPS 锁定内容、SSE、WebSocket 升级、背压和生命周期。Windows 追加传输、双栈和中止，ARM64 追加连接与 TLS。使用回环地址、临时端口、本地证书和带摘要的固定输入。WebSocket 故障注入须在执行前把实际工厂填入模板。服务端的完整生产互操作、独立的 ZIPOS 网络资源和 Windows 等待项边界不能据此宣称覆盖。安装器、离线 Windows 网络与外部互操作保留专项。无协议实现的旧占位名只可读历史报告。
+`network.loopback` 复用主线 `ci_network.py` 和现有观测器。在 Linux x64 验证 DNS、TCP、HTTP 客户端与服务端、超时中止、TLS 身份与清理、HTTPS 锁定内容、SSE、WebSocket 升级、背压和生命周期。Windows 追加传输、双栈、中止与第 64 个套接字就绪，ARM64 追加连接与 TLS。使用回环地址、临时端口、本地证书和带摘要的固定输入。WebSocket 故障注入须在执行前把实际工厂填入模板。服务端的完整生产互操作、独立的 ZIPOS 网络资源不能据此宣称覆盖。安装器、离线 Windows 网络与外部互操作保留专项。无协议实现的旧占位名只可读历史报告。
 
 Node v24.21.0 使用签名输入和 35 套现行 Linux 对照。443 个清单项中 252 个含 Oracle 路由，剔除由 C 或原生回放负责的重复路由和不适用目标后，Linux 有 243 个直接候选，新增 fsync。已知差异保留原策略，不计为普通 pass。第三方 Commander、Clack 与第一方 Job、SCM、Service Manager 各自隔离。
 
 默认分支当前未配置 required checks 或生效 ruleset。建议先保留原有手动和 RC 回退入口，完成真实 Push、PR 与差异验证，修复未回放的必要专项，再观察并优先要求总门禁 core-evidence-gate。linux-core 在文档事件未选择，不宜单独设为全事件强制项。回退时可手动选择原工作流与相同提交复核，必要时在独立修复提交中恢复之前的触发配置。不得把历史读取器、Guest、离线重建、Windows Console、UNC、ACL 及独立发布完整性检查一并删除。分支保护与正式发布配置维持原状。
+
+### 13.4 分支反馈和可复现性
+
+[运行时测试变动](https://github.com/moorefu/qaplet/actions/runs/51477256318) 在 253 秒内完成，producer 165 秒，合计 4.63 runner 分钟。10 个必需合同、64 个产品用例通过。构建 4 个公共 C 消费者，无编译器缓存传输。精简选择仅适用于已知的事件、取消、检查点和负载测试等变更。不能由这一样本推断其他改动也能在五分钟内完成。[文档变动](https://github.com/moorefu/qaplet/actions/runs/51477863868) 用时 38 秒，三个工程作业占 0.50 runner 分钟，未生成产品 receipt。
+
+同源 `cf99c9d2` 的 Windows 与 Linux 探针使用 Ubuntu 供件。WSL 与 hosted 的独立构建仍有下列差异。偏移从 0 开始。
+
+| 制品 | 比较结果 | 发布影响 |
+|---|---|---|
+| native-io.com | 测试探针，三个差异字节位于 ZIP 中央目录，首处偏移 1,055,019，四个成员内容相同 | 不随 SDK 分发，保留诊断 |
+| qaplet-host.aarch64.elf | SDK 示例宿主，首处偏移 1,625，含 .text 与 .data 差异。2,165 项全局符号名称、类型和长度一致 | 属于 SDK 包，须进一步验证二进制差异 |
+| qaplet-host.com | SDK 示例宿主，首处偏移 52，APE 引导分隔符不同。102 个嵌入成员中 .symtab.arm64 不同 | 属于 SDK 包，需独立复现 |
+| qaplet-sdk.zip | 960 个成员中 16 个内容不同，包括宿主、调试信息、链接映射、命令记录和清单。头文件与两架构静态库相同 | 分发包，字节复现仍受阻 |
+
+符号和头文件对照只说明所查字段一致。不能凭此证明完整 ABI 等价，也不能凭合同比对通过宣称发布验收通过。

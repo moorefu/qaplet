@@ -165,7 +165,7 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     targets = tuple(load_policies()["integration_targets"]) if event == "schedule" else target_ids_for_level(level)
     if event == "pull_request" and level == "smoke":
         changed = [p.lower() for p in paths if _change_scopes([p]) != ("docs",)]
-        for target, markers in (("win-x64", ("windows", "win32", "winchild", "_win.", "win_x64")),
+        for target, markers in (("win-x64", ("windows", "win32", "winchild", "_win.", "win_x64", "tcp_transport.c", "src/net_wait.h")),
                                 ("linux-arm64", ("arm64", "aarch64", "ape-loader", "page_size"))):
             if any(word in path for path in changed for word in markers):
                 targets += (target,)
