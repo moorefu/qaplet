@@ -330,10 +330,35 @@ class VerificationSemanticsContract(unittest.TestCase):
             self.assertTrue(planned_cases(cid, "linux-x64", "integration_standard"))
         self.assertFalse(set(CLIENTS) & set(SDK_CLIENTS))
 
+    def test_terminal_signal_replay_preserves_only_the_windows_oracle_exception(self):
+        from verification_public_c import SDK_CLIENTS, replay_statuses
+        client = SDK_CLIENTS["process.terminal_signals"]
+        difference = "observed_oracle_restoration_difference"
+        for target, cases, default in (("win-x64", client.WINDOWS, "default-raw"),
+                                       ("linux-x64", client.LINUX, "signal-default-raw")):
+            modes = {case: {side: dict(status="pass") for side in client.SIDES} for case in cases}
+            backend = client.BACKENDS[target][0]
+            raw = dict(target=target, scope=client.SCOPE, workload_id="qualification_standard", cases=cases,
+                       replay=dict(ordinary={backend: dict(status="pass", modes=modes)}))
+
+            def accepted():
+                return replay_statuses(raw, client) == dict.fromkeys(cases, "pass")
+
+            self.assertTrue(accepted())
+            for case in cases:
+                for side in client.SIDES:
+                    modes[case][side]["status"] = difference
+                    self.assertEqual(accepted(), (target, case, side) == ("win-x64", default, "oracle"))
+                    modes[case][side]["status"] = "fail"
+                    self.assertFalse(accepted())
+                    modes[case][side]["status"] = "pass"
+
     def test_shared_builds_require_identical_inputs_and_selected_owner(self):
         from verification_public_c import CLIENTS, recipe, shared_builds
         owners = shared_builds(CLIENTS)
         self.assertEqual(sum(map(len, owners.values())), 8)
+        self.assertNotIn("host.stdio_close", owners)
+        self.assertNotIn("host.stdio_close", shared_builds(["runtime.util_console", "host.stdio_close"]))
         for cid, hosts in owners.items():
             self.assertFalse(shared_builds([cid]))
             for name, (owner, original) in hosts.items():

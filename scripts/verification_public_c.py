@@ -104,7 +104,7 @@ def replay_statuses(raw, client):
             if group["status"] != "pass" or set(group["modes"]) != expected or set(cases) != expected:
                 return {}
             return {name: sides["product"]["status"] for name, sides in group["modes"].items()
-                    if sides["oracle"]["status"] == "pass"}
+                    if client.accepted_status(target, name, "oracle", sides["oracle"]["status"])}
         return {key: item["status"] for key, item in outcomes.items()} if set(outcomes) == expected else {}
     contracts = replay.get("contracts", {})
     if any(result["status"] != "pass" for result in contracts.values()):
@@ -159,8 +159,12 @@ def shared_builds(selected):
     """Prefer a cross-platform owner. Only share complete link recipes in one SDK build."""
     catalog = load_contracts()
     owners, aliases = {}, {}
-    # A multi-host owner can supply both standalone clients without chaining aliases.
-    for cid in sorted(selected, key=lambda k: (-len(catalog[k].targets), -len(recipe(CLIENTS[k]).hosts))):
+    def priority(cid):
+        # The stdio verifier also requires its own per-image symbol logs.
+        # Other multi-host owners can supply standalone clients without chaining aliases.
+        return cid != "host.stdio_close", -len(catalog[cid].targets), -len(recipe(CLIENTS[cid]).hosts)
+
+    for cid in sorted(selected, key=priority):
         spec = recipe(CLIENTS[cid])
         for host in spec.hosts:
             key = spec.link_inputs(host)
