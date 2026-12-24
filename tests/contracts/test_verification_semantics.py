@@ -689,7 +689,7 @@ class VerificationSemanticsContract(unittest.TestCase):
                 self.assertEqual(plan["targets"], load_policies()["qualification_targets"])
                 self.assertTrue(plan["qualification_reasons"])
                 self.assertEqual(plan["workloads"], ["qualification_standard"])
-                self.assertTrue({"guest_payload", "offline_rebuild", "windows_trial"} <= set(plan["artifacts"]))
+                self.assertTrue({"guest_payload", "compiler_cache", "offline_rebuild", "windows_trial"} <= set(plan["artifacts"]))
                 self.assertNotIn("packaging.release_manifest", {c["id"] for c in plan["contracts"]})
                 for row in matrix(plan)["include"]:
                     self.assertTrue({"runtime.lifecycle", "runtime.mixed", "compatibility.host_cycles"} <= set(row["contracts"]))

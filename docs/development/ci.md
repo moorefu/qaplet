@@ -15,7 +15,7 @@
 
 ADR 明确要求对判定器、共享资源所有权、未知影响、ABI 和锁变更升级。工程规则还覆盖 planner、目录、公共头、启动、加载器、QuickJS、Cosmopolitan、补丁及新增的产品输入。禁用 Git 重命名检测以同时查看移出和移入端。缺失差异保守升级，缺失提交、父提交或运行身份阻断。
 
-Ubuntu 只生产一份可分发供件。独立离线任务从锁定输入断网重建。ARM64 启动报告决定补测页大小，64 KiB 系统模拟另用六份按 GitHub 摘要核验的供件，并行执行九组原件后独立回读。连续负载分别要求单进程 1000 和 100。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
+Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行的编译缓存摘要，再按锁复核 QuickJS、工具链和 APE helper 源码，单独准备 Zig，断网重建。缺失或污染的缓存直接拒绝。ARM64 启动报告决定补测页大小，64 KiB 系统模拟另用六份按 GitHub 摘要核验的供件，并行执行九组原件后独立回读。连续负载分别要求单进程 1000 和 100。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
 
 复核同一 run 和 attempt 的 `evidence-bundle-*`，核对 `plan.json` 的 head、commit、tree、inputs 和 plan_id，检查 `gate.json`、`lineage.json`、`failure-inventory.json` 与负向回放。资格还需 `core.json`、`guest.json`、SDK 页报告及 Windows 试运行。按提供方 ID、字节数与 SHA-256 重算各 ZIP。
 
