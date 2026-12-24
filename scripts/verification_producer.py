@@ -148,7 +148,7 @@ def _input_summary(output_dir: Path, plan: dict[str, Any]) -> dict[str, Any]:
     linker_identity = {key: value for key, value in toolchain.items()
                        if "link" in key.lower() or key in {"ld", "lld"}}
     env = _normalized_environment(root)
-    lock_path = root / "toolchains" / "cosmocc.lock.json"
+    lock_path = root / "toolchains" / "qaplet.lock.json"
     return {
         "schema_version": 1,
         "source_tree_digest": _json_digest(plan.get("source", {}).get("tree", "")),
@@ -221,6 +221,7 @@ def build(plan: dict[str, Any], output_dir: Path, files: list[Path] | None = Non
     manifest_body = {"schema_version": 1, "artifact_kind": "portable_supply",
                      "source_commit": plan.get("source", {}).get("commit", os.environ.get("GITHUB_SHA", "")),
                      "source_tree": plan.get("source", {}).get("tree", ""),
+                     "origin": plan.get("source", {}),
                      "plan_id": plan.get("plan_id", ""), "producer": entries,
                      "selected_contracts": [item["id"] for item in plan.get("contracts", [])],
                      "selected_targets": list(plan.get("targets", [])),

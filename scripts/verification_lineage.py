@@ -101,7 +101,7 @@ def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[s
                      "input_digest": value.get("input_digest"),
                      "consumed_inputs": consumed, "checks": checks, "reason": reason})
     optional_apps = {item["id"] for item in plan["contracts"] if not item.get("required", True)
-                     and catalog[item["id"]].test_family == "application_validation"}
+                     and catalog[item["id"]].test_family.startswith("application")}
     missing = sorted(expected - found)
     if missing:
         failures.extend(missing)

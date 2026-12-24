@@ -50,7 +50,7 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertEqual(plan["gate_scope"], "core")
         self.assertEqual(plan["targets"], ["linux-x64"])
         self.assertEqual(plan["verification_level"], "smoke")
-        self.assertNotIn("qualification_gate", plan["pending_requirements"])
+        self.assertIn("qualification_gate", plan["pending_requirements"])
 
     def test_qualification_failures_remain_visible_without_optional_blocking(self):
         plan = build_semantic_plan(self.legacy("full", ["include/qaplet.h"], event="schedule", ref="refs/heads/main"))
@@ -88,7 +88,7 @@ class VerificationSemanticsContract(unittest.TestCase):
                                       input_digest="a" * 64, workload_id=plan["workloads"][0],
                                       artifact_lineage={"source_commit": plan["source"]["commit"],
                                                         "consumed_inputs": [{}]}).to_dict()
-            (root / "fixture.json").write_text(json.dumps(receipt))
+            (root / "fixture.json").write_text(json.dumps(receipt), encoding="utf-8")
             scope = evaluate(plan, root, jobs=jobs)
             self.assertEqual(scope["required_pass"], 1)
             self.assertEqual(scope["required_failures"], [])
@@ -339,13 +339,13 @@ class VerificationSemanticsContract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             p = Path(temp) / "raw.json"
             for rows in ([], [{"case_id": "a", "status": "pass"}] * 2):
-                p.write_text(json.dumps(dict(status="pass", required_cases=["a"], cases=rows)))
+                p.write_text(json.dumps(dict(status="pass", required_cases=["a"], cases=rows)), encoding="utf-8")
                 self.assertEqual(_report_status(p, 0)[0], "fail")
 
             for cases in ({"a": "fail"}, {"b": "pass"}, [{"case_id": "a", "status": "blocked"}]):
-                p.write_text(json.dumps(dict(status="pass", required_cases=["a"], cases=cases)))
+                p.write_text(json.dumps(dict(status="pass", required_cases=["a"], cases=cases)), encoding="utf-8")
                 self.assertEqual(_report_status(p, 0)[0], "fail")
-            p.write_text(json.dumps(dict(status="pass", cases={"a": "pass"})))
+            p.write_text(json.dumps(dict(status="pass", cases={"a": "pass"})), encoding="utf-8")
             self.assertEqual(_report_status(p, 0, "sdk.public_c_json")[0], "fail")
 
     def test_public_subprocesses_keep_order_and_reject_a_second_execution(self):
@@ -367,9 +367,9 @@ class VerificationSemanticsContract(unittest.TestCase):
             rows, hosted = partition(plan)
             canonical = next(row for row in rows if row["target"] == "linux-x64")
             reserved = {item["id"] for item in hosted["contracts"]}
-            self.assertEqual(len(reserved), 8 if event == "schedule" else 7)
+            self.assertEqual(len(reserved), 7 if event == "push" else 8)
             self.assertFalse(reserved.intersection(canonical["contracts"]))
-            self.assertEqual(len(rows), 3 if event == "schedule" else 1)
+            self.assertEqual(len(rows), len(plan["targets"]))
             self.assertEqual(set(canonical["contracts"]) | reserved, set(matrix(plan)["include"][0]["contracts"]))
 
     def failure_decision(self, cid, status, reason, target="linux-x64", scope="core"):
@@ -624,9 +624,10 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertEqual(len(partition(main)[1]["contracts"]), 8)
         for path, target in (("src/platform_win.c", "win-x64"), ("tests/native/page_size.c", "linux-arm64")):
             pr = build_semantic_plan(self.legacy("fast", [path], event="pull_request"))
-            self.assertEqual(pr["targets"], ["linux-x64", target])
+            self.assertIn(target, pr["targets"])
+            self.assertEqual(pr["gate_scope"], "qualification")
         def owner(selection, *, workflow, covers, retry_empty):
-            self.assertFalse(retry_empty)
+            self.assertTrue(retry_empty)
             self.assertEqual(workflow, "ci.yml")
             self.assertFalse(covers(dict(request, event="pull_request", changed_paths=["docs/a.md"])))
             return "42" if covers(dict(request, event="pull_request")) else ""
@@ -641,9 +642,40 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertEqual(workflows[0]["on"]["push"]["tags"][1:],
                          ["!" + t for t in workflows[1]["on"]["push"]["tags"]])
 
+    def test_qualification_cannot_be_demoted_by_feedback(self):
+        for path in ("scripts/verification_evidence.py", "scripts/verification_plan.py", "scripts/catalog/contracts.json",
+                     "include/qaplet.h", "src/runtime.c", "src/node_resources.c", "patches/quickjs.patch",
+                     "toolchains/qaplet.lock.json", "scripts/ape_helpers.py", "third_party/cosmopolitan", "unknown", None):
+            with self.subTest(path=path):
+                change = self.legacy("fast", [path, "docs/a.md"] if path else [], event="pull_request")
+                plan = build_semantic_plan(change)
+                self.assertEqual(plan["targets"], load_policies()["qualification_targets"])
+                self.assertTrue(plan["qualification_reasons"])
+                self.assertEqual(plan["workloads"], ["qualification_standard"])
+                self.assertTrue({"guest_payload", "offline_rebuild", "windows_trial"} <= set(plan["artifacts"]))
+                self.assertNotIn("packaging.release_manifest", {c["id"] for c in plan["contracts"]})
+                for row in matrix(plan)["include"]:
+                    self.assertTrue({"runtime.lifecycle", "runtime.mixed"} <= set(row["contracts"]))
+        request = self.legacy("fast", ["src/node_events.js"], event="pull_request")
+        for delta in ({"deleted_paths": ["src/former.js"]}, {"diff_complete": False}):
+            self.assertEqual(build_semantic_plan(dict(request, **delta))["gate_scope"], "qualification")
+
+    def test_admission_rejects_skips_cancellation_and_wrong_plan(self):
+        plan = build_semantic_plan(self.legacy("fast", ["docs/guides/a.md"], event="pull_request"))
+        plan["source"]["run_id"] = "123"
+        jobs = {key: {"result": "skipped"} for key in ("producer", "consumers", "linux-core")}
+        jobs.update(plan={"result": "success", "outputs": {"plan_id": plan["plan_id"]}}, contracts={"result": "success"})
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(evaluate(plan, Path(folder), jobs=jobs)["status"], "pass")
+            for status in ("cancelled", "skipped"):
+                rejected = dict(jobs, contracts={"result": status})
+                self.assertEqual(evaluate(plan, Path(folder), jobs=rejected)["status"], "fail")
+            jobs["plan"]["outputs"]["plan_id"] = "other"
+            self.assertEqual(evaluate(plan, Path(folder), jobs=jobs)["status"], "fail")
+
     def test_node_comparison_is_scoped_to_affected_api(self):
         from verification_model import VerificationPlan
-        request = self.legacy("fast", ["src/node_package.c", "src/cjs.c"], event="pull_request")
+        request = self.legacy("fast", ["src/node_package_resolver.c", "src/cjs.c"], event="pull_request")
         plan = build_semantic_plan(request)
         self.assertEqual(VerificationPlan.from_dict(plan).to_dict()["contracts"], plan["contracts"])
         selected = {item["id"]: item for item in plan["contracts"]}

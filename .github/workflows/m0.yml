@@ -1041,6 +1041,7 @@
       "uses": "./.github/workflows/m3-acceptance.yml"
     },
     "build": {
+      "name": "Historical replay gate",
       "needs": [
         "m3",
         "tier-plan",

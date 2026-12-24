@@ -62,6 +62,8 @@ def load_contracts() -> dict[str, ContractSpec]:
         drivers.add(driver)
         script = "scripts/verification_public_c.py"
         targets = {"linux-x64": "canonical"}
+        if driver in ("lifecycle", "mixed"):
+            targets.update(dict.fromkeys(("linux-arm64", "darwin-arm64", "darwin-x64"), "differential"))
         if "endurance" in item["inputs"] or "cycle_fixture" in item["inputs"]:
             targets["win-x64"] = "differential"
         rows.append(ContractSpec.from_dict(dict(

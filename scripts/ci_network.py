@@ -110,11 +110,11 @@ def inventory():
             if p.is_file() and p != KIT / 'manifest.json'}
 
 
-def build():
+def build(*, shared=None):
     cache = Path(workspace(ROOT)['cache_root'])
     acquire(cache)
     KIT.mkdir(parents=True)
-    scratch = ROOT / 'out/network-build'
+    scratch = ROOT / 'out/network-trial-build'
     scratch.mkdir()
     sdk = ROOT / 'out/m3-ci/supply/sdk/artifacts/sdk'
     require(json.loads((sdk / 'manifest.json').read_bytes())['source_commit'] == identity()['commit'],
@@ -124,8 +124,11 @@ def build():
     for profile in PROFILES:
         work = scratch / profile
         optional = ['--installer'] if profile == 'combined' else []
-        run(sys.executable, 'scripts/qjb_preview.py', 'build', '--m4-provider', *optional,
-            '--check-builtins', '-o', work, timeout=1100)
+        if shared and profile == 'network':
+            work = shared
+        else:
+            run(sys.executable, 'scripts/qjb_preview.py', 'build', '--m4-provider', *optional,
+                '--check-builtins', '-o', work, timeout=1100)
         dest = KIT / profile
         dest.mkdir()
         for name in ('qaplet-one.com', 'tls-client.com', 'app-host.com', 'matrix.json'):
@@ -331,6 +334,16 @@ def test():
                                       trial=trial_digest(host, digest), examples=output))
 
 
+def run_windows_trial():
+    digest = check_supply()
+    require(platform.system() == 'Windows' and platform.machine().lower() in ('x86_64', 'amd64'),
+            'Expected Windows x64 trial')
+    target = RESULTS / 'win-x64/offline.json'
+    target.parent.mkdir(parents=True)
+    windows_trial(target)
+    trial_digest('win-x64', digest)
+
+
 def check_windows(data, digest):
     current = identity()
     require({k: v for k, v in data.items() if k != 'trials'} ==
@@ -388,13 +401,15 @@ HOST_CASES = {
 }
 
 
-def build_profile(supply):
+def build_profile(supply, *, qualification=False):
     """Build the standalone network profile once. Keep installer trials in qualification."""
     cache = Path(workspace(ROOT)['cache_root'])
     acquire(cache, installer=False)
     work = supply.parent / 'network-build'
     run(sys.executable, 'scripts/qjb_preview.py', 'build', '--m4-provider',
         '--check-builtins', '-o', work, timeout=1100)
+    if qualification:
+        build(shared=work)
     profile = supply / 'network'
     (profile / 'probes').mkdir(parents=True)
     for name in ('qaplet-one.com', 'tls-client.com', 'matrix.json',
@@ -490,4 +505,4 @@ def run_profile(supply, target, report):
 if __name__ == '__main__':
     if sys.argv[1] == 'run-profile':
         sys.exit(run_profile(Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4])))
-    {'build': build, 'test': test, 'verify': verify}[sys.argv[1]]()
+    {'build': build, 'test': test, 'verify': verify, 'windows-trial': run_windows_trial}[sys.argv[1]]()

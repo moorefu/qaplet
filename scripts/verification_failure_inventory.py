@@ -63,7 +63,7 @@ def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_r
         actual_receipt = str(raw_path) if raw else None
         expected_receipt = str(raw_path)
         hosted = target == "linux-x64" and contract_id in hosted_ids
-        artifact_input = ("linux-core-" if hosted else f"verification-results-{target}-") + source_commit
+        artifact_input = ("linux-core-" if hosted else f"verification-results-{target}-") + source_commit + ("-" + plan["source"]["attempt"] if "attempt" in plan["source"] else "")
         record_id = f"failure-{index:02d}-{target}-{contract_id.replace('.', '-') }"
         records.append({
             "failure_id": record_id,

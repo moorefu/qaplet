@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -62,7 +63,7 @@ def _manifest_lineage(manifest: str) -> dict[str, Any]:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return lineage
-    for key in ("manifest_sha256", "source_commit", "source_tree", "plan_id", "artifact_kind"):
+    for key in ("manifest_sha256", "source_commit", "source_tree", "plan_id", "artifact_kind", "origin"):
         if key in value:
             lineage[key] = value[key]
     identity = _file_identity(path)
@@ -117,6 +118,9 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
     artifact_dir = _path(context.get("artifact_dir", config.get("artifact_dir")), supply)
     loader_dir = _path(context.get("loader_dir", config.get("loader_dir")), supply)
     report = results_dir / "_executions" / (contract_id.replace(".", "_") + ".json")
+    if context.get("full_native") and contract_id in ("runtime.startup", "host.native_io"):
+        role = "startup" if contract_id == "runtime.startup" else "io"
+        report = report.parent / role / (role + ".json")
     output_dir = results_dir / "_executions" / (contract_id.replace(".", "_") + "-output")
     expected_os, expected_arch = _expected_host(target)
     command = [sys.executable, str(ROOT / script), operation]
@@ -187,7 +191,7 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
         command += ["--expected-os", expected_os, "--expected-arch", expected_arch,
                     "--runner-label", str(context.get("runner_label", "semantic-runner")),
                     "--report", str(report)]
-        if contract_id == "sdk.public_abi" and (target != "linux-x64" or
+        if contract_id == "sdk.public_abi" and not context.get("full_native") and (target != "linux-x64" or
                                              context.get("workload_id") == "feedback_short"):
             command.append("--native-smoke")
         if script in {"scripts/sdk.py", "scripts/m2_process.py", "scripts/m2_stdio.py"}:
@@ -266,7 +270,7 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
     if missing:
         return "blocked", "required producer input is missing: " + ", ".join(missing), tuple(command), metadata["input_digest"], metadata["manifest"], {}
     public_c = contract.compatibility["script"] == "scripts/verification_public_c.py"
-    if public_c or "network_profile" in contract.inputs:
+    if "run_id" in metadata["manifest"].get("origin", {}) or public_c or "network_profile" in contract.inputs:
         from verification_lineage import verify_manifest_inputs
         try:
             verify_manifest_inputs(Path(producer_manifest), metadata["canonical_inputs"], context["source_commit"],
@@ -285,9 +289,15 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
     lineage = dict(metadata["manifest"])
     lineage["consumed_inputs"] = metadata["canonical_inputs"]
     if report.is_file():
+        if context.get("full_native") and contract_id in ("runtime.startup", "host.native_io"):
+            shutil.copyfile(report, results_dir / "_executions" / (contract_id.replace(".", "_") + ".json"))
         lineage["raw_report"] = _canonical_identity(_file_identity(report), results_dir)
     if public_c and not cases and status == "pass":
         status, reason = "fail", "public C executor supplied no replay"
+    if metadata["manifest"].get("origin", {}).get("run_id"):
+        lineage["execution"] = {key: os.environ.get(name) for key, name in (
+            ("commit", "GITHUB_SHA"), ("run_id", "GITHUB_RUN_ID"),
+            ("attempt", "GITHUB_RUN_ATTEMPT"), ("repository", "GITHUB_REPOSITORY"))}
     if completed.stdout:
         report.with_name(report.stem + ".stdout.log").write_text(completed.stdout, encoding="utf-8")
     if completed.stderr:
@@ -307,7 +317,7 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
     context = dict(context or {})
     if plan_path:
         context["plan_path"] = str(plan_path)
-    context.update(workload_id=workload_id, source_commit=str(plan.get("source", {}).get("commit", "")), plan_id=plan.get("plan_id"))
+    context.update(full_native="guest_payload" in plan.get("artifacts", []), workload_id=workload_id, source_commit=str(plan.get("source", {}).get("commit", "")), plan_id=plan.get("plan_id"))
     if len(set(contract_ids)) != len(contract_ids) or not set(contract_ids) <= {item["id"] for item in plan["contracts"]}:
         raise ValueError("execution requires unique selected contracts")
     if not plan.get("execution_mode") or len(plan["workloads"]) != 1:

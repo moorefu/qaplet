@@ -14,6 +14,7 @@ from typing import Any, Mapping
 
 from verification_catalog import find_contract, load_contracts, load_policies, load_targets
 from verification_lineage import _sha256, verify_manifest_inputs
+from verification_plan import selected_target, matrix
 from verification_model import SCHEMA_VERSION, receipt_from_dict
 from verification_runner import input_digest_for, _report_status
 
@@ -101,6 +102,15 @@ def _problem(plan, contract, target, receipt, manifest, directory):
         if receipt.get("execution_mode") != plan["execution_mode"]:
             return "execution mode differs from plan"
         try:
+            if plan["source"].get("run_id"):
+                if lineage["origin"] != plan["source"] or lineage["execution"] != {
+                        key: plan["source"][key] for key in ("run_id", "attempt", "commit", "repository")}:
+                    return "wrong execution origin"
+                from verification_runner import _expected_host
+                actual = receipt["host"]
+                arch = actual["arch"].lower()
+                if (actual["os"], {"amd64": "x86_64", "arm64": "aarch64"}.get(arch, arch)) != _expected_host(target):
+                    return "wrong measured execution host"
             signature = verify_manifest_inputs(manifest, lineage["consumed_inputs"], receipt["source_commit"], plan["plan_id"])
             if (lineage["manifest_sha256"] != signature or lineage["manifest_file"]["sha256"] != _sha256(manifest)
                     or lineage["plan_id"] != plan["plan_id"]):
@@ -114,6 +124,21 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             status, _, cases = _report_status(raw_path, 0, contract.id)
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"
+            if contract.id == "planner.plan_generation" and plan["source"].get("run_id") and json.loads(raw_path.read_bytes()) != matrix(plan):
+                return "executed matrix differs from selection"
+            if contract.id in ("runtime.lifecycle", "runtime.mixed") and "guest_payload" in plan.get("artifacts", ()):
+                raw = json.loads(raw_path.read_bytes())
+                verified = raw_path.with_suffix("") / "verified.json"
+                run = verified.parent / "run/report.json"
+                check = json.loads(verified.read_bytes())
+                mode = contract.id.split(".")[1]
+                count = {"mixed": 100, "lifecycle": 1000}[mode]
+                if (len(raw["invocations"]) != 2 or any(row["exit_code"] for row in raw["invocations"])
+                        or raw["result"]["sha256"] != _sha256(verified) or check["run"]["sha256"] != _sha256(run)
+                        or json.loads(run.read_bytes())["requested"] != count
+                        or (check["source"], check["scope"], check["count"], check["mode"], check["status"]) !=
+                           (plan["source"]["commit"], "platform", count, mode, "pass")):
+                    return "continuous workload or replay identity differs"
             if "sdk_replay" in contract.capabilities:
                 from verification_public_c import HANDOFF, replay_cases
                 from verification_runner import _expected_host
@@ -145,7 +170,7 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                 from sdk import NATIVE_SMOKE
                 from sdk_matrix import catalog
                 host = json.loads(raw_path.read_bytes())["host"]
-                expected = ({row[0] for row in catalog(host)} if target == "linux-x64" and receipt["workload_id"] != "feedback_short" else
+                expected = ({row[0] for row in catalog(host)} if (target == "linux-x64" and receipt["workload_id"] != "feedback_short") or "guest_payload" in plan.get("artifacts", ()) else
                             {"qaplet-host." + suffix for suffix in NATIVE_SMOKE})
                 if set(cases) != expected:
                     return "incomplete SDK case inventory"
@@ -217,6 +242,29 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
             failures.append(dict(decision, classification=classification, blocking=required, reason=reason,
                                  classification_reason=reason))
 
+    full = "guest_payload" in plan.get("artifacts", ())
+    if jobs is not None and plan["source"].get("run_id"):
+        try:
+            from verification_lineage import _digest
+            source = plan["source"]
+            if (source["event"] == "pull_request" and plan.get("qualification_reasons") and not full):
+                raise ValueError("risk requires qualification")
+            if full and (set(plan["targets"]) != set(policies["qualification_targets"]) or
+                         plan["workloads"] != (["release_smoke"] if current == "release" else ["qualification_standard"])):
+                raise ValueError("incomplete qualification matrix or workload")
+            if jobs["plan"]["outputs"]["plan_id"] != plan["plan_id"]:
+                raise ValueError("job plan identity differs")
+            if not docs:
+                data = json.loads(manifest.read_bytes())
+                if (data.pop("manifest_sha256") != _digest(data) or data["origin"] != source
+                        or data["plan_id"] != plan["plan_id"] or data["source_tree"] != source["tree"]
+                        or data["source_commit"] != source["commit"] or data["selected_targets"] != plan["targets"]
+                        or data["selected_contracts"] != [item["id"] for item in plan["contracts"]]
+                        or data["workloads"] != plan["workloads"] or data["input_summary"]["toolchain_lock_digest"] != source["inputs"]
+                        or _sha256(manifest) != jobs["producer"]["outputs"]["manifest"]):
+                    raise ValueError("producer origin or selected inputs differ")
+        except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
+            record("origin", "workflow", "fail", "core", True, "workflow_orchestration_failure", str(error))
     if not docs:
         for value in _read_json_files(results_dir):
             if value.get("schema_version") == 1:
@@ -235,7 +283,7 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
     for name in sorted((set(selections) - contracts.keys()) | (set(plan["targets"]) - targets.keys())):
         record(name, "workflow", "unknown", "core", True, "unknown", "unknown contract or target")
     pairs = {(cid, t) for cid in selections if cid in contracts and not docs
-             for t in plan["targets"] if t in targets and contracts[cid].applicability(t)}
+             for t in plan["targets"] if t in targets and selected_target(plan, contracts[cid], t)}
     if not docs:
         for cid in sorted(set(selections).intersection(contracts) - {name for name, _ in pairs}):
             record(cid, "workflow", "not_run", "core", True, "workflow_orchestration_failure",
@@ -245,6 +293,9 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
     for cid, target in sorted(pairs):
         contract = contracts[cid]
         scope = _scope(contract, target, policies, targets, current)
+        if scope == "platform_optional" and (full or target in policies["integration_targets"] and (plan["delivery_intent"] == "integration" or
+                                             plan["source"].get("event") in ("pull_request", "schedule"))):
+            scope = "qualification" if full else "core"
         required = scope in active and (selections[cid] or scope == "core")
         if scope == "release" and current == "release":
             required = True
@@ -275,6 +326,11 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
             record(cid, target, status, scope, required, kind, reason or "receipt did not pass")
 
     if jobs is not None:
+        if full:
+            from verification_qualification import readback
+            for cid, target, reason in readback(plan, results_dir.parent, jobs):
+                record(cid, target, "fail" if reason else "pass", "qualification", True,
+                       "qualification_failure" if reason else "", reason)
         for name in ("plan", "contracts", "producer", "consumers", "linux-core"):
             expected = "skipped" if docs and name not in ("plan", "contracts") else "success"
             actual = jobs.get(name, {}).get("result")
@@ -294,7 +350,7 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
     required_failures = [item for item in failures if item["blocking"]]
     required = [item for item in decisions if item["required"]]
     status = "fail" if required_failures else "pass"
-    return dict(schema_version=SCHEMA_VERSION, plan_id=plan.get("plan_id"), status=status,
+    return dict(schema_version=SCHEMA_VERSION, plan_id=plan.get("plan_id"), source=plan["source"], status=status,
                 conclusion=("verification_gate_failed" if required_failures else
                             "no_product_execution_selected" if docs else "verification_gate"),
                 gate_scope=current, active_scopes=sorted(active), verification_level=plan["verification_level"],
@@ -326,6 +382,8 @@ def main() -> int:
             with args.plan.open(encoding="utf-8") as stream:
                 plan = json.load(stream)
             jobs = json.loads(os.environ["CI_JOB_RESULTS"]) if args.workflow else None
+            if args.workflow and os.environ.get("PLAN_RECOMPUTED") != "success":
+                jobs["plan"]["result"] = "inconsistent"
             result = evaluate(plan, args.results, args.producer_manifest, jobs)
         else:
             if not args.results:

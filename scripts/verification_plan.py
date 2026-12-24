@@ -12,7 +12,6 @@ import hashlib
 import json
 import os
 import subprocess
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -68,10 +67,6 @@ def _intent_and_level(tier: str, event: str, ref: str) -> tuple[str, str, str, s
         return "release_candidate", "release", "assemble", "release_gate"
     if event == "schedule":
         return "qualification", "qualification", "consume", "qualification_gate"
-    # Ordinary pushes and pull requests use the supported Core feedback scope.
-    # The legacy risk tier remains available in the compatibility plan, while
-    # Qualification is reserved for schedule, release tags, and explicit
-    # workflow-dispatch requests.
     if event in {"push", "pull_request"}:
         return "developer_feedback", "smoke", "consume", "feedback"
     values = {
@@ -114,13 +109,52 @@ def _selected_contracts(paths: list[str], intent: str, level: str, *, narrow=Fal
                    and (level != "smoke" or ("linux-x64" in c.targets and not {"oracle", "npm"}.intersection(c.inputs))))
         ids.extend(policies["release_required_contracts"])
     if level in {"qualification", "release"}:
-        ids = [contract_id for contract_id in contracts if contract_id not in {"evidence.aggregation", "qualification.soak"}]
+        ids = [contract_id for contract_id in contracts if contract_id not in {"evidence.aggregation", "qualification.soak"}
+               and (level == "release" or contracts[contract_id].kind != "release")]
     selected = []
     for contract_id in dict.fromkeys(ids):
         if contract_id not in contracts:
             raise ValueError("planner selected unknown contract: " + contract_id)
-        selected.append(ContractSelection(contract_id, True, "selected by semantic scope"))
+        selected.append(ContractSelection(contract_id, not contract_id.startswith("application."), "selected by semantic scope"))
     return tuple(selected)
+
+
+def qualification_reasons(change):
+    """Use the reviewed impact rules even when the requested feedback tier is fast."""
+    from ci_tiers import classify
+    paths = list(change.get("changed_paths", ()))
+    rank, _, reasons, _, _ = classify(change.get("sensitive_paths", paths))
+    risks = set(reasons if rank == 3 else ())
+    if not paths or change.get("diff_complete") is False or change.get("diff_base") == "0" * 40:
+        risks.add("unknown impact")
+    if change.get("deleted_paths") or set(change.get("added_paths", ())).intersection(
+            change.get("sensitive_paths", paths)):
+        risks.add("deletion, move, type change or new input")
+    if change.get("admission_tier") == "full":
+        risks.update(change.get("risk_reasons") or ["full replay requested"])
+    if any(path.startswith(("src/node_resources", "src/runtime_internal", "src/loop.", "src/work.",
+                            "src/io.", "src/process.", "src/values.", "src/execution.", "src/runtime.",
+                            "src/ape", "src/startup", "src/ownership", "scripts/verification_", "scripts/catalog/"))
+           for path in paths):
+        risks.add("verifier, startup or shared resource ownership")
+    return sorted(risks)
+
+
+def source_identity(change):
+    commit = change.get("commit") or os.environ.get("GITHUB_SHA") or _git("rev-parse", "HEAD")
+    context = change.get("run_context", {})
+    source = dict(commit=commit, tree=context.get("tree") or _git("rev-parse", "HEAD^{tree}"),
+                  event=change.get("event", ""), ref=change.get("ref", ""),
+                  base=change.get("diff_base") or "", head=change.get("event_inputs", {}).get(
+                      "pull_request", {}).get("head", {}).get("sha", commit),
+                  inputs=hashlib.sha256((ROOT / "toolchains/qaplet.lock.json").read_bytes()).hexdigest(),
+                  workflow=hashlib.sha256((ROOT / ".github/workflows/ci.yml").read_bytes()).hexdigest(),
+                  event_plan=change.get("plan_id", ""))
+    for key, variable in (("run_id", "GITHUB_RUN_ID"), ("attempt", "GITHUB_RUN_ATTEMPT"),
+                          ("repository", "GITHUB_REPOSITORY")):
+        if context.get(variable):
+            source[key] = context[variable]
+    return source
 
 
 def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
@@ -144,7 +178,11 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     default = legacy.get("event_inputs", {}).get("repository", {}).get("default_branch")
     if event == "push" and default and ref == "refs/heads/" + default and scopes != ("docs",):
         intent, level, execution_mode, evidence_policy = "integration", "targeted", "consume", "integration_gate"
-    narrow = (event == "push" and level == "smoke" and _runtime_change(paths)
+    risks = qualification_reasons(legacy) if event == "pull_request" or (
+        event == "push" and ref.startswith("refs/heads/")) else []
+    if event == "pull_request" and risks:
+        intent, level, execution_mode, evidence_policy = "qualification", "qualification", "consume", "qualification_gate"
+    narrow = (event in {"push", "pull_request"} and level == "smoke" and _runtime_change(paths)
               and not legacy.get("deleted_paths") and not legacy.get("added_paths"))
     contracts = _selected_contracts(paths, intent, level, narrow=narrow)
     if event == "pull_request" and level == "smoke":
@@ -188,31 +226,32 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         artifacts.append("host_probes")
     if any(item.id == "network.loopback" for item in contracts):
         artifacts.append("network_profile")
-    if level in {"qualification", "release"} and execution_mode != "endurance":
-        artifacts += ["guest_payload", "evidence_bundle"]
+    if level in {"qualification", "release"} and execution_mode != "endurance" and event != "schedule":
+        artifacts += ["guest_payload", "offline_rebuild", "windows_trial", "evidence_bundle"]
     if intent in {"release_candidate", "publish"}:
         artifacts += ["release_candidate"]
     pending = []
-    if evidence_policy in {"integration_gate", "qualification_gate"}:
+    if evidence_policy == "integration_gate" or event == "schedule" or (event == "push" and risks):
         pending.append("qualification_gate")
     if evidence_policy == "release_gate":
         pending.append("publish_gate")
-    source = {"commit": legacy.get("commit") or os.environ.get("GITHUB_SHA") or _git("rev-parse", "HEAD"),
-              "tree": _git("rev-parse", "HEAD^{tree}")}
-    if os.environ.get("GITHUB_RUN_ID"):
-        source["run_id"] = os.environ["GITHUB_RUN_ID"]
+    source = source_identity(legacy)
+    if event == "schedule":
+        evidence_policy = "scheduled_observation"
     gate_scope = "core" if intent in {"developer_feedback", "integration"} else (
         "release" if intent in {"release_candidate", "publish"} else "qualification")
     body = {"schema_version": SCHEMA_VERSION, "source": source, "change_scope": list(scopes),
             "delivery_intent": intent, "verification_level": level, "execution_mode": execution_mode,
             "contracts": [item.to_dict() for item in contracts], "targets": list(targets),
             "workloads": [workload], "artifacts": artifacts, "pending_requirements": pending,
-            "execution_status": "planned", "release_ready": False, "gate_scope": gate_scope}
+            "execution_status": "planned", "release_ready": False, "gate_scope": gate_scope,
+            "qualification_reasons": risks}
     plan_id = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     result = VerificationPlan(SCHEMA_VERSION, plan_id, source, scopes, intent, level, execution_mode,
                               contracts, targets, (workload,), tuple(artifacts), tuple(pending), "planned", False,
                               {"legacy_tier": tier, "evidence_policy": evidence_policy}).to_dict()
     result["gate_scope"] = gate_scope
+    result["qualification_reasons"] = risks
     return result
 
 
@@ -229,6 +268,12 @@ def enrich_legacy_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
+def selected_target(plan, contract, target):
+    if contract.id in ("runtime.lifecycle", "runtime.mixed") and target not in ("linux-x64", "win-x64"):
+        return "guest_payload" in plan["artifacts"]
+    return contract.applicability(target) is not None
+
+
 def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
     targets = load_targets()
     contracts = load_contracts()
@@ -239,7 +284,7 @@ def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
         applicable = []
         for selection in plan.get("contracts", []):
             contract = contracts.get(selection["id"] if isinstance(selection, Mapping) else selection.id)
-            if contract and contract.applicability(target_id) is not None:
+            if contract and selected_target(plan, contract, target_id):
                 applicable.append(contract.id)
         rows.append({"target": target_id, "runner": RUNNERS[target_id], "contracts": applicable,
                      "workloads": list(plan.get("workloads", []))})
@@ -260,6 +305,9 @@ def partition(plan):
     if len(hosted) != len(hosted_ids) or not set(hosted_ids) <= set(canonical["contracts"]):
         raise ValueError("incomplete hosted contract selection")
     canonical["contracts"] = [cid for cid in canonical["contracts"] if cid not in hosted_ids]
+    if "guest_payload" in plan["artifacts"]:
+        arm, = [row for row in rows if row["target"] == "linux-arm64"]
+        arm["contracts"].remove("runtime.startup")  # Independent native page measurement.
     return [row for row in rows if row["contracts"]], dict(plan, contracts=hosted, targets=["linux-x64"])
 
 
@@ -279,10 +327,10 @@ def feedback_owner(legacy, plan):
             return False
         other = build_semantic_plan(candidate)
         pairs = {(row["target"], cid) for row in matrix(other)["include"] for cid in row["contracts"]}
-        return plan["workloads"] == other["workloads"] and selected <= pairs
+        return (plan["workloads"] == other["workloads"] or "guest_payload" in other["artifacts"]) and selected <= pairs
 
     return push_feedback_owner(legacy, workflow="ci.yml", covers=covers,
-                               retry_empty="compiler_cache" in plan["artifacts"])
+                               retry_empty=bool(plan["artifacts"]))
 
 
 def main() -> int:

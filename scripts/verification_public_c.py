@@ -184,7 +184,17 @@ def build(plan, supply):
                    sdk=sdk["sdk"]["sha256"], supplier=identity(supply / "sdk/build.json"),
                    archive=require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", sdk["package"]),
                    primary_artifacts=[identity(supply / CLI)], replay={})
-    write_json(supply / HANDOFF, handoff)
+    full = "guest_payload" in plan["artifacts"]
+    if full:
+        from m3_ci import seal
+        # Historical readers bind this original path and the official ARM loader.
+        (supply / "startup").mkdir()
+        shutil.copyfile(supply / "core/build-info.json", supply / "startup/build-info.json")
+        seal(SimpleNamespace(supply=supply, commit=commit))
+        handoff = read_json(supply / "lineage.json")
+        shutil.copyfile(supply / "lineage.json", supply / HANDOFF)
+    else:
+        write_json(supply / HANDOFF, handoff)
     selected = [item["id"] for item in plan["contracts"] if item["id"] in CLIENTS]
     if len(set(selected)) != len(selected):
         raise ValueError("duplicate public consumer")
@@ -200,15 +210,19 @@ def build(plan, supply):
                         "--report", supply / "m2-cycles/build.json"], check=True)
     if "typescript" in dependencies:
         types = SDK_CLIENTS["sdk.type_declarations"]
-        cache = ROOT / ".cache/typescript"
+        cache = ROOT / (".cache/typescript-m3" if full else ".cache/typescript")
         if types.acquire(SimpleNamespace(output=supply / "typescript", cache=cache, fetch=True)):
             raise ValueError("Pinned TypeScript compiler unavailable")
         shutil.copy2(cache / types.ARCHIVE, supply / "typescript" / types.ARCHIVE)
     if "oracle" in dependencies:
         cache = ROOT / ".cache/node-oracle/v24.21.0"
-        receipt = supply / "oracle"
-        if oracle_inputs(SimpleNamespace(output=receipt, cache=cache, fetch=True, targets=["linux-x64"])):
+        receipt = supply.parent / "oracle" if full else supply / "oracle"
+        if oracle_inputs(SimpleNamespace(output=receipt, cache=cache, fetch=True,
+                                         targets=plan["targets"] if full else ["linux-x64"])):
             raise ValueError("Signed Node comparison input unavailable")
+        if full:
+            shutil.copytree(receipt, supply / "oracle")
+            receipt = supply / "oracle"
         (receipt / "cache").mkdir()
         archive = read_json(ORACLE_LOCK)["targets"]["linux-x64"]["archive"]
         for name in (archive, "SHASUMS256.txt", "SHASUMS256.txt.sig"):
@@ -218,9 +232,14 @@ def build(plan, supply):
         subprocess.run([sys.executable, "scripts/npm_inputs.py", "fetch", "--cache", str(npm),
                         "--report", str(supply / "npm-acquisition.json")], check=True)
         shutil.copytree(npm, supply / "npm")
+    if full:
+        for name, original in (("npm", "npm-acquisition.json"), ("typescript", "typescript/acquisition.json")):
+            destination = supply.parent / name
+            destination.mkdir()
+            shutil.copyfile(supply / original, destination / "acquisition.json")
     if "network_profile" in dependencies:
         from ci_network import build_profile
-        build_profile(supply)
+        build_profile(supply, qualification=full)
     ref = identity(supply / HANDOFF)
     aliases = shared_builds(selected)
     native = sdk["native_toolchain"]
@@ -403,7 +422,7 @@ def transport_paths(plan, supply):
     if len(names) == 1:
         names.clear()
     paths = [(supply / name).as_posix() for name in sorted(names)]
-    shared = [supply.as_posix() + "/", "!" + (supply / "verification-cache.tar.gz").as_posix()]
+    shared = [supply.as_posix() + "/", "!" + (supply / "verification-cache.tar.zst").as_posix()]
     return {"canonical": paths, "shared": [*shared, *("!" + path for path in paths)]}
 
 

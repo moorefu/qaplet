@@ -856,14 +856,14 @@ def check_tier_transport(workflow):
         require(jobs.get(name) == call, "Missing or misrouted support checks: " + name)
     gate = jobs["build"]
     require(gate.get("if") == "${{ always() }}" and gate.get("runs-on") == "ubuntu-24.04" and
-            set(gate.get("needs", [])) == (required - {"build"}) | {"m3"} | set(SUPPORT_JOBS) and "name" not in gate and
+            set(gate.get("needs", [])) == (required - {"build"}) | {"m3"} | set(SUPPORT_JOBS) and gate.get("name") == "Historical replay gate" and
             any(step.get("uses", "").startswith("actions/checkout@") and step.get("with", {}).get("fetch-depth") == 0
                 for step in gate["steps"]) and
             [step.get("run") for step in gate["steps"] if "run" in step] ==
             ["python scripts/ci_tiers.py gate --report out/required-gate/result.json"] and
             [step.get("env") for step in gate["steps"] if "run" in step] == [{"CI_JOB_RESULTS": "${{ toJSON(needs) }}", "GITHUB_TOKEN": "${{ github.token }}"}] and
             all("if" not in step for step in gate["steps"] if "run" in step),
-            "Existing build required check must always propagate every selected product failure on Ubuntu")
+            "Historical gate must propagate all selected failures without claiming PR admission")
     require(jobs["portable-build"].get("needs") == "tier-plan" and jobs["portable-build"].get("if") == "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}", "Only Cross/Full require the complete portable supplier")
     require(jobs["fast"].get("if") == "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_fast == 'true' }}" and
             jobs["fast"].get("needs") == "tier-plan" and jobs["fast"].get("runs-on") == "ubuntu-24.04", "Fast requires its real Ubuntu product job")
@@ -1141,7 +1141,7 @@ def push_feedback_owner(selection, expected=None, observation=None, *, workflow=
     default = selection["event_inputs"].get("repository", {}).get("default_branch")
     sha, ref = selection["commit"], selection["ref"]
     if not (selection["event"] == "push" and selection["stage"] == "development"
-            and (covers or selection["run_fast"]) and not selection["deleted_paths"] and default and ref.startswith("refs/heads/")
+            and (covers or selection["run_fast"]) and (covers or not selection["deleted_paths"]) and default and ref.startswith("refs/heads/")
             and ref != "refs/heads/" + default and sha and sha == selection["event_inputs"].get("after")
             and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "push"
             and os.environ.get("GITHUB_SHA") == sha and os.environ.get("GITHUB_REF") == ref):

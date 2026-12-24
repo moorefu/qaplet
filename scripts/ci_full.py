@@ -200,6 +200,9 @@ def collect_actions(output, commit):
         name = artifact["name"]
         if not name.endswith("-" + commit) or not name.startswith(("m0-build-", "m0-offline-", "m0-startup-", "m0-io-", "m0-page-gap-", "m0-pages64k-native-")) or name.startswith("m0-startup-matrix-"):
             continue
+        if os.environ.get("GITHUB_WORKFLOW") == "Semantic verification":
+            require(name.endswith("-" + os.environ["GITHUB_RUN_ATTEMPT"] + "-" + commit),
+                    "Core transport from another attempt")
         require(not artifact["expired"] and artifact["workflow_run"]["head_sha"] == run_commit and
                 str(artifact["workflow_run"]["id"]) == run_id, "Required artifact expired or wrong workflow commit/run")
         digest = artifact.get("digest", "")
