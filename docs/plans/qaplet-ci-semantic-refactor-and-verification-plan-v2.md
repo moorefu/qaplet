@@ -1151,6 +1151,8 @@ python scripts/verification_receipt_compare.py --left "$W/results/linux-x64" --r
 
 开发流水线的作业名为 plan、contracts、producer、linux-core、consumers 与 core-evidence-gate。三平台时 consumers 展开为三行。没有 paths 级过滤。只在同仓、同 SHA 的 PR 确实存在 CI 运行，且差异、目标、合同和工作负载覆盖 Push 时，才将分支 Push 限定为计划记录。无法核实时保留正常反馈。PR 验证实际合并提交，门禁重新计算事件计划。定时、Integration 和普通开发事件均不申请 macOS，未选择 Darwin 时不获取 Zig。
 
+[首次分支 Push](https://github.com/moorefu/qaplet/actions/runs/51479297259) 的计划查询早于[草稿 PR](https://github.com/moorefu/qaplet/actions/runs/51479335271) 创建 6 秒，两边各启动了一个 producer。需要编译器缓存的分支反馈首次查询为空时，等待 8 秒并重查一次。只接受已核对的同仓、同提交、同目标合同且负载一致的运行。查不到 PR 时保留 Push 验证。这个窗口无法避免在 Push 构建启动很久后新开 PR 的额外成本。
+
 ### 13.3 网络与旧链退出条件
 
 `network.loopback` 复用主线 `ci_network.py` 和现有观测器。在 Linux x64 验证 DNS、TCP、HTTP 客户端与服务端、超时中止、TLS 身份与清理、HTTPS 锁定内容、SSE、WebSocket 升级、背压和生命周期。Windows 追加传输、双栈、中止与第 64 个套接字就绪，ARM64 追加连接与 TLS。使用回环地址、临时端口、本地证书和带摘要的固定输入。WebSocket 故障注入须在执行前把实际工厂填入模板。服务端的完整生产互操作、独立的 ZIPOS 网络资源不能据此宣称覆盖。安装器、离线 Windows 网络与外部互操作保留专项。无协议实现的旧占位名只可读历史报告。

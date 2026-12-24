@@ -556,6 +556,34 @@ class VerificationSemanticsContract(unittest.TestCase):
         for workload in ("qualification_standard", "release_endurance"):
             self.assertEqual(replay_cases("runtime.mixed", dict(sample, workload_id=workload)), {})
 
+    def test_late_pr_must_cover_the_same_push_before_suppressing_a_build(self):
+        from verification_plan import feedback_owner
+        request = self.legacy("fast", ["scripts/ci_network.py"])
+        sha = request["commit"]
+        request.update(stage="development", deleted_paths=[], event_inputs={
+            "after": sha, "repository": {"default_branch": "main"}})
+        repo = {"full_name": "owner/repo", "id": 11}
+        pr = {"head": {"ref": "topic", "sha": sha, "repo": repo},
+              "base": {"ref": "main", "sha": "a" * 40, "repo": repo}}
+        run = dict(id=73, event="pull_request", path=".github/workflows/ci.yml", head_sha=sha,
+                   head_branch="topic", status="queued", conclusion=None, repository=repo,
+                   head_repository=repo, pull_requests=[pr])
+        empty = json.dumps({"workflow_runs": []})
+        plan = build_semantic_plan(request)
+        env = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="push", GITHUB_REPOSITORY=repo["full_name"],
+                   GITHUB_SHA=sha, GITHUB_REF=request["ref"])
+        with patch.dict("os.environ", env), patch("ci_tiers.time.sleep") as sleep, patch(
+                "ci_tiers.decision", return_value=dict(request, event="pull_request")):
+            for candidate, owner in ((run, "73"), (dict(run, head_sha="b" * 40), ""),
+                                     (dict(run, conclusion="failure"), "")):
+                with patch("ci_evidence.actions_metadata", side_effect=[
+                        empty, json.dumps({"workflow_runs": [candidate]})]) as fetch:
+                    self.assertEqual(feedback_owner(request, plan), owner)
+                    self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(sleep.call_count, 3)
+            with patch("ci_evidence.actions_metadata", side_effect=[empty, OSError()]):
+                self.assertFalse(feedback_owner(request, plan))
+
     def test_targeted_feedback_and_dispatch_ownership(self):
         from verification_plan import partition, feedback_owner
         request = self.legacy("fast", ["src/events.c"])
@@ -573,7 +601,8 @@ class VerificationSemanticsContract(unittest.TestCase):
         for path, target in (("src/platform_win.c", "win-x64"), ("tests/native/page_size.c", "linux-arm64")):
             pr = build_semantic_plan(self.legacy("fast", [path], event="pull_request"))
             self.assertEqual(pr["targets"], ["linux-x64", target])
-        def owner(selection, *, workflow, covers):
+        def owner(selection, *, workflow, covers, retry_empty):
+            self.assertFalse(retry_empty)
             self.assertEqual(workflow, "ci.yml")
             self.assertFalse(covers(dict(request, event="pull_request", changed_paths=["docs/a.md"])))
             return "42" if covers(dict(request, event="pull_request")) else ""

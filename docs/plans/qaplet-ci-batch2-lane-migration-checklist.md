@@ -126,8 +126,8 @@
 - Linux 的 `child-sdk-c` 复用 `packaging.sdk_external`。旧 `36-sdk-retirement`、`37-execfile-sdk-limits`、`37-execfile-sdk-retirement`、`37-execfile-sdk-held` 依次对应 `qaplet-process-host.m2-process-node-retirement`、`qaplet-process-host.m3-execfile-limits`、`qaplet-process-host.m3-execfile-retirement`、`qaplet-process-host.m3-execfile-held`。同一 C 断言在 SDK 包外链接与内建 Host 两种入口上都有证据。原回放器的独立 watchdog 仍待对照。Windows 的受控 WaitForSingleObject 路径单独执行。
 - `execution-c` 的 `18-c-legacy-m1`、`18-c-legacy-m2`、`18-c-long-host-dwell` 在长工作负载保留。短样本、资格负载和显式延长负载各自绑定 workload_id。只有长测原始日志回放并通过后才能签发对应资格证据。
 - 同一源码并不保证相同断言。abort 和 URL 的 GC 包装、包查找 calloc 故障、受控写入及退出进程仍须隔离。`sdk_node_files.c` 的完整流程和独立目录测试都调用目录限额、metadata、traversal 三个函数。前者检查共存后的副作用树，后者在空目录中逐项断言输出与文件集合，保留两个入口的隔离语义并共享二进制。Windows 的同步文件配额已加入差异选项。`26-windows-filemap` 是同一条 `26-public-c` 命令的 Windows 文件映射判定，逐项核对五份夹具、输出与副作用树，两个判定必须一致，只计一次实际用例。TTY 和 readline 的完整 Console 对照、UNC、ACL、原生网络及 Windows CLI 诊断仍须补证。
-- 网络范围以检出树为准。此分支有 `host.socket_wake`，未包含 HTTP、TLS、SSE、WebSocket 协议实现。对比 `origin/main@3a43510a`，其中 `src/network_http.js`、`src/network_ws.js`、`src/tls_client.c` 和 `scripts/ci_network.py` 已提供协议和回归入口。对当前树是 `product_not_implemented`，对另一分支是 `executor_not_migrated` 和 `evidence_unavailable`。只有取得实跑证据才可写 `implemented_and_verified`。禁止由其他提交或底层唤醒用例推定协议通过。
-- 54 条中 36 条由 C 消费路径承接，启动和 SDK 历史子集复用现有实现，另 7 条复用同一 CLI / SDK 驱动。余 9 条是 4 条长测、历史周期、两条应用验证、根目录隔离和完整 Node 对照。纯聚合入口在这 54 条之外，不计为产品案例。SDK 历史子集的复用仅指当前 Linux 行为，没有代替其他平台历史资格证明。
+- 原分支 `0c379998` 只有 `host.socket_wake` 等基础观测。集成 `a2830f13` 后，`src/network_http.js`、`src/network_ws.js`、`src/tls_client.c` 和现有网络脚本提供了协议入口。`network.loopback` 在三平台有真实 receipt。外部服务互操作和 ZIPOS 专项仍须独立举证。
+- 集成前的 54 条中 36 条由 C 消费路径承接，启动和 SDK 历史子集复用现有实现，另 7 条复用同一 CLI / SDK 驱动。余 9 条是 4 条长测、历史周期、两条应用验证、根目录隔离和完整 Node 对照。纯聚合入口在这 54 条之外，不计为产品案例。SDK 历史子集的复用仅指当前 Linux 行为，没有代替其他平台历史资格证明。
 - `m0.yml` 已退出普通分支 Push/PR，旧 M0/M3 仍负责历史或显式验收。新 runner 不调用旧 workflow 或 `m3_ci.py run`。不得在 Guest、离线重建、平台对照、发布声明和发行制品验证完成前删除这些旧入口。
 
 ## 接入顺序
@@ -156,6 +156,13 @@
 ### P3，最后迁移兼容和长测 lane
 
 `legacy`、`m2-c9`、Oracle continuity、`full-mixed` 和 `soak` 均不进入普通 Push 或普通 Integration 的 required contract。延长负载另需手动选择。
+
+### 集成后复核
+
+- [x] [主线三平台集成](https://github.com/moorefu/qaplet/actions/runs/51477035478) 使用 `cf99c9d2` 和一份 Ubuntu supply。共 82 份通过的 receipt，74 项 required 通过。原有 1,077 项的目标、合同、用例和状态一致。新增 19 项回环网络、4 项短负载和 1 项根隔离，共 1,101 项。36 个公共 C consumer 仍覆盖 257 项。三类负向状态与预期相符。
+- [x] 54 个入口各有一个主处理结论。2 个复用、36 个公共 C、7 个 CLI 或 SDK 及 3 个新增路径有集成实跑。新增路径为 lifecycle、mixed 与 cjs-root-metadata。
+- [ ] 余下 6 个入口的完整专项证据。full-mixed 和 soak 需显式延长负载。m2-c9 与完整 Oracle 需兼容验证。Commander 与 Clack 需应用验证。前述 lifecycle、mixed 的短样本也不替代正式资格负载。
+- [ ] 同源 WSL 与 hosted 的字节一致性。`cf99c9d2` 的 58 条 Linux 合同均有相同源提交、工作负载、状态和逐例结果。规范输入摘要相同，路径、环境和制品摘要仍有差异，结论为 `mismatch`。
 
 ## Batch 2 验收清单
 

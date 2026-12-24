@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 from typing import NamedTuple
 
 import ci_profiles
@@ -1135,7 +1136,7 @@ def m3_gate(args):
             "long_tests": selection["long_tests"], "pending_required": selection["pending_required"], "evidence_verified": False, "release_ready": False}
 
 
-def push_feedback_owner(selection, expected=None, observation=None, *, workflow="m0.yml", covers=None):
+def push_feedback_owner(selection, expected=None, observation=None, *, workflow="m0.yml", covers=None, retry_empty=False):
     """A live same-repo PR may own feedback. Never use its result to grant admission."""
     default = selection["event_inputs"].get("repository", {}).get("default_branch")
     sha, ref = selection["commit"], selection["ref"]
@@ -1156,6 +1157,11 @@ def push_feedback_owner(selection, expected=None, observation=None, *, workflow=
         else:
             endpoint = f"workflows/{workflow}/runs?event=pull_request&per_page=5&head_sha=" + sha
             runs = json.loads(actions_metadata(repo, endpoint, timeout=5))["workflow_runs"]
+            # A PR created just after the push can appear after the first lookup.
+            # Never defer a push on the strength of a branch name or an empty response.
+            if retry_empty and runs == []:
+                time.sleep(8)
+                runs = json.loads(actions_metadata(repo, endpoint, timeout=5))["workflow_runs"]
         for run in runs:
             if not (run["event"] == "pull_request" and run["path"] == ".github/workflows/" + workflow
                     and run["head_sha"] == sha and "refs/heads/" + run["head_branch"] == ref

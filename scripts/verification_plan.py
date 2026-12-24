@@ -281,7 +281,8 @@ def feedback_owner(legacy, plan):
         pairs = {(row["target"], cid) for row in matrix(other)["include"] for cid in row["contracts"]}
         return plan["workloads"] == other["workloads"] and selected <= pairs
 
-    return push_feedback_owner(legacy, workflow="ci.yml", covers=covers)
+    return push_feedback_owner(legacy, workflow="ci.yml", covers=covers,
+                               retry_empty="compiler_cache" in plan["artifacts"])
 
 
 def main() -> int:
