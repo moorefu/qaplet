@@ -144,10 +144,10 @@ def build(*, shared=None):
         print('network-sha256=' + sha(KIT / 'manifest.json'), file=output)
 
 
-def check_supply():
+def check_supply(expected=None):
     path = KIT / 'manifest.json'
     digest = sha(path)
-    require(os.environ['NETWORK_SHA'] == digest, 'Network manifest mismatch')
+    require((expected or os.environ['NETWORK_SHA']) == digest, 'Network manifest mismatch')
     files = inventory()
     require(json.loads(path.read_bytes()) == dict(identity(), files=files), 'Supply bytes or run mismatch')
     validate_files(files)
@@ -243,8 +243,8 @@ def inputs(command, files):
     return result
 
 
-def check_records(folder, records):
-    require(set(records) == {key for key, _ in operations(folder)}, 'Incomplete operation logs')
+def check_records(folder, records, covered=()):
+    require(set(records) == {key for key, _ in operations(folder)} - set(covered), 'Incomplete operation logs')
     files = json.loads((KIT / 'manifest.json').read_bytes())['files']
     for key, row in records.items():
         # Derive the expected image independently of the producer's command selection.
@@ -259,21 +259,30 @@ def check_records(folder, records):
         check_record(folder.name, key, record)
 
 
-def trial_digest(host, digest):
+def trial_digest(host, digest, evidence=None):
     if host != 'win-x64':
         return None
-    evidence = RESULTS / host / 'offline.json'
+    evidence = evidence or RESULTS / host / 'offline.json'
     check_windows(json.loads(evidence.read_bytes()), digest)
     return sha(evidence)
 
 
-def check_receipt(host, digest, data):
+def check_receipt(host, digest, data, *, differential=None, trial=None):
     profiles = data['profiles']
     require(set(profiles) == set(PROFILES), 'Missing profile')
+    if differential is not None:
+        files = json.loads((KIT / 'manifest.json').read_bytes())['files']
+        replay_profile(differential, host, files)
+        covered = set(HOST_CASES[host]) & {key for key, _ in operations(KIT / 'network')}
+        require(not covered.intersection(profiles['network']), 'Duplicate network execution')
+        profiles = {**profiles, 'network': dict(profiles['network'])}
+        for key in covered:
+            measured = differential['observations'][key]
+            profiles['network'][key] = dict(measured['record'], images={measured['image']: measured['sha256']})
     for name in PROFILES:
         check_records(KIT / name, profiles[name])
-    require(data == dict(identity(), host=host, manifest=digest, profiles=profiles,
-                         trial=trial_digest(host, digest), examples={app: [output, output] for app, output in APPS.items()}),
+    require(data == dict(identity(), host=host, manifest=digest, profiles=data['profiles'],
+                         trial=trial_digest(host, digest, trial), examples={app: [output, output] for app, output in APPS.items()}),
             'Bad receipt ' + host)
 
 
@@ -306,7 +315,7 @@ def restore_execute(files):
             path.chmod(path.stat().st_mode | 0o100)
 
 
-def test():
+def test(*, supplement=False):
     digest = check_supply()
     host = HOSTS[platform.system()]
     require(platform.machine().lower() in ('x86_64', 'amd64') and os.environ['NETWORK_TARGET'] == host,
@@ -318,10 +327,13 @@ def test():
     for profile in PROFILES:
         folder = KIT / profile
         records = profiles[profile] = {}
+        covered = HOST_CASES[host] if supplement and profile == 'network' else ()
         for name, command in operations(folder):
+            if name in covered:
+                continue
             record = records[name] = dict(capture(command), images=inputs(command, files))
             print(profile, name, record['exit'], record['output'], flush=True)
-        check_records(folder, records)
+        check_records(folder, records, covered)
     with tempfile.TemporaryDirectory(prefix='network consumer ') as tmp:
         output = examples(Path(tmp), KIT / 'combined/qaplet-one.com', KIT / 'combined')
     root = RESULTS / host
@@ -332,16 +344,6 @@ def test():
     require(check_supply() == digest, 'Network supply changed during execution')
     write(root / 'receipt.json', dict(identity(), host=host, manifest=digest, profiles=profiles,
                                       trial=trial_digest(host, digest), examples=output))
-
-
-def run_windows_trial():
-    digest = check_supply()
-    require(platform.system() == 'Windows' and platform.machine().lower() in ('x86_64', 'amd64'),
-            'Expected Windows x64 trial')
-    target = RESULTS / 'win-x64/offline.json'
-    target.parent.mkdir(parents=True)
-    windows_trial(target)
-    trial_digest('win-x64', digest)
 
 
 def check_windows(data, digest):
@@ -505,4 +507,4 @@ def run_profile(supply, target, report):
 if __name__ == '__main__':
     if sys.argv[1] == 'run-profile':
         sys.exit(run_profile(Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4])))
-    {'build': build, 'test': test, 'verify': verify, 'windows-trial': run_windows_trial}[sys.argv[1]]()
+    {'build': build, 'test': test, 'verify': verify, 'supplement': lambda: test(supplement=True)}[sys.argv[1]]()

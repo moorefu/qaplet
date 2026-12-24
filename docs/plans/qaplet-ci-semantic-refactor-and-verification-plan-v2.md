@@ -1132,7 +1132,7 @@ python scripts/verification_receipt_compare.py --left "$W/results/linux-x64" --r
 
 [三平台对照](https://github.com/moorefu/qaplet/actions/runs/51471864691) 的 8 个作业全部通过。用目标、合同、case ID 与状态逐项比对 [原基线](https://github.com/moorefu/qaplet/actions/runs/51403340262)，1,077 项结果完全一致。67 项 required 通过，74 份 receipt，无重复、遗漏或编排失败。墙钟 739 秒，producer 334 秒，作业合计 18.50 分钟。该次运行先验证合并等价性，未计入后续新增协议断言。
 
-### 13.2 事件与供件
+### 13.2 事件与供件（接管前快照）
 
 | 事件 | 入口与执行内容 | producer | 目标与门禁 |
 |---|---|---:|---|
@@ -1159,7 +1159,7 @@ python scripts/verification_receipt_compare.py --left "$W/results/linux-x64" --r
 
 Node v24.21.0 使用签名输入和 35 套现行 Linux 对照。443 个清单项中 252 个含 Oracle 路由，剔除由 C 或原生回放负责的重复路由和不适用目标后，Linux 有 243 个直接候选，新增 fsync。已知差异保留原策略，不计为普通 pass。第三方 Commander、Clack 与第一方 Job、SCM、Service Manager 各自隔离。
 
-默认分支当前未配置 required checks 或生效 ruleset。建议先保留原有手动和 RC 回退入口，完成真实 Push、PR 与差异验证，修复未回放的必要专项，再观察并优先要求总门禁 core-evidence-gate。linux-core 在文档事件未选择，不宜单独设为全事件强制项。回退时可手动选择原工作流与相同提交复核，必要时在独立修复提交中恢复之前的触发配置。不得把历史读取器、Guest、离线重建、Windows Console、UNC、ACL 及独立发布完整性检查一并删除。分支保护与正式发布配置维持原状。
+默认分支当前未配置 required checks 或生效 ruleset。建议先保留原有手动和 RC 回退入口，完成真实 Push、PR 与差异验证，修复未回放的必要专项，再观察并优先要求总门禁 `build`（内部 job 为 core-evidence-gate）。linux-core 在文档事件未选择，不宜单独设为全事件强制项。回退时可手动选择原工作流与相同提交复核，必要时在独立修复提交中恢复之前的触发配置。不得把历史读取器、Guest、离线重建、Windows Console、UNC、ACL 及独立发布完整性检查一并删除。分支保护与正式发布配置维持原状。
 
 ### 13.4 分支反馈和可复现性
 

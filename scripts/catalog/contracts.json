@@ -202,7 +202,7 @@
     {"id": "filesystem.package_cache", "driver": "package-cache-files", "family": "host_contracts", "dependency": "oracle"},
     {"id": "filesystem.module_alias_permissions", "driver": "module-format-os", "family": "host_contracts", "dependency": "oracle"},
     {"id": "runtime.numeric_nan_profile", "driver": "numeric-nan-profile", "family": "runtime_contracts", "dependency": "oracle"},
-    {"id": "process.terminal_signals", "driver": "signals-cli", "family": "host_contracts", "dependency": "oracle"},
+    {"id": "process.terminal_signals", "driver": "signals-cli", "family": "host_contracts", "dependency": "oracle", "targets": {"linux-x64": "canonical", "win-x64": "qualification"}},
     {"id": "sdk.type_declarations", "driver": "typed-capabilities", "family": "sdk_contracts", "dependency": "typescript"}
   ],
   "replays": [
@@ -249,7 +249,7 @@
     {"id": "process.child_host_isolation", "driver": "child-sdk-c", "family": "host_contracts", "targets": {"win-x64": "differential"}},
     {"id": "sdk.commander_host", "driver": "commander-host", "family": "sdk_contracts", "dependency": "npm"},
     {"id": "process.warning_diagnostics", "driver": "process-diagnostics", "family": "host_contracts", "differences": ["win-x64"], "dependency": "oracle"},
-    {"id": "host.terminal", "driver": "tty-c", "family": "host_contracts", "dependency": "oracle"},
-    {"id": "host.readline_terminal", "driver": "readline-terminal", "family": "host_contracts", "dependency": "oracle"}
+    {"id": "host.terminal", "driver": "tty-c", "family": "host_contracts", "dependency": "oracle", "targets": {"linux-x64": "canonical", "win-x64": "qualification"}},
+    {"id": "host.readline_terminal", "driver": "readline-terminal", "family": "host_contracts", "dependency": "oracle", "targets": {"linux-x64": "canonical", "win-x64": "qualification"}}
   ]
 }

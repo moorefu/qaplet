@@ -314,11 +314,19 @@ class VerificationSemanticsContract(unittest.TestCase):
         paths = transport_paths(plan, Path("supply"))
         self.assertEqual({"!" + path for path in paths["canonical"]},
                          set(paths["shared"][2:]))
+        rows = {row["target"]: set(row["contracts"]) for row in matrix(plan)["include"]}
         for cid, client in CLIENTS.items():
             self.assertEqual("supply/" + recipe(client).scope in paths["canonical"],
-                             set(catalog[cid].targets) == {"linux-x64"})
+                             {t for t in rows if cid in rows[t]} == {"linux-x64"})
+        full = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification"))
+        windows, = [row for row in matrix(full)["include"] if row["target"] == "win-x64"]
+        additional = {"host.terminal", "host.readline_terminal", "process.terminal_signals"}
+        self.assertTrue(additional <= set(windows["contracts"]))
+        self.assertFalse(additional & rows["win-x64"])
+        for cid in additional:
+            self.assertTrue(planned_cases(cid, "win-x64", "qualification_standard"))
         for cid in SDK_CLIENTS:
-            self.assertEqual(set(catalog[cid].targets), {"linux-x64"})
+            self.assertNotIn(cid, rows["win-x64"])
             self.assertTrue(planned_cases(cid, "linux-x64", "integration_standard"))
         self.assertFalse(set(CLIENTS) & set(SDK_CLIENTS))
 
@@ -513,8 +521,12 @@ class VerificationSemanticsContract(unittest.TestCase):
                                      producer_manifest=str(manifest), execute=True, plan_path=path)
             self.assertEqual(evaluate(plan, results, manifest)["status"], "pass")
             stored = target / "linux-x64-planner_plan_generation.json"
-            stored.write_text(json.dumps(dict(receipt, input_digest="0" * 64)), encoding="utf-8")
-            self.assertEqual(evaluate(plan, results, manifest)["status"], "fail")
+            for change in (dict(input_digest="0" * 64), dict(target="win-x64"),
+                           dict(workload_id="integration_standard"),
+                           dict(artifact_lineage=dict(receipt["artifact_lineage"], manifest_sha256="0" * 64))):
+                with self.subTest(field=next(iter(change))):
+                    stored.write_text(json.dumps(dict(receipt, **change)), encoding="utf-8")
+                    self.assertEqual(evaluate(plan, results, manifest)["status"], "fail")
             stored.write_text(json.dumps(receipt), encoding="utf-8")
             (target / "_executions/planner_plan_generation.json").write_text("{}", encoding="utf-8")
             self.assertEqual(evaluate(plan, results, manifest)["status"], "fail")

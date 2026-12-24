@@ -269,7 +269,7 @@ def enrich_legacy_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def selected_target(plan, contract, target):
-    if contract.id in ("runtime.lifecycle", "runtime.mixed", "compatibility.host_cycles") and target not in ("linux-x64", "win-x64"):
+    if contract.applicability(target) == "qualification":
         return "guest_payload" in plan["artifacts"]
     return contract.applicability(target) is not None
 

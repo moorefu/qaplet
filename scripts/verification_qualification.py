@@ -110,8 +110,11 @@ def check_guest(plan, root, jobs):
 def check_windows(plan, root, jobs):
     import ci_network
     digest = jobs["producer"]["outputs"]["network"]
-    require(_sha256(ci_network.KIT / "manifest.json") == digest, "Windows trial supplier differs")
-    ci_network.check_windows(read_json(root / "windows/offline.json"), digest)
+    require(ci_network.check_supply(digest) == digest, "Windows trial supplier differs")
+    for host, folder in (("linux-x64", "hosted"), ("win-x64", "windows")):
+        differential = read_json(root / "results" / host / "_executions/network_loopback.json")
+        ci_network.check_receipt(host, digest, read_json(root / folder / "receipt.json"),
+                                 differential=differential, trial=root / "windows/offline.json")
     expected = read_json(root / "results/linux-x64/linux-x64-sdk_cli_consumer.json")
     for key in ("run", "m3-windows-diagnostics"):
         report = read_json(root / f"windows/{key}.json")

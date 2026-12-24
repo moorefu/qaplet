@@ -182,8 +182,10 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                         or raw["target"] != target or raw["workload_id"] != receipt["workload_id"]
                         or raw["lineage"]["sha256"] != inputs[HANDOFF]
                         or raw["executables"]["cli"]["sha256"] != inputs["sdk/artifacts/qaplet.com"]
-                        or raw["loader"]["sha256"] != inputs["loaders/ape-x86_64.elf"]
-                        or raw["loader_manifest"]["sha256"] != inputs["loaders/helpers.json"]):
+                        or (target == "win-x64" and raw["loader"] != {
+                            "status": "not_applicable", "route": "Windows PE CreateProcess"})
+                        or (target != "win-x64" and (raw["loader"]["sha256"] != inputs["loaders/ape-x86_64.elf"]
+                            or raw["loader_manifest"]["sha256"] != inputs["loaders/helpers.json"]))):
                     return "CLI command differs from SDK supply"
             if "public_c" in contract.capabilities:
                 from verification_public_c import CLIENTS, recipe

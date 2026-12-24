@@ -37,7 +37,7 @@ class FullRerunCollection(unittest.TestCase):
             opener.open.return_value = io.BytesIO(json.dumps(listing).encode())
             environment = {'GITHUB_REPOSITORY': 'owner/repo', 'GITHUB_RUN_ID': '17',
                            'GITHUB_SHA': commit, 'GITHUB_TOKEN': 'test-only-placeholder', 'GITHUB_EVENT_NAME': 'push'}
-            with mock.patch.dict(os.environ, environment), mock.patch.object(ci_full, 'git_read', return_value=(commit + '\n').encode()), mock.patch.object(ci_full.urllib.request, 'build_opener', return_value=opener):
+            with mock.patch.object(os, 'environ', {**os.environ, **environment}), mock.patch.object(ci_full, 'git_read', return_value=(commit + '\n').encode()), mock.patch.object(ci_full.urllib.request, 'build_opener', return_value=opener):
                 result = ci_full.collect_actions(archives.resolve(), commit)
                 with mock.patch.dict(os.environ, GITHUB_RUN_ATTEMPT="2"):
                     records[0]["name"] = "m0-build-1-" + commit

@@ -159,7 +159,8 @@ def shared_builds(selected):
     """Prefer a cross-platform owner. Only share complete link recipes in one SDK build."""
     catalog = load_contracts()
     owners, aliases = {}, {}
-    for cid in sorted(selected, key=lambda k: -len(catalog[k].targets)):
+    # A multi-host owner can supply both standalone clients without chaining aliases.
+    for cid in sorted(selected, key=lambda k: (-len(catalog[k].targets), -len(recipe(CLIENTS[k]).hosts))):
         spec = recipe(CLIENTS[cid])
         for host in spec.hosts:
             key = spec.link_inputs(host)
@@ -223,8 +224,9 @@ def build(plan, supply):
             shutil.copytree(receipt, supply / "oracle")
             receipt = supply / "oracle"
         (receipt / "cache").mkdir()
-        archive = read_json(ORACLE_LOCK)["targets"]["linux-x64"]["archive"]
-        for name in (archive, "SHASUMS256.txt", "SHASUMS256.txt.sig"):
+        signed = read_json(ORACLE_LOCK)["targets"]
+        archives = [signed[t]["archive"] for t in (("linux-x64", "win-x64") if full else ("linux-x64",))]
+        for name in (*archives, "SHASUMS256.txt", "SHASUMS256.txt.sig"):
             shutil.copy2(cache / name, receipt / "cache" / name)
     if "npm" in dependencies:
         npm = ROOT / ".cache/npm-m3-02"
@@ -346,14 +348,15 @@ def run(args, supply):
         cache = ROOT / ".cache/node-oracle" / args.target
         names = planned_cases(args.contract, args.target, args.workload) if client else set()
         dependencies = load_contracts()[args.contract].inputs
-        if "oracle" in dependencies and args.target == "linux-x64":
+        if "oracle" in dependencies and (args.target == "linux-x64" or handoff.get("official_arm_loader")):
             cache.mkdir(parents=True, exist_ok=True)
-            for source in (supply / "oracle/cache").iterdir():
-                if source.is_file():
-                    local = cache / source.name
-                    if not local.exists():
-                        shutil.copyfile(source, local)
-                    require_identity(local, identity(source))
+            archive = read_json(ORACLE_LOCK)["targets"][args.target]["archive"]
+            for name in (archive, "SHASUMS256.txt", "SHASUMS256.txt.sig"):
+                source = supply / "oracle/cache" / name
+                local = cache / name
+                if not local.exists():
+                    shutil.copyfile(source, local)
+                require_identity(local, identity(source))
         if args.contract in REPLAYS:
             import ci_profiles
             lane = REPLAYS[args.contract]
@@ -411,10 +414,11 @@ def run(args, supply):
 
 def transport_paths(plan, supply):
     """Ship canonical-only inputs just to Linux under the same producer inventory."""
+    from verification_plan import selected_target
     catalog = load_contracts()
     selected = {row["id"] for row in plan["contracts"]}
     names = {recipe(CLIENTS[cid]).scope for cid in selected.intersection(CLIENTS)
-             if set(catalog[cid].targets).intersection(plan["targets"]) == {"linux-x64"}}
+             if {t for t in plan["targets"] if selected_target(plan, catalog[cid], t)} == {"linux-x64"}}
     names.update(name for name in ("oracle", "npm", "typescript", "npm-acquisition.json")
                  if (supply / name).exists())
     # A single directory upload loses its enclosing directory in Actions.

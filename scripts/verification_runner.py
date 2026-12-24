@@ -156,7 +156,7 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
             extra.append(supply / "endurance")
         if "cycle_fixture" in dependencies:
             extra.append(supply / "m2-cycles")
-        if "oracle" in dependencies and target == "linux-x64":
+        if "oracle" in dependencies and (target == "linux-x64" or context.get("full_native")):
             extra += [supply / "oracle/acquisition.json", supply / "oracle/cache"]
         if "npm" in dependencies:
             extra += [supply / "npm", supply / "npm-acquisition.json"]
@@ -335,12 +335,12 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
 
     def execute_one(contract_id):
         contract = contracts[contract_id]
-        applicability = contract.applicability(target)
+        from verification_plan import selected_target
         command: tuple[str, ...] = ()
         input_digest = ""
         lineage = _manifest_lineage(producer_manifest)
         cases: dict[str, str] = {}
-        if applicability is None:
+        if not selected_target(plan, contract, target):
             status, conclusion = "not_applicable", "contract not applicable to target"
         elif dry_run:
             status, conclusion = "not_selected", "preview requested; no product command executed"

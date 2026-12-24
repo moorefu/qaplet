@@ -185,8 +185,8 @@
 | --- | --- |
 | APE 启动、PE 直启、路径与管道 | runtime.startup、sdk.public_abi、filesystem.async_ownership |
 | 进程句柄、退出清理、资源所有权 | process.child_host_isolation、runtime.lifecycle、runtime.mixed。资格使用完整连续负载 |
-| 原生 I/O、终端、ConPTY、socket 唤醒 | host.native_io、host.terminal_io、network.loopback 及已选公共消费者。按实际 case 判断覆盖，旧矩阵同一原件只回读一次 |
+| 原生 I/O、终端、ConPTY、socket 唤醒 | host.native_io、host.terminal_io、network.loopback。资格补充 host.terminal、host.readline_terminal 和 process.terminal_signals 的 Windows 签名 Node 对照。完整 SDK 已含 windows_cli_streams，不再重复执行 |
 | NUL、子进程通道、默认盘符和 relay 诊断 | 资格专用 Windows CLI 差异验证，核对 Linux CLI 供件报告 |
-| 离线安装试运行 | 资格专用，单独核验网络策略、可执行文件和 kit 摘要 |
+| 离线安装试运行 | 资格专用，单独核验网络策略、可执行文件和 kit 摘要。两个 x64 平台只补齐缺少的独立网络操作和组合安装器，按相同映像摘要回读已有结果 |
 | Job、SCM | 第一方应用独立验证 |
 | 签发、最终分发归档及复现 | 仅发布流程。四项摘要差异仍按主计划保留 |
