@@ -171,6 +171,30 @@ class VerificationSemanticsContract(unittest.TestCase):
             self.assertNotIn("m3", json.dumps(manifest).lower())
             self.assertTrue((output / "manifest.json").is_file())
 
+    def test_scan_seals_nested_manifests_consumed_by_the_cycle_fixture(self):
+        from verification_lineage import verify_manifest_inputs
+        from verification_runner import _file_identity
+        plan = build_semantic_plan(self.legacy("fast", ["src/events.c"]))
+        with tempfile.TemporaryDirectory() as temp:
+            supply = Path(temp)
+            fixture = supply / "fixture"
+            sdk = fixture / "sdk"
+            sdk.mkdir(parents=True)
+            for directory in (supply, sdk):
+                for name in ("manifest.json", "producer.json"):
+                    (directory / name).write_text("{}", encoding="utf-8")
+            manifest = build(plan, supply, scan=True)
+            self.assertEqual([row["name"] for row in manifest["producer"]],
+                             ["fixture/sdk/manifest.json", "fixture/sdk/producer.json"])
+            def check():
+                entry = dict(_file_identity(fixture), path="fixture")
+                return verify_manifest_inputs(supply / "manifest.json", [entry],
+                                              plan["source"]["commit"], plan["plan_id"])
+            self.assertEqual(check(), manifest["manifest_sha256"])
+            (sdk / "manifest.json").write_text('{"changed":true}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "directory differs"):
+                check()
+
     def test_producer_manifest_records_logical_input_digests(self):
         plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
         with tempfile.TemporaryDirectory() as temp:

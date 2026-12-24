@@ -205,8 +205,10 @@ def build(plan: dict[str, Any], output_dir: Path, files: list[Path] | None = Non
     entries = []
     selected_files = files or []
     if scan:
+        # The external SDK fixture consumes its own nested manifest.
+        generated = {output_dir / name for name in ("manifest.json", "producer.json")}
         selected_files = [path for path in sorted(output_dir.rglob("*"))
-                          if path.is_file() and path.name not in {"manifest.json", "producer.json"}]
+                          if path.is_file() and path not in generated]
     for path in selected_files:
         if not path.is_file():
             raise ValueError("producer input is not a file: " + str(path))
