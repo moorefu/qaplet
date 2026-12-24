@@ -150,9 +150,11 @@ class ContractSelection:
     id: str
     required: bool
     selection_reason: str
+    suite_groups: Tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "required": self.required, "selection_reason": self.selection_reason}
+        return {"id": self.id, "required": self.required, "selection_reason": self.selection_reason,
+                **({"suite_groups": list(self.suite_groups)} if self.suite_groups else {})}
 
 
 @dataclass(frozen=True)
@@ -198,7 +200,7 @@ class VerificationPlan:
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> "VerificationPlan":
         selections = tuple(ContractSelection(str(item.get("id", "")), bool(item.get("required", True)),
-                                             str(item.get("selection_reason", "")))
+                                             str(item.get("selection_reason", "")), tuple(item.get("suite_groups", ())))
                            for item in value.get("contracts", []))
         return cls(int(value.get("schema_version", 0)), str(value.get("plan_id", "")),
                    dict(value.get("source", {})), tuple(value.get("change_scope", ())),

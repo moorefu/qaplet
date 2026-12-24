@@ -111,7 +111,8 @@ def _build_script_digest(root: Path) -> str:
         "scripts/build_ape.py", "scripts/startup_loaders.py", "scripts/sdk.py",
         "scripts/m2_waker.py", "scripts/m2_stdio.py", "scripts/m2_process.py",
         "scripts/fetch_locked_toolchain.py", "scripts/quickjs_source.py", "scripts/verification_public_c.py",
-        "scripts/ci_network.py", "scripts/qjb_preview.py", "scripts/m4_provider.py",
+        "scripts/sdk_node_endurance.py", "scripts/sdk_node_mixed.py", "scripts/sdk_m2_cycles.py",
+        "scripts/catalog/workloads.json", "scripts/ci_network.py", "scripts/qjb_preview.py", "scripts/m4_provider.py",
         "toolchains/m4-tls-candidate.lock.json", "scripts/native_io.py", "scripts/m2_tty.py", "scripts/catalog/contracts.json",
         *("scripts/" + Path(inspect.getfile(client.run)).name for client in DRIVERS.values()),
     ]
@@ -284,7 +285,14 @@ def main() -> int:
             if not args.output:
                 raise ValueError("build requires --output")
             if args.operation == "build-supply" and args.scan:
-                distribute_loaders(plan, args.output)
+                from verification_public_c import HANDOFF
+                handoff = args.output / HANDOFF
+                if handoff.is_file():
+                    from workflow_support import identity
+                    if identity(args.output / "loaders/helpers.json") != _read_json(handoff)["loaders"]:
+                        raise ValueError("Loader manifest changed after client builds")
+                else:
+                    distribute_loaders(plan, args.output)
             result = build(plan, args.output, [Path(item) for item in args.file], args.scan)
         else:
             manifest = args.manifest or (args.output / "manifest.json" if args.output else None)

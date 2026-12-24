@@ -70,7 +70,8 @@ def load_contracts() -> dict[str, ContractSpec]:
             workloads=({"qualification": "release_endurance"} if driver == "soak" else
                        {"qualification": "qualification_standard", "release_candidate": "release_smoke",
                         **({"developer_feedback": "feedback_short", "integration": "integration_standard"}
-                           if item["family"] == "runtime_contracts" else {})}),
+                           if item["family"] == "runtime_contracts" else
+                           {"developer_feedback": "feedback_short"} if "oracle" in item["inputs"] else {})}),
             evidence=["case_receipt", "raw_report", "artifact_lineage"], test_family=item["family"],
             historical_aliases=[driver], compatibility=dict(script=script, operation="run", driver=driver,
                                                               build_report="sdk/build.json"))))

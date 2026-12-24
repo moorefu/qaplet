@@ -604,7 +604,7 @@ def decision(args, event, commit, retained_base=None):
                  {"id": "offline-rebuild-refusals", "state": "implemented", "stage": "M0", "required": scopes["m0"] and tier == "full"},
                  {"id": "node-compatibility", "state": "implemented", "stage": "M3", "required": mode != "none"},
                  {"id": "runtime-soak", "state": "implemented", "stage": "M3", "required": mode == "extended"},
-                 {"id": "network-tls-security", "state": "not_implemented", "stage": "M4", "required": False},
+                 {"id": "network-tls-security", "state": "implemented", "stage": "M4", "required": False},
                  {"id": "original-archive-retention", "state": "missing_resource", "stage": "release/06", "required": False, "required_for_release": True}]
     if dev_full:
         contracts.append({"id": "sdk-and-node-64k-samples", "state": "implemented", "stage": "M0/M3", "required": True})
@@ -1135,12 +1135,12 @@ def m3_gate(args):
             "long_tests": selection["long_tests"], "pending_required": selection["pending_required"], "evidence_verified": False, "release_ready": False}
 
 
-def push_feedback_owner(selection, expected=None, observation=None):
+def push_feedback_owner(selection, expected=None, observation=None, *, workflow="m0.yml", covers=None):
     """A live same-repo PR may own feedback. Never use its result to grant admission."""
     default = selection["event_inputs"].get("repository", {}).get("default_branch")
     sha, ref = selection["commit"], selection["ref"]
     if not (selection["event"] == "push" and selection["stage"] == "development"
-            and selection["run_fast"] and not selection["deleted_paths"] and default and ref.startswith("refs/heads/")
+            and (covers or selection["run_fast"]) and not selection["deleted_paths"] and default and ref.startswith("refs/heads/")
             and ref != "refs/heads/" + default and sha and sha == selection["event_inputs"].get("after")
             and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "push"
             and os.environ.get("GITHUB_SHA") == sha and os.environ.get("GITHUB_REF") == ref):
@@ -1154,10 +1154,10 @@ def push_feedback_owner(selection, expected=None, observation=None):
             require(re.fullmatch("[1-9][0-9]*", expected), "Invalid PR run")
             runs = [json.loads(actions_metadata(repo, "runs/" + expected, timeout=5))]
         else:
-            endpoint = "workflows/m0.yml/runs?event=pull_request&per_page=5&head_sha=" + sha
+            endpoint = f"workflows/{workflow}/runs?event=pull_request&per_page=5&head_sha=" + sha
             runs = json.loads(actions_metadata(repo, endpoint, timeout=5))["workflow_runs"]
         for run in runs:
-            if not (run["event"] == "pull_request" and run["path"] == ".github/workflows/m0.yml"
+            if not (run["event"] == "pull_request" and run["path"] == ".github/workflows/" + workflow
                     and run["head_sha"] == sha and "refs/heads/" + run["head_branch"] == ref
                     and run["repository"]["full_name"] == run["head_repository"]["full_name"] == repo
                     and run["status"] in ("queued", "in_progress", "completed")
@@ -1173,6 +1173,10 @@ def push_feedback_owner(selection, expected=None, observation=None):
             # A cumulative PR diff can omit reverted or already merged changes.
             args = argparse.Namespace(event_name="pull_request", ref="refs/pull/merge", changed_paths=None)
             coverage = decision(args, {"pull_request": pr}, None)
+            if covers:
+                if covers(coverage):
+                    return str(run["id"])
+                continue
             if ((coverage["run_cross"] and coverage["m3_mode"] in ("native", "functional", "targeted") or coverage["tier"] == "integration")
                     and (selection["admission_tier"] != "full" or coverage["run_full"])
                     and (selection["admission_tier"] != "development-full" or coverage["run_cross"])

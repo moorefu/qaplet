@@ -456,6 +456,24 @@ class VerificationSemanticsContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_native_loaders(dict(bundle, helpers=bundle["helpers"][:1]), locked, "Linux")
 
+    def test_portable_handoff_binds_loader_before_replay(self):
+        from m3_native_matrix import validate_loader, PORTABLE_SUPPLY, CI_SUPPLY
+        from unittest.mock import Mock
+        from input_lock import InputLock, loader_inputs
+        loader = loader_inputs(InputLock().component("cosmocc"))["bin/ape-x86_64.elf"]
+        source = Mock()
+        source.read.return_value = {"schema_version": 1, "report_kind": "ape-loaders", "operation": "distribute",
+                                    "host": {"os": "Linux"}, "status": "pass", "input_lock": InputLock().identity()}
+        ref = {"sha256": "1"*64, "size_bytes": 100}
+        supply = dict(schema=PORTABLE_SUPPLY, loaders=ref, replay={})
+        with patch("startup.check_native_loaders") as check:
+            validate_loader(source, "linux-x64", {}, supply, loader, ref)
+            check.assert_called_once()
+            with self.assertRaisesRegex(ValueError, "manifest differs"):
+                validate_loader(source, "linux-x64", {}, supply, loader, dict(ref, size_bytes=90))
+            with self.assertRaises(ValueError):
+                validate_loader(source, "linux-x64", {}, dict(supply, schema=CI_SUPPLY), loader, ref)
+
     def test_gate_binds_manifest_raw_report_and_receipt_digest(self):
         plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
         plan["contracts"] = [plan["contracts"][0]]
@@ -526,6 +544,50 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertEqual(replay_cases("runtime.mixed", sample), {"mixed": "pass"})
         for workload in ("qualification_standard", "release_endurance"):
             self.assertEqual(replay_cases("runtime.mixed", dict(sample, workload_id=workload)), {})
+
+    def test_targeted_feedback_and_dispatch_ownership(self):
+        from verification_plan import partition, feedback_owner
+        request = self.legacy("fast", ["src/events.c"])
+        feedback = build_semantic_plan(request)
+        self.assertNotIn("compiler_cache", feedback["artifacts"])
+        self.assertNotIn("native_probes", feedback["artifacts"])
+        rows, hosted = partition(feedback)
+        self.assertEqual({c["id"] for c in hosted["contracts"]}, {"runtime.startup", "sdk.public_abi"})
+        self.assertIn("runtime.event_listener_lifecycle", rows[0]["contracts"])
+        main = build_semantic_plan(dict(request, ref="refs/heads/main",
+            event_inputs={"repository": {"default_branch": "main"}}))
+        self.assertEqual(main["delivery_intent"], "integration")
+        self.assertIn("compiler_cache", main["artifacts"])
+        self.assertEqual(len(partition(main)[1]["contracts"]), 8)
+        for path, target in (("src/platform_win.c", "win-x64"), ("tests/native/page_size.c", "linux-arm64")):
+            pr = build_semantic_plan(self.legacy("fast", [path], event="pull_request"))
+            self.assertEqual(pr["targets"], ["linux-x64", target])
+        def owner(selection, *, workflow, covers):
+            self.assertEqual(workflow, "ci.yml")
+            self.assertFalse(covers(dict(request, event="pull_request", changed_paths=["docs/a.md"])))
+            return "42" if covers(dict(request, event="pull_request")) else ""
+        with patch("ci_tiers.push_feedback_owner", side_effect=owner):
+            self.assertEqual(feedback_owner(request, feedback), "42")
+            self.assertFalse(feedback_owner(request, main))
+        workflows = [json.loads((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+                     for name in ("ci.yml", "m0.yml", "m3-acceptance.yml")]
+        self.assertEqual(sum("schedule" in wf["on"] for wf in workflows), 1)
+        self.assertEqual(sum("pull_request" in wf["on"] for wf in workflows), 1)
+        self.assertNotIn("paths", workflows[0]["on"]["pull_request"])
+        self.assertEqual(workflows[0]["on"]["push"]["tags"][1:],
+                         ["!" + t for t in workflows[1]["on"]["push"]["tags"]])
+
+    def test_node_comparison_is_scoped_to_affected_api(self):
+        from verification_model import VerificationPlan
+        request = self.legacy("fast", ["src/node_package.c", "src/cjs.c"], event="pull_request")
+        plan = build_semantic_plan(request)
+        self.assertEqual(VerificationPlan.from_dict(plan).to_dict()["contracts"], plan["contracts"])
+        selected = {item["id"]: item for item in plan["contracts"]}
+        self.assertEqual(selected["compatibility.node_api"]["suite_groups"], ["files", "modules"])
+        self.assertFalse(selected["application.commander"]["required"])
+        self.assertFalse(selected["application.interactive_cli"]["required"])
+        self.assertNotIn("qualification.soak", selected)
+        self.assertNotIn("compatibility.host_cycles", selected)
 
     def test_native_groups_follow_target_applicability(self):
         def native_matrix(intent):

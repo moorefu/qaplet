@@ -69,6 +69,8 @@ def _scope(contract, target, policies, targets, current):
         return "application"
     if contract.id in policies["not_implemented_contracts"] and contract.id not in policies["release_required_contracts"]:
         return "not_implemented"
+    if contract.id == "compatibility.node_api" and current == "core":
+        return "core"
     if contract.test_family in {"guest_contracts", "qualification", "compatibility_contracts"}:
         return "qualification"
     if target in policies["ordinary_push_targets"]:
@@ -117,7 +119,9 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                 from verification_runner import _expected_host
                 raw = json.loads(raw_path.read_bytes())
                 inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
+                selection = next(item for item in plan["contracts"] if item["id"] == contract.id)
                 if (not cases or replay_cases(contract.id, raw) != cases or set(cases.values()) != {"pass"}
+                        or raw.get("suite_groups", []) != selection.get("suite_groups", [])
                         or raw["source"] != receipt["source_commit"] or raw["target"] != target
                         or raw["workload_id"] != receipt["workload_id"]
                         or (raw["host"]["os"], raw["host"]["execution_arch"]) != _expected_host(target)
@@ -141,7 +145,7 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                 from sdk import NATIVE_SMOKE
                 from sdk_matrix import catalog
                 host = json.loads(raw_path.read_bytes())["host"]
-                expected = ({row[0] for row in catalog(host)} if target == "linux-x64" else
+                expected = ({row[0] for row in catalog(host)} if target == "linux-x64" and receipt["workload_id"] != "feedback_short" else
                             {"qaplet-host." + suffix for suffix in NATIVE_SMOKE})
                 if set(cases) != expected:
                     return "incomplete SDK case inventory"

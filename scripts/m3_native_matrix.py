@@ -99,6 +99,8 @@ HISTORICAL_ORACLE_HANDOFFS = {
     HISTORICAL_HANDOFF_SHA: HISTORICAL_SOURCE,
 }
 CI_SUPPLY = "qaplet-m3-ci-supply.v1"
+PORTABLE_SUPPLY = "qaplet-public-supply.v1"
+PARTIAL_SUPPLIES = (CI_SUPPLY, PORTABLE_SUPPLY)
 WINDOWS_CHILD = "sdk/process-child.exe"
 MODULE_FORMAT = "tests/fixtures/node-format/oracle-suite.json"
 PACKAGE_RESOLUTION = "tests/fixtures/node-package/oracle-suite.json"
@@ -492,7 +494,7 @@ def validate_loader(originals, target, host, handoff, loader, manifest_ref):
     if system == "Darwin" or portable_arm:
         require(manifest_ref, "The selected native loader requires the audited Ubuntu loader manifest")
     if manifest_ref:
-        if handoff.get("schema") == CI_SUPPLY:
+        if handoff.get("schema") in PARTIAL_SUPPLIES:
             require(same(manifest_ref, handoff["loaders"]), "Loader manifest differs from the Ubuntu supply")
         from startup import check_native_loaders
         bundle = originals.read(manifest_ref)
@@ -704,7 +706,7 @@ def collect_oracle(args):
     else:
         handoff = load_supply(args.handoff, args.cli)
         maps = []
-        if handoff.get("schema") == CI_SUPPLY:
+        if handoff.get("schema") in PARTIAL_SUPPLIES:
             local = args.handoff.resolve().parent
             for key, location in (("supplier", "sdk/build.json"), ("archive", "sdk/artifacts/qaplet-sdk.zip")):
                 maps.append(handoff[key]["path"] + "=" + str(local / location))
@@ -2285,7 +2287,7 @@ def evaluate(args, *, originals=None):
     try:
         if supply_ref:
             handoff = originals.read(supply_ref)
-            partial_ci = handoff.get("schema") == CI_SUPPLY
+            partial_ci = handoff.get("schema") in PARTIAL_SUPPLIES
             if partial_ci:
                 evidence["scope"] = "ci-partial"
             require(handoff["status"] == "pass", "Successful Ubuntu supply required")
@@ -2571,7 +2573,7 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     native_host(index["host"], target)
     load_supply(originals.file(index["handoff"]), originals.file(index["cli"]))
     validate_loader(originals, target, index["host"], handoff, index["loader"], index.get("loader_manifest"))
-    if handoff.get("schema") == CI_SUPPLY:
+    if handoff.get("schema") in PARTIAL_SUPPLIES:
         require(same(index["acquisition"], selected_acquisition), "CI Oracle index used a different acquisition")
     scope = index.get("scope")
     require(scope in (None, CURRENT_CI_SCOPE), "Unknown native Oracle selection scope")
@@ -2618,7 +2620,7 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     suites = {}
     for suite_name, report in index["suites"].items():
         try:
-            if (suite_name == m3_builtin_capabilities.SUITE and handoff.get("schema") == CI_SUPPLY
+            if (suite_name == m3_builtin_capabilities.SUITE and handoff.get("schema") in PARTIAL_SUPPLIES
                     and scope != HISTORICAL_CURRENT_CI_SCOPE):
                 m3_builtin_capabilities.preflight_oracle_report(originals, index_ref, report)
             if suite_name == m3_sync_files.SUITE:

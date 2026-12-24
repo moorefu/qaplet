@@ -601,7 +601,8 @@ def run_supplied(args, report, output, supply, lineage, loader, *, group=None, h
             if group is None:
                 child['oracle'].append('--current-ci')
             else:
-                feedback_suites = m3_groups.oracle_suites(group, args.target)
+                groups = (group,) if isinstance(group, str) else group
+                feedback_suites = sorted({suite for name in groups for suite in m3_groups.oracle_suites(name, args.target)})
                 for suite in feedback_suites:
                     child['oracle'].extend(('--suite', suite))
         argv = child[args.lane]

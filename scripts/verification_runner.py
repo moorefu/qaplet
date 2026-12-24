@@ -160,6 +160,9 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
                    "--contract", contract_id, "--source-commit", str(context["source_commit"]),
                    "--target", target, "--workload", context.get("workload_id", "feedback_short"),
                    "--runner-label", str(context.get("runner_label", "semantic-runner")), "--report", str(report)]
+        if contract_id == "compatibility.node_api":
+            for group in context.get("suite_groups", ()):
+                command.extend(["--suite-group", group])
     elif script == "scripts/ci_network.py":
         if not manifest_path:
             raise ValueError("network profile requires a producer")
@@ -184,7 +187,8 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
         command += ["--expected-os", expected_os, "--expected-arch", expected_arch,
                     "--runner-label", str(context.get("runner_label", "semantic-runner")),
                     "--report", str(report)]
-        if contract_id == "sdk.public_abi" and target != "linux-x64":
+        if contract_id == "sdk.public_abi" and (target != "linux-x64" or
+                                             context.get("workload_id") == "feedback_short"):
             command.append("--native-smoke")
         if script in {"scripts/sdk.py", "scripts/m2_process.py", "scripts/m2_stdio.py"}:
             command += ["--output-dir", str(output_dir)]
@@ -315,6 +319,8 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
         if cid not in contracts:
             raise ValueError("unknown contract: " + cid)
 
+    selections = {item["id"]: item for item in plan["contracts"]}
+
     def execute_one(contract_id):
         contract = contracts[contract_id]
         applicability = contract.applicability(target)
@@ -332,7 +338,8 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
             status, conclusion = "blocked", "contract has no migrated real executor"
         else:
             status, conclusion, command, input_digest, lineage, cases = _execute(
-                contract_id, contract, target, producer_manifest, results_dir, context)
+                contract_id, contract, target, producer_manifest, results_dir,
+                dict(context, suite_groups=selections[contract_id].get("suite_groups", ())))
         host = {"os": platform.system(), "arch": platform.machine(), "target": target}
         try:
             expected_os, expected_arch = _expected_host(target)

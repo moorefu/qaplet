@@ -100,12 +100,16 @@ def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[s
         rows.append({"contract_id": contract_id, "status": value.get("status"),
                      "input_digest": value.get("input_digest"),
                      "consumed_inputs": consumed, "checks": checks, "reason": reason})
+    optional_apps = {item["id"] for item in plan["contracts"] if not item.get("required", True)
+                     and catalog[item["id"]].test_family == "application_validation"}
     missing = sorted(expected - found)
     if missing:
         failures.extend(missing)
     return {"schema_version": 1, "all_checks_pass": bool(expected) and not failures and found == expected,
             "source_commit": source_commit, "manifest_file_sha256": manifest_file_sha,
             "manifest_sha256": manifest.get("manifest_sha256", ""),
+            "required_checks_pass": bool(expected - optional_apps) and not (set(failures) - optional_apps),
+            "optional_application_failures": sorted(set(failures) & optional_apps),
             "expected_contracts": sorted(expected), "missing_contracts": missing,
             "failures": sorted(set(failures)), "receipts": rows}
 
@@ -124,7 +128,7 @@ def main() -> int:
         print(json.dumps({"status": "pass" if result["all_checks_pass"] else "fail",
                           "receipts": len(result["receipts"]),
                           "failures": result["failures"]}))
-        return 0 if result["all_checks_pass"] else 1
+        return 0 if result["required_checks_pass"] else 1
     except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
         print(json.dumps({"status": "fail", "reason": str(error)}))
         return 1

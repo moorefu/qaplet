@@ -9,7 +9,7 @@
     "legacy": {"compatibility_class": "historical"},
     "C9": {"compatibility_class": "historical_m2"}
   },
-  "artifact_kinds": ["portable_supply", "native_consumer", "guest_payload", "evidence_bundle", "release_candidate"],
+  "artifact_kinds": ["portable_supply", "native_consumer", "network_profile", "compiler_cache", "host_probes", "native_probes", "guest_payload", "evidence_bundle", "release_candidate"],
   "hosted_contracts": ["runtime.startup", "sdk.public_abi", "packaging.sdk_external", "runtime.resource_failure",
                        "process.child_lifecycle", "host.stdio_borrowing", "host.socket_wake"],
   "native_contracts": ["host.native_io", "host.terminal_io"],

@@ -175,7 +175,11 @@ def shared_builds(selected):
 def build(plan, supply):
     commit = plan["source"]["commit"]
     sdk = supplier(supply, commit)
-    handoff = dict(schema="qaplet-m3-ci-supply.v1", input_lock=identity(ROOT / "toolchains/qaplet.lock.json"),
+    from m3_native_matrix import PORTABLE_SUPPLY
+    from verification_producer import distribute_loaders
+    distribute_loaders(plan, supply)
+    handoff = dict(schema=PORTABLE_SUPPLY, input_lock=identity(ROOT / "toolchains/qaplet.lock.json"),
+                   loaders=identity(supply / "loaders/helpers.json"),
                    status="pass", source=commit, workspace=str(ROOT), recipe=sdk["sdk_recipe"]["sha256"],
                    sdk=sdk["sdk"]["sha256"], supplier=identity(supply / "sdk/build.json"),
                    archive=require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", sdk["package"]),
@@ -274,7 +278,12 @@ def replay_cases(cid, raw):
     else:
         from m3_ci import catalog, current_ci_suites, m3_exit_finish
         inventory = catalog()
-        suites = current_ci_suites(raw["target"], inventory)
+        from m3_groups import oracle_suites
+        groups = raw.get("suite_groups", [])
+        if bool(groups) != (work.id == "feedback_short"):
+            return {}
+        suites = ({suite for group in groups for suite in oracle_suites(group, raw["target"])}
+                  if groups else current_ci_suites(raw["target"], inventory))
         expected = {key for key, case in inventory["cases"].items()
                     if raw["target"] in case["applicable"] and case["route"] and case["route"]["suite"] in suites
                     and not case.get("c_route") and not case.get("native_route")}
@@ -337,8 +346,13 @@ def run(args, supply):
                                       development_profile=profile, policy_version=ci_profiles.VERSION,
                                       oracle_cache=cache, oracle_receipt=supply / "oracle/acquisition.json",
                                       npm_cache=supply / "npm", npm_receipt=supply / "npm-acquisition.json")
-            run_supplied(options, raw, output, supply, handoff, loader, handoff_name=HANDOFF,
-                         group="endurance" if profile else None)
+            group = "endurance" if profile and "endurance" in dependencies else None
+            if lane == "oracle":
+                if bool(args.suite_group) != bool(profile):
+                    raise ValueError("Oracle subset differs from workload")
+                raw["suite_groups"] = args.suite_group
+                group = args.suite_group or None
+            run_supplied(options, raw, output, supply, handoff, loader, handoff_name=HANDOFF, group=group)
             if raw["status"] == "pass":
                 raw["cases"] = replay_cases(args.contract, raw)
                 if not raw["cases"] or set(raw["cases"].values()) != {"pass"}:
@@ -385,6 +399,9 @@ def transport_paths(plan, supply):
              if set(catalog[cid].targets).intersection(plan["targets"]) == {"linux-x64"}}
     names.update(name for name in ("oracle", "npm", "typescript", "npm-acquisition.json")
                  if (supply / name).exists())
+    # A single directory upload loses its enclosing directory in Actions.
+    if len(names) == 1:
+        names.clear()
     paths = [(supply / name).as_posix() for name in sorted(names)]
     shared = [supply.as_posix() + "/", "!" + (supply / "verification-cache.tar.gz").as_posix()]
     return {"canonical": paths, "shared": [*shared, *("!" + path for path in paths)]}
@@ -397,6 +414,7 @@ def main():
     commands.add_parser("build").add_argument("--plan", type=Path, required=True)
     consumer = commands.add_parser("run")
     consumer.add_argument("--contract", choices=sorted(DRIVERS.keys() | REPLAYS.keys()), required=True)
+    consumer.add_argument("--suite-group", action="append", default=[])
     consumer.add_argument("--target", required=True)
     consumer.add_argument("--workload", required=True)
     consumer.add_argument("--source-commit", required=True)
