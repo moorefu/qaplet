@@ -863,7 +863,7 @@ def check_tier_transport(workflow):
             ["python scripts/ci_tiers.py gate --report out/required-gate/result.json"] and
             [step.get("env") for step in gate["steps"] if "run" in step] == [{"CI_JOB_RESULTS": "${{ toJSON(needs) }}", "GITHUB_TOKEN": "${{ github.token }}"}] and
             all("if" not in step for step in gate["steps"] if "run" in step),
-            "Historical gate must propagate all selected failures without claiming PR admission")
+            "Historical gate must propagate all selected failures on Ubuntu without claiming PR admission")
     require(jobs["portable-build"].get("needs") == "tier-plan" and jobs["portable-build"].get("if") == "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}", "Only Cross/Full require the complete portable supplier")
     require(jobs["fast"].get("if") == "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_fast == 'true' }}" and
             jobs["fast"].get("needs") == "tier-plan" and jobs["fast"].get("runs-on") == "ubuntu-24.04", "Fast requires its real Ubuntu product job")

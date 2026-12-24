@@ -35,7 +35,17 @@ class Policy(unittest.TestCase):
             workflow = json.loads(path.read_bytes())
             self.assertIn("workflow_dispatch", workflow["on"])
             self.assertEqual(set(workflow["on"]) & {"push", "pull_request", "schedule", "pull_request_target"},
-                             {"push", "pull_request"} if path.stem == "m0" else set(), path)
+                             {"ci": {"push", "pull_request", "schedule"}, "m0": {"push"}}.get(path.stem, set()), path)
+            if path.stem == "ci":
+                trigger = workflow["on"]["pull_request"]
+                self.assertTrue({"opened", "synchronize", "reopened", "ready_for_review"} <= set(trigger["types"]))
+                self.assertNotIn("paths", trigger)
+                gate = workflow["jobs"]["core-evidence-gate"]
+                self.assertEqual(set(gate["needs"]), set(workflow["jobs"]) - {"core-evidence-gate"})
+                self.assertIn("github.event_name == 'pull_request' && 'build'", gate["name"])
+                self.assertIn("always()", gate["if"])
+                self.assertTrue(any("verification_evidence.py gate --workflow" in step.get("run", "")
+                                    for step in gate["steps"]))
             if path.stem == "m0":
                 tiers.check_tier_transport(workflow)
                 guest, = [step for step in workflow["jobs"]["startup-matrix"]["steps"]
