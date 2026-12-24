@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import time
 from typing import NamedTuple
@@ -507,7 +508,13 @@ def plan(args, *, allow_replay=False):
 
 def decision(args, event, commit, retained_base=None):
     name, ref = args.event_name, args.ref
-    paths, deleted, added, base, narrative, imported = changed_paths(args, event, retained_base)
+    try:
+        paths, deleted, added, base, narrative, imported = changed_paths(args, event, retained_base)
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        if not getattr(args, "conservative_diff", False) or args.changed_paths or name not in ("push", "pull_request"):
+            raise
+        # An unreadable diff is unknown impact. Event, parent and checkout identity still have to pass.
+        paths, deleted, added, base, narrative, imported = [], [], [], "0" * 40, False, []
     sensitive = [path for path in paths if not documentation(path) and not (narrative and path == ROADMAP)]
     risk, scopes, risks, windows_only, groups = classify(sensitive)
     replay = name == "pull_request" and any(label["name"].lower() == "ci:full-replay"
@@ -1279,6 +1286,7 @@ def main():
     parser.add_argument("--collection-report", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--commit")
+    parser.add_argument("--current-attempt", action="store_true")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -1311,7 +1319,7 @@ def main():
                 result = manifest(args.collection_report, args.commit)
             else:
                 require(args.output_dir, "Actions collection needs an output directory")
-                result = collect_actions(args.output_dir.resolve(), args.commit)
+                result = collect_actions(args.output_dir.resolve(), args.commit, current_attempt=args.current_attempt)
         if args.operation == "plan" and args.github_output:
             with args.github_output.open("a", encoding="utf-8") as output:
                 if os.environ.get("CI_VALIDATE_DOCS") == "true":

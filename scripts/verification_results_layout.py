@@ -16,7 +16,7 @@ TARGET_NAMES = {"linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win-x
 def normalize(root: Path, results: Path) -> dict[str, object]:
     results.mkdir(parents=True, exist_ok=True)
     copied: list[str] = []
-    for source_root in (root, root / "hosted" / "results"):
+    for source_root in (root, root / "arm", root / "hosted" / "results"):
         for target in sorted(TARGET_NAMES):
             source = source_root / target
             if not source.is_dir():

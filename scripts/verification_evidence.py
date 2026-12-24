@@ -99,6 +99,7 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             or not receipt.get("cases") or set(receipt["cases"].values()) != {"pass"}):
         return "incomplete product lineage or nonpassing cases"
     if manifest:
+        from verification_public_c import HANDOFF
         if receipt.get("execution_mode") != plan["execution_mode"]:
             return "execution mode differs from plan"
         try:
@@ -140,7 +141,7 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                            (plan["source"]["commit"], "platform", count, mode, "pass")):
                     return "continuous workload or replay identity differs"
             if "sdk_replay" in contract.capabilities:
-                from verification_public_c import HANDOFF, replay_cases
+                from verification_public_c import replay_cases
                 from verification_runner import _expected_host
                 raw = json.loads(raw_path.read_bytes())
                 inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
@@ -179,7 +180,7 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                 inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
                 if (not raw.get("replay") or raw["source"] != receipt["source_commit"]
                         or raw["target"] != target or raw["workload_id"] != receipt["workload_id"]
-                        or raw["lineage"]["sha256"] != inputs["public-c-supply.json"]
+                        or raw["lineage"]["sha256"] != inputs[HANDOFF]
                         or raw["executables"]["cli"]["sha256"] != inputs["sdk/artifacts/qaplet.com"]
                         or raw["loader"]["sha256"] != inputs["loaders/ape-x86_64.elf"]
                         or raw["loader_manifest"]["sha256"] != inputs["loaders/helpers.json"]):
@@ -207,7 +208,7 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                         return "case executable differs from public build"
                 if (raw["source"] != receipt["source_commit"] or raw["build"]["sha256"] != inputs[spec.receipt]
                         or raw["target"] != target or raw["workload_id"] != receipt["workload_id"]
-                        or raw["lineage"]["sha256"] != inputs["public-c-supply.json"]
+                        or raw["lineage"]["sha256"] != inputs[HANDOFF]
                         or {k: v["sha256"] for k, v in raw["executables"].items()} != images
                         or (target != "win-x64" and raw["loader_manifest"]["sha256"] != inputs["loaders/helpers.json"])
                         or (target != "win-x64" and raw["loader"]["sha256"] not in
@@ -243,6 +244,9 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                                  classification_reason=reason))
 
     full = "guest_payload" in plan.get("artifacts", ())
+    if full and jobs is None and plan.get("partition") != "linux-core":
+        record("qualification", "workflow", "not_run", "qualification", True, "qualification_failure",
+               "missing independent qualification jobs and originals")
     if jobs is not None and plan["source"].get("run_id"):
         try:
             from verification_lineage import _digest

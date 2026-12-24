@@ -178,3 +178,15 @@
 - [x] `not_selected` 只由 planner 产生，不能由 runner 伪造通过。
 - [x] `sdk.py matrix`、`startup.py matrix`、`full-core` 没有新的产品 executor。
 - [x] 网络协议的实现与证据状态已分支审计，历史 `network.not_implemented` 仅作归档别名。
+
+## Windows 职责对照
+
+| 原职责 | 承接与边界 |
+| --- | --- |
+| APE 启动、PE 直启、路径与管道 | runtime.startup、sdk.public_abi、filesystem.async_ownership |
+| 进程句柄、退出清理、资源所有权 | process.child_host_isolation、runtime.lifecycle、runtime.mixed。资格使用完整连续负载 |
+| 原生 I/O、终端、ConPTY、socket 唤醒 | host.native_io、host.terminal_io、network.loopback 及已选公共消费者。按实际 case 判断覆盖，旧矩阵同一原件只回读一次 |
+| NUL、子进程通道、默认盘符和 relay 诊断 | 资格专用 Windows CLI 差异验证，核对 Linux CLI 供件报告 |
+| 离线安装试运行 | 资格专用，单独核验网络策略、可执行文件和 kit 摘要 |
+| Job、SCM | 第一方应用独立验证 |
+| 签发、最终分发归档及复现 | 仅发布流程。四项摘要差异仍按主计划保留 |

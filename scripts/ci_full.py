@@ -159,7 +159,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def collect_actions(output, commit):
+def collect_actions(output, commit, *, current_attempt=False):
     """Only current-run, same-commit archives; never persist auth or signed URLs."""
     repository, run_id = os.environ.get("GITHUB_REPOSITORY", ""), os.environ.get("GITHUB_RUN_ID", "")
     token = os.environ.get("GITHUB_TOKEN")
@@ -200,9 +200,8 @@ def collect_actions(output, commit):
         name = artifact["name"]
         if not name.endswith("-" + commit) or not name.startswith(("m0-build-", "m0-offline-", "m0-startup-", "m0-io-", "m0-page-gap-", "m0-pages64k-native-")) or name.startswith("m0-startup-matrix-"):
             continue
-        if os.environ.get("GITHUB_WORKFLOW") == "Semantic verification":
-            require(name.endswith("-" + os.environ["GITHUB_RUN_ATTEMPT"] + "-" + commit),
-                    "Core transport from another attempt")
+        if current_attempt and not name.endswith("-" + os.environ["GITHUB_RUN_ATTEMPT"] + "-" + commit):
+            continue  # Reruns retain older archives. Missing current originals fail collection or replay.
         require(not artifact["expired"] and artifact["workflow_run"]["head_sha"] == run_commit and
                 str(artifact["workflow_run"]["id"]) == run_id, "Required artifact expired or wrong workflow commit/run")
         digest = artifact.get("digest", "")

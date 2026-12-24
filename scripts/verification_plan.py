@@ -21,7 +21,7 @@ from verification_model import ContractSelection, SCHEMA_VERSION, VerificationPl
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNERS = {"linux-x64": "ubuntu-24.04", "win-x64": "windows-2022", "darwin-x64": "macos-15-intel",
-           "darwin-arm64": "macos-26", "linux-arm64": "ubuntu-24.04-arm"}
+           "darwin-arm64": "macos-15", "linux-arm64": "ubuntu-24.04-arm"}
 
 
 def _git(*args: str) -> str:
@@ -269,7 +269,7 @@ def enrich_legacy_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def selected_target(plan, contract, target):
-    if contract.id in ("runtime.lifecycle", "runtime.mixed") and target not in ("linux-x64", "win-x64"):
+    if contract.id in ("runtime.lifecycle", "runtime.mixed", "compatibility.host_cycles") and target not in ("linux-x64", "win-x64"):
         return "guest_payload" in plan["artifacts"]
     return contract.applicability(target) is not None
 
@@ -308,12 +308,12 @@ def partition(plan):
     if "guest_payload" in plan["artifacts"]:
         arm, = [row for row in rows if row["target"] == "linux-arm64"]
         arm["contracts"].remove("runtime.startup")  # Independent native page measurement.
-    return [row for row in rows if row["contracts"]], dict(plan, contracts=hosted, targets=["linux-x64"])
+    return [row for row in rows if row["contracts"]], dict(plan, contracts=hosted, targets=["linux-x64"], partition="linux-core")
 
 
 def _legacy_args(args: argparse.Namespace) -> argparse.Namespace:
     return argparse.Namespace(event_name=args.event_name, event_json=args.event_json, changed_paths=args.changed_paths,
-                              ref=args.ref)
+                              ref=args.ref, conservative_diff=True)
 
 
 def feedback_owner(legacy, plan):

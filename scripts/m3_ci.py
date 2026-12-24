@@ -197,6 +197,18 @@ def seal(args):
     return 0
 
 
+def replay_loader(options, report, supply):
+    system, arch = options.expected_os, options.expected_arch
+    loader = select_loader(options, report)
+    if system == 'Linux' and arch == 'aarch64' and report['host']['page_size'] != 65536:
+        path = supply / 'official-arm64' / ARM_LOADER
+        report['loader'] = {**require_identity(path, official_arm_loader()), 'os': system, 'arch': arch,
+                            'origin': 'unchanged official cosmocc loader'}
+        path.chmod(path.stat().st_mode | 0o111)
+        loader = [str(path)]
+    return loader
+
+
 def native_supply(args, report, output):
     supply = args.supply.resolve()
     sdk = supplier(supply, args.commit)
@@ -218,13 +230,7 @@ def native_supply(args, report, output):
     options = SimpleNamespace(expected_os=system, expected_arch=arch, runner_label=args.runner,
                               timeout=30, loader_dir=supply / 'loaders', loader_manifest=None)
     measured_host(options, report, output)
-    loader = select_loader(options, report)
-    if system == 'Linux' and arch == 'aarch64' and report['host']['page_size'] != 65536:
-        path = supply / 'official-arm64' / ARM_LOADER
-        report['loader'] = {**require_identity(path, official_arm_loader()), 'os': system, 'arch': arch,
-                            'origin': 'unchanged official cosmocc loader'}
-        path.chmod(path.stat().st_mode | 0o111)
-        loader = [str(path)]
+    loader = replay_loader(options, report, supply)
     report.update(lineage=identity(supply / LINEAGE), source=args.commit, recipe=lineage['recipe'], sdk=lineage['sdk'])
     return supply, lineage, loader
 
@@ -704,6 +710,7 @@ def verify_application_inputs(args, report, supply):
     acquired = read_json(oracle_receipt)
     producer_root = recorded_path(acquired['lock']['path']).parent.parent
     originals = Originals([f'{producer_root}={ROOT.as_posix()}'])
+    m3_signals_cli.map_signed_originals(originals, oracle_receipt, args.oracle_cache)
     oracle_lock = read_json(ORACLE_LOCK)
     lock_ref = identity(ORACLE_LOCK)
     signed = {'lock': lock_ref, 'acquisition': {'signature': acquired['signature']}}
@@ -837,9 +844,9 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report, *
     write_json(selection, {'schema': 'qaplet-m3-native-selection.v1', 'handoff': identity(supply / handoff_name),
                            'oracle_acquisition': identity(args.oracle_receipt),
                            'native': {args.target: {'oracle': identity(index)}}})
+    relocated = recorded_path(lineage['supplier']['path']).parent.parent.as_posix() != supply.as_posix()
     argv = oracle_evaluation(output, supply, lineage, acquired, args.oracle_receipt,
-                             args.oracle_cache if feedback_suites is not None else None,
-                             targeted=feedback_suites is not None)
+                             args.oracle_cache, targeted=feedback_suites is not None or relocated)
     status = invoke(argv, report)
     result = read_json(verified)
     report['raw_replay'] = identity(verified)

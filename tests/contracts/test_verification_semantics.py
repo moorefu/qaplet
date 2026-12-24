@@ -655,10 +655,21 @@ class VerificationSemanticsContract(unittest.TestCase):
                 self.assertTrue({"guest_payload", "offline_rebuild", "windows_trial"} <= set(plan["artifacts"]))
                 self.assertNotIn("packaging.release_manifest", {c["id"] for c in plan["contracts"]})
                 for row in matrix(plan)["include"]:
-                    self.assertTrue({"runtime.lifecycle", "runtime.mixed"} <= set(row["contracts"]))
+                    self.assertTrue({"runtime.lifecycle", "runtime.mixed", "compatibility.host_cycles"} <= set(row["contracts"]))
         request = self.legacy("fast", ["src/node_events.js"], event="pull_request")
         for delta in ({"deleted_paths": ["src/former.js"]}, {"diff_complete": False}):
             self.assertEqual(build_semantic_plan(dict(request, **delta))["gate_scope"], "qualification")
+
+    def test_full_admission_needs_independent_originals(self):
+        plan = build_semantic_plan(self.legacy("fast", ["scripts/verification_evidence.py"], event="pull_request"))
+        with tempfile.TemporaryDirectory() as folder:
+            result = evaluate(plan, Path(folder))
+            self.assertTrue(any(f["contract_id"] == "qualification" for f in result["required_failures"]))
+            result = evaluate(plan, Path(folder), jobs={})
+            self.assertEqual({f["contract_id"] for f in result["required_failures"]
+                              if f["contract_id"].startswith("qualification.") and f["status"] == "fail"},
+                             {"qualification.guest", "qualification.page_coverage",
+                              "qualification.offline_rebuild", "qualification.windows_trial"})
 
     def test_admission_rejects_skips_cancellation_and_wrong_plan(self):
         plan = build_semantic_plan(self.legacy("fast", ["docs/guides/a.md"], event="pull_request"))

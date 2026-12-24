@@ -15,7 +15,7 @@ from build_ape import BuildError
 from foundation import host_facts
 from input_lock import consume_identity
 from m3_ci import (PUBLIC_C, NATIVE_PUBLIC_CASES, SIGNED_CLIENTS, Originals, recorded_path,
-                   oracle_inputs, run_supplied, ORACLE_LOCK, m3_checkpoint_c as native_evidence, supplier)
+                   oracle_inputs, replay_loader, run_supplied, ORACLE_LOCK, m3_checkpoint_c as native_evidence, supplier)
 from verification_catalog import load_contracts
 from sdk_node_mixed import require_identity
 from startup import ci_facts, measured_host, select_loader
@@ -29,7 +29,7 @@ SDK_CLIENTS = {cid: (NATIVE_PUBLIC_CASES | SIGNED_CLIENTS)[c.compatibility["driv
 DRIVERS = CLIENTS | SDK_CLIENTS
 REPLAYS = {cid: c.compatibility["driver"] for cid, c in load_contracts().items()
            if "sdk_replay" in c.capabilities}
-HANDOFF = "public-c-supply.json"
+HANDOFF = "lineage.json"
 CLI = "sdk/artifacts/qaplet.com"
 
 
@@ -191,8 +191,7 @@ def build(plan, supply):
         (supply / "startup").mkdir()
         shutil.copyfile(supply / "core/build-info.json", supply / "startup/build-info.json")
         seal(SimpleNamespace(supply=supply, commit=commit))
-        handoff = read_json(supply / "lineage.json")
-        shutil.copyfile(supply / "lineage.json", supply / HANDOFF)
+        handoff = read_json(supply / HANDOFF)
     else:
         write_json(supply / HANDOFF, handoff)
     selected = [item["id"] for item in plan["contracts"] if item["id"] in CLIENTS]
@@ -339,7 +338,7 @@ def run(args, supply):
         options = SimpleNamespace(expected_os=system, expected_arch=arch, runner_label=args.runner_label,
                                   timeout=30, loader_dir=supply / "loaders", loader_manifest=None)
         measured_host(options, raw, output)
-        loader = select_loader(options, raw)
+        loader = (replay_loader(options, raw, supply) if args.contract in REPLAYS else select_loader(options, raw))
         original = recorded_path(handoff["supplier"]["path"]).parent.parent
         originals = Originals([str(original) + "=" + supply.as_posix()])
         invocation = (output, supply, loader, raw, handoff, originals)

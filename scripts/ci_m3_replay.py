@@ -445,6 +445,12 @@ def prepare_supplies(work, binding, supplies, archive, timings, *, transport_onl
              if not transport_only or role in provider.INPUTS}
     if transport_only:
         return
+    if "origin" in binding:
+        path = roots["m3-ubuntu-supply"] / "manifest.json"
+        manifest = read_json(path)
+        require(identity(path)["sha256"] == binding["producer_manifest"]
+                and manifest["origin"] == binding["origin"] and manifest["plan_id"] == binding["plan_id"]
+                and manifest["workloads"] == binding["workloads"], "Guest producer or selection differs")
     native.merge_c_supply(staged)
     commit = binding["provider"]["source_commit"]
     with timed(timings, "freeze_source"):

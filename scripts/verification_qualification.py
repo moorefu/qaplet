@@ -24,7 +24,8 @@ def guest(plan, verify):
     event = Path(os.environ["GITHUB_EVENT_PATH"])
     name = os.environ["GITHUB_EVENT_NAME"]
     ref = os.environ["GITHUB_REF"]
-    change = original_plan(argparse.Namespace(event_name=name, event_json=event, ref=ref, changed_paths=None))
+    change = original_plan(argparse.Namespace(event_name=name, event_json=event, ref=ref, changed_paths=None,
+                                              conservative_diff=True))
     payload = read_json(event)
     if name == "workflow_dispatch":
         change["delivery_intent"] = payload["inputs"]["delivery_intent"]
@@ -46,7 +47,8 @@ def guest(plan, verify):
     transfer = originals.pop() if verify else None
     archive = ROOT / ".cache/downloads/cosmocc.zip"
     replay.provider.checked_identity(archive, InputLock().component("cosmocc")["archive"])
-    binding = dict(scope="qualification", plan_id=plan["plan_id"], head=head, origin=origin,
+    binding = dict(scope="qualification", producer_manifest=os.environ["PRODUCER_MANIFEST"],
+                   plan_id=plan["plan_id"], head=head, origin=origin,
                    provider={key: context[key] for key in replay.RUN_KEYS}, oracle_lock_uploaded=True,
                    workloads=plan["workloads"], target="linux-arm64", page_size=65536,
                    supplies=[dict(id=row["id"], name=row["name"], sha256=row["archive"]["sha256"],
@@ -88,6 +90,7 @@ def check_guest(plan, root, jobs):
     report = read_json(path)
     require(_sha256(path) == jobs["guest-readback"]["outputs"]["digest"] and report["status"] == "pass"
             and report["scope"] == "qualification" and report["plan_id"] == plan["plan_id"]
+            and report["producer_manifest"] == jobs["producer"]["outputs"]["manifest"]
             and report["workloads"] == plan["workloads"] and report["origin"] == source
             and report["page_size"] == 65536 and report["target"] == "linux-arm64"
             and report["product"]["source"] == source["commit"], "Guest origin differs")
