@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 from verification_catalog import load_contracts, load_policies
+from verification_plan import selected_target
 from verification_public_c import CLIENTS, planned_cases, recipe
 from workflow_support import read_json, write_json
 
@@ -28,7 +29,7 @@ def build(plan, root, gate):
     drivers = [client.run for client in CLIENTS.values()]
     if len(set(drivers)) != len(drivers):
         errors.append("duplicate driver")
-    pairs = [(cid, target) for cid in selected for target in plan["targets"] if catalog[cid].applicability(target)]
+    pairs = [(cid, target) for cid in selected for target in plan["targets"] if selected_target(plan, catalog[cid], target)]
     for cid, target in pairs:
         spec = catalog[cid]
         path = root / target / (target + "-" + cid.replace(".", "_") + ".json")

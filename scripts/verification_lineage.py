@@ -58,8 +58,10 @@ def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[s
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     from verification_catalog import load_contracts
+    from verification_plan import selected_target
     catalog = load_contracts()
-    expected = {str(item["id"]) for item in plan.get("contracts", []) if catalog[item["id"]].applicability("linux-x64")}
+    expected = {str(item["id"]) for item in plan.get("contracts", [])
+                if selected_target(plan, catalog[item["id"]], "linux-x64")}
     source_commit = str(plan.get("source", {}).get("commit", ""))
     manifest_file_sha = _sha256(manifest_path)
     rows: list[dict[str, Any]] = []

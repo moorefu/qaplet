@@ -323,6 +323,13 @@ class VerificationSemanticsContract(unittest.TestCase):
         additional = {"host.terminal", "host.readline_terminal", "process.terminal_signals"}
         self.assertTrue(additional <= set(windows["contracts"]))
         self.assertFalse(additional & rows["win-x64"])
+        from verification_migration_report import build
+        with tempfile.TemporaryDirectory() as empty:
+            for selection in (plan, full):
+                missing = build(selection, Path(empty), {"decisions": []})["errors"]
+                expected = {(cid, row["target"]) for row in matrix(selection)["include"]
+                            for cid in row["contracts"] if cid in CLIENTS}
+                self.assertEqual({tuple(pair) for pair in missing}, expected)
         for cid in additional:
             self.assertTrue(planned_cases(cid, "win-x64", "qualification_standard"))
         for cid in SDK_CLIENTS:
