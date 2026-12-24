@@ -196,6 +196,7 @@
     }
   ],
   "sdk_clients": [
+    {"id": "filesystem.root_metadata", "driver": "cjs-root-metadata", "family": "runtime_contracts", "dependency": "oracle"},
     {"id": "runtime.cli_api", "driver": "product-cli", "family": "runtime_contracts"},
     {"id": "filesystem.path_intrinsics", "driver": "path-url-intrinsics", "family": "host_contracts"},
     {"id": "filesystem.package_cache", "driver": "package-cache-files", "family": "host_contracts", "dependency": "oracle"},
@@ -203,6 +204,15 @@
     {"id": "runtime.numeric_nan_profile", "driver": "numeric-nan-profile", "family": "runtime_contracts", "dependency": "oracle"},
     {"id": "process.terminal_signals", "driver": "signals-cli", "family": "host_contracts", "dependency": "oracle"},
     {"id": "sdk.type_declarations", "driver": "typed-capabilities", "family": "sdk_contracts", "dependency": "typescript"}
+  ],
+  "replays": [
+    {"id": "runtime.lifecycle", "driver": "lifecycle", "family": "runtime_contracts", "inputs": ["endurance"]},
+    {"id": "runtime.mixed", "driver": "mixed", "family": "runtime_contracts", "inputs": ["endurance"]},
+    {"id": "qualification.soak", "driver": "soak", "family": "qualification", "inputs": ["endurance"]},
+    {"id": "compatibility.host_cycles", "driver": "m2-c9", "family": "compatibility_contracts", "inputs": ["cycle_fixture"]},
+    {"id": "compatibility.node_api", "driver": "oracle", "family": "compatibility_contracts", "inputs": ["oracle"]},
+    {"id": "application.commander", "driver": "commander", "family": "application_validation", "inputs": ["oracle", "npm"]},
+    {"id": "application.interactive_cli", "driver": "clack", "family": "application_validation", "inputs": ["oracle", "npm"]}
   ],
   "public_c": [
     {"id": "sdk.public_c_module_format", "driver": "format-c", "family": "sdk_contracts"},

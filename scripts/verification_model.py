@@ -76,6 +76,9 @@ class WorkloadSpec:
     cases: int = 0
     execution_mode: str = "consume"
     excluded_from: Tuple[str, ...] = ()
+    lifecycle_iterations: int = 0
+    mixed_iterations: int = 0
+    duration_seconds: int = 0
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> "WorkloadSpec":
@@ -85,13 +88,18 @@ class WorkloadSpec:
         cases = value.get("cases", 0)
         if not isinstance(cases, int) or cases < 0:
             raise ValueError("workload cases must be a non-negative integer")
+        limits = [value.get(name, 0) for name in ("lifecycle_iterations", "mixed_iterations", "duration_seconds")]
+        if any(type(item) is not int or item < 0 for item in limits):
+            raise ValueError("invalid continuous workload limits")
         execution_mode = _enum(value.get("execution_mode", "consume"), EXECUTION_MODES, "execution_mode")
         return cls(workload_id, _enum(value.get("verification_level"), VERIFICATION_LEVELS, "verification_level"),
-                   cases, execution_mode, _strings(value.get("excluded_from"), "excluded_from"))
+                   cases, execution_mode, _strings(value.get("excluded_from"), "excluded_from"), *limits)
 
     def to_dict(self) -> dict[str, Any]:
         return {"id": self.id, "verification_level": self.verification_level, "cases": self.cases,
-                "execution_mode": self.execution_mode, "excluded_from": list(self.excluded_from)}
+                "execution_mode": self.execution_mode, "excluded_from": list(self.excluded_from),
+                "lifecycle_iterations": self.lifecycle_iterations, "mixed_iterations": self.mixed_iterations,
+                "duration_seconds": self.duration_seconds}
 
 
 @dataclass(frozen=True)

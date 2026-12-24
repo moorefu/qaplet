@@ -15,7 +15,7 @@ from build_ape import BuildError
 from foundation import host_facts
 from input_lock import consume_identity
 from m3_ci import (PUBLIC_C, NATIVE_PUBLIC_CASES, SIGNED_CLIENTS, Originals, recorded_path,
-                   oracle_inputs, ORACLE_LOCK, m3_checkpoint_c as native_evidence, supplier)
+                   oracle_inputs, run_supplied, ORACLE_LOCK, m3_checkpoint_c as native_evidence, supplier)
 from verification_catalog import load_contracts
 from sdk_node_mixed import require_identity
 from startup import ci_facts, measured_host, select_loader
@@ -27,6 +27,8 @@ CLIENTS = {cid: PUBLIC_C[c.compatibility["driver"]] for cid, c in load_contracts
 SDK_CLIENTS = {cid: (NATIVE_PUBLIC_CASES | SIGNED_CLIENTS)[c.compatibility["driver"]]
                for cid, c in load_contracts().items() if "sdk_client" in c.capabilities}
 DRIVERS = CLIENTS | SDK_CLIENTS
+REPLAYS = {cid: c.compatibility["driver"] for cid, c in load_contracts().items()
+           if "sdk_replay" in c.capabilities}
 HANDOFF = "public-c-supply.json"
 CLI = "sdk/artifacts/qaplet.com"
 
@@ -173,7 +175,8 @@ def shared_builds(selected):
 def build(plan, supply):
     commit = plan["source"]["commit"]
     sdk = supplier(supply, commit)
-    handoff = dict(status="pass", source=commit, workspace=str(ROOT), recipe=sdk["sdk_recipe"]["sha256"],
+    handoff = dict(schema="qaplet-m3-ci-supply.v1", input_lock=identity(ROOT / "toolchains/qaplet.lock.json"),
+                   status="pass", source=commit, workspace=str(ROOT), recipe=sdk["sdk_recipe"]["sha256"],
                    sdk=sdk["sdk"]["sha256"], supplier=identity(supply / "sdk/build.json"),
                    archive=require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", sdk["package"]),
                    primary_artifacts=[identity(supply / CLI)], replay={})
@@ -183,6 +186,14 @@ def build(plan, supply):
         raise ValueError("duplicate public consumer")
     catalog = load_contracts()
     dependencies = {requirement for item in plan["contracts"] for requirement in catalog[item["id"]].inputs}
+    if "endurance" in dependencies:
+        subprocess.run([sys.executable, "scripts/sdk_node_endurance.py", "build", "--handoff", supply / HANDOFF,
+                        "--supplier", supply / "sdk/build.json", "--archive", supply / "sdk/artifacts/qaplet-sdk.zip",
+                        "--output-dir", supply / "endurance"], check=True)
+    if "cycle_fixture" in dependencies:
+        subprocess.run([sys.executable, "scripts/sdk_m2_cycles.py", "build", "--producer", supply / "sdk/build.json",
+                        "--supplied", supply / "sdk/artifacts", "--output-dir", supply / "m2-cycles/artifacts",
+                        "--report", supply / "m2-cycles/build.json"], check=True)
     if "typescript" in dependencies:
         types = SDK_CLIENTS["sdk.type_declarations"]
         cache = ROOT / ".cache/typescript"
@@ -226,14 +237,63 @@ def build(plan, supply):
     require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", handoff["archive"])
 
 
+def replay_cases(cid, raw):
+    """Check the selected workload or case inventory again at the receipt boundary."""
+    from verification_catalog import load_workloads
+    driver = REPLAYS[cid]
+    work = load_workloads()[raw["workload_id"]]
+    if raw["scope"] != driver or raw["status"] != "pass" or raw.get("exit_code", 0):
+        return {}
+    if driver in ("lifecycle", "mixed", "soak"):
+        import m3_groups
+        profile = {"feedback_short": "fast", "integration_standard": "integration"}.get(work.id)
+        record = raw["workload"]
+        if profile:
+            m3_groups.development_workload(profile, driver, record)
+        else:
+            count = {"lifecycle": work.lifecycle_iterations, "mixed": work.mixed_iterations,
+                     "soak": work.duration_seconds}[driver]
+            scope = "local" if work.execution_mode == "endurance" else "platform"
+            if (not count or record["scope"] != scope or record["mode"] != driver or record["count"] != count
+                    or driver == "soak" and record["measured_ms"] < count * 1000):
+                return {}
+        return {driver: "pass"} if raw["result"]["sha256"] else {}
+    if cid == "compatibility.host_cycles":
+        for key, count in (("lifecycle", work.lifecycle_iterations), ("mixed", work.mixed_iterations)):
+            row = raw["cycles"][key]
+            if row["requested"] != count or not row["observations"]:
+                return {}
+        return {key: raw["cycles"][key]["status"] for key in ("lifecycle", "mixed")}
+    verified = raw["verified_cases"]
+    if driver == "commander":
+        from commander_acceptance import selected_cases
+        expected = {case.name for case in selected_cases(raw["target"])}
+    elif driver == "clack":
+        from node_clack import CASES
+        return verified if set(verified) == set(CASES) else {}
+    else:
+        from m3_ci import catalog, current_ci_suites, m3_exit_finish
+        inventory = catalog()
+        suites = current_ci_suites(raw["target"], inventory)
+        expected = {key for key, case in inventory["cases"].items()
+                    if raw["target"] in case["applicable"] and case["route"] and case["route"]["suite"] in suites
+                    and not case.get("c_route") and not case.get("native_route")}
+        differences = set(raw.get("accepted_differences", {}))
+        if differences != expected & {m3_exit_finish.UNSETTLED_CASE} or set(raw["oracle_suites"]) != set(suites):
+            return {}
+        expected -= differences
+    return dict.fromkeys(verified, "pass") if len(verified) == len(expected) and set(verified) == expected else {}
+
+
 def run(args, supply):
-    client = DRIVERS[args.contract]
+    client = DRIVERS.get(args.contract)
     spec = recipe(client) if args.contract in CLIENTS else None
     output = args.report.with_suffix("").resolve()
     output.mkdir(parents=True)
     # This is the original replay driver's native report. The runner owns
     # the separate semantic receipt and binds it to these exact bytes.
-    raw = dict(schema="qaplet-m3-ci-lane.v1", formal_m3=False, scope=spec.scope if spec else client.SCOPE, status="fail",
+    raw = dict(schema="qaplet-m3-ci-lane.v1", formal_m3=False,
+               scope=spec.scope if spec else client.SCOPE if client else REPLAYS[args.contract], status="fail",
                target=args.target, workload_id=args.workload, host=host_facts(), ci=ci_facts(), commands=[], invocations=[],
                workspace=str(ROOT))
     try:
@@ -257,7 +317,7 @@ def run(args, supply):
         invocation = (output, supply, loader, raw, handoff, originals)
         # Oracle extraction writes executables. Never extract into the sealed supply.
         cache = ROOT / ".cache/node-oracle" / args.target
-        names = planned_cases(args.contract, args.target, args.workload)
+        names = planned_cases(args.contract, args.target, args.workload) if client else set()
         dependencies = load_contracts()[args.contract].inputs
         if "oracle" in dependencies and args.target == "linux-x64":
             cache.mkdir(parents=True, exist_ok=True)
@@ -267,6 +327,23 @@ def run(args, supply):
                     if not local.exists():
                         shutil.copyfile(source, local)
                     require_identity(local, identity(source))
+        if args.contract in REPLAYS:
+            import ci_profiles
+            lane = REPLAYS[args.contract]
+            if lane == "mixed" and args.workload == "release_endurance":
+                lane = "full-mixed"
+            profile = {"feedback_short": "fast", "integration_standard": "integration"}.get(args.workload)
+            options = SimpleNamespace(lane=lane, target=args.target, runner=args.runner_label, commit=args.source_commit,
+                                      development_profile=profile, policy_version=ci_profiles.VERSION,
+                                      oracle_cache=cache, oracle_receipt=supply / "oracle/acquisition.json",
+                                      npm_cache=supply / "npm", npm_receipt=supply / "npm-acquisition.json")
+            run_supplied(options, raw, output, supply, handoff, loader, handoff_name=HANDOFF,
+                         group="endurance" if profile else None)
+            if raw["status"] == "pass":
+                raw["cases"] = replay_cases(args.contract, raw)
+                if not raw["cases"] or set(raw["cases"].values()) != {"pass"}:
+                    raise ValueError("missing or failed original replay")
+            return int(raw["status"] != "pass")
         if args.contract in SDK_CLIENTS:
             options.oracle_cache, options.oracle_receipt = cache, supply / "oracle/acquisition.json"
             if "typescript" in dependencies:
@@ -319,7 +396,7 @@ def main():
     commands = parser.add_subparsers(dest="operation", required=True)
     commands.add_parser("build").add_argument("--plan", type=Path, required=True)
     consumer = commands.add_parser("run")
-    consumer.add_argument("--contract", choices=DRIVERS, required=True)
+    consumer.add_argument("--contract", choices=sorted(DRIVERS.keys() | REPLAYS.keys()), required=True)
     consumer.add_argument("--target", required=True)
     consumer.add_argument("--workload", required=True)
     consumer.add_argument("--source-commit", required=True)

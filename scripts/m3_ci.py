@@ -553,117 +553,7 @@ def run(args, *, group=None):
                     and report['status'] == 'pass'):
                 windows_console(args, output, supply, lineage, report)
             return int(report['status'] != 'pass')
-        if args.lane in ('m2-c9', 'm2-darwin-c9'):
-            run_legacy_cycles(args, report, output, supply, lineage, loader)
-            return 0
-        if args.lane in ('commander', 'clack'):
-            application = run_commander if args.lane == 'commander' else run_clack
-            application(args, report, output, supply, loader)
-            return 0
-        launch = ['--loader', *loader] if loader else []
-        manifest = ['--loader-manifest', supply / LOADER_MANIFEST]
-        oracle_launch = launch
-        if report['host']['os'] == 'Darwin':
-            launch = oracle_launch = [*launch, *manifest]
-        elif args.target == 'linux-arm64' and report['host']['page_size'] == 65536:
-            oracle_launch = [*launch, *manifest]
-        loader_dir = Path(loader[0]).parent if loader else supply / 'loaders'
-        common = ['--expected-os', report['host']['os'], '--expected-arch', report['host']['execution_arch'],
-                  '--runner-label', args.runner, '--loader-dir', loader_dir]
-        child = {'startup': ['startup.py', 'run', *common, '--build-report', supply / BOOTSTRAP,
-                             '--artifact-dir', supply / 'startup/artifacts', '--report', output / 'startup.json'],
-                 'legacy': ['sdk_legacy.py', 'run', *common, '--build-report', supply / PRODUCER,
-                            '--artifact', supply / 'sdk/artifacts/qaplet-host.com', '--report', output / 'legacy.json'],
-                 'oracle': ['m3_native_matrix.py', 'oracle', '--target', args.target,
-                            '--handoff', supply / LINEAGE, '--cli', supply / CLI, *oracle_launch,
-                            '--cache', args.oracle_cache, '--acquisition', args.oracle_receipt,
-                            '--output-dir', output / 'oracle']}
-        if args.lane in child:
-            feedback_suites = None
-            if args.lane == 'oracle':
-                acquired = read_json(args.oracle_receipt)
-                require(acquired['status'] == 'pass' and acquired['signature']['verification'] == 'verified' and
-                        acquired['targets'][args.target]['status'] == 'verified', 'Signed Oracle input is required')
-                if group is None:
-                    child['oracle'].append('--current-ci')
-                else:
-                    feedback_suites = m3_groups.oracle_suites(group, args.target)
-                    for suite in feedback_suites:
-                        child['oracle'].extend(('--suite', suite))
-            argv = child[args.lane]
-            report['exit_code'] = invoke([sys.executable, ROOT / 'scripts' / argv[0], *argv[1:]], report)
-            result = output / ('oracle/index.json' if args.lane == 'oracle' else args.lane + '.json')
-            if args.lane == 'oracle' or report['exit_code'] == 0:
-                receipt = read_json(result)
-                report['result'] = identity(result)
-                if args.lane == 'oracle':
-                    if feedback_suites is None:
-                        suites = set(current_ci_suites(args.target, catalog()))
-                        scope = CURRENT_CI_SCOPE
-                    else:
-                        suites = set(feedback_suites)
-                        scope = None
-                        report['oracle_suites'] = receipt['suite_statuses']
-                        recorded = receipt['suites'].keys() & receipt['suite_statuses'].keys()
-                        report['missing_suites'] = sorted(suites - recorded)
-                    require(receipt.get('scope') == scope and
-                            set(receipt['suite_statuses']) == suites == set(receipt['suites']),
-                            'Selected Oracle suite results incomplete' if group
-                            else 'Current CI Oracle suite results incomplete')
-                    verify_oracle_lane(args, output, supply, lineage, acquired, result, report,
-                                       feedback_suites=feedback_suites)
-                    require(receipt['suite_statuses'] == dict.fromkeys(suites, 'pass'),
-                            'At least one complete Oracle suite retained a nonpassing case')
-                else:
-                    require(receipt['status'] == 'pass', 'Missing successful underlying lane receipt')
-                    if loader:
-                        require(all(receipt['loader'][key] == report['loader'][key] for key in ('path', 'sha256', 'size_bytes')),
-                                'Underlying route used a different native loader')
-                require(report['exit_code'] == 0, 'The child route did not complete successfully')
-                if (args.lane == 'startup' and args.target in m3_groups.TARGETS
-                        and (os.environ.get('QAPLET_CRYPTO_REQUIRED') == 'true'
-                             or os.environ.get('QAPLET_INSTALLER_REQUIRED') == 'true'
-                             or (supply / 'crypto.sha256').exists())):
-                    crypto_preview(supply, loader, output, report)
-                report['status'] = 'pass'
-        else:
-            modes = {'lifecycle': (1000, True, 1200), 'mixed': (100, True, 1200),
-                     'full-mixed': (10000, False, 3600), 'soak': (3600, False, 4500)}
-            count, per_target, timeout = modes[args.lane]
-            mode = 'mixed' if args.lane == 'full-mixed' else args.lane
-            require(per_target or args.target in ('linux-x64', 'win-x64'), 'Full endurance runs on the x64 pair')
-            args_endurance = supply / 'endurance/report.json'
-            original = Path(lineage['supplier']['path']).parent.parent.as_posix()
-            script = str(ROOT / 'scripts/sdk_node_endurance.py')
-            role = ['--platform'] if per_target else []
-            if group is not None:
-                lifecycle, mixed = ci_profiles.workloads(args.development_profile)
-                count = {'lifecycle': lifecycle, 'mixed': mixed}[args.lane]
-                role = ['--development-profile', args.development_profile]
-            result = output / 'run'
-            result_path = result / 'report.json'
-            execute = [sys.executable, script, 'run', '--producer', args_endurance, *launch, '--output-dir', result,
-                       '--mode', mode, '--count', str(count), '--timeout', str(timeout), *role]
-            replay = [sys.executable, script, 'verify-run', '--run', result_path, '--report', output / 'verified.json',
-                      '--expect-source', args.commit, '--expect-handoff', report['lineage']['sha256'],
-                      '--path-map', original + '=' + supply.as_posix()]
-            if group is not None:
-                replay.extend(role)
-            for argv in (execute, replay):
-                report['exit_code'] = invoke(argv, report)
-                if report['exit_code']:
-                    break
-            if report['exit_code'] == 0:
-                verified = output / 'verified.json'
-                receipt = read_json(verified)
-                require(receipt['status'] == 'pass', 'Missing successful workload replay receipt')
-                if group is not None:
-                    require(receipt['policy_version'] == args.policy_version and receipt['release_ready'] is False
-                            and receipt['run'] == identity(result_path)
-                            and all(receipt[key] == report[key] for key in ('source', 'recipe', 'sdk')),
-                            'Development replay differs from the selected run or supply')
-                    report['workload'] = m3_groups.development_workload(args.development_profile, mode, receipt)
-                report.update(result=identity(verified), status='pass')
+        run_supplied(args, report, output, supply, lineage, loader, group=group)
     except (AttributeError, BuildError, IndexError, KeyError, OSError, TypeError, ValueError,
             npm_inputs.InputError, zipfile.BadZipFile) as error:
         report['reason'] = str(error)
@@ -673,6 +563,130 @@ def run(args, *, group=None):
         write_json(output / 'lane.json', report)
         print(f'{args.target}: {args.lane}: {report["status"]}')
     return int(report['status'] != 'pass')
+
+
+def run_supplied(args, report, output, supply, lineage, loader, *, group=None, handoff_name=LINEAGE):
+    """Run and replay a selected lane against an already validated supply."""
+    if args.lane in ('m2-c9', 'm2-darwin-c9'):
+        run_legacy_cycles(args, report, output, supply, lineage, loader)
+        return 0
+    if args.lane in ('commander', 'clack'):
+        application = run_commander if args.lane == 'commander' else run_clack
+        application(args, report, output, supply, loader)
+        return 0
+    launch = ['--loader', *loader] if loader else []
+    manifest = ['--loader-manifest', supply / LOADER_MANIFEST]
+    oracle_launch = launch
+    if report['host']['os'] == 'Darwin':
+        launch = oracle_launch = [*launch, *manifest]
+    elif args.target == 'linux-arm64' and report['host']['page_size'] == 65536:
+        oracle_launch = [*launch, *manifest]
+    loader_dir = Path(loader[0]).parent if loader else supply / 'loaders'
+    common = ['--expected-os', report['host']['os'], '--expected-arch', report['host']['execution_arch'],
+              '--runner-label', args.runner, '--loader-dir', loader_dir]
+    child = {'startup': ['startup.py', 'run', *common, '--build-report', supply / BOOTSTRAP,
+                         '--artifact-dir', supply / 'startup/artifacts', '--report', output / 'startup.json'],
+             'legacy': ['sdk_legacy.py', 'run', *common, '--build-report', supply / PRODUCER,
+                        '--artifact', supply / 'sdk/artifacts/qaplet-host.com', '--report', output / 'legacy.json'],
+             'oracle': ['m3_native_matrix.py', 'oracle', '--target', args.target,
+                        '--handoff', supply / handoff_name, '--cli', supply / CLI, *oracle_launch,
+                        '--cache', args.oracle_cache, '--acquisition', args.oracle_receipt,
+                        '--output-dir', output / 'oracle']}
+    if args.lane in child:
+        feedback_suites = None
+        if args.lane == 'oracle':
+            acquired = read_json(args.oracle_receipt)
+            require(acquired['status'] == 'pass' and acquired['signature']['verification'] == 'verified' and
+                    acquired['targets'][args.target]['status'] == 'verified', 'Signed Oracle input is required')
+            if group is None:
+                child['oracle'].append('--current-ci')
+            else:
+                feedback_suites = m3_groups.oracle_suites(group, args.target)
+                for suite in feedback_suites:
+                    child['oracle'].extend(('--suite', suite))
+        argv = child[args.lane]
+        report['exit_code'] = invoke([sys.executable, ROOT / 'scripts' / argv[0], *argv[1:]], report)
+        result = output / ('oracle/index.json' if args.lane == 'oracle' else args.lane + '.json')
+        if args.lane == 'oracle' or report['exit_code'] == 0:
+            receipt = read_json(result)
+            report['result'] = identity(result)
+            if args.lane == 'oracle':
+                report['oracle_suites'] = receipt['suite_statuses']
+                if feedback_suites is None:
+                    suites = set(current_ci_suites(args.target, catalog()))
+                    scope = CURRENT_CI_SCOPE
+                else:
+                    suites = set(feedback_suites)
+                    scope = None
+                    recorded = receipt['suites'].keys() & receipt['suite_statuses'].keys()
+                    report['missing_suites'] = sorted(suites - recorded)
+                require(receipt.get('scope') == scope and
+                        set(receipt['suite_statuses']) == suites == set(receipt['suites']),
+                        'Selected Oracle suite results incomplete' if group
+                        else 'Current CI Oracle suite results incomplete')
+                verify_oracle_lane(args, output, supply, lineage, acquired, result, report,
+                                   feedback_suites=feedback_suites, handoff_name=handoff_name)
+                require(receipt['suite_statuses'] == dict.fromkeys(suites, 'pass'),
+                        'At least one complete Oracle suite retained a nonpassing case')
+            else:
+                require(receipt['status'] == 'pass', 'Missing successful underlying lane receipt')
+                if loader:
+                    require(all(receipt['loader'][key] == report['loader'][key] for key in ('path', 'sha256', 'size_bytes')),
+                            'Underlying route used a different native loader')
+            require(report['exit_code'] == 0, 'The child route did not complete successfully')
+            if (args.lane == 'startup' and args.target in m3_groups.TARGETS
+                    and (os.environ.get('QAPLET_CRYPTO_REQUIRED') == 'true'
+                         or os.environ.get('QAPLET_INSTALLER_REQUIRED') == 'true'
+                         or (supply / 'crypto.sha256').exists())):
+                crypto_preview(supply, loader, output, report)
+            report['status'] = 'pass'
+    else:
+        qualification = ci_profiles.workload('qualification_standard')
+        extended = ci_profiles.workload('release_endurance')
+        modes = {'lifecycle': (qualification.lifecycle_iterations, True, 1200),
+                 'mixed': (qualification.mixed_iterations, True, 1200),
+                 'full-mixed': (extended.mixed_iterations, False, 3600),
+                 'soak': (extended.duration_seconds, False, 4500)}
+        count, per_target, timeout = modes[args.lane]
+        mode = 'mixed' if args.lane == 'full-mixed' else args.lane
+        require(per_target or args.target in ('linux-x64', 'win-x64'), 'Full endurance runs on the x64 pair')
+        args_endurance = supply / 'endurance/report.json'
+        original = Path(lineage['supplier']['path']).parent.parent.as_posix()
+        script = str(ROOT / 'scripts/sdk_node_endurance.py')
+        role = ['--platform'] if per_target else []
+        if group is not None:
+            lifecycle, mixed = ci_profiles.workloads(args.development_profile)
+            count = {'lifecycle': lifecycle, 'mixed': mixed}[args.lane]
+            role = ['--development-profile', args.development_profile]
+        result = output / 'run'
+        result_path = result / 'report.json'
+        execute = [sys.executable, script, 'run', '--producer', args_endurance, *launch, '--output-dir', result,
+                   '--mode', mode, '--count', str(count), '--timeout', str(timeout), *role]
+        replay = [sys.executable, script, 'verify-run', '--run', result_path, '--report', output / 'verified.json',
+                  '--expect-source', args.commit, '--expect-handoff', report['lineage']['sha256'],
+                  '--path-map', original + '=' + supply.as_posix()]
+        if group is not None:
+            replay.extend(role)
+        for argv in (execute, replay):
+            report['exit_code'] = invoke(argv, report)
+            if report['exit_code']:
+                break
+        if report['exit_code'] == 0:
+            verified = output / 'verified.json'
+            receipt = read_json(verified)
+            require(receipt['status'] == 'pass', 'Missing successful workload replay receipt')
+            if group is not None:
+                require(receipt['policy_version'] == args.policy_version and receipt['release_ready'] is False
+                        and receipt['run'] == identity(result_path)
+                        and all(receipt[key] == report[key] for key in ('source', 'recipe', 'sdk')),
+                        'Development replay differs from the selected run or supply')
+                report['workload'] = m3_groups.development_workload(args.development_profile, mode, receipt)
+            else:
+                require(receipt['mode'] == mode and (mode == 'soak' or receipt['count'] == count)
+                        and read_json(result_path)['requested'] == count, 'Replayed workload differs')
+                report['workload'] = dict(mode=mode, count=count, scope=receipt['scope'],
+                                          measured_ms=receipt['measured_ms'])
+            report.update(result=identity(verified), status='pass')
 
 
 def invoke(argv, report):
@@ -816,10 +830,10 @@ def oracle_evaluation(output, supply, lineage, acquired, receipt, cache, *, targ
             '--report', output / 'matrix.json', *maps]
 
 
-def verify_oracle_lane(args, output, supply, lineage, acquired, index, report, *, feedback_suites=None):
+def verify_oracle_lane(args, output, supply, lineage, acquired, index, report, *, feedback_suites=None, handoff_name=LINEAGE):
     selection = output / 'selection.json'
     verified = output / 'matrix.json'
-    write_json(selection, {'schema': 'qaplet-m3-native-selection.v1', 'handoff': identity(supply / LINEAGE),
+    write_json(selection, {'schema': 'qaplet-m3-native-selection.v1', 'handoff': identity(supply / handoff_name),
                            'oracle_acquisition': identity(args.oracle_receipt),
                            'native': {args.target: {'oracle': identity(index)}}})
     argv = oracle_evaluation(output, supply, lineage, acquired, args.oracle_receipt,
@@ -857,8 +871,9 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report, *
                                  else 'pass') for name, status in cases.items())
         for suite, cases in suites.items()
     ), 'Native Oracle original replay did not reproduce every suite case')
-    if feedback_suites is not None:
-        report['verified_cases'] = row['cases']['pass']
+    report['verified_cases'] = row['cases']['pass']
+    if differences:
+        report['accepted_differences'] = differences
 
 
 def oracle_inputs(args):

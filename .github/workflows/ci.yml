@@ -11,7 +11,7 @@
           "type": "choice",
           "required": true,
           "default": "integration",
-          "options": ["developer_feedback", "integration", "qualification", "release_candidate"]
+          "options": ["developer_feedback", "integration", "qualification", "extended_endurance", "release_candidate"]
         }
       }
     }

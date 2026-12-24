@@ -93,6 +93,7 @@ def _selected_contracts(paths: list[str], intent: str, level: str) -> tuple[Cont
     if level != "smoke" or _change_scopes(paths) != ("docs",):
         ids.extend(policies["hosted_contracts"])
         ids.extend(policies["native_contracts"])
+        ids.extend(("runtime.lifecycle", "runtime.mixed"))
         if level != "smoke" or "network" in _change_scopes(paths):
             ids.append("network.loopback")
         if level != "smoke":
@@ -101,7 +102,7 @@ def _selected_contracts(paths: list[str], intent: str, level: str) -> tuple[Cont
                    and (level != "smoke" or ("linux-x64" in c.targets and not {"oracle", "npm"}.intersection(c.inputs))))
         ids.extend(policies["release_required_contracts"])
     if level in {"qualification", "release"}:
-        ids = [contract_id for contract_id in contracts if contract_id != "evidence.aggregation"]
+        ids = [contract_id for contract_id in contracts if contract_id not in {"evidence.aggregation", "qualification.soak"}]
     selected = []
     for contract_id in dict.fromkeys(ids):
         if contract_id not in contracts:
@@ -120,7 +121,7 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     if event == "push" and ref.startswith("refs/heads/") and legacy.get("delivery_intent") == "integration":
         intent, level, execution_mode, evidence_policy = "integration", "targeted", "consume", "integration_gate"
     if event == "workflow_dispatch" and legacy.get("delivery_intent"):
-        intent = legacy["delivery_intent"]
+        intent = "qualification" if legacy["delivery_intent"] == "extended_endurance" else legacy["delivery_intent"]
         level, execution_mode, evidence_policy = {
             "developer_feedback": ("smoke", "consume", "feedback"),
             "integration": ("targeted", "consume", "integration_gate"),
@@ -136,10 +137,15 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         execution_mode = "assemble"
     workload = {"smoke": "feedback_short", "targeted": "integration_standard", "standard": "integration_standard",
                 "qualification": "qualification_standard", "release": "release_smoke"}[level]
+    if event == "workflow_dispatch" and legacy.get("delivery_intent") == "extended_endurance":
+        workload, execution_mode, evidence_policy = "release_endurance", "endurance", "endurance_observation"
+        targets = ("linux-x64", "win-x64")
+        contracts = tuple(ContractSelection(key, True, "explicit continuous workload")
+                          for key in ("runtime.startup", "sdk.public_abi", "runtime.mixed", "qualification.soak"))
     artifacts = ["portable_supply", "native_consumer"]
     if any(item.id == "network.loopback" for item in contracts):
         artifacts.append("network_profile")
-    if level in {"qualification", "release"}:
+    if level in {"qualification", "release"} and execution_mode != "endurance":
         artifacts += ["guest_payload", "evidence_bundle"]
     if intent in {"release_candidate", "publish"}:
         artifacts += ["release_candidate"]
@@ -198,7 +204,8 @@ def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
 def partition(plan):
     """Reserve the hosted contracts once. The rest of the matrix owns all other pairs."""
     rows = matrix(plan)["include"]
-    hosted_ids = load_policies()["hosted_contracts"]
+    hosted_ids = (["runtime.startup", "sdk.public_abi"] if plan.get("execution_mode") == "endurance"
+                  else load_policies()["hosted_contracts"])
     if any(item["id"] == "sdk.cli_consumer" for item in plan["contracts"]):
         hosted_ids = [*hosted_ids, "sdk.cli_consumer"]
     hosted = [item for item in plan["contracts"] if item["id"] in hosted_ids]

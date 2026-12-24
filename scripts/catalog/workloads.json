@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "workloads": [
-    {"id": "feedback_short", "verification_level": "smoke", "cases": 3, "execution_mode": "consume", "excluded_from": ["qualification", "release_candidate", "publish"]},
-    {"id": "integration_standard", "verification_level": "standard", "cases": 100, "execution_mode": "consume", "excluded_from": ["developer_feedback"]},
-    {"id": "qualification_standard", "verification_level": "qualification", "cases": 1000, "execution_mode": "consume", "excluded_from": ["developer_feedback", "integration"]},
-    {"id": "release_smoke", "verification_level": "release", "cases": 3, "execution_mode": "replay", "excluded_from": ["developer_feedback", "integration", "qualification"]},
-    {"id": "release_endurance", "verification_level": "release", "cases": 10000, "execution_mode": "endurance", "excluded_from": ["developer_feedback", "integration", "qualification"]}
+    {"id": "feedback_short", "lifecycle_iterations": 3, "mixed_iterations": 3, "duration_seconds": 0, "verification_level": "smoke", "cases": 3, "execution_mode": "consume", "excluded_from": ["qualification", "release_candidate", "publish"]},
+    {"id": "integration_standard", "lifecycle_iterations": 5, "mixed_iterations": 6, "duration_seconds": 0, "verification_level": "standard", "cases": 100, "execution_mode": "consume", "excluded_from": ["developer_feedback"]},
+    {"id": "qualification_standard", "lifecycle_iterations": 1000, "mixed_iterations": 100, "duration_seconds": 0, "verification_level": "qualification", "cases": 1000, "execution_mode": "consume", "excluded_from": ["developer_feedback", "integration"]},
+    {"id": "release_smoke", "lifecycle_iterations": 1000, "mixed_iterations": 100, "duration_seconds": 0, "verification_level": "release", "cases": 3, "execution_mode": "replay", "excluded_from": ["developer_feedback", "integration", "qualification"]},
+    {"id": "release_endurance", "lifecycle_iterations": 0, "mixed_iterations": 10000, "duration_seconds": 3600, "verification_level": "release", "cases": 10000, "execution_mode": "endurance", "excluded_from": ["developer_feedback", "integration"]}
   ]
 }

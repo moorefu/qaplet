@@ -55,6 +55,25 @@ def load_contracts() -> dict[str, ContractSpec]:
             evidence=["case_receipt", "raw_report", "artifact_lineage"], test_family=item["family"],
             historical_aliases=([driver, "M3-" + driver] + (["filesystem.path_resolution", "M3-files"] if name == "filesystem.path_url" else [])),
             compatibility=dict(script=script, operation="run", driver=driver, build_report=driver + "/build.json" if public else "sdk/build.json"))))
+    for item in catalog["replays"]:
+        name, driver = item["id"], item["driver"]
+        if driver in drivers:
+            raise ValueError("duplicate replay driver: " + driver)
+        drivers.add(driver)
+        script = "scripts/verification_public_c.py"
+        targets = {"linux-x64": "canonical"}
+        if "endurance" in item["inputs"] or "cycle_fixture" in item["inputs"]:
+            targets["win-x64"] = "differential"
+        rows.append(ContractSpec.from_dict(dict(
+            id=name, executor=script + ":" + name, capabilities=[name.split(".")[0], "sdk_replay"],
+            inputs=["portable_supply", "sdk_archive", "loader_bundle", *item["inputs"]], targets=targets,
+            workloads=({"qualification": "release_endurance"} if driver == "soak" else
+                       {"qualification": "qualification_standard", "release_candidate": "release_smoke",
+                        **({"developer_feedback": "feedback_short", "integration": "integration_standard"}
+                           if item["family"] == "runtime_contracts" else {})}),
+            evidence=["case_receipt", "raw_report", "artifact_lineage"], test_family=item["family"],
+            historical_aliases=[driver], compatibility=dict(script=script, operation="run", driver=driver,
+                                                              build_report="sdk/build.json"))))
     contracts = {item.id: item for item in rows}
     if len(contracts) != len(rows):
         raise ValueError("duplicate contract id")

@@ -504,6 +504,29 @@ class VerificationSemanticsContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "executable mismatch"):
             replay_profile(raw, "linux-arm64", {})
 
+    def test_short_replay_cannot_qualify_and_extended_requires_dispatch(self):
+        from verification_public_c import replay_cases
+        from verification_plan import partition
+        default = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        scheduled = build_semantic_plan(dict(event="schedule"))
+        extended = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="extended_endurance"))
+        self.assertEqual(default["workloads"], ["feedback_short"])
+        self.assertEqual(scheduled["workloads"], ["qualification_standard"])
+        self.assertEqual(extended["workloads"], ["release_endurance"])
+        self.assertFalse(extended["release_ready"])
+        self.assertEqual(extended["targets"], ["linux-x64", "win-x64"])
+        self.assertNotIn("qualification.soak", {item["id"] for item in scheduled["contracts"]})
+        self.assertFalse(any(c["id"].startswith("application.") for c in default["contracts"]))
+        self.assertIn("application.commander", {c["id"] for c in scheduled["contracts"]})
+        for plan in (default, scheduled, extended):
+            partition(plan)
+        sample = dict(scope="mixed", status="pass", workload_id="feedback_short", result={"sha256": "a"*64},
+                      workload=dict(scope="development", validation_profile="fast", mode="mixed", count=3,
+                                    warmup_count=3, measured_workloads=dict(load=1, cancel=1, error=1)))
+        self.assertEqual(replay_cases("runtime.mixed", sample), {"mixed": "pass"})
+        for workload in ("qualification_standard", "release_endurance"):
+            self.assertEqual(replay_cases("runtime.mixed", dict(sample, workload_id=workload)), {})
+
     def test_native_groups_follow_target_applicability(self):
         def native_matrix(intent):
             plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent=intent))

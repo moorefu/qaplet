@@ -402,11 +402,21 @@ def build_profile(supply):
     shutil.copytree(work / 'm4-provider', profile / 'm4-provider')
 
 
+def websocket_fixture():
+    template = (ROOT / 'tests/fixtures/network/ws-lifecycle.mjs').read_text(encoding='utf-8')
+    factory = (ROOT / 'src/network_ws.js').read_text(encoding='utf-8')
+    require(template.count('/*INSERT_WS_FACTORY*/') == 1, 'Missing WebSocket factory insertion point')
+    return template.replace('/*INSERT_WS_FACTORY*/', factory)
+
+
 def profile_commands(folder, target, output):
     commands = dict(operations(folder))
-    for name in ('server', 'ws-lifecycle'):
-        commands[name] = [*LOADER, folder / 'qaplet-one.com', 'run', '--compat=node',
-                          'tests/fixtures/network/' + name + '.mjs']
+    if 'ws-lifecycle' in HOST_CASES[target]:
+        generated = output.with_suffix('.ws-lifecycle.mjs')
+        generated.write_text(websocket_fixture(), encoding='utf-8')
+        launch = [*LOADER, folder / 'qaplet-one.com', 'run', '--compat=node']
+        commands['server'] = [*launch, 'tests/fixtures/network/server.mjs']
+        commands['ws-lifecycle'] = [*launch, generated]
     commands['download'] = [*commands['tls'], '--commander-cache', folder.parent / 'npm',
                             '--received', output]
     return {key: commands[key] for key in HOST_CASES[target]}

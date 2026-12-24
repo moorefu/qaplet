@@ -112,6 +112,17 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             status, _, cases = _report_status(raw_path, 0, contract.id)
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"
+            if "sdk_replay" in contract.capabilities:
+                from verification_public_c import HANDOFF, replay_cases
+                from verification_runner import _expected_host
+                raw = json.loads(raw_path.read_bytes())
+                inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
+                if (not cases or replay_cases(contract.id, raw) != cases or set(cases.values()) != {"pass"}
+                        or raw["source"] != receipt["source_commit"] or raw["target"] != target
+                        or raw["workload_id"] != receipt["workload_id"]
+                        or (raw["host"]["os"], raw["host"]["execution_arch"]) != _expected_host(target)
+                        or raw["lineage"]["sha256"] != inputs[HANDOFF]):
+                    return "replay differs from selected workload, supply or host"
             if contract.id == "network.loopback":
                 from ci_network import replay_profile
                 from verification_runner import _expected_host

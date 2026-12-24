@@ -146,6 +146,10 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
             extra += [supply / "loaders/helpers.json", supply / "loaders" / ("ape-" + expected_arch +
                       (".macho" if expected_os == "Darwin" else ".elf"))]
         dependencies = load_contracts()[contract_id].inputs
+        if "endurance" in dependencies:
+            extra.append(supply / "endurance")
+        if "cycle_fixture" in dependencies:
+            extra.append(supply / "m2-cycles")
         if "oracle" in dependencies and target == "linux-x64":
             extra += [supply / "oracle/acquisition.json", supply / "oracle/cache"]
         if "npm" in dependencies:
