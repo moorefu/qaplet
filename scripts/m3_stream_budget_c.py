@@ -5,8 +5,8 @@ from functools import partial
 import m3_checkpoint_c as public_c
 import m3_stream_c
 from m3_checkpoint_c import record_path, require, selected_file
-from m3_execution_c import case_inventory, read_lane
-from m3_format_c import compile_consumer
+from public_c_execution import case_inventory, read_lane
+from module_format import compile_consumer
 import sdk_node_duplex
 from workflow_support import identity
 

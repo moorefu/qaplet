@@ -4,7 +4,7 @@
 from functools import partial
 
 import m3_checkpoint_c as public_c
-from m3_format_c import compile_consumer
+from module_format import compile_consumer
 from startup import check_ci_commit
 from workflow_support import identity
 

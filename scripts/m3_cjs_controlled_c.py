@@ -4,7 +4,7 @@ from functools import partial
 import re
 
 import m3_checkpoint_c as public_c
-from m3_format_c import STREAMS, compile_consumer
+from module_format import STREAMS, compile_consumer
 from node_buffer_acceptance import node_environment
 from node_oracle import supervised
 from startup import check_ci_commit

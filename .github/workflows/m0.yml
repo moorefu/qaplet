@@ -1,16 +1,7 @@
 {
   "name": "Qaplet CI",
   "on": {
-    "push": {
-      "branches": [
-        "**"
-      ],
-      "tags": [
-        "v*rc*",
-        "v*RC*"
-      ]
-    },
-    "pull_request": {},
+    "push": {"tags": ["v*rc*", "v*RC*"]},
     "workflow_dispatch": {
       "inputs": {
         "tier": {

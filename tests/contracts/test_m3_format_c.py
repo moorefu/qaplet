@@ -123,7 +123,7 @@ class NativeFormatCReplay(unittest.TestCase):
                 write_json(selection, dict(schema="qaplet-m3-native-selection.v1", handoff=identity(handoff),
                                            native={target: {"format_c": identity(lane_path)}}))
                 args = SimpleNamespace(selection=selection, report=report, path_map=[], endurance_driver=None)
-                with (patch("m3_format_c.verify_build", return_value=({"ci": None}, image)),
+                with (patch("module_format.verify_build", return_value=({"ci": None}, image)),
                       patch("m3_native_matrix.validate_loader")):
                     self.assertEqual(evaluate(args), 1)
                 results = json.loads(report.read_bytes())

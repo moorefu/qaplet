@@ -376,6 +376,7 @@ def explicit_native_timeout(case_id, host):
     return HOST_TIMEOUTS.get(case_id)
 
 
+NATIVE_SMOKE = {"facts", "abi", "module-identity", "module-policy"}
 HOST_CASES = (
     ("m2-process-cli-child", ["--m2-process-cli-child", "{cli}", "{launcher}"], "M2 process CLI child: factory environment snapshot; explicit path/argv; stdio whitelist; nested M2 creation, copied READY/EOF; actual exit/reap and quiescent cleanup: pass\n"),
     ("m2-cli-results", ["--m2-cli-results"], "M2 CLI contrast: latest independent SDK result; rejected/idle preserved; background jobs settle; ordinary reuse; terminal first cause and safe cleanup: pass\n"),
@@ -1571,8 +1572,11 @@ def consume(args, report, directory):
         args.artifact.chmod(args.artifact.stat().st_mode | 0o111)
         cli_path.chmod(cli_path.stat().st_mode | 0o111)
         m2_example_path.chmod(m2_example_path.stat().st_mode | 0o111)
+    smoke = getattr(args, "native_smoke", False)
     development = report.get("validation_scope") == "development"
     for suffix, arguments, expected in native_host_cases(development):
+        if smoke and suffix not in NATIVE_SMOKE:
+            continue
         if suffix == "m3-execfile-held" and os.name == "nt":
             continue
         case_id = "qaplet-host." + suffix
@@ -1617,7 +1621,7 @@ def consume(args, report, directory):
             "commands": [executed], "artifact": identity(args.artifact), "sdk_sha256": producer["sdk"]["sha256"],
             "timeout_seconds": timeout, "reason": "Actual Windows file-symlink fixture unavailable; no symlink behavior pass claimed" if unavailable else "Actual public SDK consumer executed supplied APE bytes",
             "scope_notes": "POSIX FIFO fixture executes on POSIX; Windows file and directory loading are covered without a FIFO" if suffix == "module-policy" and report["host"]["os"] == "Windows" else "", **mixed_evidence})
-    for suffix, arguments, expected_exit, expected_stdout, stderr_contains in cli_cases():
+    for suffix, arguments, expected_exit, expected_stdout, stderr_contains in (() if smoke else cli_cases()):
         arguments = [value.replace("{modules}", str(args.artifact.parent.resolve() / "sdk/modules")) for value in arguments]
         executed, _, _ = run(report, directory, "qaplet." + suffix, [*loader, cli_path, *arguments], args.timeout, expected=None)
         # CLI strings are UTF-8 with explicit NUL bytes. The frozen M0 helper's
@@ -1635,15 +1639,16 @@ def consume(args, report, directory):
                        "timed_out": executed["timed_out"], "elapsed_seconds": elapsed},
             "commands": [executed], "artifact": identity(cli_path), "sdk_sha256": producer["sdk"]["sha256"],
             "timeout_seconds": args.timeout, "reason": "Actual CLI process uses supplied public SDK, raw OS exit and raw UTF-8 logs"})
-    if os.name == "nt":
+    if not smoke and os.name == "nt":
         from sdk_node_stdio import windows_cli_streams
         fixture = host_path.parent / "sdk/node-stdio/windows-cli.mjs"
         report["windows_cli_streams"] = list(windows_cli_streams(directory, cli_path, fixture))
         failed = [case["case_id"] for case in report["windows_cli_streams"] if case["status"] != "pass"]
         if failed:
             raise BuildError("Windows CLI stream regression: " + ", ".join(failed))
-    example_cases(args, report, directory, example_path, args.artifact.parent.resolve() / "sdk/modules", loader)
-    sdk_m2_example.run_cases(args, report, directory, m2_example_path, loader, M2_RUNTIME_METADATA, M2_EXAMPLE_CASES)
+    if not smoke:
+        example_cases(args, report, directory, example_path, args.artifact.parent.resolve() / "sdk/modules", loader)
+        sdk_m2_example.run_cases(args, report, directory, m2_example_path, loader, M2_RUNTIME_METADATA, M2_EXAMPLE_CASES)
     report["artifacts"][3]["sha256_after"] = sha256(m2_example_path)
     if report["artifacts"][3]["sha256_after"] != m2_example_artifact["sha256"]:
         raise BuildError("M2 example artifact changed during execution")
@@ -1666,6 +1671,13 @@ def consume(args, report, directory):
     check_package(producer, args.artifact.resolve().parent)
     report["required_cases"] = [item["case_id"] for item in report["cases"] if item["required"]]
     report["unavailable_cases"] = [item["case_id"] for item in report["cases"] if item["status"] == "blocked"]
+    if smoke:
+        expected = {"qaplet-host." + suffix for suffix in NATIVE_SMOKE}
+        if set(report["required_cases"]) != expected or len(report["cases"]) != len(expected):
+            raise BuildError("Incomplete native ABI smoke")
+        report.update(status="pass" if all(item["status"] == "pass" for item in report["cases"]) else "fail",
+                      reason="Supplied native ABI, page facts, module identity and file policy")
+        return
     if development:
         report["lifecycle"] = {"status": "not_selected", "reason": "Fixed SDK loops require qualification"}
     else:
@@ -1698,6 +1710,7 @@ def main():
     parser.add_argument("--cli-artifact", type=Path, help="Supplied qaplet.com beside Host (default: sibling qaplet.com)")
     parser.add_argument("--loader-dir", type=Path)
     parser.add_argument("--loader-manifest", type=Path)
+    parser.add_argument("--native-smoke", action="store_true")
     parser.add_argument("--expected-os")
     parser.add_argument("--expected-arch")
     parser.add_argument("--runner-label", default="local")

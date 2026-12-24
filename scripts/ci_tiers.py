@@ -833,8 +833,8 @@ def check_m2_probe_transport(workflow):
 
 def check_tier_transport(workflow):
     triggers = workflow.get("on", {})
-    require(set(triggers) == {"push", "pull_request", "workflow_dispatch"}, "Use manual Full outside PRs and RC tags")
-    require(triggers["push"] == {"branches": ["**"], "tags": ["v*rc*", "v*RC*"]}, "Fast every push and Full RC tags must remain scheduled")
+    require(set(triggers) == {"push", "workflow_dispatch"}, "Compatibility verification only handles RC tags and manual replay")
+    require(triggers["push"] == {"tags": ["v*rc*", "v*RC*"]}, "Only RC tags enter compatibility verification on push")
     require(triggers["workflow_dispatch"]["inputs"]["tier"] == {
         "description": "Replay a tier on this exact ref", "type": "choice", "required": True,
         "default": "cross", "options": list(ci_profiles.MANUAL)}, "Manual replay must select an explicit tier")

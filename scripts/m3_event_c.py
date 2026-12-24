@@ -10,7 +10,7 @@ import m3_checkpoint_c as public_c
 from sdk_node_events import GC_FLAGS, GC_HOST, GC_MARKER, GC_SCOPE, GC_SOURCE, GC_WRAPS, LISTENER_HOST
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, PackageBuild, host_logs,
                              native_launcher, record_path, require, selected_file, verify_receipt_lineage)
-from m3_format_c import compile_consumer
+from module_format import compile_consumer
 from m3_process_diagnostics import RETIREMENT_MARKER, preflight_command, verify_command
 from m3_process_view_c import OUTPUT_LIMIT
 from node_buffer_acceptance import node_environment
@@ -133,7 +133,7 @@ class EventLane:
     def applicable(self, target):
         return {name: case for name, case in self.cases.items() if case.target in (None, target)}
 
-    def run(self, output, supply, loader, report, lineage, originals):
+    def run(self, output, supply, loader, report, lineage, originals, *, selected=None):
         report['host']['measurement'] = HOST_MEASUREMENT
         build_ref = identity(supply / self.spec.receipt)
         report.update(build=build_ref, evidence_directory=str(output), cases={}, host_logs=host_logs(report['commands']))
@@ -144,6 +144,8 @@ class EventLane:
         artifact_refs = {host: identity(artifact) for host, artifact in artifacts.items()}
         environment = node_environment()
         for name, case in self.applicable(report['target']).items():
+            if selected is not None and name not in selected:
+                continue
             here = output / 'cases' / name
             here.mkdir(parents=True)
             # The native CI transports archive only files.
@@ -153,11 +155,11 @@ class EventLane:
             row['command'] = supervised(case.arguments(loader, row), here, TIMEOUT, environment,
                                         OUTPUT_LIMIT, stdio='regular-files')
             report['cases'][name] = row
-        outcomes = self.replay(originals, report, report['lineage'], lineage, report['target'])
+        outcomes = self.replay(originals, report, report['lineage'], lineage, report['target'], selected=selected)
         status = outcomes['contracts'][self.contract]['status']
         report.update(status='pass' if status == 'pass' else 'fail', replay=outcomes)
 
-    def replay(self, originals, lane, handoff_ref, handoff, target):
+    def replay(self, originals, lane, handoff_ref, handoff, target, *, selected=None):
         from m3_native_matrix import (CASE_REPLAY_ERRORS, Originals, case_capture_paths, case_file_ids,
                                       case_preflights, observed_leader_running_time, owned_directory)
 
@@ -172,6 +174,8 @@ class EventLane:
         directory, build_root, launcher = native_launcher(originals, lane, handoff, target)
         local = originals.path(str(directory))
         cases, recorded = self.applicable(target), lane['cases']
+        if selected is not None:
+            cases = {name: cases[name] for name in selected}
         require(isinstance(recorded, dict) and recorded.keys() <= cases.keys(), 'Unexpected EventEmitter case inventory')
 
         inventory_reader = Originals([f'{directory}={local}'])

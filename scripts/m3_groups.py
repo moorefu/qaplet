@@ -136,7 +136,7 @@ def check_public_replay(scope, target, replay):
     # These readers return flat case maps. Other consumers group observations
     # by contract type, including controlled and ordinary cases.
     if scope == 'format-c':
-        from m3_format_c import applicable_cases
+        from module_format import applicable_cases
         outcomes = [replay[name] for name in applicable_cases(target)]
     elif scope == 'typed-capabilities':
         outcomes = [replay['compiler']]

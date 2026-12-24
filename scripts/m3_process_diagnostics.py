@@ -14,7 +14,7 @@ import m3_checkpoint_c as public_c
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, TIMEOUT, PackageBuild, fingerprint, host_logs,
                              native_launcher, record_path, require, selected_file, verify_interval,
                              verify_receipt_lineage)
-from m3_format_c import compile_consumer
+from module_format import compile_consumer
 from m3_process_view_c import DRIVER, FIXTURES, HOST, OUTPUT_LIMIT, SOURCE, SOURCE_REPO, STREAMS, SUCCESS
 from node_buffer_acceptance import node_environment
 import node_oracle
@@ -139,7 +139,7 @@ def setup_oracle(cache, acquisition, output, report, originals, environment, evi
     return node_oracle.configured_oracle(cache, target, lock, output, environment, evidence, host=host)
 
 
-def run(output, supply, loader, report, lineage, originals, *, oracle_cache=None, oracle_receipt=None):
+def run(output, supply, loader, report, lineage, originals, *, oracle_cache=None, oracle_receipt=None, selected=None):
     from m3_native_matrix import CASE_REPLAY_ERRORS
 
     report['host']['measurement'] = HOST_MEASUREMENT
@@ -148,6 +148,8 @@ def run(output, supply, loader, report, lineage, originals, *, oracle_cache=None
     _, artifacts, fixtures = verify_build(originals, build_ref, report['lineage'], lineage)
     environment = node_environment()
     for name in applicable(report['target']):
+        if selected is not None and name not in selected:
+            continue
         if name == WARNING:
             continue
         case = CONTROLLED[name]
@@ -160,7 +162,9 @@ def run(output, supply, loader, report, lineage, originals, *, oracle_cache=None
         argv = case.argv(loader, artifact['path'], files[case.fixture]['path'])
         report['cases'][name] = dict(kind=case.kind, artifact=artifact, fixtures=files,
                                      command=capture(argv, here, environment))
-    if oracle_cache and oracle_receipt:
+    if selected is not None and WARNING not in selected:
+        report["selection"] = sorted(selected)
+    elif oracle_cache and oracle_receipt:
         here = output / 'cases' / WARNING
         evidence = {}
         row = report['cases'][WARNING] = {'kind': 'declared-node-difference', 'definition': definition(), 'oracle': evidence}
@@ -178,7 +182,7 @@ def run(output, supply, loader, report, lineage, originals, *, oracle_cache=None
     else:
         report['warning_not_run'] = 'Signed fixed Node cache and acquisition were not supplied'
     acquisition = report['cases'].get(WARNING, {}).get('oracle', {}).get('acquisition', {}).get('report')
-    outcomes = replay(originals, report, report['lineage'], lineage, report['target'], acquisition=acquisition)
+    outcomes = replay(originals, report, report['lineage'], lineage, report['target'], acquisition=acquisition, selected=selected)
     passed = all(row['status'] == 'pass' for row in outcomes['contracts'].values())
     report.update(status='pass' if passed else 'fail', replay=outcomes)
 
@@ -323,7 +327,7 @@ def verify_warning(originals, row, here, target, raw, sealed, producer, cli_path
             require(not any(streams.values()), 'Product warning printer must leave raw streams empty')
 
 
-def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
+def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None, selected=None):
     from m3_native_matrix import (CASE_REPLAY_ERRORS, Originals, case_capture_paths, case_file_ids,
                                   case_preflights, owned_directory, same_actual_leaf)
 
@@ -338,6 +342,10 @@ def replay(originals, lane, handoff_ref, handoff, target, *, acquisition=None):
     directory, build_root, launcher = native_launcher(originals, lane, handoff, target)
     local = originals.path(str(directory))
     names, cases = applicable(target), lane['cases']
+    if selected is not None:
+        require(set(selected) == (set(WIN_CASES) if target == 'win-x64' else set(names)),
+                'Unexpected diagnostic selection')
+        names = tuple(name for name in names if name in selected)
     require(isinstance(cases, dict) and set(cases) <= set(names), 'Unexpected or nonapplicable process diagnostic case')
     lock = read_json(node_oracle.LOCK)
     cli = build_root.parent / 'sdk/artifacts/qaplet.com'

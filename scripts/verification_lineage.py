@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Validate the producer-to-receipt lineage for a semantic execution."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+from verification_model import SCHEMA_VERSION
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def verify_manifest_inputs(path, consumed, source_commit, plan_id):
+    manifest = json.loads(path.read_bytes())
+    signature = manifest.pop("manifest_sha256")
+    if (manifest["artifact_kind"] != "portable_supply" or signature != _digest(manifest)
+            or manifest["source_commit"] != source_commit or manifest["plan_id"] != plan_id):
+        raise ValueError("producer manifest digest, plan or source differs")
+    files = {item["name"]: item for item in manifest["producer"]}
+    if len(files) != len(manifest["producer"]):
+        raise ValueError("duplicate producer file")
+    files["manifest.json"] = {"sha256": _sha256(path), "size_bytes": path.stat().st_size}
+    if not consumed or len({item["path"] for item in consumed}) != len(consumed):
+        raise ValueError("empty or duplicate consumed input list")
+    for item in consumed:
+        name = item["path"]
+        if item.get("directory"):
+            entries = [{"file": key[len(name)+1:], "sha256": row["sha256"], "size_bytes": row["size_bytes"]}
+                       for key, row in sorted(files.items()) if key.startswith(name + "/")]
+            if not entries or len(entries) != item["file_count"] or item["sha256"] != _digest(entries):
+                raise ValueError("directory differs from producer: " + name)
+        elif name not in files or any(item[key] != files[name][key] for key in ("sha256", "size_bytes")):
+            raise ValueError("input differs from producer: " + name)
+    return signature
+
+
+def _receipt_paths(results: Path) -> list[Path]:
+    return sorted(path for path in results.glob("linux-x64-*.json")
+                  if path.name not in {"summary.json"})
+
+
+def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[str, Any]:
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    from verification_catalog import load_contracts
+    catalog = load_contracts()
+    expected = {str(item["id"]) for item in plan.get("contracts", []) if catalog[item["id"]].applicability("linux-x64")}
+    source_commit = str(plan.get("source", {}).get("commit", ""))
+    manifest_file_sha = _sha256(manifest_path)
+    rows: list[dict[str, Any]] = []
+    failures: list[str] = []
+    found: set[str] = set()
+    for path in _receipt_paths(results):
+        value = json.loads(path.read_text(encoding="utf-8"))
+        contract_id = str(value.get("contract_id", ""))
+        duplicate = contract_id in found
+        found.add(contract_id)
+        lineage = value.get("artifact_lineage") if isinstance(value.get("artifact_lineage"), dict) else {}
+        consumed = lineage.get("consumed_inputs") if isinstance(lineage.get("consumed_inputs"), list) else []
+        reason = ""
+        try:
+            signature = verify_manifest_inputs(manifest_path, consumed, source_commit, plan["plan_id"])
+            if signature != lineage["manifest_sha256"] or lineage["plan_id"] != plan["plan_id"]:
+                raise ValueError("lineage manifest digest or plan differs")
+        except (OSError, KeyError, ValueError, TypeError) as error:
+            reason = str(error)
+        checks = [
+            not duplicate and not reason,
+            value.get("target") == "linux-x64" and value.get("host", {}).get("target") == "linux-x64",
+            value.get("workload_id") in plan["workloads"],
+            value.get("execution_mode") == plan["execution_mode"],
+            value.get("schema_version") == SCHEMA_VERSION,
+            contract_id in expected,
+            value.get("status") == "pass",
+            bool(value.get("input_digest")),
+            bool(value.get("workload_id")),
+            value.get("source_commit") == source_commit,
+            lineage.get("source_commit") == manifest.get("source_commit") == source_commit,
+            lineage.get("manifest_file", {}).get("sha256") == manifest_file_sha,
+            bool(consumed),
+            all(isinstance(item, dict) and item.get("sha256") for item in consumed),
+        ]
+        if not all(checks):
+            failures.append(contract_id or path.name)
+        rows.append({"contract_id": contract_id, "status": value.get("status"),
+                     "input_digest": value.get("input_digest"),
+                     "consumed_inputs": consumed, "checks": checks, "reason": reason})
+    missing = sorted(expected - found)
+    if missing:
+        failures.extend(missing)
+    return {"schema_version": 1, "all_checks_pass": bool(expected) and not failures and found == expected,
+            "source_commit": source_commit, "manifest_file_sha256": manifest_file_sha,
+            "manifest_sha256": manifest.get("manifest_sha256", ""),
+            "expected_contracts": sorted(expected), "missing_contracts": missing,
+            "failures": sorted(set(failures)), "receipts": rows}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--plan", type=Path, required=True)
+    parser.add_argument("--results", type=Path, required=True)
+    parser.add_argument("--producer-manifest", type=Path, required=True)
+    parser.add_argument("--report", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        result = build_lineage(args.plan, args.results, args.producer_manifest)
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(json.dumps({"status": "pass" if result["all_checks_pass"] else "fail",
+                          "receipts": len(result["receipts"]),
+                          "failures": result["failures"]}))
+        return 0 if result["all_checks_pass"] else 1
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
+        print(json.dumps({"status": "fail", "reason": str(error)}))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

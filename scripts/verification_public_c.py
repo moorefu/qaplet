@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Use one sealed SDK to build and replay the selected public C and CLI contracts."""
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+
+from build_ape import BuildError
+from foundation import host_facts
+from input_lock import consume_identity
+from m3_ci import (PUBLIC_C, NATIVE_PUBLIC_CASES, SIGNED_CLIENTS, Originals, recorded_path,
+                   oracle_inputs, ORACLE_LOCK, m3_checkpoint_c as native_evidence, supplier)
+from verification_catalog import load_contracts
+from sdk_node_mixed import require_identity
+from startup import ci_facts, measured_host, select_loader
+from workflow_support import identity, read_json, write_json
+
+ROOT = Path(__file__).resolve().parents[1]
+CLIENTS = {cid: PUBLIC_C[c.compatibility["driver"]] for cid, c in load_contracts().items()
+           if "public_c" in c.capabilities}
+SDK_CLIENTS = {cid: (NATIVE_PUBLIC_CASES | SIGNED_CLIENTS)[c.compatibility["driver"]]
+               for cid, c in load_contracts().items() if "sdk_client" in c.capabilities}
+DRIVERS = CLIENTS | SDK_CLIENTS
+HANDOFF = "public-c-supply.json"
+CLI = "sdk/artifacts/qaplet.com"
+
+
+def recipe(client):
+    if hasattr(client, "spec"):
+        return client.spec
+    return client.SPEC if hasattr(client, "SPEC") else client.CHECKPOINT_BUILD
+
+
+def planned_cases(cid, target, workload):
+    client = DRIVERS[cid]
+    if cid in SDK_CLIENTS:
+        if cid == "runtime.cli_api":
+            return set(client.selected_cases(target))
+        if cid == "filesystem.path_intrinsics":
+            return {client.INTRINSICS}
+        if cid == "process.terminal_signals":
+            return set(client.WINDOWS if target == "win-x64" else client.LINUX)
+        if cid == "sdk.type_declarations":
+            return set(client.CHECKS)
+        return set(client.CASES) if hasattr(client, "CASES") else {client.CASE}
+    if hasattr(client, "applicable"):
+        rows = client.applicable(target)
+        if target == "win-x64":
+            return set(rows) - set(client.applicable("linux-x64"))
+        return set(rows)
+    if hasattr(client, "applicable_cases"):
+        rows = client.applicable_cases(target)
+        if target == "win-x64":
+            return {key for key, value in rows.items() if client.applicable_cases("linux-x64").get(key) != value}
+        return set(rows)
+    if hasattr(client, "cases_for"):
+        return set(client.cases_for(target))
+    if cid == "runtime.job_checkpoints":
+        return {"16-c-" + name for name in client.MODES}
+    if cid == "runtime.module_format_failures":
+        return {name for name, case in client.CASES.items()
+                if (case.kind == client.CANONICAL_CLOSE) == (target == "win-x64")}
+    if cid == "runtime.execution_limits" and workload not in {"qualification_standard", "release_smoke"}:
+        return {name for name, case in client.CASES.items() if case.minimum_running < 29}
+    if cid == "sdk.builtin_discovery":
+        return {case for group in client.SCORED.values() for case in group} | {client.MISSING_OBSERVER}
+    if cid == "packaging.relocated_sdk":
+        return {case for group in client.CONTRACTS.values() for case in group}
+    if cid == "sdk.commander_host":
+        return {case for group in client.CONTRACTS.values() for case in group}
+    if hasattr(client, "CASE_IDS"):
+        return set(client.CASE_IDS)
+    if hasattr(client, "CASE"):
+        return {client.CASE}
+    return set(client.CASES if hasattr(client, "CASES") else client.MODES)
+
+
+def replay_statuses(raw, client):
+    cid = next(k for k, d in DRIVERS.items() if d is client)
+    target = raw.get("target")
+    expected = planned_cases(cid, target, raw.get("workload_id"))
+    cases = raw.get("cases", {})
+    replay = raw.get("replay", {})
+    scope = client.SCOPE if cid in SDK_CLIENTS else recipe(client).scope
+    if not expected or raw.get("scope") != scope or target not in load_contracts()[cid].targets:
+        return {}
+    if cid in SDK_CLIENTS:
+        if cid == "sdk.type_declarations":
+            compiler = replay["compiler"]
+            if set(compiler["checks"]) != expected or set(cases) != expected or compiler["version"] != client.VERSION:
+                return {}
+            return {name: compiler["status"] for name in expected}
+        outcomes = replay.get("ordinary", replay.get("controlled", {}))
+        if cid == "process.terminal_signals":
+            group = outcomes[client.BACKENDS[target][0]]
+            if group["status"] != "pass" or set(group["modes"]) != expected or set(cases) != expected:
+                return {}
+            return {name: sides["product"]["status"] for name, sides in group["modes"].items()
+                    if sides["oracle"]["status"] == "pass"}
+        return {key: item["status"] for key, item in outcomes.items()} if set(outcomes) == expected else {}
+    contracts = replay.get("contracts", {})
+    if any(result["status"] != "pass" for result in contracts.values()):
+        return {}
+    if cid == "packaging.relocated_sdk":
+        if set(contracts) != set(client.CONTRACTS):
+            return {}
+        return {key: contracts[group]["status"] for group, names in client.CONTRACTS.items() for key in names}
+    if cid == "filesystem.sync_limits" and target == client.WINDOWS_TARGET:
+        # The Windows filemap verdict projects the same capture and five fixtures.
+        # Verify both results, but count the full native command only once.
+        outcomes = replay.get("ordinary", {})
+        if (set(cases) != expected or set(replay) != {"ordinary"}
+                or set(outcomes) != {client.CASE, client.WINDOWS_FILEMAP}):
+            return {}
+        mapped = dict(outcomes[client.WINDOWS_FILEMAP])
+        fixtures = cases[client.CASE]["fixtures"]
+        windows = {client.fixture_name(mode) for mode in client.MODES if mode.startswith("windows-")}
+        if (not windows or not windows <= fixtures.keys()
+                or mapped.pop("fixtures", None) != {key: fixtures[key] for key in windows}
+                or mapped != outcomes[client.CASE]):
+            return {}
+        return {client.CASE: mapped["status"]}
+    if cid == "runtime.buffer_backing":
+        if set(cases) != {client.EXECUTION}:
+            return {}
+    elif set(cases) != expected:
+        return {}
+    if hasattr(client, "contract"):
+        groups = [contracts[client.contract]["observations"]]
+    elif cid == "runtime.execution_limits":
+        if any(not row["cases"] for row in contracts.values()):
+            return {}
+        results = {key: sub["status"] for row in contracts.values() for key, sub in row["cases"].items()}
+        return results if set(results) == expected else {}
+    elif cid == "sdk.builtin_discovery":
+        if set(contracts) != set(client.SCORED) or set(replay["observers"]) != {client.MISSING_OBSERVER}:
+            return {}
+        return {key: contracts[group]["status"] for group, names in client.SCORED.items() for key in names} | {
+            client.MISSING_OBSERVER: replay["observers"][client.MISSING_OBSERVER]["status"]}
+    elif "ordinary" in replay or "controlled" in replay:
+        groups = [replay.get(key, {}) for key in ("ordinary", "controlled")]
+    else:
+        groups = [contracts or replay]
+    statuses = {key: item["status"] for group in groups for key, item in group.items()}
+    if set(statuses) != expected or sum(map(len, groups)) != len(statuses):
+        return {}
+    return statuses
+
+
+def shared_builds(selected):
+    """Prefer a cross-platform owner. Only share complete link recipes in one SDK build."""
+    catalog = load_contracts()
+    owners, aliases = {}, {}
+    for cid in sorted(selected, key=lambda k: -len(catalog[k].targets)):
+        spec = recipe(CLIENTS[cid])
+        for host in spec.hosts:
+            key = spec.link_inputs(host)
+            if key in owners:
+                owner, other = owners[key]
+                if set(catalog[cid].targets) <= set(catalog[owner].targets) and owner not in aliases:
+                    aliases.setdefault(cid, {})[host] = (recipe(CLIENTS[owner]), other)
+            else:
+                owners[key] = (cid, host)
+    return aliases
+
+
+def build(plan, supply):
+    commit = plan["source"]["commit"]
+    sdk = supplier(supply, commit)
+    handoff = dict(status="pass", source=commit, workspace=str(ROOT), recipe=sdk["sdk_recipe"]["sha256"],
+                   sdk=sdk["sdk"]["sha256"], supplier=identity(supply / "sdk/build.json"),
+                   archive=require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", sdk["package"]),
+                   primary_artifacts=[identity(supply / CLI)], replay={})
+    write_json(supply / HANDOFF, handoff)
+    selected = [item["id"] for item in plan["contracts"] if item["id"] in CLIENTS]
+    if len(set(selected)) != len(selected):
+        raise ValueError("duplicate public consumer")
+    catalog = load_contracts()
+    dependencies = {requirement for item in plan["contracts"] for requirement in catalog[item["id"]].inputs}
+    if "typescript" in dependencies:
+        types = SDK_CLIENTS["sdk.type_declarations"]
+        cache = ROOT / ".cache/typescript"
+        if types.acquire(SimpleNamespace(output=supply / "typescript", cache=cache, fetch=True)):
+            raise ValueError("Pinned TypeScript compiler unavailable")
+        shutil.copy2(cache / types.ARCHIVE, supply / "typescript" / types.ARCHIVE)
+    if "oracle" in dependencies:
+        cache = ROOT / ".cache/node-oracle/v24.21.0"
+        receipt = supply / "oracle"
+        if oracle_inputs(SimpleNamespace(output=receipt, cache=cache, fetch=True, targets=["linux-x64"])):
+            raise ValueError("Signed Node comparison input unavailable")
+        (receipt / "cache").mkdir()
+        archive = read_json(ORACLE_LOCK)["targets"]["linux-x64"]["archive"]
+        for name in (archive, "SHASUMS256.txt", "SHASUMS256.txt.sig"):
+            shutil.copy2(cache / name, receipt / "cache" / name)
+    if "npm" in dependencies:
+        npm = ROOT / ".cache/npm-public"
+        subprocess.run([sys.executable, "scripts/npm_inputs.py", "fetch", "--cache", str(npm),
+                        "--report", str(supply / "npm-acquisition.json")], check=True)
+        shutil.copytree(npm, supply / "npm")
+    ref = identity(supply / HANDOFF)
+    aliases = shared_builds(selected)
+    native = sdk["native_toolchain"]
+    locked = consume_identity(sdk, {}).component("cosmocc")
+    native_evidence.check_package(sdk, supply / "sdk/artifacts")
+    native_evidence.recheck(native, Path(native["original_tree"]), locked)
+
+    def compile_client(cid):
+        client = CLIENTS[cid]
+        options = SimpleNamespace(supply=supply, shared_sdk=sdk, reuse=aliases.get(cid, {}))
+        if client.build(options, sdk, ref, handoff) or read_json(supply / recipe(client).receipt)["status"] != "pass":
+            raise ValueError("Incomplete build for " + cid)
+
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        list(workers.map(compile_client, [cid for cid in selected if cid not in aliases]))
+        list(workers.map(compile_client, aliases))
+    native_evidence.recheck(native, Path(native["original_tree"]), locked)
+    require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", handoff["archive"])
+
+
+def run(args, supply):
+    client = DRIVERS[args.contract]
+    spec = recipe(client) if args.contract in CLIENTS else None
+    output = args.report.with_suffix("").resolve()
+    output.mkdir(parents=True)
+    # This is the original replay driver's native report. The runner owns
+    # the separate semantic receipt and binds it to these exact bytes.
+    raw = dict(schema="qaplet-m3-ci-lane.v1", formal_m3=False, scope=spec.scope if spec else client.SCOPE, status="fail",
+               target=args.target, workload_id=args.workload, host=host_facts(), ci=ci_facts(), commands=[], invocations=[],
+               workspace=str(ROOT))
+    try:
+        sdk = supplier(supply, args.source_commit)
+        handoff = read_json(supply / HANDOFF)
+        require_identity(supply / "sdk/build.json", handoff["supplier"])
+        require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", handoff["archive"])
+        require_identity(supply / CLI, handoff["primary_artifacts"][0])
+        if args.target != "win-x64":
+            (supply / CLI).chmod((supply / CLI).stat().st_mode | 0o111)
+        raw.update(source=args.source_commit, recipe=sdk["sdk_recipe"]["sha256"],
+                   sdk=sdk["sdk"]["sha256"], lineage=identity(supply / HANDOFF))
+        from verification_runner import _expected_host
+        system, arch = _expected_host(args.target)
+        options = SimpleNamespace(expected_os=system, expected_arch=arch, runner_label=args.runner_label,
+                                  timeout=30, loader_dir=supply / "loaders", loader_manifest=None)
+        measured_host(options, raw, output)
+        loader = select_loader(options, raw)
+        original = recorded_path(handoff["supplier"]["path"]).parent.parent
+        originals = Originals([str(original) + "=" + supply.as_posix()])
+        invocation = (output, supply, loader, raw, handoff, originals)
+        # Oracle extraction writes executables. Never extract into the sealed supply.
+        cache = ROOT / ".cache/node-oracle" / args.target
+        names = planned_cases(args.contract, args.target, args.workload)
+        dependencies = load_contracts()[args.contract].inputs
+        if "oracle" in dependencies and args.target == "linux-x64":
+            cache.mkdir(parents=True, exist_ok=True)
+            for source in (supply / "oracle/cache").iterdir():
+                if source.is_file():
+                    local = cache / source.name
+                    if not local.exists():
+                        shutil.copyfile(source, local)
+                    require_identity(local, identity(source))
+        if args.contract in SDK_CLIENTS:
+            options.oracle_cache, options.oracle_receipt = cache, supply / "oracle/acquisition.json"
+            if "typescript" in dependencies:
+                options.typescript_receipt = supply / "typescript/acquisition.json"
+                options.typescript_archive = supply / "typescript" / client.ARCHIVE
+            if "oracle" in dependencies:
+                client.run(options, *invocation)
+            else:
+                client.run(*invocation)
+        elif args.contract in {"runtime.execution_limits", "runtime.module_format_failures",
+                              "runtime.event_listener_lifecycle", "process.child_host_isolation"}:
+            client.run(*invocation, selected=names)
+        elif args.contract == "process.warning_diagnostics":
+            client.run(*invocation, selected=names, oracle_cache=cache,
+                       oracle_receipt=supply / "oracle/acquisition.json")
+        elif args.contract in {"host.terminal", "host.readline_terminal", "sdk.commander_host"}:
+            client.run(SimpleNamespace(oracle_cache=cache, npm_cache=supply / "npm",
+                                       oracle_receipt=supply / "oracle/acquisition.json"), *invocation)
+        else:
+            client.run(*invocation)
+        if raw.get("status") == "pass":
+            results = replay_statuses(raw, client)
+            if set(results) != names or set(results.values()) != {"pass"}:
+                raise ValueError("incomplete or nonpassing public replay")
+            raw["executables"] = {host: identity(supply / spec.scope / "artifacts" / (host + ".com"))
+                                  for host in spec.hosts} if spec else {"cli": identity(supply / CLI)}
+    except (BuildError, KeyError, ValueError, TypeError, OSError) as error:
+        raw.update(status="fail", reason=str(error))
+    finally:
+        write_json(args.report, raw)
+    return int(raw["status"] != "pass")
+
+
+def transport_paths(plan, supply):
+    """Ship canonical-only inputs just to Linux under the same producer inventory."""
+    catalog = load_contracts()
+    selected = {row["id"] for row in plan["contracts"]}
+    names = {recipe(CLIENTS[cid]).scope for cid in selected.intersection(CLIENTS)
+             if set(catalog[cid].targets).intersection(plan["targets"]) == {"linux-x64"}}
+    names.update(name for name in ("oracle", "npm", "typescript", "npm-acquisition.json")
+                 if (supply / name).exists())
+    paths = [(supply / name).as_posix() for name in sorted(names)]
+    shared = [supply.as_posix() + "/", "!" + (supply / "verification-cache.tar.gz").as_posix()]
+    return {"canonical": paths, "shared": [*shared, *("!" + path for path in paths)]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--supply", type=Path, required=True)
+    commands = parser.add_subparsers(dest="operation", required=True)
+    commands.add_parser("build").add_argument("--plan", type=Path, required=True)
+    consumer = commands.add_parser("run")
+    consumer.add_argument("--contract", choices=DRIVERS, required=True)
+    consumer.add_argument("--target", required=True)
+    consumer.add_argument("--workload", required=True)
+    consumer.add_argument("--source-commit", required=True)
+    consumer.add_argument("--runner-label", required=True)
+    consumer.add_argument("--report", type=Path, required=True)
+    args = parser.parse_args()
+    if args.operation == "build":
+        plan = read_json(args.plan)
+        build(plan, args.supply.resolve())
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+                for name, paths in transport_paths(plan, args.supply).items():
+                    print(name + "<<END", *paths, "END", sep="\n", file=stream)
+        return 0
+    return run(args, args.supply.resolve())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
