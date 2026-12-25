@@ -4,9 +4,12 @@ from contextlib import redirect_stdout
 import hashlib
 import io
 import json
+import os
 from pathlib import Path, PureWindowsPath
+import shutil
 import socket
 import socketserver
+import subprocess
 import sys
 import tempfile
 import threading
@@ -22,6 +25,40 @@ FIXTURE = CLI + '/work tree/tests/fixtures/network/'
 
 
 class NetworkObservations(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('pwsh'), 'PowerShell required for cleanup serialization')
+    def test_trial_cleanup_preserves_observed_empty_arrays_and_excludes_other_rules(self):
+        import ci_network as ci
+        token = '12345678123441238123123456789abc'
+        script = (ci.ROOT / ci.WINDOWS_TRIAL).read_text(encoding='utf-8')
+        # Bind every network operation to a fixture function, even on Windows.
+        script = script.split('if (!$Evidence)')[0].replace('Get-Net', 'Get-Fixture').replace('Remove-Net', 'Remove-Fixture')
+        fixtures = """
+$script:owned = $true
+function Get-FixtureFirewallRule($PolicyStore) {
+    if ($script:owned) { [pscustomobject]@{ Name = "Qaplet-$trialId-outbound-any-cli" } }
+    [pscustomobject]@{ Name = 'unrelated' }
+}
+function Remove-FixtureFirewallRule($PolicyStore, $Name) {
+    if ($Name -ne "Qaplet-$trialId-outbound-any-cli") { throw 'Unexpected removal' }
+    $script:owned = $false
+}
+function Get-FixtureTCPConnection {}
+function Get-FixtureUDPEndpoint {}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path, original = Path(tmp) / 'cleanup.ps1', Path(tmp) / 'trial.json'
+            path.write_text(script.replace('function Remove-PreviewRules', fixtures + 'function Remove-PreviewRules'),
+                            encoding='utf-8')
+            original.write_text('{"processes":[{"pid":123}]}', encoding='utf-8')
+            env = dict(os.environ, NETWORK_TRIAL_ID=token, RUNNER_TEMP=tmp, RUNNER_OS='Windows',
+                       TRIAL_ENVIRONMENT='github-hosted')
+            subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-File', path, '-Evidence', original,
+                            '-Independent', '-CleanupOnly'], check=True, timeout=30, env=env)
+            cleanup = json.loads(Path(str(original) + '.cleanup.json').read_bytes())
+            self.assertEqual(cleanup['removed'], [f'Qaplet-{token}-outbound-any-cli'])
+            for key in ('remaining_rules', 'tcp_listeners', 'udp_endpoints'):
+                self.assertEqual(cleanup[key], [])
+
     def check_mutations(self, key, output, changes, kit=None):
         check_suite(key, output, kit, 'network')
         for old, new in changes:

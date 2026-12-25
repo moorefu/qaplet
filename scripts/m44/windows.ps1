@@ -42,10 +42,10 @@ function Remove-PreviewRules {
     })
     if ($left.Count) { throw 'Active trial rules remain' }
     if ($failed.Count) { throw ($failed -join [Environment]::NewLine) }
-    return @($owned | ForEach-Object Name)
+    return @{ removed = @($owned | ForEach-Object Name); remaining = $left }
 }
 if ($CleanupOnly) {
-    $removed = @(Remove-PreviewRules)
+    $rules = Remove-PreviewRules
     if (Test-Path -LiteralPath $root) {
         $item = Get-Item -LiteralPath $root
         if ($item.FullName -ne $root -or $item.LinkType -or !$item.PSIsContainer) { throw 'Invalid trial directory' }
@@ -58,8 +58,8 @@ if ($CleanupOnly) {
         $listeners = @(Get-NetTCPConnection | Where-Object { $_.State -eq 'Listen' -and $_.OwningProcess -in $ids })
         $udp = @(Get-NetUDPEndpoint | Where-Object { $_.OwningProcess -in $ids })
         if ($listeners.Count -or $udp.Count) { throw 'Retained trial port' }
-        @{ trial_id = $trialId; removed = $removed; directory = $root; directory_removed = $true
-           remaining_rules = $left; tcp_listeners = $listeners; udp_endpoints = $udp } |
+        @{ trial_id = $trialId; removed = $rules.removed; directory = $root; directory_removed = $true
+           remaining_rules = $rules.remaining; tcp_listeners = $listeners; udp_endpoints = $udp } |
             ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$Evidence.cleanup.json" -Encoding utf8NoBOM
     }
     return
