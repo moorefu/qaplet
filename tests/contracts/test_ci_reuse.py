@@ -26,7 +26,7 @@ def fixture(root, os_name='Windows', ci=None, commit='a' * 40, profile='engine')
     result_root = root / 'out/fast'
     result_root.mkdir(parents=True)
     for name in ('sdk/lib/libqaplet.a', 'sdk/lib/.aarch64/libqaplet.a', 'sdk/include/qaplet.h',
-                 'qaplet-host.com', 'qaplet.com', 'qaplet-example.com'):
+                 'qaplet-host.com', 'qaplet.com', 'qaplet-example.com', *local.sdk.AUDIT_FILES):
         path = artifacts / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b'synthetic contract fixture: ' + name.encode())
