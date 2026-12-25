@@ -17,7 +17,10 @@ def _receipts(root: Path) -> dict[str, dict[str, Any]]:
     for path in sorted(root.glob("linux-x64-*.json")):
         value = json.loads(path.read_text(encoding="utf-8"))
         if value.get("schema_version") == SCHEMA_VERSION and value.get("contract_id"):
-            result[str(value["contract_id"])] = value
+            cid = str(value["contract_id"])
+            if cid in result:
+                raise ValueError("duplicate receipt: " + cid)
+            result[cid] = value
     return result
 
 
@@ -41,26 +44,15 @@ def _without_manifest(inputs: dict[str, tuple[str, int | None, bool]]) -> dict[s
             if Path(path).name != "manifest.json"}
 
 
-def _manifest_summary(path: Path | None) -> dict[str, Any] | None:
-    if path is None:
-        return None
+def _manifest_fields(path):
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
-        return None
-    summary = value.get("input_summary")
-    return summary if isinstance(summary, dict) else None
-
-
-def _manifest_layers(path: Path | None) -> dict[str, str] | None:
-    if path is None:
-        return None
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
-        return None
-    layers = value.get("digest_layers")
-    return layers if isinstance(layers, dict) else None
+        value = json.loads(path.read_bytes()) if path else {}
+    except (OSError, ValueError):
+        value = {}
+    if not isinstance(value, dict):
+        raise ValueError("invalid comparison manifest")
+    return tuple(item if isinstance(item, dict) else None for item in
+                 (value.get("input_summary"), value.get("digest_layers")))
 
 
 def _compare_digest_layers(left: dict[str, str] | None,
@@ -168,9 +160,11 @@ def compare(left: Path, right: Path, left_manifest: Path | None = None,
         overall = "semantically_equivalent"
     else:
         overall = "reproducible_equal" if rows else "mismatch"
-    input_summary = _compare_manifest_summaries(_manifest_summary(left_manifest), _manifest_summary(right_manifest))
-    digest_layers = _compare_digest_layers(_manifest_layers(left_manifest), _manifest_layers(right_manifest))
-    if digest_layers["available"]:
+    left_summary, left_layers = _manifest_fields(left_manifest)
+    right_summary, right_layers = _manifest_fields(right_manifest)
+    input_summary = _compare_manifest_summaries(left_summary, right_summary)
+    digest_layers = _compare_digest_layers(left_layers, right_layers)
+    if rows and digest_layers["available"]:
         changed = set(digest_layers["changed_fields"])
         semantic_contracts_match = all(
             row["checks"][name] for row in rows

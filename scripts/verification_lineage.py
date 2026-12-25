@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from verification_model import SCHEMA_VERSION
+from workflow_support import parse_evidence_json
 
 
 def _sha256(path: Path) -> str:
@@ -30,7 +31,7 @@ class ProducerManifest:
 
     def __init__(self, path, source_commit, plan_id):
         raw = path.read_bytes()
-        self.data = json.loads(raw)
+        self.data = parse_evidence_json(raw)
         if not isinstance(self.data, dict):
             raise ValueError("invalid producer manifest")
         self.signature = self.data.pop("manifest_sha256")
@@ -42,6 +43,10 @@ class ProducerManifest:
             raise ValueError("duplicate producer file")
         self.file_sha = hashlib.sha256(raw).hexdigest()
         self.files["manifest.json"] = {"sha256": self.file_sha, "size_bytes": len(raw)}
+
+        self.lineage = {key: self.data[key] for key in ("source_commit", "source_tree", "plan_id", "artifact_kind", "origin")}
+        self.lineage.update(manifest_path=str(path), manifest_sha256=self.signature,
+                            manifest_file=dict(path=str(path), **self.files["manifest.json"]))
 
     def verify_inputs(self, consumed):
         files = self.files
@@ -67,6 +72,8 @@ def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[s
                 if selected_target(plan, catalog[item["id"]], "linux-x64")}
     source_commit = str(plan.get("source", {}).get("commit", ""))
     manifest = ProducerManifest(manifest_path, source_commit, plan["plan_id"])
+    if (manifest.data["origin"] != plan["source"] or manifest.data["source_tree"] != plan["source"]["tree"]):
+        raise ValueError("manifest origin or tree differs from plan")
     rows: list[dict[str, Any]] = []
     failures: list[str] = []
     found: set[str] = set()
@@ -92,6 +99,7 @@ def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[s
             value.get("schema_version") == SCHEMA_VERSION,
             contract_id in expected,
             value.get("status") == "pass",
+            lineage.get("origin") == plan["source"],
             bool(value.get("input_digest")),
             bool(value.get("workload_id")),
             value.get("source_commit") == source_commit,
@@ -128,13 +136,17 @@ def main() -> int:
     args = parser.parse_args()
     try:
         result = build_lineage(args.plan, args.results, args.producer_manifest)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        result = dict(schema_version=1, all_checks_pass=False, required_checks_pass=False,
+                      failures=[str(error)], receipts=[])
+    try:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(json.dumps({"status": "pass" if result["all_checks_pass"] else "fail",
                           "receipts": len(result["receipts"]),
                           "failures": result["failures"]}))
         return 0 if result["required_checks_pass"] else 1
-    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
+    except OSError as error:
         print(json.dumps({"status": "fail", "reason": str(error)}))
         return 1
 
