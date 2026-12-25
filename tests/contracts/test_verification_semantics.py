@@ -684,6 +684,20 @@ class VerificationSemanticsContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "executable mismatch"):
             replay_profile(raw, "linux-arm64", {})
 
+    def test_console_clack_requires_sigint_and_excludes_only_posix_sigterm(self):
+        from node_clack import CASES
+        from verification_public_c import replay_cases
+        cid = "application.interactive_cli"
+        raw = dict(scope="clack", status="pass", target="win-x64", workload_id="qualification_standard")
+        windows = dict.fromkeys(set(CASES) - {"sigterm"}, "pass")
+        posix = dict.fromkeys(CASES, "pass")
+        self.assertEqual(replay_cases(cid, dict(raw, verified_cases=windows)), windows)
+        self.assertEqual(replay_cases(cid, dict(raw, verified_cases=posix)), {})
+        self.assertEqual(replay_cases(cid, dict(raw, verified_cases=dict(windows, sigint="fail"))), {})
+        raw["target"] = "linux-x64"
+        self.assertEqual(replay_cases(cid, dict(raw, verified_cases=windows)), {})
+        self.assertEqual(replay_cases(cid, dict(raw, verified_cases=posix)), posix)
+
     def test_short_replay_cannot_qualify_and_extended_requires_dispatch(self):
         from verification_public_c import replay_cases
         from verification_plan import partition

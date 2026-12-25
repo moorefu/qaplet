@@ -303,7 +303,9 @@ def replay_cases(cid, raw):
         expected = {case.name for case in selected_cases(raw["target"])}
     elif driver == "clack":
         from node_clack import CASES
-        return verified if set(verified) == set(CASES) else {}
+        # clack_acceptance verifies the explicit Console-only exemption before omitting SIGTERM.
+        expected = set(CASES) - ({"sigterm"} if raw["target"] == "win-x64" else set())
+        return verified if verified == dict.fromkeys(expected, "pass") else {}
     else:
         from m3_ci import catalog, current_ci_suites, m3_exit_finish
         inventory = catalog()
