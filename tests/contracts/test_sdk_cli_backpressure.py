@@ -17,6 +17,47 @@ import sdk_cli
 
 
 class WindowsCLIReportContract(unittest.TestCase):
+    def test_cli_build_rejects_wrong_attempt_missing_duplicate_and_forged_fixtures(self):
+        from build_ape import BuildError
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            ci = dict(commit="a" * 40, run_id="12", run_attempt="1", workflow="Qualification", runner_name="test",
+                      runner_os="Linux", runner_arch="X64", image_os="ubuntu", image_version="1")
+            producer = dict(sdk={}, sdk_recipe=dict(git_commit=ci["commit"]), input_lock={}, package={},
+                            controlled_probe=False, ci=ci)
+            reference = dict(sha256="b" * 64, size_bytes=123)
+            report = dict(ci=ci, producer_report=reference)
+            rows = []
+            for suffix in ("host", "output-observer", "relay-retirement", "posix-relay"):
+                name = "qaplet-cli-" + suffix
+                file = root / (name + ".com")
+                file.write_bytes(name.encode())
+                rows.append(dict(sdk_cli.identity(file), name=name, audit=dict(status="pass")))
+            build = dict(producer, status="pass", report_kind="qaplet-sdk", scope="cli-build", cases=[],
+                         producer_report=reference, host=dict(os="Linux"), artifacts=rows)
+            self.assertEqual(sdk_cli.checked_build(producer, build, report, root), rows)
+            for change in [dict(ci=dict(ci, run_attempt="2")), dict(scope="cli-consume"), dict(cases=[{}]),
+                           dict(artifacts=rows[1:]), dict(artifacts=[*rows[1:], rows[1]]), dict(input_lock={"x": 0}),
+                           dict(producer_report=dict(reference, size_bytes=124)),
+                           dict(artifacts=[*rows[1:], dict(rows[0], audit=dict(status="fail"))])]:
+                with self.subTest(change=change), self.assertRaises(BuildError):
+                    sdk_cli.checked_build(producer, dict(build, **change), report, root)
+            file.write_bytes(b"changed")
+            with self.assertRaises(BuildError):
+                sdk_cli.checked_build(producer, build, report, root)
+
+    def test_windows_wait_wrap_tracks_the_frozen_process_fixture_in_both_readers(self):
+        from m2_native_matrix import auxiliary_units
+        from sdk_m2_guest import special_build_units
+        original = dict(file="sdk/process-faults.c", size_bytes=25614,
+                        sha256="a6af4f81941674cabe5170a652136acb624d15ed1739fc8d5702db875de70c78")
+        for row in (original, dict(original, sha256="a" * 64), dict(original, size_bytes=25615)):
+            producer = dict(sdk=dict(components=[row]))
+            expected = list(sdk.process_fault_wraps(producer["sdk"]))
+            self.assertEqual("WaitForSingleObject" in expected, row != original)
+            for select in (auxiliary_units, special_build_units):
+                self.assertEqual(select("fault", producer)["qaplet-process-faults"]["wrapped_symbols"], expected)
+
     def test_windows_diagnostics_have_a_separate_inventory_and_fail_with_their_cases(self):
         legacy = [
             'sdk-results', *(row[0] for row in sdk.CLI_CASES), 'file-entry-copy', 'file-binary-background',
@@ -75,7 +116,7 @@ class WindowsCLIReportContract(unittest.TestCase):
             producer, consumer = root / 'producer.json', root / 'consumer.json'
             producer.write_text(json.dumps({'status': 'pass', 'sdk': {}, 'sdk_recipe': {}}), encoding='utf-8')
             artifact = sdk_cli.identity(controlled / 'qaplet-cli-relay-retirement.com')
-            consumer.write_text(json.dumps({'status': 'pass', 'artifacts': [dict(artifact, audit={'status': 'pass'})]}),
+            consumer.write_text(json.dumps({'status': 'pass', 'scope': 'cli-consume', 'artifacts': [dict(artifact, audit={'status': 'pass'})]}),
                                 encoding='utf-8')
             inputs = ['--producer', str(producer), '--consumer', str(consumer), '--artifact-dir', str(controlled),
                       '--supplied-host', str(package / 'qaplet-host.com'), '--expected-os', 'Windows']
@@ -89,9 +130,9 @@ class WindowsCLIReportContract(unittest.TestCase):
                     patch.object(m2_cli_relay, 'append_egress_cases', side_effect=record_egress):
                 for scope, options, cases, failure in (
                         ('run', [], legacy, None),
-                        ('m3-windows-diagnostics', ['run', '--m3-windows-diagnostics'], diagnostics, None),
-                        ('m3-windows-diagnostics', ['run', '--m3-windows-diagnostics'], diagnostics, egress[0]),
-                        ('m3-windows-diagnostics', ['run', '--m3-windows-diagnostics'], diagnostics, 'node-implicit-drive')):
+                        ('windows-cli-diagnostics', ['run', '--windows-cli-diagnostics'], diagnostics, None),
+                        ('windows-cli-diagnostics', ['run', '--windows-cli-diagnostics'], diagnostics, egress[0]),
+                        ('windows-cli-diagnostics', ['run', '--windows-cli-diagnostics'], diagnostics, 'node-implicit-drive')):
                     with self.subTest(scope=scope, failure=failure):
                         output = root / (failure or scope) / 'run.json'
                         with patch.object(sys, 'argv', ['sdk_cli.py', *options, *inputs, '--report', str(output)]):

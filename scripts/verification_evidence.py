@@ -228,6 +228,38 @@ def _problem(plan, contract, target, receipt, manifest, directory):
     return ""
 
 
+def _check_page_variant(plan, root, jobs):
+    from qualification_guest import delta_commands
+    from ci_full import require
+    for job in ("arm-startup", "page-gaps"):
+        require(jobs[job]["result"] == "success", f"Missing {job}")
+    host = parse_evidence_json((root / "results/linux-arm64/_executions/runtime_startup.json").read_bytes())["host"]
+    require((host["os"], host["execution_arch"], host["execution_mode"]) == ("Linux", "aarch64", "native"),
+            "Wrong ARM64 measurement")
+    matrix = json.loads(jobs["arm-startup"]["outputs"]["matrix"])
+    page = host["page_size"]
+    require(page in (4096, 65536) and matrix == {"include": [{"page_size": 65536 if page == 4096 else 4096}]},
+            "Missing complementary page size")
+    if page == 65536:
+        # arm-startup already ran the native deep probe. The other job checks 4 KiB startup and I/O.
+        return
+    report = _bound_report(root / "pages/readback.json", jobs["page-gaps"]["outputs"]["digest"],
+                           "Changed page-size readback")
+    require(report["scope"] == "page_delta" and report["status"] == "pass"
+            and report["evidence_verified"] is True and report["release_ready"] is False
+            and report["native_arm64_slot"] is False and report["target"] == "linux-arm64"
+            and report["execution_mode"] == "emulated-system" and report["page_size"] == 65536
+            and report["plan_id"] == plan["plan_id"] and report["origin"] == plan["source"]
+            and report["producer_manifest"] == jobs["producer"]["outputs"]["manifest"]
+            and report["workloads"] == plan["workloads"]
+            and report["commands"] == [row["case_id"] for row in delta_commands()],
+            "Wrong page-size workload, source or producer")
+    for key, path in (("guest_report", "delta/guest.json"), ("manifest", "delta/manifest.json"),
+                      ("rootfs", "initramfs.cpio.gz")):
+        if hashlib.sha256((root / "pages" / path).read_bytes()).hexdigest() != report[key]["sha256"]:
+            raise ValueError("Missing original page-size input: " + key)
+
+
 def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=None) -> dict[str, Any]:
     contracts, targets, policies = load_contracts(), load_targets(), load_policies()
     intent = plan.get("delivery_intent")
@@ -354,6 +386,25 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                 kind = "workflow_orchestration_failure"
             record(cid, target, status, scope, required, kind, reason or "receipt did not pass")
 
+    if not full and plan.get("partition") != "linux-core":
+        for artifact, cid, target in (("page_variant", "pagesize.compatibility", "linux-arm64"),
+                                       ("windows_trial", "qualification.windows_trial", "win-x64")):
+            if artifact not in plan.get("artifacts", ()):
+                continue
+            try:
+                if jobs is None:
+                    raise ValueError("Missing environment jobs")
+                if artifact == "windows_trial":
+                    if jobs["windows-offline-trial"]["result"] != "success":
+                        raise ValueError("Windows offline trial did not pass")
+                    from verification_qualification import check_windows_offline
+                    check_windows_offline(plan, results_dir.parent, jobs)
+                else:
+                    _check_page_variant(plan, results_dir.parent, jobs)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+                record(cid, target, "fail", "core", True, "workflow_orchestration_failure", str(error))
+            else:
+                record(cid, target, "pass", "core", True, "")
     if jobs is not None:
         if full:
             from verification_qualification import readback

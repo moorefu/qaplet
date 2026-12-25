@@ -465,3 +465,18 @@ SHA-512 integrity 及固定 SHA-256、长度核对原 tarball。仅将该工具�
 `typescript_archive` 原件，与该工作流分别上传的签名、源码与供应材料一同保留。评分重放各次
 命令的独立 capture 和实际 TypeScript 文件列表，并使用既有 CLI 静态/搬迁/注册和公开 SDK
 实例查询结果。两份原生收据属于同一目标及同一工作流执行轮次。缺少选定证据时无法晋级通过。
+
+## 独立环境验收
+
+Integration 的 environment_checks 支持 auto、page-size、windows-offline 和 both。
+自动选择结合原有合同能力、目标和变更风险。常规反馈不新增 Windows runner。
+Qualification 和发行始终需要完整的原生矩阵、Guest、离线重建及 Windows 环境实测。
+不允许用一次 Integration 的结果签发这些资格结论。
+
+windows-offline-trial 只等待 plan 和 producer，下载同次 windows-offline-payload。
+仅在独立的 GitHub 托管 Windows 上执行防火墙隔离。验读需核实实际镜像、活动规则、
+重命名应用、受限回环、终止及清理原件。未确认进程树退出时保留隔离并报告失败。
+完整 CLI 和 Windows 诊断与网络补充由 Windows consumer 执行。Ubuntu 编译一次共享
+CLI 程序，Linux 与 Windows 分别运行并在最终门禁核对编译报告。组合 Installer 的
+链接与应用烟测仍在资格范围内。安装、升级和回滚由应用验收负责。发布包使用自己的
+候选身份和制品重新验证。

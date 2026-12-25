@@ -65,6 +65,13 @@ int __wrap_kill(int pid,int signal) {
 }
 extern int __real_TerminateProcess(int64_t,uint32_t);
 static int64_t terminated_handle;
+static _Atomic int delay_exit_signal;
+extern uint32_t __real_WaitForSingleObject(int64_t,uint32_t);
+uint32_t __wrap_WaitForSingleObject(int64_t handle,uint32_t timeout) {
+  if (!timeout && atomic_load(&delay_exit_signal) && handle==terminated_handle &&
+      atomic_exchange(&delay_exit_signal,0)) return 258;
+  return __real_WaitForSingleObject(handle,timeout);
+}
 static int recycle_process_handle;
 static int64_t recycled_events[8192],reused_handle;
 static unsigned recycled_count;
@@ -105,7 +112,7 @@ static int native_exit_entered,native_exit_released;
 extern int __real_GetExitCodeProcess(int64_t,uint32_t *);
 int __wrap_GetExitCodeProcess(int64_t handle,uint32_t *code) {
   int result=__real_GetExitCodeProcess(handle,code);
-  if (result && *code==37 && atomic_load(&native_exit_gate)) {
+  if (result && *code==37 && atomic_exchange(&native_exit_gate,0)) {
     pthread_mutex_lock(&mutex); native_exit_entered=1; pthread_cond_broadcast(&condition);
     while (!native_exit_released) pthread_cond_wait(&condition,&mutex);
     pthread_mutex_unlock(&mutex);
@@ -114,7 +121,7 @@ int __wrap_GetExitCodeProcess(int64_t handle,uint32_t *code) {
 }
 static int exited_child_race(const char *child,unsigned first) {
   CHECK(IsWindows());
-  for (unsigned closing=first;closing<2;++closing) {
+  for (unsigned closing=first;closing<3;++closing) {
     qaplet_config b=QAPLET_CONFIG_INIT; qaplet_m2_config m=QAPLET_M2_CONFIG_INIT;
     m.limits.processes=1; m.limits.helper_threads=1;
     qaplet_runtime *r=NULL; CHECK(qaplet_create_m2(&b,&m,&r,NULL)==QAPLET_OK);
@@ -130,7 +137,13 @@ static int exited_child_race(const char *child,unsigned first) {
     CHECK(qaplet_get_process_status(r,&p,&s,NULL)==QAPLET_OK && !s.exited && !s.reaped && s.helper_active);
     qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
     if (closing) {
+      /* Same actual exit 37, but model ERROR_ACCESS_DENIED before signaling. */
+      if (closing==2) {
+        atomic_store(&reject_terminate,1);
+        atomic_store(&delay_exit_signal,1);
+      }
       qaplet_code code=qaplet_close(r,NULL);
+      CHECK(!atomic_load(&reject_terminate) && !atomic_load(&delay_exit_signal));
       if (code) { qaplet_m2_diagnostic detail=QAPLET_M2_DIAGNOSTIC_INIT; qaplet_get_m2_diagnostic(r,&detail,NULL); fprintf(stderr,"exit-before-publication close: code=%d cleanup=%u domain=%u native=%d\n",code,detail.cleanup_reason,detail.cleanup_error_domain,detail.cleanup_error); }
       CHECK(code==QAPLET_OK);
       CHECK(qaplet_quiesce(r,0,&drive,NULL)==QAPLET_OK && drive.reason==QAPLET_DRIVE_WAIT_TIMEOUT && qaplet_destroy(r,NULL)==QAPLET_BUSY);

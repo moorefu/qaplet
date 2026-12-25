@@ -289,7 +289,8 @@ def validate_cycle(incoming, producer, evidence, mode, minimum, *, product_check
     return actual
 
 
-def auxiliary_units(group):
+def auxiliary_units(group, producer=None):
+    from sdk import process_fault_wraps
     def unit(*names, wraps=()):
         return {"units": ["sdk/" + name for name in names], "wrapped_symbols": list(wraps), "sdk_archive": True}
     if group == "mixed":
@@ -297,7 +298,7 @@ def auxiliary_units(group):
     return {
         "qaplet-m2-faults": unit("m2-faults.c", wraps=("pthread_mutex_init", "pthread_mutex_destroy", "pthread_condattr_init", "pthread_condattr_destroy", "pthread_condattr_setclock", "pthread_cond_init", "pthread_cond_destroy", "clock_gettime", "socket", "accept", "close", "poll", "send", "recv")),
         "qaplet-work-faults": unit("work-faults.c", "host-work.c", wraps=("calloc", "pthread_create", "pthread_tryjoin_np", "send", "mkstemp")),
-        "qaplet-process-faults": unit("process-faults.c", wraps=("calloc", "pthread_create", "fork", "sys_waitid", "kill", "read", "clock_gettime", "mkntcmdline", "TerminateProcess", "CloseHandle", "GetExitCodeProcess", "send")),
+        "qaplet-process-faults": unit("process-faults.c", wraps=process_fault_wraps((producer or {}).get("sdk"))),
         "qaplet-io-faults": unit("io-faults.c", wraps=("read", "ReadFile", "write", "WriteFile", "close", "CloseHandle", "GetExitCodeProcess", "calloc", "pthread_create", "send", "WaitForSingleObject")),
         "qaplet-js-process-faults": unit("host-process.c", wraps=("pthread_create", "sys_waitid")),
         "qaplet-stdio-faults": unit("stdio-faults.c", wraps=("read", "ReadFile", "write", "WriteFile", "pthread_create", "calloc")),
@@ -320,7 +321,7 @@ def bind_for_run(args, producer, consumer, group, report):
     from core_gate import Evidence
     from m2_fixture_binding import bind_auxiliary
     evidence = Evidence({"path_mappings": local_mappings()}, ROOT)
-    artifacts = bind_auxiliary(evidence, consumer, producer, auxiliary_units(group), report)
+    artifacts = bind_auxiliary(evidence, consumer, producer, auxiliary_units(group, producer), report)
     report["target_component_binding"] = {"origin_auxiliary_report": identity(args.consumer),
         "target_producer": identity(args.producer), "artifacts": artifacts,
         "scope": "Exact actual compiler/link/packing closure equality; unchanged origin producer, new native execution"}
@@ -1518,7 +1519,7 @@ def evaluate(args, report):
                     key = incoming["consumer_report"]["sha256"]
                     if key not in bindings:
                         from m2_fixture_binding import bind_auxiliary
-                        bindings[key] = bind_auxiliary(evidence, evidence.json(incoming["consumer_report"]), producer, auxiliary_units("fault"), report)
+                        bindings[key] = bind_auxiliary(evidence, evidence.json(incoming["consumer_report"]), producer, auxiliary_units("fault", producer), report)
                     require(bindings[key] == incoming["target_component_binding"]["artifacts"], "Actual auxiliary fault closure binding differs")
                     count = verify_static_cases(incoming, fault_catalog(slot["os"] == "Windows"), evidence)
                 elif scope == "tty":

@@ -172,7 +172,11 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
         if contract_id == "sdk.public_abi" and not context.get("full_native") and (target != "linux-x64" or
                                              context.get("workload_id") == "feedback_short"):
             command.append("--native-smoke")
-        if script == "scripts/sdk.py" or contract_id in {"process.child_lifecycle", "host.stdio_borrowing"}:
+        if contract_id == "sdk.cli_consumer" and context.get("full_native"):
+            shared = supply / "cli-contract"
+            command += ["--from-build", str(shared / "build.json")]
+            extra.extend([shared / "build.json", shared / "artifacts"])
+        elif script == "scripts/sdk.py" or contract_id in {"process.child_lifecycle", "host.stdio_borrowing"}:
             command += ["--output-dir", str(output_dir)]
 
     required = list(dict.fromkeys(p for p in (build_report, artifact, artifact_dir, loader_dir, *extra, manifest_path) if p))

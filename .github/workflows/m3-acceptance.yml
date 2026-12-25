@@ -1080,7 +1080,7 @@
         },
         {
           "name": "Install the locked QEMU major/minor runtime with repository caches",
-          "run": "mkdir -p .cache/apt/cache/archives/partial .cache/apt/lists/partial\nsudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" update\nsudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" install qemu-system-arm"
+          "run": "python scripts/guest_inputs.py ensure-qemu --report out/qemu.json"
         },
         {
           "name": "Select the fixed same-repository guest input supply",
@@ -1204,7 +1204,7 @@
         },
         {
           "name": "Install the locked QEMU major/minor runtime with repository caches",
-          "run": "mkdir -p .cache/apt/cache/archives/partial .cache/apt/lists/partial\nsudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" update\nsudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" install qemu-system-arm"
+          "run": "python scripts/guest_inputs.py ensure-qemu --report out/qemu.json"
         },
         {
           "name": "Select the fixed same-repository guest input supply",

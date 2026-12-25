@@ -216,6 +216,7 @@ class Evidence(EvidencePaths):
 # The previous SDK runner recorded the same sealed journal and clock formats.
 PREVIOUS_SDK_64K_RUNNER = ("29fd9b99dd210f0f9f2b452907875ffe98ac114cc53a6d7479b0692d138e7f7c", 34420)
 PRE_UPTIME_SDK_64K_RUNNER = ("98161792e82022f7afdb36b3cf3c98efb65f15e9aef7bff0f8a96083ce99b449", 34438)
+PRE_BASE_RUNNER = ("cf6f7a1465f15a54872ea27f14569f2884274fb2748e59d63cdb04af865d9490", 37189)
 
 
 def verify_sdk_64k_qemu_clock(evidence, item, command, reference, *, suite_timeout=SDK_64K_RUN_TIMEOUT):
@@ -315,8 +316,9 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
         runner_id = (observed_runner["sha256"], observed_runner["size_bytes"])
         previous_sdk_64k = sdk_64k and runner_id == PREVIOUS_SDK_64K_RUNNER
         current_runner = same(observed_runner, {"sha256": digest(runner), "size_bytes": len(runner)})
-        timed_sdk_64k = sdk_64k and current_runner
-        require(current_runner or previous_sdk_64k or
+        pre_base = runner_id == PRE_BASE_RUNNER and "base" not in qemu and "base_cache" not in item
+        timed_sdk_64k = sdk_64k and (current_runner or pre_base)
+        require(current_runner or pre_base or previous_sdk_64k or
                 (sdk_64k and runner_id == PRE_UPTIME_SDK_64K_RUNNER) or
                 (not sdk_64k and runner_id in historical_runners),
                 "Guest journal runner source differs from current protocol")

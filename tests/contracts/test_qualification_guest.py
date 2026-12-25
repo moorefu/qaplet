@@ -135,6 +135,34 @@ class GuestContracts(unittest.TestCase):
             guest.build_delta_manifest(self.supply, self.cache, "a" * 64)
 
 
+    def test_page_variant_requires_the_event_plan_and_original_portable_manifest(self):
+        from verification_plan import build_semantic_plan
+        from verification_producer import build
+
+        plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="integration",
+                                        commit=SOURCE, run_context={"GITHUB_RUN_ID": "101", "GITHUB_RUN_ATTEMPT": "3"}))
+        plan["artifacts"] = ["portable_supply", "page_variant"]
+        self.assertIn("linux-arm64", plan["targets"])
+        selected = self.stage / "plan.json"
+        write_json(selected, plan)
+        build(plan, self.supply, scan=True)
+        digest = identity(self.supply / "manifest.json")["sha256"]
+
+        def rebuild(argv, **unused):
+            write_json(argv[-1], plan)
+
+        environment = dict(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_EVENT_PATH="event.json", GITHUB_REF="main")
+        with patch.dict(guest.os.environ, environment), patch.object(guest.subprocess, "run", side_effect=rebuild):
+            _, manifest = guest.hosted_delta(self.supply, selected, digest)
+            self.assertEqual(manifest.file_sha, digest)
+            with self.assertRaisesRegex(ValueError, "portable supply manifest"):
+                guest.hosted_delta(self.supply, selected, "ef" * 32)
+            for change in (dict(workloads=[]), dict(source=dict(plan["source"], attempt="4")),
+                           dict(execution_mode="assemble"), dict(artifacts=["guest_payload"])):
+                write_json(selected, dict(plan, **change))
+                with self.assertRaisesRegex(ValueError, "page variant event plan"):
+                    guest.hosted_delta(self.supply, selected, digest)
+
     def test_offline_guest_commands_and_selections(self):
         actual, cases = self.execute()
         self.assertEqual((actual, cases), (self.output / "actual64.json", self.output / "cases64.json"))

@@ -4,7 +4,7 @@ from contextlib import redirect_stdout
 import hashlib
 import io
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import socket
 import socketserver
 import sys
@@ -160,6 +160,46 @@ class NetworkObservations(unittest.TestCase):
                     self.assertEqual(probe.call_count, 2)
                     self.assertEqual(probe.call_args.args[0][-1], '-CleanupOnly')
                     self.assertEqual(probe.call_args.kwargs['env'], probe.call_args_list[0].kwargs['env'])
+
+    def test_independent_trial_never_removes_rules_before_job_retirement(self):
+        import ci_network as ci
+        for complete in (False, True):
+            with tempfile.TemporaryDirectory() as tmp, patch.object(ci.shutil, 'which', return_value='pwsh.exe'), \
+                    patch('node_oracle.supervised', return_value=dict(supervisor_cleanup=dict(complete=complete),
+                          supervisor_reason='timeout', exit_code=None)), patch.object(
+                          ci, 'capture', return_value=dict(exit=0, output='')) as cleanup:
+                with self.assertRaises(ValueError if complete else RuntimeError):
+                    ci.windows_trial(Path(tmp) / 'offline.trial.json', independent=True)
+                self.assertEqual(cleanup.call_count, int(complete))
+                if complete:
+                    self.assertEqual(cleanup.call_args.args[0][-2:], ['-Independent', '-CleanupOnly'])
+
+    def test_trial_active_rule_and_full_image_path_are_required(self):
+        import ci_network as ci
+        token = 'ab' * 16
+        root = PureWindowsPath('C:/temp') / ('Preview offline ' + token)
+        digest = 'ab' * 32
+        trials = {}
+        for mode, apps in (('outbound-any', {'offline': ['offline ok']}), ('loopback-only', ci.APPS)):
+            ranges = ['Any'] if mode == 'outbound-any' else [
+                '0.0.0.0-126.255.255.255', '128.0.0.0-255.255.255.255', '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff']
+            rules = {}
+            for key in ('cli', *apps):
+                path = root / mode / ('qaplet-one.com' if key == 'cli' else key + '.com')
+                if key == 'offline':
+                    path = root / 'Standalone app/renamed offline.com'
+                rules[key] = dict(program=str(path), name=f'Qaplet-{token}-{mode}-{key}', state='OK',
+                                  store='ActiveStore', enabled=True, action='Block', profile='Any',
+                                  direction='Outbound', remote_address=ranges)
+            examples = {k: dict(qjb_sha256=digest, ape_sha256=digest, qjb_output=v, ape_output=v) for k, v in apps.items()}
+            trials[mode] = dict(cli_sha256=digest, version=ci.VERSION, rules=rules, examples=examples)
+        ci.check_trial_records(trials, digest, root=root, trial_id=token)
+        image = trials['outbound-any']['rules']['offline']
+        for change in (dict(enabled=False), dict(state='Error'), dict(store='PersistentStore'),
+                       dict(program=str(root / 'other/renamed offline.com')), dict(direction='Inbound'),
+                       dict(remote_address=[]), dict(name='other')):
+            with patch.dict(image, change), self.assertRaises(ValueError):
+                ci.check_trial_records(trials, digest, root=root, trial_id=token)
 
     @unittest.skipUnless(sys.platform == 'linux', 'Actions POSIX consumer')
     def test_extracted_apes_only(self):

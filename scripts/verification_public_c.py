@@ -201,7 +201,7 @@ def archive_keys(plan):
         keys["zig"] = locked.component("startup_loaders")["zig"]["sha256"]
     if "network_profile" in deps:
         keys["tls"] = read_json(tls_lock)["sha256"]
-        if "guest_payload" in plan["artifacts"]:
+        if "evidence_bundle" in plan["artifacts"]:
             installer = read_json(installer_lock)
             keys.update({name: installer[name]["sha256"] for name in ("libarchive", "xz")})
     if "typescript" in deps:
@@ -220,7 +220,7 @@ def acquire(plan, supply):
     if "network_profile" in dependencies:
         from ci_network import acquire as network_inputs
         from workflow_support import workspace
-        network_inputs(Path(workspace(ROOT)["cache_root"]), installer=full)
+        network_inputs(Path(workspace(ROOT)["cache_root"]), installer="evidence_bundle" in plan["artifacts"])
     if "typescript" in dependencies:
         types = SDK_CLIENTS["sdk.type_declarations"]
         cache = ROOT / ".cache/typescript-m3"
@@ -295,7 +295,8 @@ def build(plan, supply):
                         "--report", supply / "m2-cycles/build.json"], check=True)
     if "network_profile" in dependencies:
         from ci_network import build_profile
-        build_profile(supply, qualification=full, fetch=False)
+        build_profile(supply, qualification="evidence_bundle" in plan["artifacts"], fetch=False,
+                      windows_offline="windows_trial" in plan["artifacts"])
     ref = identity(supply / HANDOFF)
     aliases = shared_builds(selected)
     native = sdk["native_toolchain"]

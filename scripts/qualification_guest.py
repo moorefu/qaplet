@@ -176,7 +176,32 @@ def delta_commands():
     return commands
 
 
-def build_delta_manifest(supply: Path, cache: Path, digest: str) -> dict:
+def hosted_delta(supply, plan_path, expected):
+    """Bind the portable supply to the event, not just the uploaded plan."""
+    import tempfile
+    from foundation import ROOT
+    from input_lock import exact_hash
+    from verification_lineage import ProducerManifest
+
+    exact_hash(expected)
+    plan = read_json(plan_path)
+    with tempfile.TemporaryDirectory() as directory:
+        rebuilt = Path(directory) / "plan.json"
+        subprocess.run([sys.executable, "-B", "scripts/verification_plan.py", "plan",
+                        "--event-name", os.environ["GITHUB_EVENT_NAME"], "--event-json", os.environ["GITHUB_EVENT_PATH"],
+                        "--ref", os.environ["GITHUB_REF"], "--report", rebuilt], cwd=ROOT, check=True,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        require(plan == read_json(rebuilt) and plan["delivery_intent"] == "integration"
+                and plan["verification_level"] == "targeted" and plan["execution_mode"] == "consume"
+                and "linux-arm64" in plan["targets"] and "page_variant" in plan["artifacts"]
+                and "guest_payload" not in plan["artifacts"], "Wrong page variant event plan")
+    manifest = ProducerManifest(supply / "manifest.json", plan["source"]["commit"], plan["plan_id"])
+    require(manifest.file_sha == expected, "Wrong portable supply manifest")
+    manifest.verify_plan(plan)
+    return plan, manifest
+
+
+def build_delta_manifest(supply: Path, cache: Path, digest: str, *, plan=None, producer_manifest=None) -> dict:
     """Select only the original APEs needed to exercise 64 KiB boundaries."""
     import pages64k
     import sdk_guest
@@ -185,19 +210,36 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str) -> dict:
     from input_lock import check_portable_helper, consume_scoped_identity, exact_hash
     from startup import probe_arm_loader
 
-    exact_hash(digest)
     supply, cache = supply.resolve(), cache.resolve()
-    evidence = Evidence({}, supply)
+    from verification_plan import build_semantic_plan
+    from m2_guest_cli_matrix import verify_artifact
+
+    binding, mappings = {}, []
+    if plan is None:
+        require(producer_manifest is None, "A portable manifest requires an event plan")
+        exact_hash(digest)
+        plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification",
+                                        run_context=os.environ))
+    else:
+        require(digest is None and producer_manifest, "Use the event plan and its producer manifest together")
+        plan, portable = hosted_delta(supply, plan, producer_manifest)
+        digest = plan["plan_id"]
+        original = PurePosixPath(read_json(supply / "pages64k/build-info.json")["artifacts"][0]["path"])
+        require(original.is_absolute() and ".." not in original.parts and
+                original.parts[-4:] == ("portable_supply", "pages64k", "artifacts", "pages64k.com"),
+                "Unexpected original page probe location")
+        mappings.append(dict(source=str(original.parents[2]), root=str(supply)))
+        binding = dict(origin=plan["source"], producer_manifest=portable.file_sha, workloads=plan["workloads"],
+                       target="linux-arm64", execution_mode="emulated-system",
+                       scripts={name: identity(ROOT / "scripts" / name)["sha256"] for name in
+                                ("qualification_guest.py", "arm64_guest.py", "verification_qualification.py")})
+    evidence = Evidence({"path_mappings": mappings}, supply)
     producers = {name: identity(supply / name / ("build.json" if name == "sdk" else "build-info.json"))
                  for name in ("sdk", "pages64k", "m2-probes/stdio", "cli")}
     distribution = supply / "sdk/artifacts"
     product = sdk_guest.producer(evidence, producers["sdk"], distribution, {})
     source = product["sdk_recipe"]["git_commit"]
     exact_hash(source, 40)
-    from verification_plan import build_semantic_plan
-    from m2_guest_cli_matrix import verify_artifact
-    plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification",
-                                    run_context=os.environ))
     require(product["sdk_recipe"]["working_tree_dirty"] is False and source == plan["source"]["commit"]
             and product["input_lock"]["sha256"] == plan["source"]["inputs"] and plan["plan_id"] == digest,
             "Page delta requires the exact clean source, lock and plan")
@@ -254,11 +296,14 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str) -> dict:
             checked_identity(ROOT / "tests/native/sdk_guest_cli.c", row["source"]["retained"])
     fixture = ROOT / "tests/fixtures/sdk/m2-guest-capture.sh"
     files.append(dict(identity(fixture), guest_path="/payload/" + fixture.name))
+    if binding:
+        selected = {Path(row["resolved_path"]).relative_to(supply).as_posix(): row for row in evidence.index.values()}
+        portable.verify_inputs([dict(row, path=name) for name, row in selected.items()])
     return {"schema_version": 1, "page_size": 65536, "sdk_development_plan_id": digest,
-            "producers": producers, "source": source, "files": files, "commands": delta_commands()}
+            "producers": producers, "source": source, "files": files, "commands": delta_commands(), **binding}
 
 
-def execute_delta(supply, cache, output, plan_id):
+def execute_delta(supply, cache, output, plan_id, **options):
     from foundation import ROOT
 
     require(sys.platform == "linux" and platform.freedesktop_os_release()["ID"] == "ubuntu",
@@ -267,7 +312,7 @@ def execute_delta(supply, cache, output, plan_id):
     require(not any(output.is_relative_to(path) for path in (supply, cache)), "Guest output overlaps inputs")
     output.mkdir(parents=True)
     manifest = output / "manifest.json"
-    write_json(manifest, build_delta_manifest(supply, cache, plan_id), exclusive=True)
+    write_json(manifest, build_delta_manifest(supply, cache, plan_id, **options), exclusive=True)
     run_guest(ROOT, cache, manifest, page_delta=True)
     return manifest, output / "guest.json"
 
@@ -383,16 +428,20 @@ def main():
     parser.add_argument("--page-delta", action="store_true", help="Only the single-boot page-size experiment")
     for name in ("root", "staged", "cache", "support", "output", "supply"):
         parser.add_argument("--" + name, required=name in ("cache", "output"), type=Path)
-    parser.add_argument("--plan-id")
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--plan-id")
+    choice.add_argument("--plan", type=Path)
+    parser.add_argument("--producer-manifest")
     args = parser.parse_args()
     deep = (args.root, args.staged, args.support)
     if args.page_delta:
-        if any(deep) or not (args.supply and args.plan_id):
-            parser.error("--page-delta requires --supply and --plan-id instead of deep guest inputs")
-    elif args.supply or args.plan_id or not all(deep):
+        if any(deep) or not args.supply or not (args.plan or args.plan_id) or bool(args.plan) != bool(args.producer_manifest):
+            parser.error("--page-delta requires --supply and either --plan-id or --plan with --producer-manifest")
+    elif args.supply or args.plan_id or args.plan or args.producer_manifest or not all(deep):
         parser.error("deep guest execution requires --root, --staged and --support")
     try:
-        paths = (execute_delta(args.supply, args.cache, args.output, args.plan_id) if args.page_delta
+        paths = (execute_delta(args.supply, args.cache, args.output, args.plan_id,
+                               plan=args.plan, producer_manifest=args.producer_manifest) if args.page_delta
                  else execute(args.root, args.staged, args.cache, args.support, args.output))
         for path in paths:
             print(path)

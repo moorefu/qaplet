@@ -131,6 +131,39 @@ def needs_sdk_comparison(change, level):
     })
 
 
+def integration_environments(change, targets, chosen, risks):
+    """Supplement the native contracts without changing Qualification or the smoke budget."""
+    catalog = load_contracts()
+    capabilities = {cap for key in chosen for cap in catalog[key].capabilities}
+    paths = change.get("changed_paths", ())
+    manual = change.get("event") == "workflow_dispatch"
+    requested = change.get("environment_checks") if manual else None
+    if requested not in (None, "auto", "page-size", "windows-offline", "both"):
+        raise ValueError("Unknown integration environment")
+    common = ("toolchains/cosmocc", "toolchains/qaplet.lock", "toolchains/startup-loaders",
+              "scripts/build_ape", "scripts/ape_helpers", "scripts/startup", "scripts/qjb",
+              "scripts/fetch_locked_toolchain", "src/ape", "src/startup", "src/zip", "src/qjb",
+              "src/runtime.", "src/runtime_internal", "src/resource", "src/loader", "patches/cosmo",
+              "third_party/ape-helpers", "include/qaplet", "GNUmakefile", "Makefile")
+    shared = not manual and ("unknown impact" in risks or any(p.startswith(common) or p.endswith(".ld") for p in paths))
+    pages = shared or requested in ("page-size", "both") or any(p.startswith((
+        "guests/", "scripts/arm64_guest", "scripts/guest_inputs", "scripts/qualification_guest",
+        "scripts/verification_qualification", "scripts/pages64k", "scripts/sdk_guest", "scripts/m3_guest",
+        "scripts/quickjs_source", "scripts/native_toolchain", "tests/native/pages64", "tests/native/m2_",
+        "scripts/evidence_m3_actual64k", "patches/quickjs", "third_party/quickjs",
+        "src/process", "src/thread", "src/pipe", "src/alloc", "src/memory", "src/io.",
+        "src/loop.", "src/work.", "src/execution.", "src/values.", "src/ownership", "src/node_resources"))
+        for p in paths)
+    offline = shared or requested in ("windows-offline", "both") or any(p.startswith((
+        "scripts/m44/windows", "scripts/ci_network", "scripts/release_trial", "scripts/verification_qualification",
+        "src/windows", "src/network", "src/crypto_provider", "src/tls_provider", "src/app_host",
+        "examples/connected-local", "examples/local-service", "examples/offline")) for p in paths)
+    if pages and "linux-arm64" in targets and {"startup", "abi", "stdio", "process"} <= capabilities:
+        yield "page_variant"
+    if offline and "win-x64" in targets and "startup" in capabilities and "network.loopback" in chosen:
+        yield "windows_trial"
+
+
 def qualification_reasons(change):
     """Use the reviewed impact rules even when the requested feedback tier is fast."""
     from ci_tiers import classify
@@ -247,6 +280,8 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         artifacts.append("network_profile")
     if level in {"qualification", "release"} and execution_mode != "endurance" and event != "schedule":
         artifacts += ["guest_payload", "offline_rebuild", "windows_trial", "evidence_bundle"]
+    if level == "targeted" and intent == "integration":
+        artifacts.extend(integration_environments(legacy, targets, chosen, risks))
     if intent in {"release_candidate", "publish"}:
         artifacts += ["release_candidate"]
     if needs_sdk_comparison(legacy, level):
@@ -313,7 +348,7 @@ def partition(plan):
     if len(hosted) != len(hosted_ids) or not set(hosted_ids) <= set(canonical["contracts"]):
         raise ValueError("incomplete hosted contract selection")
     canonical["contracts"] = [cid for cid in canonical["contracts"] if cid not in hosted_ids]
-    if "guest_payload" in plan["artifacts"]:
+    if {"guest_payload", "page_variant"}.intersection(plan["artifacts"]):
         arm, = [row for row in rows if row["target"] == "linux-arm64"]
         arm["contracts"].remove("runtime.startup")  # Independent native page measurement.
     return [row for row in rows if row["contracts"]], dict(plan, contracts=hosted, targets=["linux-x64"], partition="linux-core")
@@ -359,7 +394,9 @@ def main() -> int:
             from ci_tiers import plan as event_plan
             legacy = event_plan(_legacy_args(args))
             if args.event_name == "workflow_dispatch":
-                legacy["delivery_intent"] = json.loads(args.event_json.read_text())["inputs"].get("delivery_intent")
+                inputs = json.loads(args.event_json.read_text())["inputs"]
+                legacy["delivery_intent"] = inputs.get("delivery_intent")
+                legacy["environment_checks"] = inputs.get("environment_checks")
             elif args.event_name == "push":
                 payload = json.loads(args.event_json.read_bytes())
                 message = (payload.get("head_commit") or {}).get("message", "")

@@ -685,7 +685,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual(replay['runs-on'], gaps['runs-on'])
 
         def qemu_install(job):
-            commands = [step['run'] for step in job['steps'] if 'install qemu-system-arm' in step.get('run', '')]
+            commands = [step['run'] for step in job['steps'] if 'guest_inputs.py ensure-qemu' in step.get('run', '')]
             self.assertEqual(len(commands), 1)
             return commands[0]
 

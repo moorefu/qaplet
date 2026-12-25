@@ -1032,7 +1032,7 @@ def check_cli_transport(workflow):
                 '--supplied-host out/sdk/artifacts/qaplet-host.com --artifact-dir out/sdk/cli/artifacts '
                 '--expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }}')
     routes = (('', 'sdk-cli-native', 'm2-cli-native'),
-              ('run --m3-windows-diagnostics ', 'sdk-cli-windows-diagnostics', 'm3-cli-windows-diagnostics'))
+              ('run --windows-cli-diagnostics ', 'sdk-cli-windows-diagnostics', 'm3-cli-windows-diagnostics'))
     require(len(consumers) == len(routes), 'Windows requires both supplied CLI execution scopes')
     for consumer, (options, directory, artifact) in zip(consumers, routes):
         output = f'out/{directory}/' + '${{ matrix.runner }}/'

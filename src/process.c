@@ -288,6 +288,14 @@ int qaplet_process_pending_locked(qaplet_runtime *r) {
   return 0;
 }
 int qaplet_process_referenced_locked(qaplet_runtime *r) { return r->process_snapshot.referenced!=0; }
+/* The exit code can become final before the process object is signaled.
+ * Only observe the owned handle here. The helper still waits and reaps. */
+static bool exited_after_terminate_failure(int64_t handle,int error) {
+  uint32_t wait=WaitForSingleObject(handle,0),code;
+  if (wait==0) return true;
+  return error==5 /* ERROR_ACCESS_DENIED */ && wait==258 /* WAIT_TIMEOUT */ &&
+         GetExitCodeProcess(handle,&code) && code!=259 /* STILL_ACTIVE */;
+}
 static void terminate_locked(qaplet_runtime *r,process_slot *s) {
   if (!s->ready || s->status.reaped || s->terminating || s->identity_uncertain || (s->pid<=0 && !s->handle)) return;
   s->terminating=1;
@@ -295,10 +303,7 @@ static void terminate_locked(qaplet_runtime *r,process_slot *s) {
   if (s->handle) {
     if (!TerminateProcess(s->handle,0xD00D)) {
       int native_error=GetLastError();
-      /* An exited process may refuse termination before the helper publishes
-       * its result. The owned HANDLE remains valid under this mutex; confirm
-       * native exit without publishing/reaping or masking a live-child error. */
-      if (WaitForSingleObject(s->handle,0)!=0) error=native_error;
+      if (!exited_after_terminate_failure(s->handle,native_error)) error=native_error;
     }
   } else if (kill(s->pid,SIGKILL) && errno!=ESRCH) error=errno;
   if (error) {
@@ -742,7 +747,7 @@ qaplet_code qaplet_process_signal(qaplet_runtime *r,const qaplet_process *token,
     else{
       failure->error=GetLastError();
       failure->error_domain=QAPLET_ERROR_DOMAIN_WIN32;
-      code=WaitForSingleObject(s->handle,0)==0 ? QAPLET_ALREADY_COMPLETED : QAPLET_PROCESS_ERROR;
+      code=exited_after_terminate_failure(s->handle,failure->error) ? QAPLET_ALREADY_COMPLETED : QAPLET_PROCESS_ERROR;
     }
   }else if(kill(s->pid,signal)){
     failure->error=errno;

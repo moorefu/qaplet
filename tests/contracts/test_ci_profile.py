@@ -33,14 +33,14 @@ class Profile(unittest.TestCase):
             with patch.object(installer_deps, "LOCK", path):
                 self.assertEqual(clients.archive_keys(plan), dict(keys, xz="1" * 64))
 
-    def test_only_raw_archives_are_shared_after_verification(self):
+    def test_only_locked_archives_and_verified_base_are_shared(self):
         workflows = ROOT / ".github/workflows"
         job = json.loads((workflows / "acquire-nightly.yml").read_bytes())["jobs"]["warm"]
         self.assertIn("github.event.repository.default_branch", job["if"])
         self.assertNotIn("pull_request", job["if"])
         caches = {s["with"]["key"]: s["with"]["path"] for s in job["steps"]
                   if s.get("uses", "").startswith("actions/cache/save@") and "success()" in s.get("if", "")}
-        self.assertEqual(len(caches), 9)
+        self.assertEqual(len(caches), 11)
         for name in ("ci", "svc-scm", "svc-job", "m3-acceptance"):
             for job in json.loads((workflows / (name + ".yml")).read_bytes())["jobs"].values():
                 for step in job.get("steps", []):

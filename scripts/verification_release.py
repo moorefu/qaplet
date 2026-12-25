@@ -90,7 +90,7 @@ def acquire(args, run):
 
 
 def check_originals(plan, gate, root, supply, selected, pending):
-    from ci_network import check_trial_records
+    from ci_network import check_trial_records, replay_offline
     from input_lock import exact_hash
     from verification_catalog import load_contracts
     from verification_evidence import _problem, _read_json_files
@@ -141,13 +141,24 @@ def check_originals(plan, gate, root, supply, selected, pending):
             raise ValueError("SDK page evidence differs")
     raw = (root / "windows/offline.json").read_bytes()
     trial, receipt = parse_evidence_json(raw), read("windows/receipt.json")
-    exact_hash(trial["manifest"])
-    if (any((row["commit"], row["run"], row["attempt"]) != (source["commit"], source["run_id"], source["attempt"])
-            for row in (trial, receipt)) or receipt["trial"] != hashlib.sha256(raw).hexdigest()
-            or trial["manifest"] != receipt["manifest"] or trial["manifest"] != read("hosted/receipt.json")["manifest"]):
+    exact_hash(receipt["manifest"])
+    if ((receipt["commit"], receipt["run"], receipt["attempt"]) != (source["commit"], source["run_id"], source["attempt"])
+            or receipt["manifest"] != read("hosted/receipt.json")["manifest"]):
         raise ValueError("Windows trial differs")
-    check_trial_records(trial["trials"], receipt["profiles"]["combined"]["version"]["images"]["combined/qaplet-one.com"])
-    check_windows_diagnostics(root)
+    legacy = receipt["trial"] is not None
+    combined = receipt["profiles"]["combined"]
+    if legacy:
+        if (receipt["trial"] != hashlib.sha256(raw).hexdigest() or trial["manifest"] != receipt["manifest"]
+                or any(trial[k] != receipt[k] for k in ("commit", "run", "attempt"))):
+            raise ValueError("Legacy Windows trial differs")
+        check_trial_records(trial["trials"], combined["version"]["images"]["combined/qaplet-one.com"])
+    else:
+        replay = replay_offline(root / "windows", source, plan["plan_id"], supply.file_sha,
+                                trial["consumed_artifact_digest"])
+        if (trial != replay or replay["candidate_identity"]["profile"] != "combined"
+                or replay["program_identity"]["qaplet-one.com"] != combined["installer/codec"]["images"]["combined/qaplet-one.com"]):
+            raise ValueError("Windows trial originals differ")
+    check_windows_diagnostics(root, legacy=legacy)
     return core["dependencies"]
 
 

@@ -23,12 +23,12 @@ import sdk_guest
 from m2_fixture_binding import bind_auxiliary
 
 
-def special_build_units(group):
+def special_build_units(group, product=None):
     def unit(*names,wraps=()):return {"units":["sdk/"+name for name in names],"wrapped_symbols":list(wraps)}
     if group=="fault":return {
         "qaplet-m2-faults":unit("m2-faults.c",wraps=("pthread_mutex_init","pthread_mutex_destroy","pthread_condattr_init","pthread_condattr_destroy","pthread_condattr_setclock","pthread_cond_init","pthread_cond_destroy","clock_gettime","socket","accept","close","poll","send","recv")),
         "qaplet-work-faults":unit("work-faults.c","host-work.c",wraps=("calloc","pthread_create","pthread_tryjoin_np","send","mkstemp")),
-        "qaplet-process-faults":unit("process-faults.c",wraps=("calloc","pthread_create","fork","sys_waitid","kill","read","clock_gettime","mkntcmdline","TerminateProcess","CloseHandle","GetExitCodeProcess","send")),
+        "qaplet-process-faults":unit("process-faults.c",wraps=sdk.process_fault_wraps((product or {}).get("sdk"))),
         "qaplet-io-faults":unit("io-faults.c",wraps=("read","ReadFile","write","WriteFile","close","CloseHandle","GetExitCodeProcess","calloc","pthread_create","send","WaitForSingleObject")),
         "qaplet-js-process-faults":unit("host-process.c",wraps=("pthread_create","sys_waitid")),
         "qaplet-stdio-faults":unit("stdio-faults.c",wraps=("read","ReadFile","write","WriteFile","pthread_create","calloc")),
@@ -184,7 +184,7 @@ def supplied_consumers(evidence, references, product, report):
             for command in artifact["audit"]["commands"]:
                 evidence.command(command, 0)
             result[name] = artifact
-        report.setdefault("auxiliary_target_bindings",{}).update(bind_auxiliary(evidence,consumer,product,special_build_units(scope),report))
+        report.setdefault("auxiliary_target_bindings",{}).update(bind_auxiliary(evidence,consumer,product,special_build_units(scope, product),report))
         reports[scope] = consumer
     require(set(reports) == {"fault", "tty", "mixed"}, "All fault/TTY/mixed consumer supplies required")
     required_artifacts = {row["artifact"] for row in special_catalog()}

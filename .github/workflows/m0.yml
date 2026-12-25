@@ -295,7 +295,7 @@
         {
           "name": "Execute supplied M3 Windows CLI diagnostics",
           "if": "${{ !cancelled() && needs.tier-plan.outputs.run_cli == 'true' && matrix.os == 'Windows' }}",
-          "run": "python scripts/sdk_cli.py run --m3-windows-diagnostics --producer out/sdk/build.json --consumer out/sdk/cli/consumer.json --supplied-host out/sdk/artifacts/qaplet-host.com --artifact-dir out/sdk/cli/artifacts --expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} --report out/sdk-cli-windows-diagnostics/${{ matrix.runner }}/run.json"
+          "run": "python scripts/sdk_cli.py run --windows-cli-diagnostics --producer out/sdk/build.json --consumer out/sdk/cli/consumer.json --supplied-host out/sdk/artifacts/qaplet-host.com --artifact-dir out/sdk/cli/artifacts --expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} --report out/sdk-cli-windows-diagnostics/${{ matrix.runner }}/run.json"
         },
         {
           "name": "Retain Windows CLI results and controlled raw traces",
@@ -496,7 +496,7 @@
         },
         {
           "name": "Install the locked QEMU major/minor runtime with repository caches",
-          "run": "mkdir -p .cache/apt/cache/archives/partial .cache/apt/lists/partial\nsudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" update\nsudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" install qemu-system-arm"
+          "run": "python scripts/guest_inputs.py ensure-qemu --report out/qemu.json"
         },
         {
           "name": "Download the identical SDK producer for missing 64K validation",

@@ -18,3 +18,12 @@ Verification cost should be proportional to change impact and delivery stage. De
 ## Consequences
 
 Development Full cannot grant complete qualification. A missing selected result, cancelled job, unexpected origin or inconsistent summary fails its gate. Benchmark and extended endurance remain explicit. See [the execution matrix and fallback](../development/ci.md). A release always needs a separate authorization.
+
+## Environment scope
+
+[ADR 0020](0020-arm64-page-variant.md) proposes a narrower page-size contract.
+Integration may exercise that profile separately. Qualification still requires
+the full Guest, native page measurements, the missing kernel variant and all
+continuous workloads. A Windows offline receipt depends on its own selected
+supply and measured firewall state. The network, combined application and CLI
+checks remain required in the Qualification consumer and final readback.

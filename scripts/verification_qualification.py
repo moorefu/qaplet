@@ -14,6 +14,41 @@ from workflow_support import identity, parse_evidence_json, read_json, write_jso
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def prepare_qemu(root, *, fetch=False, warm=False):
+    """Read a pinned Ubuntu member independently of the guest transfer. Never install or execute it."""
+    import io
+    import subprocess
+    import tarfile
+    import tempfile
+    from core_gate import same
+    from evidence_m3_actual64k import QEMU_ID, QEMU_MEMBER
+    from evidence_m3_native_provider import checked_identity
+    from workflow_support import acquire_archive
+
+    name = "qemu-system-arm_6.2+dfsg-2ubuntu6.32_amd64.deb"
+    archive = root / ".cache/guest-raw/tools" / name
+    installed = Path("/") / QEMU_MEMBER
+    if not warm and installed.is_file() and same(identity(installed), QEMU_ID):
+        return identity(installed)
+    # The signed jammy-updates Packages index locks the archive independently
+    # of the runner distribution, so warming on Ubuntu 24.04 also works.
+    acquire_archive(archive, dict(url="https://archive.ubuntu.com/ubuntu/pool/main/q/qemu/" + name,
+        size_bytes=10070682, sha256="d8af25c8ca8b99e18dab05cfd0c21ca04f30e1f8c496727057a29c69ff972c7b"), fetch=fetch)
+    selected = root / ".cache/guests/tools" / installed.name
+    require(selected.resolve() == selected and not selected.is_symlink(), "Aliased QEMU readback path")
+    if not selected.exists():
+        selected.parent.mkdir(parents=True, exist_ok=True)
+        data = subprocess.check_output(["dpkg-deb", "--fsys-tarfile", archive], timeout=60)
+        with tempfile.TemporaryDirectory(dir=selected.parent) as directory, tarfile.open(fileobj=io.BytesIO(data)) as package:
+            member = package.getmember("./" + QEMU_MEMBER)
+            require(member.isfile() and member.size == QEMU_ID["size_bytes"], "Unexpected QEMU package member")
+            staged = Path(directory) / installed.name
+            staged.write_bytes(package.extractfile(member).read())
+            checked_identity(staged, QEMU_ID)
+            staged.replace(selected)
+    return checked_identity(selected, QEMU_ID)
+
+
 def guest(plan, verify):
     import ci_m3_replay as replay
     from input_lock import InputLock
@@ -149,19 +184,18 @@ def check_delta_outputs(commands, cases, evidence):
     return observations
 
 
-def verify_page_delta(supply, cache, output, plan_id):
+def verify_page_delta(supply, cache, output, plan_id, **options):
     """Read back a single page-size experiment. Never issue a qualification verdict."""
     import stat
     from uuid import UUID
     from arm64_guest import cpio
     from core_gate import Evidence, unique, verify_guest_transport
-    from input_lock import exact_hash
     from qualification_guest import build_delta_manifest
     from sdk_guest import verify_64k_init
 
-    exact_hash(plan_id)
     supply, cache, output = (path.resolve() for path in (supply, cache, output))
-    selected = build_delta_manifest(supply, cache, plan_id)
+    selected = build_delta_manifest(supply, cache, plan_id, **options)
+    plan_id = selected["sdk_development_plan_id"]
     evidence = Evidence({}, output)
     ref = identity(output / "guest.json")
     item = evidence.report(ref, "arm64-guest")
@@ -181,22 +215,32 @@ def verify_page_delta(supply, cache, output, plan_id):
             and qemu["stderr_log"] == identity(raw / "qemu-serial.stderr.log"), "Wrong page delta boot evidence")
     _, cases = verify_guest_transport(evidence, item, {}, sdk_64k=True, sdk_development=True)
     init = evidence.read(qemu["init"])
-    verify_64k_init(init, selected, "QAPLET_" + report_id.replace("-", ""))
+    token = "QAPLET_" + report_id.replace("-", "")
+    verify_64k_init(init, selected, token)
+    serial = evidence.read(qemu["serial_log"])
+    require((token + " DONE ").encode() in serial and serial.rstrip().endswith(b"reboot: Power down"),
+            "Truncated page delta serial console")
     lock = read_json(ROOT / "guests/arm64.lock.json")
     unpacked = cache / "unpacked" / lock["profiles"]["65536"]["id"]
     mode = stat.S_IFREG | 0o755
     files = {"init": (mode, init)}
-    for name, entry in lock["rootfs_files"].items():
-        path = unpacked / entry["package"].removesuffix(".deb") / entry["path"]
-        files[name] = (mode, evidence.read(dict(entry, path=str(path))))
     for entry in item["files"]:
         files[entry["guest_path"].lstrip("/")] = (mode, evidence.read(entry))
-    require(cpio(files) == evidence.read(qemu["rootfs"]), "Page delta initramfs contents differ")
+    if "base" in qemu:
+        from evidence_m3_actual64k import checked_base
+        expected = checked_base(cache, item) + cpio(files, section="overlay")
+    else:
+        for name, entry in lock["rootfs_files"].items():
+            path = unpacked / entry["package"].removesuffix(".deb") / entry["path"]
+            files[name] = (mode, evidence.read(dict(entry, path=str(path))))
+        expected = cpio(files)
+    require(expected == evidence.read(qemu["rootfs"]), "Page delta initramfs contents differ")
     deep = check_delta_outputs(unique(selected["commands"]), cases, evidence)
     return dict(scope="page_delta", status="pass", evidence_verified=True, release_ready=False,
                 plan_id=plan_id, source=selected["source"], execution_mode="emulated-system", native_arm64_slot=False,
                 page_size=item["guest"]["page_size"], report_id=report_id, guest_report=ref,
-                manifest=item["manifest"], rootfs=qemu["rootfs"], commands=list(cases), observations=deep)
+                manifest=item["manifest"], rootfs=qemu["rootfs"], commands=list(cases), observations=deep,
+                **{k: selected[k] for k in ("producer_manifest", "workloads", "origin", "target", "scripts") if k in selected})
 
 
 def check_guest(plan, root, jobs):
@@ -227,23 +271,56 @@ def check_guest_records(plan, report, manifest):
     require(len(seen) == 9, "Duplicate Guest execution")
 
 
+def check_windows_offline(plan, root, jobs):
+    import ci_network
+
+    producer = jobs["producer"]["outputs"]
+    offline = jobs["windows-offline-trial"]
+    require("windows_trial" in plan["artifacts"] and "win-x64" in plan["targets"]
+            and offline["result"] == "success", "Missing Windows offline execution")
+    path = root / "windows/offline.json"
+    require(identity(path)["sha256"] == offline["outputs"]["digest"], "Windows offline digest differs")
+    supplied = ci_network.check_offline_supply(producer["offline"])
+    require(supplied["profile"] == ("combined" if "evidence_bundle" in plan["artifacts"] else "network"),
+            "Windows offline profile differs")
+    actual = ci_network.replay_offline(path.parent, plan["source"], plan["plan_id"],
+                                       producer["manifest"], producer["offline"])
+    require(read_json(path) == actual, "Windows offline summary contradicts originals")
+    return supplied["files"]
+
+
 def check_windows(plan, root, jobs):
     import ci_network
+    offline = check_windows_offline(plan, root, jobs)
     digest = jobs["producer"]["outputs"]["network"]
     require(ci_network.check_supply(digest) == digest, "Windows trial supplier differs")
+    files = read_json(ci_network.KIT / "manifest.json")["files"]
+    require(all(files["combined/" + k] == offline[k] for k in ("qaplet-one.com",
+                *(app + ext for app in ci_network.APPS for ext in (".com", ".qjb")))), "Windows combined inputs differ")
     for host, folder in (("linux-x64", "hosted"), ("win-x64", "windows")):
         differential = read_json(root / "results" / host / "_executions/network_loopback.json")
-        ci_network.check_receipt(host, digest, read_json(root / folder / "receipt.json"),
-                                 differential=differential, trial=root / "windows/offline.json")
+        ci_network.check_receipt(host, digest, read_json(root / folder / "receipt.json"), differential=differential)
     check_windows_diagnostics(root)
 
 
-def check_windows_diagnostics(root):
+def check_windows_diagnostics(root, *, legacy=False):
     expected = read_json(root / "results/linux-x64/linux-x64-sdk_cli_consumer.json")
-    for key in ("run", "m3-windows-diagnostics"):
+    digest = expected["artifact_lineage"]["raw_report"]["sha256"]
+    diagnostic = "m3-windows-diagnostics"
+    if not legacy:
+        diagnostic = "windows-cli-diagnostics"
+        raw = root / "results/linux-x64/_executions/sdk_cli_consumer.json"
+        require(identity(raw)["sha256"] == digest, "Linux CLI execution differs")
+        linux = read_json(raw)
+        digest = linux["consumer_report"]["sha256"]
+        supplied, = (row for row in read_json(root / "hosted/manifest.json")["producer"]
+                     if row["name"] == "cli-contract/build.json")
+        require(linux["scope"] == "cli-consume" and linux["status"] == "pass"
+                and digest == supplied["sha256"], "CLI build differs from Ubuntu producer")
+    for key in ("run", diagnostic):
         report = read_json(root / f"windows/{key}.json")
         require(report["scope"] == key and report["status"] == "pass" and report["host"]["os"] == "Windows"
-                and report["consumer_report"]["sha256"] == expected["artifact_lineage"]["raw_report"]["sha256"]
+                and report["consumer_report"]["sha256"] == digest
                 and report["cases"] and all(c["status"] == "pass" for c in report["cases"]),
                 "Windows CLI diagnostics differ")
 
@@ -286,16 +363,25 @@ if __name__ == "__main__":
     from build_ape import BuildError
     parser = argparse.ArgumentParser(description=__doc__)
     phases = parser.add_subparsers(dest="phase", required=True)
+    tool = phases.add_parser("prepare-qemu")
+    tool.add_argument("--fetch", action="store_true", help="Allow fetching the pinned original Ubuntu package")
+    tool.add_argument("--warm", action="store_true", help="Check the archive even when the installed member matches")
     for phase in ("guest", "verify"):
         phases.add_parser(phase).add_argument("--plan", type=Path, required=True)
     delta = phases.add_parser("verify-page-delta")
     for name in ("supply", "cache", "output"):
         delta.add_argument("--" + name, type=Path, required=True)
-    delta.add_argument("--plan-id", required=True)
+    choice = delta.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--plan-id")
+    choice.add_argument("--plan", type=Path)
+    delta.add_argument("--producer-manifest")
     args = parser.parse_args()
-    if args.phase == "verify-page-delta":
+    if args.phase == "prepare-qemu":
+        print(json.dumps(prepare_qemu(ROOT, fetch=args.fetch, warm=args.warm)))
+    elif args.phase == "verify-page-delta":
         try:
-            print(json.dumps(verify_page_delta(args.supply, args.cache, args.output, args.plan_id)))
+            print(json.dumps(verify_page_delta(args.supply, args.cache, args.output, args.plan_id,
+                                              plan=args.plan, producer_manifest=args.producer_manifest)))
         except (BuildError, OSError, KeyError, TypeError, ValueError, AttributeError) as error:
             parser.exit(1, f"64 KiB page delta rejected: {error}\n")
     else:

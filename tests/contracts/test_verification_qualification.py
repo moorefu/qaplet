@@ -3,7 +3,9 @@
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from build_ape import BuildError
@@ -13,6 +15,29 @@ import verification_qualification as reader
 
 
 class PageDeltaReadback(unittest.TestCase):
+    def test_qemu_warm_rejects_corrupt_package_before_extraction(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            package = root / ".cache/guest-raw/tools/qemu-system-arm_6.2+dfsg-2ubuntu6.32_amd64.deb"
+            package.parent.mkdir(parents=True)
+            package.write_bytes(b"incorrect")
+            with patch("subprocess.run") as run, self.assertRaisesRegex(ValueError, "Locked source mismatch"):
+                reader.prepare_qemu(root, fetch=True, warm=True)
+            run.assert_not_called()
+
+    def test_page_base_cannot_mix_kernel_or_legacy_metadata(self):
+        from evidence_m3_actual64k import checked_base
+
+        binding = dict(key="ab" * 32, kernel=dict(path="base/Image"), compressed_kernel="compressed", config="config")
+        guest = dict(base_cache=dict(legacy=False, hit=True, directory="base"), qemu=dict(binding, base=binding))
+        with patch("arm64_guest.verify_base", return_value=(binding, b"original")):
+            self.assertEqual(checked_base(Path("."), guest), b"original")
+            for field in ("kernel", "config", "compressed_kernel", "base"):
+                with self.assertRaisesRegex(ValueError, "base or kernel"):
+                    checked_base(Path("."), dict(guest, qemu=dict(guest["qemu"], **{field: "different"})))
+            with self.assertRaisesRegex(ValueError, "base or kernel"):
+                checked_base(Path("."), dict(guest, base_cache=dict(legacy=True)))
+
     def test_deep_probe_cannot_choose_its_own_expected_values(self):
         values = {"environment": 65536, "pthread-tls": 0, "allocation": 0, "unaligned-munmap-rejected": 22,
                   "mmap-mprotect-munmap": 0, "zero-map-rejected": 22, "unaligned-map-rejected": -1,

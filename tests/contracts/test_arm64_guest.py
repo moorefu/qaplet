@@ -1,5 +1,6 @@
 """Full-system guest CLI contracts; no mocked kernel or page measurements."""
 from copy import deepcopy
+import gzip
 import hashlib
 import json
 import os
@@ -16,11 +17,68 @@ ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/arm64_guest.py"
 sys.path.insert(0, str(ROOT / "scripts"))
 from build_ape import BuildError, identity
+import arm64_guest
 import pages64k
 import sdk_guest
 
 
 class ARM64GuestContract(unittest.TestCase):
+    def test_guest_base_key_uses_selected_profile_and_signed_input_identities(self):
+        keys = set()
+        for page_size in (4096, 65536):
+            spec = arm64_guest.base_spec(page_size)
+            self.assertEqual(spec["page_size"], page_size)
+            self.assertEqual(spec["arch"], "aarch64")
+            self.assertEqual(set(spec["rootfs_files"]), {"bin/busybox", "usr/bin/getconf",
+                "lib/ld-linux-aarch64.so.1", "lib/aarch64-linux-gnu/libc.so.6"})
+            key = arm64_guest.base_key(page_size)
+            keys.add(key)
+            for member in ("rootfs", "image", "compressed_kernel", "config"):
+                changed = deepcopy(spec)
+                changed[member]["sha256"] = "a" * 64
+                self.assertNotEqual(hashlib.sha256(arm64_guest.base_manifest(changed)).hexdigest(), key)
+        self.assertEqual(len(keys), 2)
+
+    def test_newc_base_excludes_dynamic_files_and_overlay_cannot_replace_it(self):
+        mode = 0o100755
+        static = {"bin/busybox": (mode, b"static")}
+        dynamic = {"init": (mode, b"runtime"), "payload/bin/probe": (mode, b"probe")}
+        base = arm64_guest.cpio(static, section="base")
+        self.assertEqual(base, gzip.decompress(arm64_guest.cpio(static)))
+        self.assertEqual(len(base) % 512, 0)
+        overlay = gzip.decompress(arm64_guest.cpio(dynamic, section="overlay"))
+        for marker in (b"bin/busybox", b"bin/sh", b"dev/console"):
+            self.assertIn(marker, base)
+            self.assertNotIn(marker, overlay)
+        for marker in (b"runtime", b"payload/bin/probe"):
+            self.assertIn(marker, overlay)
+            self.assertNotIn(marker, base)
+        for name in ("bin/busybox", "payload/../bin/sh", "/payload/probe", "payload//other"):
+            with self.assertRaises(BuildError):
+                arm64_guest.cpio({**dynamic, name: (mode, b"invalid")}, section="overlay")
+
+    def test_self_reported_base_manifest_and_dynamic_content_are_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cache = Path(temp).resolve()
+            lock = arm64_guest.read_json(arm64_guest.LOCK)
+            profile = lock["profiles"]["65536"]
+            root = cache / "unpacked" / profile["id"]
+            for name in [*arm64_guest.base_members(profile, lock).values(), "Image", "base.cpio"]:
+                member = root / name
+                member.parent.mkdir(parents=True, exist_ok=True)
+                member.write_bytes(b"replacement")
+            forged = arm64_guest.base_spec(65536)
+            forged["rootfs"].update(size_bytes=len(b"replacement"), sha256=hashlib.sha256(b"replacement").hexdigest())
+            (root / "base.json").write_bytes(arm64_guest.base_manifest(forged))
+            with self.assertRaisesRegex(BuildError, "base.json"):
+                arm64_guest.verify_base(cache, 65536)
+            (root / "base.json").write_bytes(arm64_guest.base_manifest(arm64_guest.base_spec(65536)))
+            with self.assertRaisesRegex(BuildError, "locked rootfs"):
+                arm64_guest.verify_base(cache, 65536)
+            (root / "plan.json").touch()
+            with self.assertRaisesRegex(BuildError, "Unexpected guest base entry"):
+                arm64_guest.verify_base(cache, 65536)
+
     def test_direct_or_merged_deep_export_binds_producer_lock_and_scope(self):
         from core_gate import Evidence
         with tempfile.TemporaryDirectory() as temp:

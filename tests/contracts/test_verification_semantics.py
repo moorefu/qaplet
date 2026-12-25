@@ -45,6 +45,28 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertNotIn("run_cross", plan)
         self.assertNotIn("m3_mode", plan)
 
+    def test_integration_environments_are_independent_of_full_qualification(self):
+        from verification_plan import partition
+        from verification_public_c import archive_keys
+        change = dict(self.legacy("cross", [], "workflow_dispatch"), delivery_intent="integration")
+        for request, pages, windows in (("auto", False, False), ("page-size", True, False),
+                                         ("windows-offline", False, True), ("both", True, True)):
+            plan = build_semantic_plan(dict(change, environment_checks=request))
+            self.assertEqual("page_variant" in plan["artifacts"], pages)
+            self.assertEqual("windows_trial" in plan["artifacts"], windows)
+            self.assertNotIn("guest_payload", plan["artifacts"])
+            self.assertNotIn("libarchive", archive_keys(plan))
+            arm, = [item for item in partition(plan)[0] if item["target"] == "linux-arm64"]
+            self.assertEqual("runtime.startup" in arm["contracts"], not pages)
+            missing = evaluate(plan, ROOT / "out/no-such-results", jobs={})
+            self.assertEqual(any(d["contract_id"] == "pagesize.compatibility" for d in missing["failures"]), pages)
+            self.assertEqual(any(d["contract_id"] == "qualification.windows_trial" for d in missing["failures"]), windows)
+        for path, expected in (("src/node_events.js", set()), ("src/http_parser.c", set()),
+                               ("scripts/pages64k.py", {"page_variant"}), ("scripts/m44/windows.ps1", {"windows_trial"}),
+                               ("toolchains/cosmocc.lock.json", {"page_variant", "windows_trial"})):
+            plan = build_semantic_plan(dict(self.legacy("cross", [path]), delivery_intent="integration"))
+            self.assertEqual(set(plan["artifacts"]) & {"windows_trial", "page_variant"}, expected)
+
     def test_high_legacy_risk_push_stays_in_core_scope(self):
         plan = build_semantic_plan(self.legacy("full", [".github/workflows/ci.yml"]))
         self.assertEqual(plan["gate_scope"], "core")

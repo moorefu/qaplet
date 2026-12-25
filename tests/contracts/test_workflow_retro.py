@@ -344,11 +344,11 @@ class CLIWiringContract(unittest.TestCase):
                 with self.subTest(job=job, pattern=pattern, mutation=mutation), self.assertRaises(ValueError):
                     ci_tiers.check_cli_transport(value)
 
-    def test_m3_windows_diagnostics_require_their_own_execution_and_upload(self):
+    def test_windows_cli_diagnostics_require_their_own_execution_and_upload(self):
         original = json.loads((ROOT / '.github/workflows/m0.yml').read_text(encoding='utf-8'))
         ci_tiers.check_cli_transport(original)
         steps = original['jobs']['native-startup']['steps']
-        diagnostics, = [step for step in steps if 'run --m3-windows-diagnostics' in step.get('run', '')]
+        diagnostics, = [step for step in steps if 'run --windows-cli-diagnostics' in step.get('run', '')]
         upload, = [step for step in steps if step.get('with', {}).get('name', '').startswith('m3-cli-windows-diagnostics-')]
         self.assertLess(steps.index(diagnostics), steps.index(upload))
         self.assertIn('--report out/sdk-cli-windows-diagnostics/${{ matrix.runner }}/run.json', diagnostics['run'])

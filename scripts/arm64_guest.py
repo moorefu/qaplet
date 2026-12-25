@@ -16,6 +16,7 @@ import shutil
 import stat
 import struct
 import sys
+import tempfile
 import time
 import uuid
 
@@ -34,7 +35,7 @@ def checked(path, expected):
         raise BuildError("Missing locked guest input: " + str(path), "blocked")
     if path.stat().st_size != expected["size_bytes"] or sha256(path) != expected["sha256"]:
         raise BuildError("Guest input SHA-256/length mismatch: " + str(path))
-    return identity(path)
+    return {"path": str(path.resolve()), "sha256": expected["sha256"], "size_bytes": expected["size_bytes"]}
 
 
 def verify(args, report, directory):
@@ -105,48 +106,153 @@ def fetch(args, report, directory):
     verify(args, report, directory)
 
 
+def base_spec(page_size):
+    """Only the selected kernel, package bytes and static newc recipe affect the cache key."""
+    lock = read_json(LOCK)
+    profile = lock["profiles"][str(page_size)]
+    derived = read_json(LOCK.with_name("arm64-derived.lock.json"))
+    kernel = derived["profiles"][str(page_size)]
+    packages = {name: {k: lock["packages"][name][k] for k in ("sha256", "size_bytes")}
+                for name in [*lock["common_packages"], *profile["packages"]]}
+    if (derived["schema_version"] != 1 or derived["kind"] != "arm64-package-derived-identities"
+            or derived["guest_lock_sha256"] != sha256(LOCK)
+            or kernel["packages"] != {name: packages[name] for name in profile["packages"]}
+            or kernel["kernel_release"] != profile["kernel_release"]
+            or kernel["image_page_code"] != {4096: 1, 65536: 3}[page_size]
+            or any(kernel[key] != profile[key] for key in ("image", "config") if key in profile)):
+        raise BuildError("Guest base derivation differs from the locked ARM64 profile")
+    return dict(kernel, format="newc-v1", arch="aarch64", page_size=page_size, packages=packages,
+                rootfs_files=lock["rootfs_files"], rootfs=derived["base_cpio"])
+
+
+def base_manifest(spec):
+    return (json.dumps(spec, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+
+def base_key(page_size):
+    return hashlib.sha256(base_manifest(base_spec(page_size))).hexdigest()
+
+
+def base_members(profile, lock):
+    release = profile["kernel_release"]
+    return {"compressed_kernel": Path(profile["packages"][0].removesuffix(".deb")) / "boot" / ("vmlinuz-" + release),
+            "config": Path(profile["packages"][1].removesuffix(".deb")) / "usr/lib/linux" / release / "config",
+            **{name: Path(item["package"].removesuffix(".deb")) / item["path"]
+               for name, item in lock["rootfs_files"].items()}}
+
+
+def legacy_tree(root, page_size):
+    # Historical full unpack included Ubuntu symlinks. Bind their text and never follow them.
+    records = {}
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            value = "link:" + os.readlink(path)
+        elif path.is_dir():
+            value = "directory"
+        elif path.is_file() and path.stat().st_nlink == 1:
+            value = sha256(path)
+        else:
+            raise BuildError("Unexpected historical guest base entry: " + str(path))
+        records[path.relative_to(root).as_posix()] = value
+    locked = read_json(LOCK.with_name("arm64-derived.lock.json"))["legacy_tree_sha256"]
+    if hashlib.sha256(json.dumps(records, sort_keys=True).encode()).hexdigest() != locked[str(page_size)]:
+        raise BuildError("Historical guest base tree differs from the pinned extraction")
+
+
+def verify_base(cache, page_size, *, legacy=False):
+    """Recheck actual files against the repository, never against a restored manifest alone."""
+    lock = read_json(LOCK)
+    profile = lock["profiles"][str(page_size)]
+    root = cache / "unpacked" / profile["id"]
+    if not root.is_dir() or root.absolute() != root.resolve():
+        raise BuildError("Missing or redirected guest base directory")
+    spec = base_spec(page_size)
+    members = base_members(profile, lock)
+    binding, base = {}, b""
+    if legacy:
+        legacy_tree(root, page_size)
+    else:
+        expected = {root / path for path in [*members.values(), "Image", "base.cpio", "base.json"]}
+        directories = {root / parent for path in members.values() for parent in path.parents}
+        for path in root.rglob("*"):
+            if path.is_symlink() or not (path in directories and path.is_dir() or
+                                        path in expected and path.is_file() and path.stat().st_nlink == 1):
+                raise BuildError("Unexpected guest base entry: " + str(path))
+            expected.discard(path)
+        if expected:
+            raise BuildError("Incomplete guest base: " + str(sorted(expected)[0]))
+        raw = base_manifest(spec)
+        key = hashlib.sha256(raw).hexdigest()
+        manifest = checked(root / "base.json", {"sha256": key, "size_bytes": len(raw)})
+        with (root / "base.cpio").open("rb") as stream:
+            base = stream.read(spec["rootfs"]["size_bytes"] + 1)
+        if len(base) != spec["rootfs"]["size_bytes"] or hashlib.sha256(base).hexdigest() != spec["rootfs"]["sha256"]:
+            raise BuildError("Guest base newc differs from the locked rootfs")
+        binding.update(key=key, manifest=manifest, rootfs=dict(spec["rootfs"], path=str(root.resolve() / "base.cpio")))
+    for name, path in members.items():
+        if name in lock["rootfs_files"]:
+            checked(root / path, lock["rootfs_files"][name])
+        else:
+            binding[name] = checked(root / path, spec[name])
+    binding["kernel"] = checked(root / "Image", spec["image"])
+    configuration = (root / members["config"]).read_text().splitlines()
+    if "CONFIG_ARM64_" + ("64K" if page_size == 65536 else "4K") + "_PAGES=y" not in configuration:
+        raise BuildError("Kernel config does not select requested ARM64 page size")
+    with (root / "Image").open("rb") as stream:
+        header = stream.read(64)
+    if header[56:60] != b"ARM\x64" or (struct.unpack_from("<Q", header, 24)[0] >> 1) & 3 != spec["image_page_code"]:
+        raise BuildError("Kernel Image header architecture/page flag mismatch")
+    return binding, base
+
+
 def prepare(args, report, directory, lock, profile, selected):
-    # Assembling an initramfs is a build: honour the Ubuntu-only build contract.
     if platform.system() != "Linux" or platform.freedesktop_os_release().get("ID") != "ubuntu":
         raise BuildError("Guest image assembly requires Ubuntu", "blocked")
-    cache = args.cache / "unpacked" / profile["id"]
-    for name in selected:
-        target = cache / name.removesuffix(".deb")
-        if not target.exists():
-            temp = cache / (name + ".partial-" + report["report_id"])
-            temp.mkdir(parents=True)
-            run(report, directory, "unpack-" + name, ["dpkg-deb", "-x", args.cache / "inputs" / name, temp], 60)
-            temp.rename(target)
-    def source(package, relative):
-        return cache / package.removesuffix(".deb") / relative
-    image_source = source(profile["packages"][0], "boot/vmlinuz-" + profile["kernel_release"])
-    config = source(profile["packages"][1], "usr/lib/linux/" + profile["kernel_release"] + "/config")
-    configuration = config.read_text()
-    if "CONFIG_ARM64_" + ("64K" if args.page_size == 65536 else "4K") + "_PAGES=y\n" not in configuration:
-        raise BuildError("Kernel config does not select requested ARM64 page size")
-    if "config" in profile:
-        checked(config, profile["config"])
-    compressed = image_source.read_bytes()
-    content = gzip.decompress(compressed) if compressed[:2] == b"\x1f\x8b" else compressed
-    code = (struct.unpack_from("<Q", content, 24)[0] >> 1) & 3
-    if content[56:60] != b"ARM\x64" or code != {4096: 1, 65536: 3}[args.page_size]:
-        raise BuildError("Kernel Image header architecture/page flag mismatch")
-    image = cache / "Image"
-    if "image" in profile and (len(content) != profile["image"]["size_bytes"] or hashlib.sha256(content).hexdigest() != profile["image"]["sha256"]):
-        raise BuildError("Derived kernel Image identity differs from lock")
-    if not image.exists():
-        image.write_bytes(content)
-    if image.read_bytes() != content:
-        raise BuildError("Cached Image differs from verified Debian kernel")
-    files = {}
-    for guest_path, item in lock["rootfs_files"].items():
-        path = source(item["package"], item["path"])
-        checked(path, item)
-        files[guest_path] = (stat.S_IFREG | 0o755, path.read_bytes())
+    root = args.cache / "unpacked" / profile["id"]
+    if root.absolute() != root.resolve():
+        raise BuildError("Redirected guest base directory")
+    members = base_members(profile, lock)
+
+    def static_files(path):
+        return {name: (stat.S_IFREG | 0o755, (path / members[name]).read_bytes()) for name in lock["rootfs_files"]}
+
+    hit = root.exists()
+    if not hit:
+        root.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=root.parent) as work:
+            extracted = Path(work) / "extracted"
+            stage = Path(work) / "unpacked" / profile["id"]
+            for name in selected:
+                target = extracted / name.removesuffix(".deb")
+                target.mkdir(parents=True)
+                run(report, directory, "unpack-" + name, ["dpkg-deb", "-x", args.cache / "inputs" / name, target], 60)
+            for member in members.values():
+                dest = stage / member
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(extracted / member, dest)
+            source = (stage / members["compressed_kernel"]).read_bytes()
+            (stage / "Image").write_bytes(gzip.decompress(source) if source[:2] == b"\x1f\x8b" else source)
+            (stage / "base.cpio").write_bytes(cpio(static_files(stage), section="base"))
+            (stage / "base.json").write_bytes(base_manifest(base_spec(args.page_size)))
+            verify_base(Path(work), args.page_size)
+            for path in stage.rglob("*"):
+                if path.is_file():
+                    path.chmod(0o444)
+            try:
+                stage.rename(root)
+            except OSError:
+                if not root.exists():
+                    raise
+    legacy = hit and not any((root / name).exists() for name in ("base.json", "base.cpio"))
+    binding, base = verify_base(args.cache, args.page_size, legacy=legacy)
+    report["base_cache"] = {"hit": hit, "legacy": legacy, "directory": str(root)}
     report["qemu"] = {"host_arch": report["host"]["execution_arch"], "guest_arch": "aarch64", "acceleration": "tcg,thread=single",
         "machine": lock["qemu"]["machine"], "cpu": lock["qemu"]["cpu"], "smp": 1, "memory_mib": 512,
-        "kernel": identity(image), "compressed_kernel": identity(image_source), "config": identity(config), "image_page_code": code}
-    return image, files
+        **{name: binding[name] for name in ("kernel", "compressed_kernel", "config")},
+        "image_page_code": {4096: 1, 65536: 3}[args.page_size]}
+    if not legacy:
+        report["qemu"]["base"] = binding
+    return root / "Image", static_files(root) if legacy else {}, base
 
 
 LONG_LIFECYCLE_CASE = 'm3-lifecycle-1000'
@@ -252,7 +358,10 @@ def merge_manifests(args, report):
                   payload_count=len(files), command_count=len(commands))
 
 
-def cpio(files):
+def cpio(files, *, section="full"):
+    """Preserve historical single archives. New boots append a gzip newc to the raw locked base."""
+    if section not in ("full", "base", "overlay"):
+        raise BuildError("Unknown guest archive section")
     archive = bytearray()
     inode = 0
     def add(name, mode, payload=b"", major=0, minor=0):
@@ -265,21 +374,29 @@ def cpio(files):
         archive.extend(payload)
         archive.extend(b"\0" * (-len(archive) % 4))
     directories = {"bin", "sbin", "usr/bin", "lib/aarch64-linux-gnu", "proc", "sys", "dev", "dev/pts", "tmp", "etc", "payload"}
+    if section == "overlay":
+        directories.clear()
+        if "init" not in files or any(name != "init" and (not name.startswith("payload/")
+                or ".." in PurePosixPath(name).parts or str(PurePosixPath(name)) != name) for name in files):
+            raise BuildError("Only init and payload files may enter a guest overlay")
     for name in files:
         directories.update(str(parent) for parent in PurePosixPath(name).parents if str(parent) != ".")
+    if section == "overlay":
+        directories.discard("payload")
     for name in sorted(directories):
         add(name, stat.S_IFDIR | 0o755)
     for name, (mode, content) in sorted(files.items()):
         add(name, mode, content)
-    add("bin/sh", stat.S_IFLNK | 0o777, b"busybox")
-    for applet in ("dd", "gzip", "uname", "mkdir", "chmod", "rm", "cat", "tail", "od", "cp", "mv", "sed"):
-        add("bin/" + applet, stat.S_IFLNK | 0o777, b"busybox")
-    add("dev/ptmx", stat.S_IFLNK | 0o777, b"pts/ptmx")
-    add("dev/console", stat.S_IFCHR | 0o600, major=5, minor=1)
-    add("dev/null", stat.S_IFCHR | 0o666, major=1, minor=3)
+    if section != "overlay":
+        add("bin/sh", stat.S_IFLNK | 0o777, b"busybox")
+        for applet in ("dd", "gzip", "uname", "mkdir", "chmod", "rm", "cat", "tail", "od", "cp", "mv", "sed"):
+            add("bin/" + applet, stat.S_IFLNK | 0o777, b"busybox")
+        add("dev/ptmx", stat.S_IFLNK | 0o777, b"pts/ptmx")
+        add("dev/console", stat.S_IFCHR | 0o600, major=5, minor=1)
+        add("dev/null", stat.S_IFCHR | 0o666, major=1, minor=3)
     add("TRAILER!!!", 0)
     archive.extend(b"\0" * (-len(archive) % 512))
-    return gzip.compress(bytes(archive), mtime=0)
+    return bytes(archive) if section == "base" else gzip.compress(bytes(archive), mtime=0)
 
 
 def elapsed_guest_centiseconds(endpoints):
@@ -405,7 +522,7 @@ def execute(args, report, directory):
     report["manifest"] = identity(args.manifest)
     report["files"] = data["files"]
     lock, profile, selected = verify(args, report, directory)
-    image, files = prepare(args, report, directory, lock, profile, selected)
+    image, files, base = prepare(args, report, directory, lock, profile, selected)
     token = "QAPLET_" + report["report_id"].replace("-", "")
     for item in data["files"]:
         files[item["guest_path"].lstrip("/")] = (stat.S_IFREG | 0o755, Path(item["path"]).read_bytes())
@@ -413,7 +530,7 @@ def execute(args, report, directory):
     work = args.cache / "build" / report["report_id"]
     work.mkdir(parents=True)
     initrd = work / "initramfs.cpio.gz"
-    initrd.write_bytes(cpio(files))
+    initrd.write_bytes(base + cpio(files, section="overlay") if base else cpio(files))
     (directory / "init").write_bytes(files["init"][1])
     report["qemu"]["rootfs"] = identity(initrd)
     report["qemu"]["init"] = identity(directory / "init")
@@ -543,6 +660,8 @@ def execute(args, report, directory):
     # Recheck every original byte after execution; the transport never patches APEs.
     manifest(args)
     verify(args, report, directory)
+    if base and verify_base(args.cache, args.page_size)[0] != report["qemu"]["base"]:
+        raise BuildError("Guest base changed during execution")
 
 
 def main():

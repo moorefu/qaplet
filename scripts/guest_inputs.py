@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -34,6 +35,8 @@ def plan(args, report):
         with args.github_output.open("a", encoding="utf-8") as output:
             if args.restored_dir:
                 lock = read_json(arm64_guest.LOCK)
+                output.write("base_key=" + arm64_guest.base_key(65536) + "\n")
+                output.write("profile=" + lock["profiles"]["65536"]["id"] + "\n")
                 names = [*lock["metadata"], *lock["common_packages"], *lock["profiles"]["65536"]["packages"]]
                 present = set()
                 for name in names:
@@ -150,9 +153,32 @@ def import_inputs(args, report, directory):
         report["inputs"] = [identity(target / item["name"]) for item in manifest["inputs"]]
 
 
+def ensure_qemu(version):
+    def installed():
+        executable = shutil.which("qemu-system-aarch64")
+        if not executable:
+            return False
+        banner = subprocess.check_output([executable, "--version"], text=True, timeout=15)
+        return bool(re.match(r"QEMU emulator version " + re.escape(version) + r"(?:\s|$)", banner))
+
+    if installed():
+        return "preinstalled"
+    cache = ROOT / ".cache/apt"
+    for part in ("cache/archives/partial", "lists/partial"):
+        (cache / part).mkdir(parents=True, exist_ok=True)
+    apt = ["sudo", "-n", "apt-get", "-o", "Acquire::Retries=2", "-o", "Acquire::http::Timeout=30",
+           "-o", "Acquire::https::Timeout=30", "-o", f"Dir::Cache={cache / 'cache'}",
+           "-o", f"Dir::State::lists={cache / 'lists'}"]
+    subprocess.run([*apt, "update"], check=True, timeout=240)
+    subprocess.run([*apt, "-y", "--no-install-recommends", "install", "qemu-system-arm"], check=True, timeout=240)
+    if not installed():
+        raise BuildError(f"Expected QEMU {version} after Ubuntu package installation")
+    return "installed"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("import", "plan"))
+    parser.add_argument("operation", choices=("import", "plan", "ensure-qemu"))
     parser.add_argument("--source-dir", type=Path)
     parser.add_argument("--restored-dir", type=Path)
     parser.add_argument("--source-commit")
@@ -194,12 +220,15 @@ def main():
     try:
         if args.operation == "plan":
             plan(args, report)
+        elif args.operation == "ensure-qemu":
+            report["qemu"] = ensure_qemu(lock["qemu"]["version"])
         else:
             import_inputs(args, report, directory)
-        report.update(status="pass", reason="Locked input supply " + args.operation + " completed; no HTTP or guest execution")
+        reason = "Locked input supply " + args.operation + " completed"
+        report.update(status="pass", reason=reason if args.operation == "ensure-qemu" else reason + "; no HTTP or guest execution")
     except BuildError as error:
         report.update(status=error.status, reason=str(error))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         report.update(status="fail", reason=str(error))
     report["finished_at"] = now()
     write_json(args.report, report)

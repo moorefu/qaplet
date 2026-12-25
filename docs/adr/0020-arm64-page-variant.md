@@ -95,3 +95,24 @@ original-archive readback across jobs. Apply plan selection, evidence checks and
 release consumption together. Keep the full path if any required evidence is
 missing, including continuous cycles or historical failures. Restore the full
 selection and replay for the same candidate if a gap is discovered.
+
+## Coverage required before adoption
+
+The same-source comparison at 8cdd130a counted 450 checks across 12 boots.
+Ten assertions directly depend on page size. Fourteen check the environment,
+startup and recovery. The compact boot exercises ten of the first group and
+six of the second. Four additional blocked-pipe signal checks retain their
+own command observations. The other eight image-specific page observations
+still require a decision. Preserve the 17 architecture, 250 OS, 133 common,
+21 application and two continuous workload checks under their respective
+owners. Three fixture transfers remain open. The redirected Readline input
+differs by three bytes, Writable needs the asynchronous destroy fixture, and
+the permissions case needs the original unprivileged user. Counts alone
+cannot transfer these assertions.
+
+Each Integration page run uses the native startup measurement to select only
+the other kernel. The shared Guest Base has its own locked, reproducible
+archive and kernel identities. The dynamic overlay carries the supervisor,
+current executable bytes and commands. No compiled product or prior result
+belongs in the base. Retain raw serial, journal, initramfs and the independent
+readback. Use the full jobs until all adoption conditions above are met.

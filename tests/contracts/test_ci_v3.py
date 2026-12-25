@@ -42,6 +42,7 @@ class Policy(unittest.TestCase):
                 self.assertEqual(push["branches"], ["main"])
                 self.assertTrue(push["paths"] and all(p.endswith(".lock.json") or p in {
                     "guests/ci-inputs.json", "scripts/m3_typed_capabilities.py",
+                    "scripts/arm64_guest.py", "scripts/verification_qualification.py",
                     ".github/workflows/acquire-nightly.yml"} for p in push["paths"]))
                 self.assertEqual(workflow["permissions"], {"contents": "read"})
                 self.assertIn("github.event_name == 'workflow_dispatch'", workflow["jobs"]["download"]["if"])
