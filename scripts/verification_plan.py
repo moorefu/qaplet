@@ -91,7 +91,7 @@ def _runtime_change(paths):
         "tests/native/sdk_node_endurance.", "tests/fixtures/node-endurance.")) for p in product)
 
 
-def _selected_contracts(paths: list[str], intent: str, level: str, *, narrow=False) -> tuple[ContractSelection, ...]:
+def _selected_contracts(paths: list[str], level: str, *, narrow=False) -> tuple[ContractSelection, ...]:
     contracts = load_contracts()
     ids = ["planner.plan_generation", "input.lock_integrity"]
     policies = load_policies()
@@ -193,7 +193,7 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         from embed_node_events import generate
         generate(check=True)
         narrow = True
-    contracts = _selected_contracts(paths, intent, level, narrow=narrow)
+    contracts = _selected_contracts(paths, level, narrow=narrow)
     if event == "pull_request" and level == "smoke":
         from ci_tiers import node_groups
         from m3_groups import SUITES
@@ -261,19 +261,6 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
                               {"legacy_tier": tier, "evidence_policy": evidence_policy}).to_dict()
     result["gate_scope"] = gate_scope
     result["qualification_reasons"] = risks
-    return result
-
-
-def enrich_legacy_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
-    """Attach the semantic object to a legacy plan without changing old fields."""
-    result = dict(legacy)
-    semantic = build_semantic_plan(legacy)
-    result["semantic_plan"] = semantic
-    for key in ("change_scope", "delivery_intent", "verification_level", "execution_mode", "selected_contracts",
-                "selected_targets", "selected_workloads", "artifacts", "pending_requirements", "gate_scope"):
-        source_key = {"selected_contracts": "contracts", "selected_targets": "targets", "selected_workloads": "workloads"}.get(key, key)
-        value = semantic[source_key]
-        result[key] = [item["id"] for item in value] if key == "selected_contracts" else value
     return result
 
 

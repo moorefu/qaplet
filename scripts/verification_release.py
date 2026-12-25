@@ -35,9 +35,9 @@ def check_qualification(plan, evidence, commit, run_id, attempt):
     if any(plan[key] != full[key] for key in ("schema_version", "delivery_intent", "verification_level",
            "execution_mode", "gate_scope", "contracts", "targets", "workloads", "artifacts")):
         raise ValueError("complete qualification plan required")
-    expected = {(cid, row["target"]) for row in matrix(plan)["include"] for cid in row["contracts"]}
+    receipts = {(row["target"], cid) for row in matrix(plan)["include"] for cid in row["contracts"]}
     extra = supplements()
-    expected.update((cid, target) for cid, target, _, _ in extra)
+    expected = receipts | {(target, cid) for cid, target, _, _ in extra}
     decisions = evidence["decisions"]
     mandatory = {item["id"] for item in plan["contracts"] if item["required"]}
     mandatory.update(cid for cid, *_ in extra)
@@ -48,11 +48,12 @@ def check_qualification(plan, evidence, commit, run_id, attempt):
                    "qualification_failures", "release_failures", "unknown", "not_implemented",
                    "workflow_orchestration_failure"))
             or len(decisions) != len(expected) or any(row["status"] != "pass" for row in decisions)
-            or {(row["contract_id"], row["target"]) for row in decisions} != expected
+            or {(row["target"], row["contract_id"]) for row in decisions} != expected
             or any(row["required"] is not (row["contract_id"] in mandatory) for row in decisions)
             or evidence["required"] != [row for row in evidence["decisions"] if row["required"]]
             or evidence["required_pass"] != len(evidence["required"])):
         raise ValueError("incomplete or failed qualification decisions")
+    return receipts
 
 
 def acquire(args, run):
@@ -84,7 +85,7 @@ def acquire(args, run):
     return selected
 
 
-def check_originals(plan, gate, root, supply, selected):
+def check_originals(plan, gate, root, supply, selected, pending):
     from ci_network import check_trial_records
     from input_lock import exact_hash
     from verification_catalog import load_contracts
@@ -96,7 +97,6 @@ def check_originals(plan, gate, root, supply, selected):
         return parse_evidence_json((root / name).read_bytes())
 
     contracts = load_contracts()
-    pending = {(row["target"], cid) for row in matrix(plan)["include"] for cid in row["contracts"]}
     for path, receipt in _read_json_files(root / "results"):
         if not receipt.get("contract_id") and not path.name.startswith(path.parent.name + "-"):
             continue
@@ -215,7 +215,7 @@ def candidate_documents(directory, artifacts, manifest, build, dependencies, fac
 
 
 def assemble(plan, gate, args, run, selected):
-    check_qualification(plan, gate, args.commit, args.run_id, args.attempt)
+    pending = check_qualification(plan, gate, args.commit, args.run_id, args.attempt)
     if not args.rehearse:
         raise ValueError("independent release manifest evidence is required")
     source = plan["source"]
@@ -234,7 +234,7 @@ def assemble(plan, gate, args, run, selected):
     replay = build_lineage(plan, args.plan.parent / "results/linux-x64", supply)
     if lineage != replay or replay["all_checks_pass"] is not True or replay["required_checks_pass"] is not True:
         raise ValueError("independent producer lineage differs")
-    dependencies = check_originals(plan, gate, args.plan.parent, supply, selected)
+    dependencies = check_originals(plan, gate, args.plan.parent, supply, selected, pending)
     raw = (args.sdk / "build.json").read_bytes()
     build = parse_evidence_json(raw)
     ci = build["ci"]
