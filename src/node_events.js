@@ -113,6 +113,10 @@
       }
       return false;
     }
+    if (listeners.length === 1) {
+      apply(listeners[0], this, args);
+      return true;
+    }
     const snapshot = apply(slice,listeners,[]);
     for (let i=0;i<snapshot.length;++i) apply(snapshot[i], this, args);
     return true;
