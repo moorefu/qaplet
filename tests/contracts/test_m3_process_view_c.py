@@ -290,22 +290,3 @@ class ProcessViewCReplayContract(unittest.TestCase):
                 self.assertEqual(set(case["applicable"]), targets)
                 self.assertEqual(case["source"], f"tests/fixtures/modules/node-process-{mode}.mjs")
                 self.assertIsNone(case["route"])
-
-    def test_workflow_builds_on_ubuntu_and_consumes_on_all_native_targets(self):
-        jobs = json.loads((ROOT / ".github/workflows/m3-acceptance.yml").read_bytes())["jobs"]
-        supply, native = jobs["supply"], jobs["native"]
-        self.assertEqual(supply["runs-on"], "ubuntu-24.04")
-        self.assertEqual({row["target"] for row in native["strategy"]["matrix"]["include"]},
-                         {"linux-x64", "linux-arm64", "win-x64", "darwin-x64", "darwin-arm64"})
-        seal = next(step for step in supply["steps"] if step.get("id") == "seal")
-        upload = next(step for step in supply["steps"] if step.get("id") == "upload-supply")
-        build, = [step for step in supply["steps"] if " build-process-view-c " in step.get("run", "")]
-        self.assertLess(supply["steps"].index(seal), supply["steps"].index(build))
-        self.assertLess(supply["steps"].index(build), supply["steps"].index(upload))
-        self.assertEqual(build["run"], "python scripts/m3_ci.py build-process-view-c "
-                         "--supply out/m3-ci/supply --commit ${{ github.sha }}")
-        run, = [step for step in native["steps"] if " --lane process-view-c " in step.get("run", "")]
-        self.assertEqual(run["if"], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
-        self.assertEqual(run["run"], "python scripts/m3_ci.py run --lane process-view-c "
-                         "--supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} "
-                         "--runner ${{ matrix.runner }} --output out/m3-ci/results/process-view-c")

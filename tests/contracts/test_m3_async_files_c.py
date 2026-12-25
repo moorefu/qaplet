@@ -55,16 +55,6 @@ class AsyncFilesCatalog(unittest.TestCase):
             self.assertEqual(cases[name]['native_route'],
                              {'lane': 'async_files_c', 'targets': ['linux-x64', 'linux-arm64']})
 
-    def test_workflow_builds_after_seal_and_executes_all_native_targets(self):
-        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
-        supply = jobs['supply']['steps']
-        build, = [step for step in supply if 'build-async-files-c ' in step.get('run', '')]
-        self.assertLess(next(i for i, step in enumerate(supply) if step.get('id') == 'seal'), supply.index(build))
-        self.assertLess(supply.index(build), next(i for i, step in enumerate(supply) if step.get('id') == 'upload-supply'))
-        run, = [step for step in jobs['native']['steps'] if '--lane async-files-c ' in step.get('run', '')]
-        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
-        self.assertIn('--output out/m3-ci/results/async-files-c', run['run'])
-
 
 class AsyncFilesReplay(unittest.TestCase):
     def setUp(self):

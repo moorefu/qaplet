@@ -102,9 +102,11 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
                          {row['runner'] for row in NATIVE})
         steps = supply['steps']
-        seal = next(i for i, step in enumerate(steps) if step.get('id') == 'seal')
-        upload = next(i for i, step in enumerate(steps) if step.get('id') == 'upload-supply')
-        self.assertEqual({row['target'] for row in native['strategy']['matrix']['include']}, set(m3_ci.TARGETS))
+        seal, = (i for i, step in enumerate(steps) if step.get('id') == 'seal')
+        upload, = (i for i, step in enumerate(steps) if step.get('id') == 'upload-supply')
+        targets = [row['target'] for row in native['strategy']['matrix']['include']]
+        self.assertCountEqual(targets, ('linux-x64', 'linux-arm64', 'win-x64', 'darwin-x64', 'darwin-arm64'))
+        self.assertEqual(set(targets), set(m3_ci.TARGETS))
         results, = (step for step in native['steps']
                     if step.get('with', {}).get('name') == 'm3-native' + NATIVE_ARTIFACT_SUFFIX)
         self.assertTrue(results['uses'].startswith('actions/upload-artifact@'))
@@ -115,7 +117,9 @@ class M3WorkflowContract(unittest.TestCase):
                      'child-sdk-c', 'json-c', 'format-c', 'sync-files-c', 'execution-c',
                      'builtin-capabilities', 'signals-c', 'relocated', 'stdio-c',
                      'event-listeners-c', 'event-warning-retirement', 'cjs-interop-c', 'cjs-controlled-c',
-                     'exception-c', 'resource-termination-c', 'package-controlled-c'):
+                     'exception-c', 'resource-termination-c', 'package-controlled-c',
+                     'exit-finish-c', 'abort-c', 'abort-engine-c', 'async-files-c', 'buffer-c', 'files-c',
+                     'package-c', 'process-view-c', 'util-console-c'):
             with self.subTest(lane=lane):
                 build, = [step for step in steps if f'build-{lane} ' in step.get('run', '')]
                 self.assertLess(seal, steps.index(build))
@@ -126,7 +130,8 @@ class M3WorkflowContract(unittest.TestCase):
                                  f'python scripts/m3_ci.py build-{lane} --supply out/m3-ci/supply '
                                  '--commit ${{ github.sha }}')
                 self.check_native_run(native['steps'], lane, results, signed=lane == 'tty-c')
-        for lane in ('package-cache-files', 'readline-terminal', 'path-url-intrinsics'):
+        for lane in ('package-cache-files', 'readline-terminal', 'path-url-intrinsics',
+                     'numeric-nan-profile', 'cjs-root-metadata'):
             with self.subTest(lane=lane):
                 self.check_native_run(native['steps'], lane, results, signed=lane != 'path-url-intrinsics')
 
