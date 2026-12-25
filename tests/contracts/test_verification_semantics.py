@@ -689,6 +689,19 @@ class VerificationSemanticsContract(unittest.TestCase):
             with patch("ci_evidence.actions_metadata", side_effect=[empty, OSError()]):
                 self.assertFalse(feedback_owner(request, plan))
 
+    def test_matching_events_payload_only_narrows_branch_push(self):
+        source, header = "src/node_events.js", "src/node_events_source.h"
+        pair = self.legacy("fast", [source, header])
+        push = build_semantic_plan(pair)
+        self.assertEqual(push["contracts"], build_semantic_plan(self.legacy("fast", [source]))["contracts"])
+        self.assertNotIn("compiler_cache", push["artifacts"])
+        for delta in (dict(event="pull_request"), dict(changed_paths=[header]), dict(added_paths=[header]),
+                      dict(deleted_paths=[header]), dict(diff_complete=False), dict(delivery_intent="integration")):
+            with self.subTest(delta=delta):
+                self.assertIn("compiler_cache", build_semantic_plan(dict(pair, **delta))["artifacts"])
+        with patch("embed_node_events.generate", side_effect=ValueError("stale")), self.assertRaises(ValueError):
+            build_semantic_plan(pair)
+
     def test_targeted_feedback_and_dispatch_ownership(self):
         from verification_plan import partition, feedback_owner
         request = self.legacy("fast", ["src/events.c"])

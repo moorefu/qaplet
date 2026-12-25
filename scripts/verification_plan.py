@@ -184,6 +184,13 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         intent, level, execution_mode, evidence_policy = "qualification", "qualification", "consume", "qualification_gate"
     narrow = (event in {"push", "pull_request"} and level == "smoke" and _runtime_change(paths)
               and not legacy.get("deleted_paths") and not legacy.get("added_paths"))
+    # The generated header belongs to the same change only when its bytes agree.
+    # Keep required PR selection and integration independent of this Push shortcut.
+    if (event == "push" and level == "smoke" and not risks
+            and set(paths) == {"src/node_events.js", "src/node_events_source.h"}):
+        from embed_node_events import generate
+        generate(check=True)
+        narrow = True
     contracts = _selected_contracts(paths, intent, level, narrow=narrow)
     if event == "pull_request" and level == "smoke":
         from ci_tiers import node_groups
