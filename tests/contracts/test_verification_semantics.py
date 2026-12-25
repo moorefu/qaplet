@@ -628,6 +628,15 @@ class VerificationSemanticsContract(unittest.TestCase):
         network = build_semantic_plan(self.legacy("fast", ["src/network_http.js"], event="pull_request"))
         self.assertNotIn("network_profile", normal["artifacts"])
         self.assertIn("network_profile", network["artifacts"])
+        for path in ("scripts/m4_ws_test.py", "tests/contracts/test_m41_ws.py", "scripts/m44/isolation/run.py",
+                     "toolchains/m4-tls-candidate.lock.json", "scripts/network_observations.py"):
+            with self.subTest(path=path):
+                self.assertIn("network_profile", build_semantic_plan(self.legacy("fast", [path]))["artifacts"])
+        unrelated = build_semantic_plan(self.legacy("fast", ["scripts/m4_unrelated.py"]))
+        self.assertNotIn("network_profile", unrelated["artifacts"])
+        abort = build_semantic_plan(self.legacy("fast", ["tests/contracts/test_m3_abort_c.py"]))
+        self.assertTrue({"runtime.abort_signal", "runtime.abort_engine_cleanup", "packaging.sdk_external"}
+                        <= {item["id"] for item in abort["contracts"]})
         self.assertEqual(len(PROTOCOLS), len(set(PROTOCOLS.values())))
         common = set(HOST_CASES["linux-x64"])
         self.assertLess(set(HOST_CASES["linux-arm64"]), common)

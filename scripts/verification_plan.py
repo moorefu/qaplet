@@ -32,6 +32,7 @@ def _git(*args: str) -> str:
 
 
 def _change_scopes(paths: list[str]) -> tuple[str, ...]:
+    from ci_network import ISOLATION, PROFILE_INPUTS
     if not paths:
         return ("unknown",)
     scopes: set[str] = set()
@@ -39,11 +40,12 @@ def _change_scopes(paths: list[str]) -> tuple[str, ...]:
         normalized = path.replace("\\", "/")
         if normalized.startswith(("docs/", ".scratch/")) or normalized in {"README.md", "GLOSSARY.md", "LICENSE", "AGENTS.md"}:
             scopes.add("docs")
-        elif normalized.startswith(("src/network", "src/crypto_provider", "src/tcp", "src/dns", "src/tls",
-                                    "src/reactor", "src/socket", "src/net_", "src/http_", "tests/contracts/test_m4", "scripts/m4", "scripts/ci_network",
-                                    "scripts/network_", "tests/fixtures/network/", "tests/native/tcp",
-                                    "tests/native/dns", "tests/native/tls", "tests/contracts/test_network",
-                                    "toolchains/m4-tls", "scripts/qjb_preview", "scripts/npm_inputs")):
+        elif normalized in PROFILE_INPUTS or normalized.startswith((
+                ISOLATION, "src/network", "src/crypto_provider", "src/tcp", "src/dns", "src/tls",
+                "src/reactor", "src/socket", "src/net_", "src/http_", "scripts/ci_network",
+                "scripts/network_", "tests/fixtures/network/", "tests/native/tcp",
+                "tests/native/dns", "tests/native/tls", "tests/contracts/test_network",
+                "scripts/qjb_preview", "scripts/npm_inputs")):
             scopes.add("network")
         elif normalized.startswith(("src/", "include/", "types/")):
             scopes.add("runtime")
@@ -85,7 +87,7 @@ def _runtime_change(paths):
     # Only known pure runtime changes use the small supply. Unrecognized inputs get full feedback.
     product = [p for p in paths if _change_scopes([p]) != ("docs",)]
     return bool(product) and all(p.startswith(("src/events.", "src/node_events.", "src/node_abort.",
-        "src/node_checkpoints.", "tests/contracts/test_sdk_node_endurance.", "tests/contracts/test_m3_abort_c.",
+        "src/node_checkpoints.", "tests/contracts/test_sdk_node_endurance.",
         "tests/native/sdk_node_endurance.", "tests/fixtures/node-endurance.")) for p in product)
 
 
