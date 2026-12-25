@@ -302,6 +302,33 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertEqual(len(long - short), 3)
         self.assertLess(short, long)
 
+    def test_complete_native_supply_requires_the_package_external_cases(self):
+        from verification_public_c import CLIENTS, planned_cases, replay_statuses
+        child = "process.child_host_isolation"
+        contracts = {"runtime.event_listener_lifecycle": (11, {"warning-handles"}),
+                     "runtime.module_format_failures": (6, {"12-c-close-canonical"}),
+                     child: (4, {"37-execfile-sdk-held"}),
+                     "process.warning_diagnostics": (5, {"07-native-status", "07-native-status-no-memory"})}
+        for cid, (count, delta) in contracts.items():
+            full = planned_cases(cid, "win-x64", "qualification_standard")
+            self.assertEqual(len(full), count)
+            self.assertTrue(delta < full)
+            self.assertEqual(planned_cases(cid, "win-x64", "release_smoke"), full)
+            self.assertEqual(planned_cases(cid, "win-x64", "integration_standard"), delta)
+            self.assertEqual(planned_cases(cid, "win-x64", "qualification_standard", full_native=False), delta)
+        for intent in ("developer_feedback", "integration", "qualification", "release_candidate"):
+            plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent=intent))
+            linux, = [row for row in matrix(plan)["include"] if row["target"] == "linux-x64"]
+            self.assertEqual(child in linux["contracts"], intent in {"qualification", "release_candidate"})
+        client = CLIENTS[child]
+        self.assertEqual(planned_cases(child, "linux-x64", "qualification_standard"), set(client.CASES))
+        self.assertNotEqual(client.applicable_cases("linux-x64")[client.HELD],
+                            client.applicable_cases("win-x64")[client.HELD])
+        raw = dict(target="win-x64", scope=client.SCOPE, workload_id="qualification_standard",
+                   cases={client.HELD: {}}, replay={"controlled": {client.HELD: {"status": "pass"}}})
+        self.assertEqual(replay_statuses(raw, client, full_native=False), {client.HELD: "pass"})
+        self.assertFalse(replay_statuses(raw, client))
+
     def test_windows_filemap_is_a_checked_projection_of_one_native_command(self):
         from verification_public_c import CLIENTS, replay_statuses
         client = CLIENTS["filesystem.sync_limits"]

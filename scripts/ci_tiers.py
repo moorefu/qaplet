@@ -796,7 +796,7 @@ def check_m2_probe_transport(workflow):
                 step.get("with", {}).get("name") == supplier and
                 step["with"].get("path") == "out/m2-probes/" and
                 step["with"].get("if-no-files-found") == "error" for step in build),
-            "M2 probes must distribute original supplier bytes and Fast failure logs")
+            "M2 probes must distribute original supplier bytes and build failure logs")
     require(any(step.get("uses", "").startswith("actions/download-artifact@") and
                 step.get("with") == {"name": supplier, "path": "out/m2-probes"} for step in native),
             "Every M2 native host must consume the same Ubuntu supplier")
@@ -816,12 +816,11 @@ def check_m2_probe_transport(workflow):
         inputs = " --build-report " + base + "/build-info.json --artifact " + base + "/artifacts/m2-" + name + ".com"
         expected = {
             "build": prefix + "build --output-dir " + base + "/artifacts --report " + base + "/build-info.json",
-            "fast": prefix + "run" + inputs + " --loader-dir out/m0/loaders --expected-os Linux --expected-arch x86_64 --runner-label ubuntu-24.04 --report out/m2-probes/fast/" + name + ".json",
             "native": prefix + "run" + inputs + " --loader-dir out/m0/loaders --expected-os ${{ matrix.os }} --expected-arch ${{ matrix.arch }} --runner-label ${{ matrix.runner }} --report out/m2-probes-native/${{ matrix.runner }}/" + name + ".json",
             "export": prefix + "guest-manifest" + inputs + " --loader " + base + "/artifacts/ape-aarch64.elf --page-size 65536 --manifest out/page-gaps/65536/m2/" + name + "-payload.json --report out/page-gaps/65536/m2/" + name + "-export.json",
             "import": prefix + "import-guest" + inputs + " --guest-report out/page-gaps/65536/m2/guest.json --report out/page-gaps/65536/m2/" + name + ".json",
         }
-        for key, steps, condition in (("build", build, None), ("fast", build, None),
+        for key, steps, condition in (("build", build, None),
                 ("native", native, "${{ !cancelled() }}"), ("export", guest, guest_if), ("import", guest, guest_if)):
             matches = [step for step in steps if step.get("run") == expected[key]]
             require(len(matches) == 1 and matches[0].get("if") == condition,
@@ -859,14 +858,19 @@ def check_tier_transport(workflow):
             call["with"] = {"portable": "${{ needs.tier-plan.outputs.run_cross == 'true' }}"}
         require(jobs.get(name) == call, "Missing or misrouted support checks: " + name)
     gate = jobs["build"]
+    rc = "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}"
+    checks = [step for step in gate["steps"] if "run" in step]
     require(gate.get("if") == "${{ always() }}" and gate.get("runs-on") == "ubuntu-24.04" and
             set(gate.get("needs", [])) == (required - {"build"}) | {"m3"} | set(SUPPORT_JOBS) and gate.get("name") == "Historical replay gate" and
             any(step.get("uses", "").startswith("actions/checkout@") and step.get("with", {}).get("fetch-depth") == 0
                 for step in gate["steps"]) and
-            [step.get("run") for step in gate["steps"] if "run" in step] ==
-            ["python scripts/ci_tiers.py gate --report out/required-gate/result.json"] and
-            [step.get("env") for step in gate["steps"] if "run" in step] == [{"CI_JOB_RESULTS": "${{ toJSON(needs) }}"}] and
-            all("if" not in step for step in gate["steps"] if "run" in step),
+            len(checks) == 2 and "if" not in checks[0] and
+            checks[0]["run"] == "python scripts/ci_tiers.py gate --report out/required-gate/result.json" and
+            checks[0]["env"] == {"CI_JOB_RESULTS": "${{ toJSON(needs) }}"} and
+            checks[1].get("if") == rc and checks[1]["run"] == (
+                "python scripts/verification_artifact_inventory.py --sdk --left-manifest out/first-sdk/build.json "
+                "--left-root out/first-sdk/artifacts --right-manifest out/second-sdk/build.json "
+                "--right-root out/second-sdk/artifacts --report out/required-gate/sdk-comparison.json"),
             "Historical gate must propagate all selected failures on Ubuntu without claiming PR admission")
     require(jobs["portable-build"].get("needs") == "tier-plan" and jobs["portable-build"].get("if") == "${{ needs.tier-plan.outputs.run_cross == 'true' }}", "Only Cross/Full require the complete portable supplier")
     selected = {
@@ -913,7 +917,7 @@ def check_tier_transport(workflow):
                 require("if" not in step, "Restored cache inputs must always be verified; cache-hit bypass refused")
     build = jobs["portable-build"]["steps"]
     require(all("if" not in step for step in build if "run" in step and not any(command in step["run"] for command in
-                ("sudo apt-get", "scripts/offline_integrity.py run", "scripts/ci_tiers.py seal-offline", "scripts/sdk.py cli-consume"))), "Required Fast input/compiler/probe commands cannot be skipped")
+                ("sudo apt-get", "scripts/offline_integrity.py run", "scripts/ci_tiers.py seal-offline", "scripts/sdk.py cli-consume"))), "Required supplier input/compiler/probe commands cannot be skipped")
     require(sum(step.get("uses", "").startswith("actions/cache/restore@") for step in build) == 1 and
             sum(step.get("uses", "").startswith("actions/cache/save@") for step in build) == 1, "Build requires split trusted cache restore/save")
     restore = next(i for i, step in enumerate(build) if step.get("uses", "").startswith("actions/cache/restore@"))
@@ -940,16 +944,14 @@ def check_tier_transport(workflow):
     sealing = [step for step in full_steps if "scripts/ci_tiers.py seal-offline" in step.get("run", "")]
     require(len(sealing) == 1 and "if" not in sealing[0] and
             sealing[0]["run"] == "python scripts/ci_tiers.py seal-offline --offline-report out/full-offline/offline/offline-integrity.json --report out/full-offline/offline/transport-receipt.json", "Full must retain actual offline helper bytes and recipe receipt")
-    sdk_fast = [
+    sdk_supply = [
         "python scripts/sdk.py build --output-dir out/sdk/artifacts --report out/sdk/build.json",
-        "python scripts/sdk.py run --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --expected-os Linux --expected-arch x86_64 --runner-label ubuntu-24.04 --report out/sdk/fast/run.json" + SDK_PLAN_ARGS,
         "python scripts/sdk.py package-consume --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --output-dir out/sdk/external --loader-dir out/m0/loaders --report out/sdk/package-consume.json" + SDK_PLAN_ARGS,
         "python scripts/sdk.py fault-consume --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --output-dir out/sdk/fault-artifacts --loader-dir out/m0/loaders --report out/sdk/fault-consume.json",
-        "python scripts/sdk.py matrix --profile fast --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --input-report out/sdk/fast/run.json --report out/sdk/fast-matrix.json" + SDK_PLAN_ARGS,
         "python scripts/sdk.py cli-consume --build-report out/sdk/build.json --artifact out/sdk/artifacts/qaplet-host.com --loader-dir out/m0/loaders --output-dir out/sdk/cli/artifacts --report out/sdk/cli/consumer.json",
     ]
-    require([step["run"] for step in build if "scripts/sdk.py" in step.get("run", "")] == sdk_fast,
-            "Fast must build, execute, externally consume and verify the complete SDK lifecycle contract")
+    require([step["run"] for step in build if "scripts/sdk.py" in step.get("run", "")] == sdk_supply,
+            "SDK supplier must build, externally consume and verify rollback and CLI contracts")
     uploads = [step for step in build if step.get("with", {}).get("name") == "m1-sdk-build-${{ github.sha }}"]
     require(len(uploads) == 1 and uploads[0].get("if") == "${{ always() }}" and
             uploads[0]["with"].get("path") == "out/sdk/" and uploads[0]["with"].get("include-hidden-files") is True and

@@ -6,8 +6,25 @@
 
 手动运行 `release.yml` 时选择已包含本版装配器的完整 Qualification，指定受测提交、run ID、成功 attempt 和源码版本，保持 `rehearse` 启用。PR 使用受测合并提交。工作流按 ID 下载同轮证据和 SDK，重算两份 ZIP 的字节数和 SHA-256 后再解包。装配器复核五端收据、应用、Guest 供件和九个执行身份、Windows 试用、离线重建、ABI 和分发成员。
 
-成功时归档三份原件、`manifest.json`、CycloneDX SBOM、来源、许可清单、第三方声明和未签名构建记录。在解包目录执行 `sha256sum --strict -c SHA256SUMS` 复核这九份文件。`assembly.json` 单独记录执行结果。独立校验器还对照原供件、公开版本、ABI 和资格身份。libc 按锁定归档归属，完整源码映射仍为 unproven。演练保持 `release_ready=false`、`publish_authorized=false`，不能替代冻结候选 Windows 离线试用、许可审查或发布授权。关闭演练应失败。旧 RC 调度保留至全部独有职责已实测交接。
+成功时保留 30 天的演练件。三份原件、`manifest.json`、`SBOM.json`、`SOURCES.json`、`LICENSES.json`、`THIRD-PARTY-NOTICES.txt`、`provenance.json` 和 `RELEASE-NOTES.md` 共十份文件列入 `SHA256SUMS`。保留工作流日志中独立输出的 `checksums_sha256` 和两个提供方原 ZIP。先用 `sha256sum SHA256SUMS` 与该值比对，再执行 `sha256sum --strict -c SHA256SUMS`。装配器另行核验目录恰有这十一件、没有别名，并对照原供件、公开版本、ABI、来源锁、许可原文和资格身份。运行诊断 `inventory-assembly.json` 留在候选目录外。未通过时只选择诊断上传。
 
+演练保持 `release_ready=false`、`publish_authorized=false` 和 `redistribution_approved=false`。关闭演练应失败。旧 RC 调度保留至全部独有职责已实测交接。
+
+### 发行范围与证据
+
+同版本可能有不同的 CLI。每项以冻结清单中的供应提交、目标、run、attempt 和原件摘要为准。保留 [Installer 预览承诺](../releases/v0.2.0-alpha.3/RELEASE-NOTES.md) 及 [Windows 冻结验证](ci-workflows.md#pre-release-windows-verification)。下表中的五端为 Linux x64、Linux ARM64、Windows x64、Darwin x64 与 Darwin ARM64。双端为 Linux 和 Windows x64。
+
+| 范围 | 交付与承诺 | 资格与发行专项 | 来源、许可和再分发 |
+| --- | --- | --- | --- |
+| runtime | 默认 `qaplet.com` 和 ARM64 loader，离线脚本运行 | 五端 Core、原生启动、实测页覆盖、连续负载和断网重建。再核对原件、版本、脱离源码启动与回退 | MIT、QuickJS 和补丁、Node 衍生模块、APE、Cosmopolitan。保留原文与逐件摘要 |
+| embed-sdk | 上述原件及 `qaplet-sdk.zip`，ABI 1，默认关闭 Installer | 同一五端资格与独立回读。发行前检查两次独立 Ubuntu 构建、双架构库与符号、包外消费者及 ZIP 全成员 | 沿用 runtime 声明，保留 SDK 内声明、构建辅助工具 HACL 与静态链接归属 |
+| installer | 启用 Installer 的内嵌匹配 Host CLI、四对示例和离线输入 | 双端试用冻结包，核对模板和 CLI 身份、应用启动、真实归档事务及阻断外联。三个冻结试用文件只覆盖 Commander 路径 | 基础声明加 [libarchive、liblzma、zlib 和 Unicode](../third-party/installer/README.md)。Salt 外供，不随包交付 |
+| application | 按声明交付外置 QJB 或独立 APE、配套资源与输入 | 预览双端。复核 Commander 输出、Clack 交互、资源和退出码。服务管理仅按交付声明验证相应平台。资格中的应用观察不能代替冻结包试用 | 逐应用核对源码、锁定 npm 闭包与上游许可；内嵌 Host 继承相应配置的声明 |
+| bundle | 整套套件 ZIP、示例、离线输入和随件文档 | 所含范围的目标及门禁并集。验证归档成员、偏移、安装布局、离线重建示例、启动与整包回退 | 汇总各范围 SBOM、来源、许可和再分发审查，核对嵌套清单和外层摘要 |
+
+Installer 预览的 Onedir 样例分别使用 [固定的原归档](../../examples/onedir-bootstrap/salt.mjs)，安装 3006.23，升级到 3008.6，检查布局与版本，回滚后再次切换，并检查中断恢复。它不启动 Salt 或安装系统服务。Install Bootstrap 示例仅复制资源。默认 SDK 演练不能替代这两条路径。
+
+[基础许可参考](../releases/v0.1.0-alpha.1/THIRD-PARTY-NOTICES.md) 取自受测提交，作为补充文本保存。每次发行仍须比对本次两架构链接映射和源码归属。Cosmocc 归档摘要可核对，预编译 libc 与 zlib 的确切源码对应仍缺证，历史 Unicode 授权依据需另行复核。来源记录未签名。缺少对应证据时保持发行阻塞。
 
 ## 开发准入
 

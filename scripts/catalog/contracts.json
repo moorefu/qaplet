@@ -246,7 +246,7 @@
     {"id": "runtime.stream_composition_limits", "driver": "stream-budget-c", "family": "runtime_contracts"},
     {"id": "runtime.util_console", "driver": "util-console-c", "family": "runtime_contracts"},
     {"id": "runtime.execution_limits", "driver": "execution-c", "family": "runtime_contracts"},
-    {"id": "process.child_host_isolation", "driver": "child-sdk-c", "family": "host_contracts", "targets": {"win-x64": "differential"}},
+    {"id": "process.child_host_isolation", "driver": "child-sdk-c", "family": "host_contracts", "targets": {"linux-x64": "qualification", "win-x64": "differential"}},
     {"id": "sdk.commander_host", "driver": "commander-host", "family": "sdk_contracts", "dependency": "npm"},
     {"id": "process.warning_diagnostics", "driver": "process-diagnostics", "family": "host_contracts", "differences": ["win-x64"], "dependency": "oracle"},
     {"id": "host.terminal", "driver": "tty-c", "family": "host_contracts", "dependency": "oracle", "targets": {"linux-x64": "canonical", "win-x64": "qualification"}},

@@ -39,7 +39,7 @@ def recipe(client):
     return client.SPEC if hasattr(client, "SPEC") else client.CHECKPOINT_BUILD
 
 
-def planned_cases(cid, target, workload):
+def planned_cases(cid, target, workload, *, full_native=True):
     client = DRIVERS[cid]
     if cid in SDK_CLIENTS:
         if cid == "runtime.cli_api":
@@ -51,14 +51,17 @@ def planned_cases(cid, target, workload):
         if cid == "sdk.type_declarations":
             return set(client.CHECKS)
         return set(client.CASES) if hasattr(client, "CASES") else {client.CASE}
+    # Scheduled observations use the qualification workload but only the
+    # development supply. In particular they have no signed Windows oracle.
+    full = full_native and workload in {"qualification_standard", "release_smoke"}
     if hasattr(client, "applicable"):
         rows = client.applicable(target)
-        if target == "win-x64":
+        if target == "win-x64" and not full:
             return set(rows) - set(client.applicable("linux-x64"))
         return set(rows)
     if hasattr(client, "applicable_cases"):
         rows = client.applicable_cases(target)
-        if target == "win-x64":
+        if target == "win-x64" and not full:
             return {key for key, value in rows.items() if client.applicable_cases("linux-x64").get(key) != value}
         return set(rows)
     if hasattr(client, "cases_for"):
@@ -66,6 +69,8 @@ def planned_cases(cid, target, workload):
     if cid == "runtime.job_checkpoints":
         return {"16-c-" + name for name in client.MODES}
     if cid == "runtime.module_format_failures":
+        if full and target == "win-x64":
+            return set(client.CASES)
         return {name for name, case in client.CASES.items()
                 if (case.kind == client.CANONICAL_CLOSE) == (target == "win-x64")}
     if cid == "runtime.execution_limits" and workload not in {"qualification_standard", "release_smoke"}:
@@ -83,10 +88,10 @@ def planned_cases(cid, target, workload):
     return set(client.CASES if hasattr(client, "CASES") else client.MODES)
 
 
-def replay_statuses(raw, client):
+def replay_statuses(raw, client, *, full_native=True):
     cid = next(k for k, d in DRIVERS.items() if d is client)
     target = raw.get("target")
-    expected = planned_cases(cid, target, raw.get("workload_id"))
+    expected = planned_cases(cid, target, raw.get("workload_id"), full_native=full_native)
     cases = raw.get("cases", {})
     replay = raw.get("replay", {})
     scope = client.SCOPE if cid in SDK_CLIENTS else recipe(client).scope
@@ -350,9 +355,10 @@ def run(args, supply):
         invocation = (output, supply, loader, raw, handoff, originals)
         # Oracle extraction writes executables. Never extract into the sealed supply.
         cache = ROOT / ".cache/node-oracle" / args.target
-        names = planned_cases(args.contract, args.target, args.workload) if client else set()
+        full = bool(handoff.get("official_arm_loader"))
+        names = planned_cases(args.contract, args.target, args.workload, full_native=full) if client else set()
         dependencies = load_contracts()[args.contract].inputs
-        if "oracle" in dependencies and (args.target == "linux-x64" or handoff.get("official_arm_loader")):
+        if "oracle" in dependencies and (args.target == "linux-x64" or full):
             cache.mkdir(parents=True, exist_ok=True)
             archive = read_json(ORACLE_LOCK)["targets"][args.target]["archive"]
             for name in (archive, "SHASUMS256.txt", "SHASUMS256.txt.sig"):
@@ -396,7 +402,7 @@ def run(args, supply):
                               "runtime.event_listener_lifecycle", "process.child_host_isolation"}:
             client.run(*invocation, selected=names)
         elif args.contract == "process.warning_diagnostics":
-            client.run(*invocation, selected=names, oracle_cache=cache,
+            client.run(*invocation, selected=None if client.WARNING in names else names, oracle_cache=cache,
                        oracle_receipt=supply / "oracle/acquisition.json")
         elif args.contract in {"host.terminal", "host.readline_terminal", "sdk.commander_host"}:
             client.run(SimpleNamespace(oracle_cache=cache, npm_cache=supply / "npm",
@@ -404,7 +410,7 @@ def run(args, supply):
         else:
             client.run(*invocation)
         if raw.get("status") == "pass":
-            results = replay_statuses(raw, client)
+            results = replay_statuses(raw, client, full_native=full)
             if set(results) != names or set(results.values()) != {"pass"}:
                 raise ValueError("incomplete or nonpassing public replay")
             raw["executables"] = {host: identity(supply / spec.scope / "artifacts" / (host + ".com"))

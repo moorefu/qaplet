@@ -108,7 +108,8 @@ def _selected_contracts(paths: list[str], level: str, *, narrow=False) -> tuple[
         if level != "smoke":
             ids.append("sdk.cli_consumer")
         ids.extend(c.id for c in contracts.values() if {"public_c", "sdk_client"}.intersection(c.capabilities)
-                   and (level != "smoke" or ("linux-x64" in c.targets and not {"oracle", "npm"}.intersection(c.inputs))))
+                   and (level != "smoke" or (c.applicability("linux-x64") == "canonical"
+                                             and not {"oracle", "npm"}.intersection(c.inputs))))
         ids.extend(policies["release_required_contracts"])
     if level in {"qualification", "release"}:
         ids = [contract_id for contract_id in contracts if contract_id not in {"evidence.aggregation", "qualification.soak"}
@@ -119,6 +120,15 @@ def _selected_contracts(paths: list[str], level: str, *, narrow=False) -> tuple[
             raise ValueError("planner selected unknown contract: " + contract_id)
         selected.append(ContractSelection(contract_id, not contract_id.startswith("application."), "selected by semantic scope"))
     return tuple(selected)
+
+
+def needs_sdk_comparison(change, plan):
+    # Product sources are packaged too. Select build machinery changes separately.
+    return plan["verification_level"] == "release" or bool(set(change.get("changed_paths", ())) & {
+        "scripts/sdk.py", "scripts/sdk_link.py", "scripts/build_ape.py", "scripts/ape_helpers.py",
+        "scripts/native_toolchain.py", "scripts/nightly_toolchain.py", "scripts/quickjs_source.py",
+        "scripts/input_lock.py", "scripts/fetch_locked_toolchain.py", "toolchains/qaplet.lock.json",
+    })
 
 
 def qualification_reasons(change):
@@ -357,6 +367,7 @@ def main() -> int:
             if args.github_output:
                 with args.github_output.open("a", encoding="utf-8") as stream:
                     owner = feedback_owner(legacy, result)
+                    stream.write("compare_sdk=" + str(needs_sdk_comparison(legacy, result)).lower() + "\n")
                     stream.write("feedback_owner=" + owner + "\n")
                     if owner and os.getenv("GITHUB_STEP_SUMMARY"):
                         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:

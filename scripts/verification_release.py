@@ -13,7 +13,7 @@ from pathlib import Path
 
 from build_ape import BuildError
 from release_alpha import check_distribution
-from release_checksums import ORIGINALS, LIBRARIES, NOTICES, DOCUMENTS, verify_rehearsal
+from release_checksums import ORIGINALS, LIBRARIES, DOCUMENTS, notice_inputs, rehearsal_notes, verify_rehearsal
 from release_version import check_source
 from verification_lineage import ProducerManifest, _digest, build_lineage
 from verification_model import SCHEMA_VERSION
@@ -173,6 +173,7 @@ def candidate_documents(directory, artifacts, manifest, build, dependencies, fac
                    files={"compat/matrix.json": {"sha256": facts["matrix_sha256"]}},
                    inputs=inputs, libc=dependencies["runtime_libc"], patches=dependencies["quickjs"]["patches"])
     write_json(directory / "SOURCES.json", sources)
+    (directory / "RELEASE-NOTES.md").write_bytes(rehearsal_notes(source, version, facts["sdk_abi"]))
     write_json(directory / "provenance.json", dict(
         source=source, builder=build["ci"], recipe_sha256=build["sdk_recipe"]["sha256"],
         input_id=build["input_lock"]["input_id"], plan_id=manifest["plan_id"], gate_sha256=manifest["gate_sha256"],
@@ -180,12 +181,12 @@ def candidate_documents(directory, artifacts, manifest, build, dependencies, fac
         subject=manifest["files"], signed=False, publish_authorized=False))
     notices = [f"Qaplet {version}\n", dependencies["runtime_libc"]["licensing"] + "\n"]
     licenses = {}
-    for component, path in NOTICES.items():
-        raw = (artifacts / path).read_bytes()
+    for component, path, raw in notice_inputs(artifacts, source["commit"]):
         notices.extend((f"\n## {component}\n\n", raw.decode("utf-8"), "\n"))
         licenses[component] = dict(file=path, sha256=hashlib.sha256(raw).hexdigest())
     (directory / "THIRD-PARTY-NOTICES.txt").write_bytes("".join(notices).encode())
-    write_json(directory / "LICENSES.json", dict(notices=licenses, libc=dependencies["runtime_libc"]["licensing"]))
+    write_json(directory / "LICENSES.json", dict(notices=licenses, libc=dependencies["runtime_libc"]["licensing"],
+                                               redistribution_approved=False))
 
     def component(ref, name, digest, kind="library", revision=version, **properties):
         return {"bom-ref": ref, "type": kind, "name": name, "version": revision,
@@ -200,6 +201,9 @@ def candidate_documents(directory, artifacts, manifest, build, dependencies, fac
                       "file", **({"sdk_abi": abi} if role == "sdk_archive" else {})) for role, name in ORIGINALS]
     rows.extend(component(ref, path, identity(artifacts / path)["sha256"]) for ref, path in LIBRARIES.items())
     rows.append(component("quickjs", "QuickJS", engine["source_sha256"], revision=engine["commit"]))
+    helper = selection["ape_helpers"]
+    rows.append(component("ape-helpers", "APE helper inputs", helper["component_manifest_sha256"],
+                          "file", helper["commit"], digest_scope="component manifest"))
     for lib in dependencies["runtime_libc"]["archives"]:
         rows.append(component(lib["path"], "libcosmo", lib["sha256"], revision=compiler["release"]["tag"]))
     rows.append(component("node-path", "node-path", inputs["node-path"]["files"]["path.js"]["sha256"],
@@ -278,8 +282,10 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     # A failed attempt must not replace an earlier inventory or any selected input.
-    report = args.output / "assembly.json"
+    report = args.output.with_name(args.output.name + "-assembly.json")
     try:
+        if report.exists() or report.is_symlink():
+            raise FileExistsError(f"Existing assembly report: {report}")
         args.output.mkdir(parents=True, exist_ok=False)
     except OSError as error:
         print(json.dumps(dict(status="fail", reason=str(error))))
@@ -292,14 +298,15 @@ def main() -> int:
         plan = parse_evidence_json(args.plan.read_bytes())
         gate = parse_evidence_json(args.plan.with_name("gate.json").read_bytes())
         manifest = assemble(plan, gate, args, run, selected)
-        result = dict(status="pass", artifact_kind=manifest["artifact_kind"], release_ready=False,
+        result = dict(status="pass", artifact_kind=manifest["artifact_kind"], release_ready=False, publish_authorized=False,
+                      checksums_sha256=identity(args.output / "SHA256SUMS")["sha256"],
                       manifest_sha256=manifest["manifest_sha256"])
-        report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        write_json(report, result, exclusive=True)
         print(json.dumps(result))
         return 0
     except (BuildError, OSError, ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile) as error:
         result = {"status": "fail", "reason": str(error)}
-        report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        write_json(report, result, exclusive=True)
         print(json.dumps(result))
         return 1
 

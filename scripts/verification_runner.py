@@ -185,7 +185,7 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
     }
 
 
-def report_status(value, returncode, contract_id):
+def report_status(value, returncode, contract_id, *, full_native=True):
     if not isinstance(value, dict):
         return "fail", "executor report is not an object", {}
     raw = str(value.get("status", "not_run"))
@@ -202,7 +202,7 @@ def report_status(value, returncode, contract_id):
             if not value.get("replay"):
                 return "fail", "missing public replay", {}
             try:
-                cases = replay_statuses(value, DRIVERS[contract_id])
+                cases = replay_statuses(value, DRIVERS[contract_id], full_native=full_native)
             except (TypeError, AttributeError, KeyError, ValueError):
                 return "fail", "invalid public C replay", {}
             if not cases or any(outcome != "pass" for outcome in cases.values()):
@@ -261,7 +261,8 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
             (results_dir / "_executions" / (contract_id.replace(".", "_") + ".json")).write_bytes(raw)
         lineage["raw_report"] = dict(path=report.relative_to(results_dir).as_posix(),
                                      sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw))
-        status, reason, cases = report_status(parse_evidence_json(raw), completed.returncode, contract_id)
+        status, reason, cases = report_status(parse_evidence_json(raw), completed.returncode, contract_id,
+                                               full_native=context["full_native"])
     except (OSError, ValueError, TypeError) as error:
         status, reason, cases = "fail", "executor report missing or invalid: " + str(error), {}
     if public_c and not cases and status == "pass":

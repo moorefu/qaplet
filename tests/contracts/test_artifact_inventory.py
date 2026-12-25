@@ -55,6 +55,16 @@ class ArtifactInventory(unittest.TestCase):
             result = build_report(left / "manifest.json", right / "manifest.json", left, right)
             self.assertEqual(result["blocking_files"], ["qaplet-sdk.zip"])
 
+    def test_double_sdk_build_scope(self):
+        from verification_plan import needs_sdk_comparison
+        for path, expected in (("scripts/sdk.py", True), ("scripts/sdk_link.py", True),
+                               ("toolchains/qaplet.lock.json", True), ("scripts/native_toolchain.py", True),
+                               ("src/node_events.js", False), ("src/runtime.c", False), ("docs/development.md", False)):
+            with self.subTest(path=path):
+                change = {"changed_paths": [path]}
+                self.assertEqual(needs_sdk_comparison(change, {"verification_level": "smoke"}), expected)
+                self.assertTrue(needs_sdk_comparison(change, {"verification_level": "release"}))
+
     def test_layout_copies_only_known_target_directories(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -115,7 +115,7 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             digest = input_digest_for(contract.id, target, contract.compatibility, lineage["consumed_inputs"])
             if receipt["input_digest"] != digest:
                 return "input digest differs from consumed inputs"
-            status, _, cases = report_status(raw, 0, contract.id)
+            status, _, cases = report_status(raw, 0, contract.id, full_native="guest_payload" in plan["artifacts"])
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"
             if contract.id == "planner.plan_generation" and plan["source"].get("run_id") and raw != matrix(plan):

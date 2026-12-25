@@ -18,12 +18,48 @@ NOTICES = {"Qaplet": "sdk/LICENSE", "QuickJS": "sdk/QUICKJS-LICENSE",
            "cjs-module-lexer": "sdk/CJS-MODULE-LEXER-LICENSE", "Node path": "sdk/NODE-PATH-LICENSE",
            "URL and Unicode": "sdk/NODE-URL-NOTICES.txt", "APE": "ape-helper-notices/LICENSE",
            "HACL": "ape-helper-notices/HACL-LICENSE.txt"}
-DOCUMENTS = ("SOURCES.json", "SBOM.json", "THIRD-PARTY-NOTICES.txt", "LICENSES.json", "provenance.json")
+DOCUMENTS = ("SOURCES.json", "SBOM.json", "THIRD-PARTY-NOTICES.txt", "LICENSES.json", "provenance.json",
+             "RELEASE-NOTES.md")
+
+# Retain the original file headers and terms as references. Their inclusion cannot
+# establish which prebuilt libc objects correspond to which upstream sources.
+REFERENCES = ("Acorn", "Node-path", "QuickJS-headers", "APE-headers", "Cosmopolitan-notices", "Apache-2.0",
+              "Sun-math-reference", "demangle-BSD2", "qsort-BSD3", "atan2-Sun-FreeBSD",
+              "LICENSE.freebsd", "LICENSE.chromium", "zlib-LICENSE")
+
+
+def notice_inputs(artifacts, commit):
+    from release_version import ROOT
+    from workflow_support import git_read
+    for component, path in NOTICES.items():
+        yield component, path, (artifacts / path).read_bytes()
+    for name in REFERENCES:
+        path = f"docs/releases/v0.1.0-alpha.1/licenses/{name}.txt"
+        yield "Reference " + name, path, git_read(ROOT, "show", commit + ":" + path)
+
+
+def rehearsal_notes(source, version, abi):
+    return (f"# Qaplet v{version} · Embed SDK rehearsal\n\n"
+            f"Commit `{source['commit']}`, qualification {source['run_id']} attempt {source['attempt']}. "
+            "Internal verification only. Publication and redistribution review remain pending.\n\n"
+            f"Expect `qaplet {version} (Embed SDK ABI {abi})` from `qaplet.com --version`. "
+            "The default SDK ZIP includes x86_64 and AArch64 static libraries. "
+            "Keep the Linux ARM64 loader ape-aarch64.elf with the original files. "
+            "Installer is disabled. The application kit and Onedir examples require separate validation.\n\n"
+            "Compare SHA256SUMS with its independently retained digest before checking the ten files. "
+            "The provenance is unsigned. Keep LICENSES.json, THIRD-PARTY-NOTICES.txt, SOURCES.json and "
+            "SBOM.json together. Exact prebuilt libc and zlib source correspondence remains unproven. "
+            "For rollback restore the previous complete kit.\n").encode()
 
 
 def verify_rehearsal(directory, supplier, gate, selected, supply_sha):
     """Read back the on-disk inventory against the three original files and public ABI."""
-    from release_version import check_sbom, check_source
+    from release_version import ROOT, check_sbom, check_source
+    from verification_model import SCHEMA_VERSION
+    require({p.name for p in directory.iterdir()} == {name for _, name in ORIGINALS}
+            | set(DOCUMENTS) | {"manifest.json", "SHA256SUMS"}, "Unexpected candidate inventory")
+    for path in directory.iterdir():
+        selected_file(str(path), Path.cwd())
     raw = (directory / "manifest.json").read_bytes()
     record = parse_evidence_json(raw)
     if record["manifest_sha256"] != input_lock.sha(json.dumps(
@@ -31,7 +67,11 @@ def verify_rehearsal(directory, supplier, gate, selected, supply_sha):
             sort_keys=True, separators=(",", ":")).encode()):
         raise ValueError("Rehearsal inventory digest differs")
     package = parse_evidence_json((supplier / "artifacts/sdk/manifest.json").read_bytes())
-    require(record["artifact_kind"] == "rehearsal" and record["profile"] == "embed-sdk" and record["release_ready"] is False
+    require(set(record) == {"schema_version", "artifact_kind", "profile", "release_ready", "publish_authorized",
+                            "plan_id", "source", "originals", "gate_sha256", "supply_sha256", "version",
+                            "sdk_abi", "documents", "files", "manifest_sha256"}
+            and record["schema_version"] == SCHEMA_VERSION
+            and record["artifact_kind"] == "rehearsal" and record["profile"] == "embed-sdk" and record["release_ready"] is False
             and record["source"] == gate["source"] and record["originals"] == selected
             and record["plan_id"] == gate["plan_id"] and record["supply_sha256"] == supply_sha
             and record["gate_sha256"] == input_lock.sha(json.dumps(gate, sort_keys=True, separators=(",", ":")).encode())
@@ -39,8 +79,8 @@ def verify_rehearsal(directory, supplier, gate, selected, supply_sha):
             and type(record["sdk_abi"]) is int and record["sdk_abi"] == package["abi_version"] == sdk.RUNTIME_METADATA["abi_version"]
             and record["publish_authorized"] is False and set(record["documents"]) == set(DOCUMENTS)
             and set(record["files"]) == {name for _, name in ORIGINALS}, "Wrong rehearsal identity or ABI")
-    require({p.name for p in directory.iterdir()} - {"assembly.json"} ==
-            set(record["files"]) | set(DOCUMENTS) | {"manifest.json", "SHA256SUMS"}, "Unexpected candidate inventory")
+    require((directory / "RELEASE-NOTES.md").read_bytes() ==
+            rehearsal_notes(gate["source"], package["version"], package["abi_version"]), "Incorrect release notes")
     lines = []
     for _, name in ORIGINALS:
         actual = checked_identity(supplier / "artifacts" / name, record["files"][name])
@@ -62,18 +102,26 @@ def verify_rehearsal(directory, supplier, gate, selected, supply_sha):
         digest = record["files"][name]["sha256"] if name in record["files"] else identity(supplier / "artifacts" / name)["sha256"]
         require(item["name"] == name and item["hashes"] == [{"alg": "SHA-256", "content": digest}],
                 "SBOM differs from " + name)
+    lock = (ROOT / "toolchains/qaplet.lock.json").read_bytes()
+    require(input_lock.sha(lock) == gate["source"]["inputs"] and
+            sources["selection"] == parse_evidence_json(lock)["selection"], "Wrong source selection")
+    require(sources["inputs"] == {name: parse_evidence_json((ROOT / "third_party" / name / "source.lock.json").read_bytes())
+                                  for name in ("node-url", "node-path", "cjs-module-lexer")}, "Wrong source inventory")
+    build = parse_evidence_json((supplier / "build.json").read_bytes())
     provenance = parse_evidence_json((directory / "provenance.json").read_bytes())
     require(sources["source"] == provenance["source"] == gate["source"] and provenance["qualification"] == selected
             and provenance["subject"] == record["files"] and provenance["signed"] is False
+            and provenance["builder"] == build["ci"]
             and provenance["publish_authorized"] is False and provenance["input_id"] == package["input_id"]
             and provenance["recipe_sha256"] == package["sdk_recipe_id"]
             and all(provenance[key] == record[key] for key in ("plan_id", "gate_sha256", "supply_sha256")),
             "Candidate provenance mismatch")
     licenses = parse_evidence_json((directory / "LICENSES.json").read_bytes())
     notices = (directory / "THIRD-PARTY-NOTICES.txt").read_bytes()
-    for component, path in NOTICES.items():
-        original = (supplier / "artifacts" / path).read_bytes()
-        require(original and original in notices and licenses["notices"][component] ==
+    require(licenses["redistribution_approved"] is False and licenses["libc"] == sources["libc"]["licensing"]
+            and len(licenses["notices"]) == len(NOTICES) + len(REFERENCES), "Wrong license inventory")
+    for component, path, original in notice_inputs(supplier / "artifacts", gate["source"]["commit"]):
+        require(original.strip() and original in notices and licenses["notices"][component] ==
                 dict(file=path, sha256=input_lock.sha(original)), "Wrong license or attribution: " + component)
 
 
