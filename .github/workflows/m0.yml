@@ -10,12 +10,9 @@
           "required": true,
           "default": "cross",
           "options": [
-            "fast",
             "cross",
             "full",
             "functional-full",
-            "integration",
-            "development-full",
             "qualification"
           ]
         }
@@ -31,7 +28,6 @@
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 5,
       "outputs": {
-        "feedback_run": "${{ steps.plan.outputs.feedback_run }}",
         "plan_id": "${{ steps.plan.outputs.plan_id }}",
         "tier": "${{ steps.plan.outputs.tier }}",
         "run_cross": "${{ steps.plan.outputs.run_cross }}",
@@ -40,7 +36,6 @@
         "write_cache": "${{ steps.plan.outputs.write_cache }}",
         "native_matrix": "${{ steps.plan.outputs.native_matrix }}",
         "cache_key": "${{ steps.plan.outputs.cache_key }}",
-        "run_fast": "${{ steps.plan.outputs.run_fast }}",
         "workflow_scope": "${{ steps.plan.outputs.workflow_scope }}",
         "m3_mode": "${{ steps.plan.outputs.m3_mode }}",
         "scope": "${{ steps.plan.outputs.scope }}",
@@ -66,7 +61,6 @@
           "name": "Select shared tier and report capability states",
           "env": {
             "CI_VALIDATE_DOCS": "true",
-            "GITHUB_TOKEN": "${{ github.token }}",
             "CI_EVENT_NAME": "${{ github.event_name }}",
             "CI_REF": "${{ github.ref }}"
           },
@@ -74,7 +68,7 @@
         },
         {
           "name": "Validate repository inputs and generators",
-          "if": "${{ !steps.plan.outputs.feedback_run && (steps.plan.outputs.foundation == 'true' || steps.plan.outputs.workflow_tools == 'true' || steps.plan.outputs.run_cross == 'true') }}",
+          "if": "${{ (steps.plan.outputs.foundation == 'true' || steps.plan.outputs.workflow_tools == 'true' || steps.plan.outputs.run_cross == 'true') }}",
           "run": "python scripts/dev.py preflight --report out/tier/preflight.json"
         },
         {
@@ -255,7 +249,7 @@
         }
       ],
       "needs": "tier-plan",
-      "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}"
+      "if": "${{ needs.tier-plan.outputs.run_cross == 'true' }}"
     },
     "native-startup": {
       "needs": [
@@ -436,7 +430,7 @@
           }
         }
       ],
-      "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}"
+      "if": "${{ needs.tier-plan.outputs.run_cross == 'true' }}"
     },
     "page-plan": {
       "needs": [
@@ -444,7 +438,7 @@
         "portable-build",
         "native-startup"
       ],
-      "if": "${{ always() && (needs.tier-plan.outputs.run_full == 'true' || needs.tier-plan.outputs.validation_profile == 'full') && needs.portable-build.result == 'success' }}",
+      "if": "${{ always() && needs.tier-plan.outputs.run_full == 'true' && needs.portable-build.result == 'success' }}",
       "runs-on": "ubuntu-22.04",
       "timeout-minutes": 5,
       "outputs": {
@@ -496,7 +490,7 @@
         "portable-build",
         "page-plan"
       ],
-      "if": "${{ always() && (needs.tier-plan.outputs.run_full == 'true' || needs.tier-plan.outputs.validation_profile == 'full') && needs.portable-build.result == 'success' && needs.page-plan.outputs.needs_guest == 'true' }}",
+      "if": "${{ always() && needs.tier-plan.outputs.run_full == 'true' && needs.portable-build.result == 'success' && needs.page-plan.outputs.needs_guest == 'true' }}",
       "runs-on": "ubuntu-22.04",
       "timeout-minutes": "${{ matrix.page_size == 65536 && 60 || 35 }}",
       "strategy": {
@@ -621,11 +615,6 @@
           "name": "Execute actual SDK contracts on the missing locked 64K kernel",
           "if": "${{ !cancelled() && matrix.page_size == 65536 && needs.tier-plan.outputs.validation_profile == 'qualification' }}",
           "run": "python scripts/arm64_guest.py run --sdk-64k --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --timeout 2400 --command-timeout 60 --report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json"
-        },
-        {
-          "name": "Run the selected development SDK sample on 64 KiB",
-          "if": "${{ !cancelled() && matrix.page_size == 65536 && needs.tier-plan.outputs.validation_profile == 'full' }}",
-          "run": "python scripts/arm64_guest.py run --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --timeout 600 --command-timeout 30 --report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json"
         },
         {
           "name": "Independently verify the SDK 64K serial semantics and byte identities",
@@ -870,93 +859,6 @@
         }
       ]
     },
-    "fast": {
-      "name": "Fast / Linux x64 runtime",
-      "needs": "tier-plan",
-      "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_fast == 'true' }}",
-      "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 10,
-      "steps": [
-        {
-          "uses": "actions/checkout@v7",
-          "with": {
-            "persist-credentials": false
-          }
-        },
-        {
-          "uses": "actions/setup-python@v7",
-          "with": {
-            "python-version": "3.13"
-          }
-        },
-        {
-          "name": "Verify same-SHA successful originals before acquisition or execution",
-          "id": "reuse",
-          "env": {
-            "GITHUB_TOKEN": "${{ github.token }}"
-          },
-          "run": "python scripts/local_check.py --profile all --reuse-only --reuse-actions --output-dir out/fast --report out/fast/reuse-check.json --github-output \"$GITHUB_OUTPUT\""
-        },
-        {
-          "name": "Restore immutable inputs (verification remains mandatory)",
-          "id": "cache",
-          "uses": "actions/cache/restore@v4",
-          "with": {
-            "path": ".cache/downloads/cosmocc.zip\n.cache/quickjs\n.cache/toolchains/cosmocc\n.cache/sources/ape-loader\n.cache/tools/zig/0.15.2",
-            "key": "${{ needs.tier-plan.outputs.cache_key }}"
-          },
-          "if": "${{ steps.reuse.outputs.reused != 'true' }}"
-        },
-        {
-          "name": "Explicitly acquire exact locked upstream artifact",
-          "env": {
-            "GH_TOKEN": "${{ github.token }}"
-          },
-          "run": "python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/m0/acquisition.json",
-          "if": "${{ steps.reuse.outputs.reused != 'true' }}"
-        },
-        {
-          "name": "Populate locked input caches explicitly",
-          "run": "make quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/m0/inputs",
-          "if": "${{ steps.reuse.outputs.reused != 'true' }}"
-        },
-        {
-          "name": "Explicitly acquire locked loader and packer sources",
-          "run": "python scripts/ape_helpers.py fetch --report out/m0/inputs/ape-helpers.json",
-          "if": "${{ steps.reuse.outputs.reused != 'true' }}"
-        },
-        {
-          "name": "Explicitly acquire locked Ubuntu helper compiler",
-          "run": "python scripts/startup_loaders.py fetch --report out/m0/inputs/startup-loaders.json",
-          "if": "${{ steps.reuse.outputs.reused != 'true' }}"
-        },
-        {
-          "name": "Compile and execute current Runtime/ESM/Promise/SDK smoke",
-          "run": "python scripts/local_check.py --profile all --output-dir out/fast --report out/fast/check.json",
-          "if": "${{ steps.reuse.outputs.reused != 'true' }}"
-        },
-        {
-          "name": "Save only verified trusted default-branch inputs",
-          "if": "${{ steps.reuse.outputs.reused != 'true' && success() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.tier-plan.outputs.write_cache == 'true' }}",
-          "uses": "actions/cache/save@v4",
-          "with": {
-            "path": ".cache/downloads/cosmocc.zip\n.cache/quickjs\n.cache/toolchains/cosmocc\n.cache/sources/ape-loader\n.cache/tools/zig/0.15.2",
-            "key": "${{ needs.tier-plan.outputs.cache_key }}"
-          }
-        },
-        {
-          "name": "Retain actual Fast evidence including failures",
-          "if": "${{ always() }}",
-          "uses": "actions/upload-artifact@v7",
-          "with": {
-            "name": "qaplet-fast-${{ github.sha }}",
-            "path": "out/fast/\nout/m0/\n.cache/build/local-check/\n!.cache/build/local-check/**/objects/**",
-            "if-no-files-found": "error",
-            "include-hidden-files": true
-          }
-        }
-      ]
-    },
     "offline-rebuild": {
       "name": "Full / disconnected rebuild and supplier refusals",
       "needs": [
@@ -1037,7 +939,7 @@
     },
     "m3": {
       "needs": "tier-plan",
-      "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.m3_mode != 'none' }}",
+      "if": "${{ needs.tier-plan.outputs.m3_mode != 'none' }}",
       "uses": "./.github/workflows/m3-acceptance.yml"
     },
     "build": {
@@ -1045,7 +947,6 @@
       "needs": [
         "m3",
         "tier-plan",
-        "fast",
         "portable-build",
         "native-startup",
         "page-plan",
@@ -1077,7 +978,6 @@
         {
           "name": "Propagate every selected product result",
           "env": {
-            "GITHUB_TOKEN": "${{ github.token }}",
             "CI_JOB_RESULTS": "${{ toJSON(needs) }}"
           },
           "run": "python scripts/ci_tiers.py gate --report out/required-gate/result.json"
@@ -1103,7 +1003,6 @@
         "arm64-page-gaps",
         "startup-matrix",
         "full-core",
-        "fast",
         "offline-rebuild",
         "portable-build",
         "build"
@@ -1152,7 +1051,7 @@
     "foundation": {
       "uses": "./.github/workflows/foundation.yml",
       "needs": "tier-plan",
-      "if": "${{ !needs.tier-plan.outputs.feedback_run && (fromJSON(needs.tier-plan.outputs.workflow_scope).foundation || (fromJSON(needs.tier-plan.outputs.workflow_scope).workflow_tools && needs.tier-plan.outputs.run_cross != 'true')) }}",
+      "if": "${{ (fromJSON(needs.tier-plan.outputs.workflow_scope).foundation || (fromJSON(needs.tier-plan.outputs.workflow_scope).workflow_tools && needs.tier-plan.outputs.run_cross != 'true')) }}",
       "with": {
         "portable": "${{ needs.tier-plan.outputs.run_cross == 'true' }}"
       }
@@ -1160,12 +1059,12 @@
     "svc-job": {
       "uses": "./.github/workflows/svc-job.yml",
       "needs": "tier-plan",
-      "if": "${{ !needs.tier-plan.outputs.feedback_run && fromJSON(needs.tier-plan.outputs.workflow_scope).svc_job }}"
+      "if": "${{ fromJSON(needs.tier-plan.outputs.workflow_scope).svc_job }}"
     },
     "svc-scm": {
       "uses": "./.github/workflows/svc-scm.yml",
       "needs": "tier-plan",
-      "if": "${{ !needs.tier-plan.outputs.feedback_run && fromJSON(needs.tier-plan.outputs.workflow_scope).svc_scm }}"
+      "if": "${{ fromJSON(needs.tier-plan.outputs.workflow_scope).svc_scm }}"
     }
   }
 }

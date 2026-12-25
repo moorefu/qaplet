@@ -86,27 +86,6 @@ class Incremental(unittest.TestCase):
                 if job != "ci-efficiency":
                     self.assertNotIn("concurrency", definition, (name, job))
 
-    def test_docs_gate_requires_planner_and_unexecuted_product_jobs(self):
-        self.select("push")
-        os.environ.update(GITHUB_EVENT_NAME="push", GITHUB_ACTIONS="true", GITHUB_SHA=self.head,
-                          GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
-                          GITHUB_REF=self.args.ref, GITHUB_EVENT_PATH=str(self.args.event_json), GITHUB_REPOSITORY="owner/project")
-        plan = self.select("push")
-        jobs = {name: {"result": "skipped"} for name in ("fast", "portable-build", "native-startup",
-                "page-plan", "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild", "svc-scm", "svc-job", "foundation")}
-        outputs = {key: ci.output_value(plan[key]) for key in ci.TIER_OUTPUTS}
-        jobs["tier-plan"] = {"result": "success", "outputs": outputs}
-        jobs["m3"] = {"result": "skipped"}
-        os.environ["CI_JOB_RESULTS"] = json.dumps(jobs)
-        gate = ci.required_gate(self.args)
-        self.assertEqual(gate["product_scope"], "not_applicable")
-        self.assertFalse(gate["evidence_verified"])
-        for name, outcome in (("fast", "success"), ("fast", "failure"), ("tier-plan", "failure"),
-                              ("m3", "cancelled"), ("m3", "success")):
-            os.environ["CI_JOB_RESULTS"] = json.dumps(dict(jobs, **{name: dict(jobs[name], result=outcome)}))
-            with self.assertRaises(ValueError):
-                ci.required_gate(self.args)
-
     def test_pr14_and_first_push(self):
         for event in ("push", "pull_request"):
             result = self.select(event)
@@ -236,7 +215,7 @@ class Incremental(unittest.TestCase):
         self.assertTrue(self.select()["run_full"])
 
     def test_planner_and_gate_edits_cannot_exempt_themselves(self):
-        for path in ("scripts/ci_tiers.py", "scripts/ci_targeted.py", ".github/workflows/m3-acceptance.yml", "scripts/m3_ci.py"):
+        for path in ("scripts/ci_tiers.py", "scripts/verification_evidence.py", ".github/workflows/m3-acceptance.yml", "scripts/m3_ci.py"):
             self.save(path, "old")
             self.base = self.commit()
             self.save(path, "new")
@@ -246,7 +225,7 @@ class Incremental(unittest.TestCase):
             with patch.object(ci, "git_read", return_value=raw), self.assertRaises(ValueError):
                 ci.raw_changes(self.base, self.head)
 
-    def test_push_delegation_requires_current_pr_and_gate_recheck(self):
+    def test_push_delegation_requires_current_pr_and_covered_changes(self):
         self.save("src/cli.c", "code")
         self.head = self.commit()
         os.environ.update(GITHUB_EVENT_NAME="push", GITHUB_ACTIONS="true", GITHUB_SHA=self.head,
@@ -256,49 +235,26 @@ class Incremental(unittest.TestCase):
         plan = self.select("push")
         repo = {"full_name": "owner/project", "id": 42}
         pr = {"head": dict(repo=repo, sha=self.head, ref="topic"), "base": dict(repo=repo, sha=self.base, ref="main")}
-        run = dict(id=17, event="pull_request", path=".github/workflows/m0.yml", head_sha=self.head,
+        run = dict(id=17, event="pull_request", path=".github/workflows/ci.yml", head_sha=self.head,
                    head_branch="topic", repository=repo, head_repository=repo, status="in_progress",
                    conclusion=None, pull_requests=[pr])
+        def owner(request):
+            return ci.push_feedback_owner(request, workflow="ci.yml", covers=lambda pr:
+                                          set(request["changed_paths"]) <= set(pr["changed_paths"]))
+
         with patch("ci_evidence.actions_metadata") as metadata:
             for change in ({"event": "push"}, {"head_sha": self.base}, {"head_branch": "wrong"},
                            {"head_repository": {"full_name": "fork/project"}}, {"pull_requests": []},
                            {"conclusion": "cancelled"}, {"path": "other"}):
                 metadata.return_value = json.dumps({"workflow_runs": [dict(run, **change)]})
-                self.assertEqual(ci.push_feedback_owner(plan), "")
+                self.assertEqual(owner(plan), "")
             from http.client import IncompleteRead
             for error in (TimeoutError(), IncompleteRead(b"partial")):
                 metadata.side_effect = error
-                self.assertEqual(ci.push_feedback_owner(plan), "")
-            self.assertEqual(ci.push_feedback_owner(dict(plan, deleted_paths=["README.zh-CN.md"])), "")
+                self.assertEqual(owner(plan), "")
             metadata.side_effect = None
             metadata.return_value = json.dumps({"workflow_runs": [run]})
-            self.assertEqual(ci.push_feedback_owner(plan), "17")
-            # A policy reversion can leave the roadmap in the cumulative PR as prose only.
-            self.assertEqual(ci.push_feedback_owner(dict(plan, sensitive_paths=[ci.ROADMAP])), "")
-            self.assertEqual(ci.push_feedback_owner(dict(plan, admission_tier="full")), "")
-            self.assertEqual(ci.push_feedback_owner(dict(plan, sensitive_paths=["src/other.c"])), "")
-            self.assertEqual(ci.push_feedback_owner(dict(plan, event="pull_request")), "")
-            self.assertEqual(ci.push_feedback_owner(dict(plan, ref="refs/heads/main")), "")
-            jobs = {name: {"result": "skipped"} for name in ("m3", "fast", "portable-build", "native-startup",
-                    "page-plan", "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild", "svc-scm", "svc-job", "foundation")}
-            outputs = {key: ci.output_value(plan[key]) for key in ci.TIER_OUTPUTS}
-            jobs["tier-plan"] = {"result": "success", "outputs": dict(outputs, feedback_run="17")}
-            os.environ["CI_JOB_RESULTS"] = json.dumps(jobs)
-            metadata.return_value = json.dumps(run)
-            gate = ci.required_gate(self.args)
-            self.assertEqual(gate["admission_status"], "pending_required")
-            self.assertEqual(gate["selected_jobs"], [])
-            self.assertFalse(gate["release_ready"] or gate["evidence_verified"])
-            for change in ({"id": 18}, {"conclusion": "failure"}, {"head_sha": self.base}):
-                metadata.return_value = json.dumps(dict(run, **change))
-                with self.assertRaises(ValueError):
-                    ci.required_gate(self.args)
-            metadata.side_effect = IncompleteRead(b"partial")
-            with self.assertRaises(ValueError):
-                ci.required_gate(self.args)
-            metadata.side_effect = None
-            metadata.return_value = json.dumps(run)
-            jobs["fast"]["result"] = "failure"
-            os.environ["CI_JOB_RESULTS"] = json.dumps(jobs)
-            with self.assertRaises(ValueError):
-                ci.required_gate(self.args)
+            self.assertEqual(owner(plan), "17")
+            self.assertEqual(owner(dict(plan, changed_paths=["src/other.c"])), "")
+            self.assertEqual(owner(dict(plan, event="pull_request")), "")
+            self.assertEqual(owner(dict(plan, ref="refs/heads/main")), "")

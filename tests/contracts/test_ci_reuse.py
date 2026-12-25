@@ -250,36 +250,6 @@ class StartupReuseContract(unittest.TestCase):
                     server.shutdown()
                     server.server_close()
 
-    def test_fast_workflow_checks_originals_before_any_input_acquisition_and_guards_fallback(self):
-        workflow = json.loads((ROOT / '.github/workflows/m0.yml').read_text(encoding='utf-8'))
-        steps = workflow['jobs']['fast']['steps']
-        reuse_step = next((step for step in steps if step.get('id') == 'reuse'), None)
-        self.assertIsNotNone(reuse_step)
-        self.assertIn('--reuse-only --reuse-actions', reuse_step['run'])
-        self.assertNotIn('if', reuse_step)
-        first_acquire = next(i for i, step in enumerate(steps) if 'fetch_locked_toolchain' in step.get('run', ''))
-        self.assertLess(steps.index(reuse_step), first_acquire)
-        for step in steps:
-            if 'run' in step and step != reuse_step:
-                self.assertEqual(step.get('if'), "${{ steps.reuse.outputs.reused != 'true' }}")
-        # The public workflow checker must reject a forged shortcut or missing
-        # verifier; cache-hit itself is never authorization to skip execution.
-        with tempfile.TemporaryDirectory() as temp:
-            work = Path(temp)
-            for mode in ('missing-verifier', 'unconditional-skip', 'manual-cancel'):
-                value = json.loads(json.dumps(workflow))
-                if mode == 'missing-verifier':
-                    value['jobs']['fast']['steps'] = [step for step in value['jobs']['fast']['steps'] if step.get('id') != 'reuse']
-                if mode == 'unconditional-skip':
-                    next(step for step in value['jobs']['fast']['steps'] if 'local_check.py --profile all --output' in step.get('run', ''))['if'] = '${{ false }}'
-                if mode == 'manual-cancel':
-                    value['jobs']['fast']['concurrency'] = {'group': '${{ github.ref }}', 'cancel-in-progress': True}
-                path = work / (mode + '.json')
-                local.write_json(path, value)
-                result = subprocess.run([sys.executable, str(ROOT / 'scripts/build_ape.py'), 'check-ci', '--workflow', str(path),
-                    '--report', str(work / (mode + '-result.json'))], capture_output=True, text=True, timeout=30)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-
     def test_startup_accepts_matching_original_and_falls_back_on_each_refusal(self):
         for mode in ('valid', 'stale', 'sha', 'recipe', 'contract', 'missing-report', 'bad-bytes'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
