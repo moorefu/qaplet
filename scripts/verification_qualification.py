@@ -135,12 +135,16 @@ def check_core(plan, root, jobs):
                 tuple(plan["source"][key] for key in ("run_id", "attempt", "commit")), "Wrong Core origin")
 
 
+SUPPLEMENTS = (
+    ("qualification.offline_rebuild", "linux-x64", ("offline-rebuild",), check_core),
+    ("qualification.page_coverage", "linux-arm64", ("arm-startup", "page-gaps"), check_pages),
+    ("qualification.guest", "linux-arm64", ("guest", "guest-readback"), check_guest),
+    ("qualification.windows_trial", "win-x64", ("windows-trial",), check_windows),
+)
+
+
 def readback(plan, root, jobs):
-    for cid, target, prerequisites, verify in (
-            ("qualification.offline_rebuild", "linux-x64", ("offline-rebuild",), check_core),
-            ("qualification.page_coverage", "linux-arm64", ("arm-startup", "page-gaps"), check_pages),
-            ("qualification.guest", "linux-arm64", ("guest", "guest-readback"), check_guest),
-            ("qualification.windows_trial", "win-x64", ("windows-trial",), check_windows)):
+    for cid, target, prerequisites, verify in SUPPLEMENTS:
         try:
             for job in prerequisites:
                 require(jobs[job]["result"] == "success", job + " did not pass")

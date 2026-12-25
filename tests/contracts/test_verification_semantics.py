@@ -110,6 +110,25 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertEqual(result["status"], "pass")
         self.assertEqual(result["conclusion"], "no_product_execution_selected")
 
+    def test_rehearsal_requires_the_complete_single_attempt(self):
+        from verification_qualification import SUPPLEMENTS
+        from verification_release import check_qualification
+        plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification",
+                                   run_context=dict(GITHUB_REPOSITORY="moorefu/qaplet", GITHUB_RUN_ID="42",
+                                                    GITHUB_RUN_ATTEMPT="2", tree="b"*40), commit="a"*40))
+        pairs = [(cid, row["target"]) for row in matrix(plan)["include"] for cid in row["contracts"]]
+        pairs.extend((cid, target) for cid, target, *_ in SUPPLEMENTS)
+        decisions = [dict(contract_id=cid, target=t, status="pass", required=not cid.startswith("application."))
+                     for cid, t in pairs]
+        required = [r for r in decisions if r["required"]]
+        gate = dict(status="pass", gate_scope="qualification", plan_id=plan["plan_id"], source=plan["source"],
+                    required=required, required_pass=len(required), decisions=decisions,
+                    required_failures=[], release_failures=[])
+        check_qualification(plan, gate, "a"*40, "42", "2")
+        for attempt, rows in (("1", decisions), ("2", decisions[:-1]), ("2", decisions[:-1] + decisions[:1])):
+            with self.subTest(attempt=attempt, last=rows[-1]), self.assertRaises(ValueError):
+                check_qualification(plan, dict(gate, decisions=rows), "a"*40, "42", attempt)
+
     def test_qualification_plan_expands_only_by_catalog(self):
         plan = build_semantic_plan(self.legacy("full", ["include/qaplet.h"], event="schedule", ref="refs/heads/main"))
         self.assertEqual(plan["delivery_intent"], "qualification")
