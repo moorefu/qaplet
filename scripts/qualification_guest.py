@@ -232,13 +232,15 @@ def execute(root, staged, cache, support, output, *, development_profile=None, t
         with timed(timings, "run/" + name):
             return run_guest(root, cache, manifests[name], development_profile)
 
-    # Earlier serial boots populate the verified kernel cache. The paired boots
-    # use distinct lane directories, UUID initramfs builds and RAM-only guests.
-    paired = ("platform-product", "platform-oracle") if parallel else ()
-    completed = {name: launch(name) for name in manifests if name not in paired}
-    if paired:
+    if parallel:
+        # One short boot populates the shared kernel cache. Each later boot
+        # owns its initramfs, journal and output directory, including endurance.
+        completed = {"mixed-c": launch("mixed-c")}
+        remaining = [name for name in manifests if name not in completed]
         with ThreadPoolExecutor(max_workers=2) as pool:
-            completed.update(zip(paired, pool.map(launch, paired), strict=True))
+            completed.update(zip(remaining, pool.map(launch, remaining), strict=True))
+    else:
+        completed = {name: launch(name) for name in manifests}
     require(len({key for key, _ in completed.values()}) == len(manifests), "Duplicate guest report ID")
     results = {name: result for name, (_, result) in completed.items()}
 
@@ -254,7 +256,7 @@ def execute(root, staged, cache, support, output, *, development_profile=None, t
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run the nine offline M3 ARM64 64 KiB guests on Ubuntu")
+    parser = argparse.ArgumentParser(description="Run the nine offline ARM64 64 KiB guests on Ubuntu")
     for name in ("root", "staged", "cache", "support", "output"):
         parser.add_argument("--" + name, required=True, type=Path)
     args = parser.parse_args()
@@ -262,7 +264,7 @@ def main():
         for path in execute(**vars(args)):
             print(path)
     except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
-        parser.exit(1, f"M3 ARM64 guest execution failed: {error}\n")
+        parser.exit(1, f"ARM64 guest execution failed: {error}\n")
 
 
 if __name__ == "__main__":

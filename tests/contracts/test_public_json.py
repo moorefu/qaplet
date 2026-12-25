@@ -16,29 +16,6 @@ from m3_native_matrix import CI_SUPPLY, Originals, TARGETS, catalog, replay_publ
 from workflow_support import identity
 
 
-class JsonCWorkflow(unittest.TestCase):
-    def test_one_ubuntu_build_supplies_every_native_target(self):
-        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
-        supply = jobs['supply']
-        steps = supply['steps']
-        build = next((step for step in steps if ' build-json-c ' in step.get('run', '')), None)
-        self.assertIsNotNone(build)
-        self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
-        seal = next(step for step in steps if step.get('id') == 'seal')
-        upload = next(step for step in steps if step.get('id') == 'upload-supply')
-        self.assertLess(steps.index(seal), steps.index(build))
-        self.assertLess(steps.index(build), steps.index(upload))
-        self.assertEqual(build['run'], 'python scripts/m3_ci.py build-json-c '
-                         '--supply out/m3-ci/supply --commit ${{ github.sha }}')
-        native_job = jobs['native']
-        self.assertEqual({row['target'] for row in native_job['strategy']['matrix']['include']}, set(TARGETS))
-        native, = (step for step in native_job['steps'] if ' --lane json-c ' in step.get('run', ''))
-        self.assertEqual(native['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
-        self.assertEqual(native['run'], 'python scripts/m3_ci.py run --lane json-c '
-                         '--supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} '
-                         '--runner ${{ matrix.runner }} --output out/m3-ci/results/json-c')
-
-
 class JsonCReplay(unittest.TestCase):
     def test_catalog_and_raw_replay_credit_only_the_exact_ordinary_case(self):
         from public_json import CASES, HOST, record_path

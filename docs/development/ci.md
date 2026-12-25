@@ -2,7 +2,7 @@
 
 ## 开发准入
 
-[ADR 0015](../adr/0015-ci-verification-scope.md) 的开发入口为 [ci.yml](../../.github/workflows/ci.yml)。内部 job 保留 `core-evidence-gate`，仅 PR 对外使用精确名称 `build`。仓库管理员须单独配置保护规则。
+[ADR 0015](../adr/0015-ci-verification-scope.md) 的开发入口为 [ci.yml](../../.github/workflows/ci.yml)。内部 job 保留 `core-evidence-gate`，仅 PR 对外使用精确名称 `build`。main 保护将唯一必需检查绑定到 GitHub Actions 的 `build`。推送观察与手动验证不能代替 PR 准入。
 
 | 事件 | 执行责任 | 证据边界 |
 | --- | --- | --- |
@@ -15,9 +15,15 @@
 
 ADR 明确要求对判定器、共享资源所有权、未知影响、ABI 和锁变更升级。工程规则还覆盖 planner、目录、公共头、启动、加载器、QuickJS、Cosmopolitan、补丁及新增的产品输入。禁用 Git 重命名检测以同时查看移出和移入端。缺失差异保守升级，缺失提交、父提交或运行身份阻断。
 
-Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行的编译缓存摘要，再按锁复核 QuickJS、工具链和 APE helper 源码，单独准备 Zig，断网重建。缺失或污染的缓存直接拒绝。ARM64 启动报告决定补测页大小，64 KiB 系统模拟另用六份按 GitHub 摘要核验的供件，并行执行九组原件后独立回读。连续负载分别要求单进程 1000 和 100。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
+Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行的编译缓存摘要，再按锁复核 QuickJS、工具链和 APE helper 源码，单独准备 Zig，断网重建。缺失或污染的缓存直接拒绝。ARM64 启动报告决定补测页大小，64 KiB 系统模拟另用六份按 GitHub 摘要核验的供件，先执行 mixed-c，核对并准备共享内核缓存。其余八组各自启动独立系统，最多同时运行两组。九份原件由另一个 job 回读。连续负载分别要求单进程 1000 和 100。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
 
 复核同一 run 和 attempt 的 `evidence-bundle-*`，核对 `plan.json` 的 head、commit、tree、inputs 和 plan_id，检查 `gate.json`、`lineage.json`、`failure-inventory.json` 与负向回放。资格还需 `core.json`、`guest.json`、SDK 页报告及 Windows 试运行。按提供方 ID、字节数与 SHA-256 重算各 ZIP。
+
+默认工程检查使用 unittest 发现普通用例。依赖留存原件的 SDK 闭包和 Guest 用例可通过以下入口选择。显式选择时必须提供真实输入，缺件或严格回读跳过时不能通过。
+
+- SDK 闭包使用 `scripts/check_evidence.py` 的 `m1-evidence` 配置，按实测页大小选择 Guest 导入。
+- 单独回放时将 `tests/contracts` 加入 `PYTHONPATH`。用 `python -m unittest evidence_sdk_guest.ActualSDKGuestExport` 核对 `QAPLET_SDK_BUILD`，或用 `evidence_sdk_guest.ActualSDKGuestImport` 核对 `QAPLET_SDK_GUEST_INPUTS`。
+- CLI 使用 [Guest 回放](m2-64k.md) 中的 `QAPLET_M2_GUEST_REPORT` 和 `evidence_cli_guest`。
 
 foundation、m3-acceptance、svc-job、svc-scm 仅支持复用或手动调用。acquire-nightly 和 portable-preview 仅供手动运行。下文供旧入口和历史证据回放，触发关系以上表为准。
 
@@ -200,7 +206,7 @@ Targeted 的每个选中平台在原件上传成功后回读本机 `groups.json`
 
 高风险 PR 使用现有 QEMU、`guests/ci-inputs.json` 和补充数据提交 `d656f4423fc8db0e676cbac9d3a95d7a84b1860b`。后者只含 20 件 ARM64 观察器与库的锁定输入，复用基础提交的 libc 和更新索引。两个现行 [Python](../../guests/arm64-m3-python.lock.json) 与 [Oracle](../../guests/arm64-m3-oracle-libraries.lock.json) 锁保持不变。原脚本作为来源核对，不在宿主执行。新选择在 `guest-support` 下按原摘要物化，`guest-bindings.json` 记录与只读原件的对应。全部来宾及严格回读在同一 Ubuntu 文件系统执行。
 
-`ci_m3_replay.py --mode functional --output-dir out/m3-replay --run-actual-64k` 验证同次供件，在同提交 LF 快照中调用 `m3_ci_guest.py`。九条轨迹包括单进程生命周期、混合、公开合同、checkpoint、mixed-c、TTY、两侧应用和签名 Node。公开轨迹在公开合同与差分中复用同一原件。两份来宾清单、五原生与原有 M0 Full 全部适用。未选择、缺件、读回矛盾、错误身份或报告 ID 冲突均不能通过。M0 的实际 64 KiB 结果不能代替这四组 M3 补充。手工回放入口和原件格式见[证据合同](evidence.md)。
+`ci_m3_replay.py --mode functional --output-dir out/m3-replay --run-actual-64k` 验证同次供件，在同提交 LF 快照中调用 `qualification_guest.py`。九条轨迹包括单进程生命周期、混合、公开合同、checkpoint、mixed-c、TTY、两侧应用和签名 Node。公开轨迹在公开合同与差分中复用同一原件。两份来宾清单、五原生与原有 M0 Full 全部适用。未选择、缺件、读回矛盾、错误身份或报告 ID 冲突均不能通过。M0 的实际 64 KiB 结果不能代替这四组 M3 补充。手工回放入口和原件格式见[证据合同](evidence.md)。
 
 恢复输入缓存之后仍无条件执行原件 SHA/长度、源码、完整 toolchain tree 与 helper 验证。
 cache key 绑定统一锁原始字节，不使用宽松 restore prefix；只有可信默认分支的 push、schedule、

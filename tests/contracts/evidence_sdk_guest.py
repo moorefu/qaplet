@@ -80,7 +80,6 @@ def selected_path(inputs_path, inputs, reference):
     return (path if path.is_absolute() else inputs_path.parent / path).resolve()
 
 
-@unittest.skipUnless(os.environ.get("QAPLET_SDK_BUILD"), "Explicit actual SDK producer required")
 class ActualSDKGuestExport(unittest.TestCase):
     def test_exports_the_complete_supplied_public_contract_catalog(self):
         producer = Path(os.environ["QAPLET_SDK_BUILD"])
@@ -149,7 +148,6 @@ class ActualSDKGuestExport(unittest.TestCase):
             self.assertEqual(copied.read_bytes(), before, "Original selected producer was overwritten by rejection reporting")
 
 
-@unittest.skipUnless(os.environ.get("QAPLET_SDK_GUEST_INPUTS"), "Explicit actual SDK guest closure required")
 class ActualSDKGuestImport(unittest.TestCase):
     def test_loose_serial_input_is_preserved_and_unrelated_sibling_output_is_allowed(self):
         inputs_path = Path(os.environ["QAPLET_SDK_GUEST_INPUTS"]).resolve()

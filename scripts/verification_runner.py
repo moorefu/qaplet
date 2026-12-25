@@ -22,19 +22,12 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any, Mapping
 
+from verification_lineage import ProducerManifest, _sha256
 from verification_catalog import load_contracts, load_targets
 from verification_model import EvidenceReceipt, SCHEMA_VERSION
 
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _file_identity(path: Path | None) -> dict[str, Any] | None:
@@ -60,15 +53,14 @@ def _manifest_lineage(manifest: str) -> dict[str, Any]:
     if not path.is_file():
         return lineage
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        raw = path.read_bytes()
+        value = json.loads(raw)
+    except (OSError, ValueError):
         return lineage
     for key in ("manifest_sha256", "source_commit", "source_tree", "plan_id", "artifact_kind", "origin"):
         if key in value:
             lineage[key] = value[key]
-    identity = _file_identity(path)
-    if identity:
-        lineage["manifest_file"] = identity
+    lineage["manifest_file"] = {"path": str(path), "sha256": hashlib.sha256(raw).hexdigest(), "size_bytes": len(raw)}
     return lineage
 
 
@@ -221,6 +213,10 @@ def _report_status(path: Path, returncode: int, contract_id: str = "") -> tuple[
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         return "fail", "executor report is not valid JSON: " + str(error), {}
+    return report_status(value, returncode, contract_id)
+
+
+def report_status(value, returncode, contract_id):
     if not isinstance(value, dict):
         return "fail", "executor report is not an object", {}
     raw = str(value.get("status", "not_run"))
@@ -273,10 +269,9 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
         return "blocked", "required producer input is missing: " + ", ".join(missing), tuple(command), metadata["input_digest"], metadata["manifest"], {}
     public_c = contract.compatibility["script"] == "scripts/verification_public_c.py"
     if "run_id" in metadata["manifest"].get("origin", {}) or public_c or "network_profile" in contract.inputs:
-        from verification_lineage import verify_manifest_inputs
         try:
-            verify_manifest_inputs(Path(producer_manifest), metadata["canonical_inputs"], context["source_commit"],
-                                   context["plan_id"])
+            manifest = ProducerManifest(Path(producer_manifest), context["source_commit"], context["plan_id"])
+            manifest.verify_inputs(metadata["canonical_inputs"])
         except (KeyError, OSError, ValueError, TypeError) as error:
             return "fail", str(error), tuple(command), metadata["input_digest"], metadata["manifest"], {}
     report.parent.mkdir(parents=True, exist_ok=True)
@@ -338,7 +333,6 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
         from verification_plan import selected_target
         command: tuple[str, ...] = ()
         input_digest = ""
-        lineage = _manifest_lineage(producer_manifest)
         cases: dict[str, str] = {}
         if not selected_target(plan, contract, target):
             status, conclusion = "not_applicable", "contract not applicable to target"
@@ -352,6 +346,8 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
             status, conclusion, command, input_digest, lineage, cases = _execute(
                 contract_id, contract, target, producer_manifest, results_dir,
                 dict(context, suite_groups=selections[contract_id].get("suite_groups", ())))
+        if not command:
+            lineage = _manifest_lineage(producer_manifest)
         host = {"os": platform.system(), "arch": platform.machine(), "target": target}
         try:
             expected_os, expected_arch = _expected_host(target)

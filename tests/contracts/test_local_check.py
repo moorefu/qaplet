@@ -71,12 +71,13 @@ class LocalCheckTests(unittest.TestCase):
         self.assertTrue(fixed <= {row[0] for row in local.sdk.HOST_CASES})
 
     def test_tty_product_absence_cannot_pass_as_os_probe(self):
-        if any(row[0].startswith(('m2-tty', 'm2-stdio')) for row in local.sdk.HOST_CASES):
-            self.skipTest('Product TTY catalog has since been implemented')
+        hosts = [row for row in local.sdk.native_host_cases(development=True)
+                 if not row[0].startswith(('m2-tty', 'm2-stdio'))]
         with tempfile.TemporaryDirectory() as temp:
             report = Path(temp) / 'check.json'
-            result = self.cli('--profile', 'tty', '--plan', '--output-dir', temp, '--report', report)
-            self.assertEqual(result.returncode, 1)
+            argv = ['local_check.py', '--profile', 'tty', '--plan', '--output-dir', temp, '--report', str(report)]
+            with patch.object(local.sdk, 'native_host_cases', return_value=hosts), patch.object(sys, 'argv', argv):
+                self.assertEqual(local.main(), 1)
             self.assertEqual(json.loads(report.read_text(encoding='utf-8'))['status'], 'blocked')
 
     def test_ci_plan_has_no_runtime_case_or_build(self):

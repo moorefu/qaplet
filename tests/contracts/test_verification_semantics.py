@@ -88,7 +88,11 @@ class VerificationSemanticsContract(unittest.TestCase):
                                       input_digest="a" * 64, workload_id=plan["workloads"][0],
                                       artifact_lineage={"source_commit": plan["source"]["commit"],
                                                         "consumed_inputs": [{}]}).to_dict()
-            (root / "fixture.json").write_text(json.dumps(receipt), encoding="utf-8")
+            misplaced = root / "fixture.json"
+            misplaced.write_text(json.dumps(receipt), encoding="utf-8")
+            self.assertEqual(evaluate(plan, root, jobs=jobs)["status"], "fail")
+            (root / "linux-x64").mkdir()
+            misplaced.rename(root / "linux-x64/linux-x64-runtime_startup.json")
             scope = evaluate(plan, root, jobs=jobs)
             self.assertEqual(scope["required_pass"], 1)
             self.assertEqual(scope["required_failures"], [])
@@ -172,7 +176,7 @@ class VerificationSemanticsContract(unittest.TestCase):
             self.assertTrue((output / "manifest.json").is_file())
 
     def test_scan_seals_nested_manifests_consumed_by_the_cycle_fixture(self):
-        from verification_lineage import verify_manifest_inputs
+        from verification_lineage import ProducerManifest
         from verification_runner import _file_identity
         plan = build_semantic_plan(self.legacy("fast", ["src/events.c"]))
         with tempfile.TemporaryDirectory() as temp:
@@ -186,11 +190,11 @@ class VerificationSemanticsContract(unittest.TestCase):
             manifest = build(plan, supply, scan=True)
             self.assertEqual([row["name"] for row in manifest["producer"]],
                              ["fixture/sdk/manifest.json", "fixture/sdk/producer.json"])
+            producer = ProducerManifest(supply / "manifest.json", plan["source"]["commit"], plan["plan_id"])
+            self.assertEqual(producer.signature, manifest["manifest_sha256"])
             def check():
-                entry = dict(_file_identity(fixture), path="fixture")
-                return verify_manifest_inputs(supply / "manifest.json", [entry],
-                                              plan["source"]["commit"], plan["plan_id"])
-            self.assertEqual(check(), manifest["manifest_sha256"])
+                producer.verify_inputs([dict(_file_identity(fixture), path="fixture")])
+            check()
             (sdk / "manifest.json").write_text('{"changed":true}', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "directory differs"):
                 check()
@@ -248,7 +252,7 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertEqual(receipt["status"], "blocked")
         self.assertIn("required producer input is missing", receipt["conclusion"])
 
-    def test_p2_public_c_contracts_use_one_semantic_adapter(self):
+    def test_public_c_contracts_use_one_semantic_adapter(self):
         plan = build_semantic_plan(self.legacy("fast", ["scripts/verification_runner.py"]))
         ids = {item["id"] for item in plan["contracts"]}
         self.assertTrue({"sdk.public_c_module_format", "sdk.public_c_json", "runtime.public_c_exit_finish"} <= ids)
@@ -323,13 +327,13 @@ class VerificationSemanticsContract(unittest.TestCase):
         additional = {"host.terminal", "host.readline_terminal", "process.terminal_signals"}
         self.assertTrue(additional <= set(windows["contracts"]))
         self.assertFalse(additional & rows["win-x64"])
-        from verification_migration_report import build
         with tempfile.TemporaryDirectory() as empty:
             for selection in (plan, full):
-                missing = build(selection, Path(empty), {"decisions": []})["errors"]
+                missing = {(row["contract_id"], row["target"]) for row in evaluate(selection, Path(empty))["failures"]
+                           if row["contract_id"] in CLIENTS and row["reason"].endswith("receipt missing")}
                 expected = {(cid, row["target"]) for row in matrix(selection)["include"]
                             for cid in row["contracts"] if cid in CLIENTS}
-                self.assertEqual({tuple(pair) for pair in missing}, expected)
+                self.assertEqual(missing, expected)
         for cid in additional:
             self.assertTrue(planned_cases(cid, "win-x64", "qualification_standard"))
         for cid in SDK_CLIENTS:
@@ -560,6 +564,13 @@ class VerificationSemanticsContract(unittest.TestCase):
                     stored.write_text(json.dumps(dict(receipt, **change)), encoding="utf-8")
                     self.assertEqual(evaluate(plan, results, manifest)["status"], "fail")
             stored.write_text(json.dumps(receipt), encoding="utf-8")
+            original = manifest.read_bytes()
+            for data in (b"{}", b"null", original + b" "):
+                with self.subTest(manifest=data[:12]):
+                    manifest.write_bytes(data)
+                    self.assertEqual(evaluate(plan, results, manifest)["status"], "fail")
+            manifest.write_bytes(original)
+            self.assertEqual(evaluate(plan, results, manifest)["status"], "pass")
             (target / "_executions/planner_plan_generation.json").write_text("{}", encoding="utf-8")
             self.assertEqual(evaluate(plan, results, manifest)["status"], "fail")
 
@@ -640,7 +651,7 @@ class VerificationSemanticsContract(unittest.TestCase):
         plan = build_semantic_plan(request)
         env = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="push", GITHUB_REPOSITORY=repo["full_name"],
                    GITHUB_SHA=sha, GITHUB_REF=request["ref"])
-        with patch.dict("os.environ", env), patch("ci_tiers.time.sleep") as sleep, patch(
+        with patch("os.environ", env), patch("ci_tiers.time.sleep") as sleep, patch(
                 "ci_tiers.decision", return_value=dict(request, event="pull_request")):
             for candidate, owner in ((run, "73"), (dict(run, head_sha="b" * 40), ""),
                                      (dict(run, conclusion="failure"), "")):
