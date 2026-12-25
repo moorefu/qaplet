@@ -167,10 +167,10 @@ class PreviewBackend(unittest.TestCase):
                 kind = "m2-" + name
                 module = __import__("m2_" + name)
                 main = "m2_" + name + ".py"
-                runner = [identity(ROOT / "scripts" / item) for item in (main, *extra, "startup.py")]
+                runner = [identity(ROOT / "scripts" / item) for item in (main, *extra, "probe_cli.py", "startup.py")]
                 files = [identity(ROOT / "tests/native" / item) for item in ("m2_" + name + ".c", *native)]
                 files.extend(identity(ROOT / "scripts" / item) for item in (
-                    main, *scripts, "build_ape.py", "ape_helpers.py", "native_toolchain.py", "foundation.py",
+                    main, *scripts, "probe_cli.py", "build_ape.py", "ape_helpers.py", "native_toolchain.py", "foundation.py",
                     "evidence.py", "nightly_toolchain.py", "workflow_support.py"))
                 build = dict(self.build["build"], recipe_files=files)
                 del build["sha256"]
