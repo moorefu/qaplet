@@ -582,6 +582,8 @@ class VerificationSemanticsContract(unittest.TestCase):
             self.assertEqual(receipt["artifact_lineage"]["manifest_sha256"], json.loads(manifest.read_bytes())["manifest_sha256"])
             self.assertEqual(evaluate(plan, results, manifest)["status"], "pass")
             stored = target / "linux-x64-planner_plan_generation.json"
+            stored.write_text('{"status":"fail",' + json.dumps(receipt)[1:], encoding="utf-8")
+            self.assertEqual(evaluate(plan, results, manifest)["status"], "fail")
             for change in (dict(input_digest="0" * 64), dict(target="win-x64"),
                            dict(workload_id="integration_standard"),
                            dict(artifact_lineage=dict(receipt["artifact_lineage"], manifest_sha256="0" * 64))):

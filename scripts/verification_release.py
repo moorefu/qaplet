@@ -14,11 +14,11 @@ from build_ape import BuildError
 from release_alpha import check_distribution
 from release_checksums import ORIGINALS, verify_rehearsal
 from release_version import check_source
-from verification_lineage import ProducerManifest, _digest
+from verification_lineage import ProducerManifest, _digest, build_lineage
 from verification_model import SCHEMA_VERSION
 from verification_plan import build_semantic_plan, matrix
-from verification_qualification import SUPPLEMENTS
-from workflow_support import parse_evidence_json, git_read, identity
+from verification_qualification import SUPPLEMENTS, check_core
+from workflow_support import parse_evidence_json, git_read, identity, workspace
 
 
 def check_qualification(plan, evidence, commit, run_id, attempt):
@@ -67,13 +67,55 @@ def acquire(args, run):
     if run["event"] == "workflow_dispatch":
         context["dispatch_event"] = True
     head = dict(ref=run["head_branch"], sha=run["head_sha"])
-    names = [f"{role}-{args.commit}-{args.attempt}" for role in ("evidence-bundle", SUPPLIES[1])]
+    sdk_role, = (name for name in SUPPLIES if name.endswith("-sdk"))
+    destinations = {f"{role}-{args.commit}-{args.attempt}": path
+                    for role, path in (("evidence-bundle", args.plan.parent), (sdk_role, args.sdk))}
+    names = list(destinations)
     rows, _ = catalogue_rows(identity(args.catalog.resolve()), args.catalog.resolve().parent, unique_names=set(names))
     selected = select(context, head, rows, names)
-    for item, destination in zip(selected, (args.plan.parent, args.sdk), strict=True):
-        path = ci_evidence.acquire(item, Path(".cache/downloads/ci"), args.catalog, True)
-        ci_evidence.unpack(path, destination, 8 * 1024**3)
+    cache = Path(workspace(Path.cwd())["cache_root"]) / "downloads/ci"
+    if cache.resolve() != cache:
+        raise ValueError("archive cache is not physical")
+    archives = {item["name"]: ci_evidence.acquire(item, cache, args.catalog, True) for item in selected}
+    for name, path in archives.items():
+        ci_evidence.unpack(path, destinations[name], 8 * 1024**3)
     return selected
+
+
+def check_originals(plan, gate, root, supply):
+    from verification_failure_inventory import build_inventory
+
+    def read(name):
+        return parse_evidence_json((root / name).read_bytes())
+
+    if read("failure-inventory.json") != build_inventory(gate, plan, root):
+        raise ValueError("failure inventory differs from qualification")
+    negative = read("hosted/negative/summary.json")
+    expected = {"missing": "blocked", "raw-failure": "fail", "not-selected": "not_selected"}
+    if (negative["all_negative_checks_pass"] is not True or len(negative["cases"]) != len(expected)
+            or {item["case"]: item["status"] for item in negative["cases"]} != expected
+            or any(item["passed"] is not True or item["expected_status"] != item["status"]
+                   for item in negative["cases"])):
+        raise ValueError("hosted negative replay differs")
+    check_core(plan, root, None)
+    source = plan["source"]
+    guest = read("guest.json")
+    if (guest["origin"] != source or guest["plan_id"] != plan["plan_id"] or guest["status"] != "pass"
+            or guest["producer_manifest"] != supply.file_sha or guest["page_size"] != 65536
+            or guest["workloads"] != plan["workloads"]):
+        raise ValueError("Guest evidence differs")
+    native = read("results/linux-arm64/_executions/runtime_startup.json")["host"]
+    if native["page_size"] != 65536:
+        page = read("pages/sdk/import.json")
+        if (native["page_size"] != 4096 or page["status"] != "pass" or page["evidence_verified"] is not True
+                or page["plan_id"] != plan["plan_id"] or page["qaplet_commit"] != source["commit"]
+                or page["page_size"] != 65536):
+            raise ValueError("SDK page evidence differs")
+    trial = read("windows/offline.json")
+    if ((trial["commit"], trial["run"], trial["attempt"]) != (source["commit"], source["run_id"], source["attempt"])
+            or set(trial["trials"]) != {"outbound-any", "loopback-only"}
+            or trial["manifest"] != read("windows/receipt.json")["manifest"]):
+        raise ValueError("Windows trial differs")
 
 
 def assemble(plan, gate, args, run, selected):
@@ -93,9 +135,17 @@ def assemble(plan, gate, args, run, selected):
     supply = ProducerManifest(args.plan.parent / "hosted/manifest.json", args.commit, plan["plan_id"])
     supply.verify_plan(plan)
     lineage = parse_evidence_json((args.plan.parent / "lineage.json").read_bytes())
-    if (lineage["required_checks_pass"] is not True or lineage["source_commit"] != args.commit
-            or lineage["manifest_file_sha256"] != supply.file_sha or lineage["manifest_sha256"] != supply.signature):
+    replay = build_lineage(args.plan, args.plan.parent / "results/linux-x64",
+                           args.plan.parent / "hosted/manifest.json")
+    # Verifiers can add checks. Each run must pass its entire set and bind the same receipts.
+    for result in (lineage, replay):
+        for receipt in result["receipts"]:
+            checks = receipt.pop("checks")
+            if not isinstance(checks, list) or not checks or any(value is not True for value in checks):
+                raise ValueError("incomplete producer lineage")
+    if lineage["required_checks_pass"] is not True or lineage["all_checks_pass"] is not True or lineage != replay:
         raise ValueError("independent producer lineage differs")
+    check_originals(plan, gate, args.plan.parent, supply)
     raw = (args.sdk / "build.json").read_bytes()
     build = parse_evidence_json(raw)
     ci = build["ci"]
@@ -113,11 +163,10 @@ def assemble(plan, gate, args, run, selected):
                     supply_sha256=supply.file_sha, files={name: facts[role] for role, name in ORIGINALS},
                     sdk_abi=facts["sdk_abi"], originals=selected, release_ready=False)
     manifest["manifest_sha256"] = _digest(manifest)
-    args.output.mkdir(parents=True, exist_ok=False)
     (args.output / "SHA256SUMS").write_bytes("".join(
         f"{item['sha256']}  {name}\n" for name, item in manifest["files"].items()).encode("ascii"))
     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    verify_rehearsal(args.output, args.sdk, source, selected)
+    verify_rehearsal(args.output, args.sdk, gate, selected, supply.file_sha)
     return manifest
 
 
@@ -132,8 +181,14 @@ def main() -> int:
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--attempt", required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
+    # A failed attempt must not replace an earlier inventory or any selected input.
+    report = args.output / "assembly.json"
+    try:
+        args.output.mkdir(parents=True, exist_ok=False)
+    except OSError as error:
+        print(json.dumps(dict(status="fail", reason=str(error))))
+        return 1
     try:
         args.sdk = args.output.parent / "sdk"
         args.plan = args.output.parent / "bundle/plan.json"
@@ -144,14 +199,12 @@ def main() -> int:
         manifest = assemble(plan, gate, args, run, selected)
         result = dict(status="pass", artifact_kind=manifest["artifact_kind"], release_ready=False,
                       manifest_sha256=manifest["manifest_sha256"])
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(json.dumps(result))
         return 0
     except (BuildError, OSError, ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile) as error:
         result = {"status": "fail", "reason": str(error)}
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(result))
         return 1
 

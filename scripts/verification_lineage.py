@@ -87,7 +87,7 @@ def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[s
     failures: list[str] = []
     found: set[str] = set()
     for path in sorted(results.glob("linux-x64-*.json")):
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = parse_evidence_json(path.read_bytes())
         contract_id = str(value.get("contract_id", ""))
         duplicate = contract_id in found
         found.add(contract_id)

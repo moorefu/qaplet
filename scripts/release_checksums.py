@@ -15,7 +15,7 @@ from workflow_support import parse_evidence_json
 ORIGINALS = (("cli", "qaplet.com"), ("sdk_archive", "qaplet-sdk.zip"), ("loader", "ape-aarch64.elf"))
 
 
-def verify_rehearsal(directory, supplier, source, selected):
+def verify_rehearsal(directory, supplier, gate, selected, supply_sha):
     """Read back the on-disk inventory against the three original files and public ABI."""
     record = parse_evidence_json((directory / "manifest.json").read_bytes())
     if record["manifest_sha256"] != input_lock.sha(json.dumps(
@@ -24,7 +24,9 @@ def verify_rehearsal(directory, supplier, source, selected):
         raise ValueError("Rehearsal inventory digest differs")
     package = parse_evidence_json((supplier / "artifacts/sdk/manifest.json").read_bytes())
     require(record["artifact_kind"] == "rehearsal" and record["release_ready"] is False
-            and record["source"] == source and record["originals"] == selected
+            and record["source"] == gate["source"] and record["originals"] == selected
+            and record["plan_id"] == gate["plan_id"] and record["supply_sha256"] == supply_sha
+            and record["gate_sha256"] == input_lock.sha(json.dumps(gate, sort_keys=True, separators=(",", ":")).encode())
             and record["version"] == package["version"] == sdk.PACKAGE_VERSION
             and type(record["sdk_abi"]) is int and record["sdk_abi"] == package["abi_version"] == sdk.RUNTIME_METADATA["abi_version"]
             and set(record["files"]) == {name for _, name in ORIGINALS}, "Wrong rehearsal identity or ABI")

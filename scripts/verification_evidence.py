@@ -15,6 +15,7 @@ from typing import Any, Mapping
 
 from verification_catalog import find_contract, load_contracts, load_policies, load_targets
 from verification_lineage import ProducerManifest, _sha256
+from workflow_support import parse_evidence_json
 from verification_plan import selected_target, matrix
 from verification_model import SCHEMA_VERSION, receipt_from_dict
 from verification_runner import _expected_host, input_digest_for, report_status
@@ -25,9 +26,8 @@ def _read_json_files(results_dir: Path):
         if "_executions" in path.relative_to(results_dir).parts:
             continue
         try:
-            with path.open(encoding="utf-8") as stream:
-                value = json.load(stream)
-        except (OSError, UnicodeError, json.JSONDecodeError):
+            value = parse_evidence_json(path.read_bytes())
+        except (OSError, ValueError):
             value = None
         yield path, value if isinstance(value, Mapping) else {}
 
@@ -110,7 +110,7 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             digest = input_digest_for(contract.id, target, contract.compatibility, lineage["consumed_inputs"])
             if receipt["input_digest"] != digest:
                 return "input digest differs from consumed inputs"
-            raw = json.loads(raw_bytes)
+            raw = parse_evidence_json(raw_bytes)
             status, _, cases = report_status(raw, 0, contract.id)
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"

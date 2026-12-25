@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from verification_lineage import ProducerManifest, _sha256
+from workflow_support import parse_evidence_json
 from verification_catalog import load_contracts, load_targets
 from verification_model import EvidenceReceipt, SCHEMA_VERSION
 
@@ -260,7 +261,7 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
             (results_dir / "_executions" / (contract_id.replace(".", "_") + ".json")).write_bytes(raw)
         lineage["raw_report"] = dict(path=report.relative_to(results_dir).as_posix(),
                                      sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw))
-        status, reason, cases = report_status(json.loads(raw), completed.returncode, contract_id)
+        status, reason, cases = report_status(parse_evidence_json(raw), completed.returncode, contract_id)
     except (OSError, ValueError, TypeError) as error:
         status, reason, cases = "fail", "executor report missing or invalid: " + str(error), {}
     if public_c and not cases and status == "pass":
