@@ -1,5 +1,12 @@
 # CI 编排与证据收集
 
+## 候选清单演练
+
+手动运行 `release.yml` 时选择已包含本版装配器的完整 Qualification，指定受测提交、run ID、成功 attempt 和源码版本，保持 `rehearse` 启用。供件与证据按精确名称分别取得。演练用同轮的 SDK build、原始目录和 ZIP 校验版本、ABI、分发成员、源码和 loader，并给三份原件生成校验清单。在 SDK 的 `artifacts/` 下用 `sha256sum -c /path/to/SHA256SUMS` 独立复核。
+
+演练仅归档清单，`artifact_kind=rehearsal`，`release_ready=false`。它不签发发布合同，也不能替代完整 SBOM、许可证、冻结候选 Windows 离线试用或发布授权。普通 Qualification 缺少独立发布清单时，关闭演练应失败。旧 RC 调度保留至全部独有职责已实测交接。
+
+
 ## 开发准入
 
 [ADR 0015](../adr/0015-ci-verification-scope.md) 的开发入口为 [ci.yml](../../.github/workflows/ci.yml)。内部 job 保留 `core-evidence-gate`，仅 PR 对外使用精确名称 `build`。main 保护将唯一必需检查绑定到 GitHub Actions 的 `build`。推送观察与手动验证不能代替 PR 准入。
