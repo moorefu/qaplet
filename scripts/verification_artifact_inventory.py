@@ -36,13 +36,13 @@ def _json_digest(value: Any) -> str:
 def artifact_class(name: str) -> str:
     path = name.replace("\\", "/").lower()
     suffix = Path(path).suffix
-    if path.startswith("loaders/") or (("/qaplet-host." in path or path.startswith("qaplet-host.")) and suffix in {".com", ".elf", ".macho", ".exe"}):
+    if path.startswith("loaders/"):
         return "host_derived"
     if path.startswith("core/artifacts/") or path.startswith("m2-probes/"):
         if suffix in {".com", ".elf", ".macho", ".exe"}:
             return "portable_canonical"
     if path.endswith("qaplet-sdk.zip"):
-        return "host_derived"
+        return "portable_canonical"
     if path.startswith("sdk/artifacts/") and suffix in {".com", ".elf", ".macho", ".tgz"}:
         return "portable_canonical"
     if path.endswith(".com") or path.endswith(".elf") or path.endswith(".macho"):

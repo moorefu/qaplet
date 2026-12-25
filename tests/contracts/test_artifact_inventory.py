@@ -14,6 +14,8 @@ from verification_results_layout import normalize
 class ArtifactInventory(unittest.TestCase):
     def test_artifact_classes_keep_product_host_and_diagnostics_separate(self):
         self.assertEqual(artifact_class("core/artifacts/hello.com"), "portable_canonical")
+        for name in ("qaplet-host.aarch64.elf", "qaplet-host.com", "qaplet-sdk.zip"):
+            self.assertEqual(artifact_class("sdk/artifacts/" + name), "portable_canonical")
         self.assertEqual(artifact_class("loaders/ape-x86_64.elf"), "host_derived")
         self.assertEqual(artifact_class("core/artifacts/hello.build-commands.log"), "diagnostic_only")
 

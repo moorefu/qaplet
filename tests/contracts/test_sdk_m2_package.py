@@ -74,6 +74,14 @@ class M2SDKPackageContract(unittest.TestCase):
                 member=next(row for row in producer['package']['members'] if row['file']==name)
                 self.assertEqual(hashlib.sha256(data).hexdigest(),member['sha256'])
             manifest=json.loads(archive.read('sdk/manifest.json'))
+            self.assertEqual(manifest['engine'], {**producer['source'], 'path': 'quickjs'})
+            audit = {name + suffix for name in artifacts
+                     for suffix in ('.aarch64.map', '.x86_64.map', '.build-commands.log')}
+            self.assertTrue(audit.isdisjoint(archive.namelist()))
+            self.assertEqual({row['file'] for row in producer['distribution']} - set(archive.namelist()),
+                             audit | {'qaplet-sdk.zip'})
+            for name in audit:
+                self.assertGreater((supplied / name).stat().st_size, 0)
         self.assertEqual(manifest['instance_capabilities'],manifest['capabilities'])
         expected_fields={'worker_threads','helper_threads','worker_stack_bytes','helper_stack_bytes',
                          'work_handlers','handler_concurrency','timers','reactor_registrations',

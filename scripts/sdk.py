@@ -948,6 +948,12 @@ CAPABILITY_NAMES = ["lifecycle", "sync-script", "scalar-result", "owner-thread",
                     "pod-events", "resource-limits", "cooperative-stop", "runtime-snapshot", "m2-runtime", "m2-wait", "m2-timers", "host-notify", "process", "m2-work", "process-io", "stdio", "tty"]
 
 
+# These records contain the original linker temporary paths and the actual
+# order of parallel compiler invocations. Keep them in the audited supply.
+AUDIT_FILES = {name + suffix for name in ("qaplet", "qaplet-host", "qaplet-example", "qaplet-m2-example")
+               for suffix in (".x86_64.map", ".aarch64.map", ".build-commands.log")}
+
+
 def seal_package(report, output):
     distribution = output / "sdk"
     report["type_reference_closure"] = type_reference_closure(distribution / "types")
@@ -957,13 +963,14 @@ def seal_package(report, output):
         "targets": [{"architecture": arch, **relative_identity(distribution / path, output)}
             for arch, path in (("x86_64", "lib/libqaplet.a"), ("aarch64", "lib/.aarch64/libqaplet.a"))],
         "input_id": report["input_lock"]["input_id"], "sdk_recipe_id": report["sdk_recipe"]["sha256"],
-        "source_commit": report["sdk_recipe"]["git_commit"], "engine": report["source"],
+        "source_commit": report["sdk_recipe"]["git_commit"], "engine": {**report["source"], "path": "quickjs"},
         "toolchain_archive": report["toolchain"]["archive"],
         "artifacts": [{"name": item["name"], "file": Path(item["path"]).name,
                        "sha256": item["sha256"], "size_bytes": item["size_bytes"]} for item in report["artifacts"]],
         "components": [relative_identity(path, output) for path in sorted(distribution.rglob("*")) if path.is_file()]}
     write_json(distribution / "manifest.json", manifest)
-    members = [relative_identity(path, output) for path in sorted(output.rglob("*")) if path.is_file()]
+    members = [relative_identity(path, output) for path in sorted(output.rglob("*"))
+               if path.is_file() and path.relative_to(output).as_posix() not in AUDIT_FILES]
     path = output / "qaplet-sdk.zip"
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for item in members:
@@ -1018,8 +1025,11 @@ def check_package(producer, supplied, check_archive=True):
     expected = {item["file"]: item for item in members}
     if len(expected) != len(members) or not members:
         raise BuildError("Unique complete package members required")
-    if producer.get("distribution") and {item["file"]: {key: item[key] for key in ("file", "sha256", "size_bytes")}
-            for item in producer["distribution"] if item["file"] != "qaplet-sdk.zip"} != expected:
+    delivered = {item["file"]: item for item in producer["distribution"]}
+    if (len(delivered) != len(producer["distribution"]) or expected.keys() & (AUDIT_FILES | {"qaplet-sdk.zip"})
+            or delivered.keys() != expected.keys() | AUDIT_FILES | {"qaplet-sdk.zip"}
+            or any(not same_content(delivered[name], item) for name, item in expected.items())
+            or not same_content(delivered["qaplet-sdk.zip"], package)):
         raise BuildError("Package inventory differs from delivered distribution")
     if digest({key: value for key, value in producer["sdk_recipe"].items()
                if key not in ("git_commit", "working_tree_dirty", "sha256")}) != producer["sdk_recipe"]["sha256"]:
@@ -1060,7 +1070,10 @@ def check_package(producer, supplied, check_archive=True):
     check_package_version(manifest, expected, producer)
     if {key: manifest[key] for key in M2_RUNTIME_METADATA} != M2_RUNTIME_METADATA:
         raise BuildError("SDK manifest M2 instance capabilities/effective finite defaults mismatch")
-    if manifest["input_id"] != producer["input_lock"]["input_id"] or manifest["source_commit"] != producer["sdk_recipe"]["git_commit"] or manifest["engine"] != producer["source"] or manifest["toolchain_archive"] != producer["toolchain"]["archive"]:
+    if (manifest["input_id"] != producer["input_lock"]["input_id"]
+            or manifest["source_commit"] != producer["sdk_recipe"]["git_commit"]
+            or manifest["engine"] != {**producer["source"], "path": "quickjs"}
+            or manifest["toolchain_archive"] != producer["toolchain"]["archive"]):
         raise BuildError("SDK manifest source/toolchain identity mismatch")
     if manifest["components"] != [item for name, item in expected.items() if name.startswith("sdk/") and name != "sdk/manifest.json"]:
         raise BuildError("SDK manifest public component inventory mismatch")
@@ -1070,6 +1083,10 @@ def check_package(producer, supplied, check_archive=True):
     if manifest["targets"] != [{"architecture": arch, **expected[name]} for arch, name in
             (("x86_64", "sdk/lib/libqaplet.a"), ("aarch64", "sdk/lib/.aarch64/libqaplet.a"))]:
         raise BuildError("Both target static archives must match manifest")
+    if check_archive:
+        for name in AUDIT_FILES:
+            if not same_content(relative_identity(supplied / name, supplied), delivered[name]):
+                raise BuildError("SDK audit record differs from producer: " + name)
 
 
 def compile_m2_faults(args, report, directory, tree, helpers, sdk, work, output):
@@ -1459,7 +1476,8 @@ def build(args, report, directory):
             continue
         obj = work / object_name
         run(report, directory, step, [tree / "bin/cosmocc", "-Os", "-D_GNU_SOURCE", "-I" + str(distribution / "include"),
-            "-c", distribution / delivered, "-o", obj], args.compile_timeout, work, environment)
+            "-ffile-prefix-map=" + str(distribution) + "=sdk", "-c", distribution / delivered, "-o", obj],
+            args.compile_timeout, work, environment)
         host_objects.append(obj)
     link_portable(args, report, directory, tree, helpers, "qaplet-host", [*host_objects, archive],
                   work / "qaplet-host.com", work, environment)
