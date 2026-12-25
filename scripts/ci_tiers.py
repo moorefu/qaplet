@@ -188,8 +188,8 @@ M3_GROUPS = ("engine", "modules", "files", "buffer-stream", "process", "terminal
 M3_TARGETS = ("linux-x64", "win-x64", "darwin-x64", "darwin-arm64", "linux-arm64")
 SDK_PLAN_ARGS = " --validation-profile \"${{ needs.tier-plan.outputs.validation_profile }}\" --plan-id \"${{ needs.tier-plan.outputs.plan_id }}\""
 PROFILE_OUTPUTS = ("validation_profile", "scope", "policy_version")
-M3_OUTPUTS = PROFILE_OUTPUTS + ("run_crypto", "run_installer", "plan_id", "m3_mode", "m3_matrix", "m3_groups")
-TIER_OUTPUTS = PROFILE_OUTPUTS + ("m3_mode", "tier", "run_fast", "run_cross", "run_full", "run_cli", "write_cache",
+M3_OUTPUTS = PROFILE_OUTPUTS + ("run_crypto", "run_installer", "plan_id", "m3_mode")
+TIER_OUTPUTS = PROFILE_OUTPUTS + ("m3_mode", "tier", "run_cross", "run_full", "run_cli", "write_cache",
                 "native_matrix", "cache_key", "workflow_scope", "plan_id")
 WINDOWS_PATHS = {"tests/native/sdk_process_winchild.c", "scripts/m2_process_pe.py",
                  "src/node_files_windows.inc", "src/node_file_remove_windows.inc"}
@@ -562,10 +562,9 @@ def decision(args, event, commit, retained_base=None):
         requested = inputs.get("tier", "cross")
         candidate = workload == "native-and-soak"
         stage = "candidate" if candidate else "diagnostic"
-        tier = ("full" if candidate or risk == 3 or requested in ("functional-full", "qualification") else
-                "cross" if requested == "development-full" else requested)
+        tier = "full" if candidate or risk == 3 or requested in ("functional-full", "qualification") else requested
         admission = "full"
-        mode = "extended" if candidate else "targeted" if tier != "full" and requested in ("fast", "integration", "development-full") else "native"
+        mode = "extended" if candidate else "native"
         if requested == "qualification" and not candidate:
             mode = "functional"
         reason = "explicit qualification" if candidate else "diagnostic only; no proven admission diff"
@@ -580,8 +579,6 @@ def decision(args, event, commit, retained_base=None):
     dev_full = tier == "cross" and mode == "targeted"
     if not scopes["m0"]:
         mode = "none"
-    elif manual and mode == "targeted":
-        groups.update(("engine", "endurance"))
     if dev_full:
         groups = set(M3_GROUPS)
         windows_only = False
@@ -696,7 +693,7 @@ def check_workflow(workflow):
                step["with"].get("if-no-files-found") == "error" for step in steps):
         raise ValueError("M0 must distribute original artifacts and failure evidence")
     for name, job in workflow["jobs"].items():
-        if name in ("build", "portable-build", "tier-plan", "fast", "offline-rebuild"):
+        if name in ("build", "portable-build", "tier-plan", "offline-rebuild"):
             continue
         for step in job.get("steps", []):
             if re.search(r"build-ape|(?:build_ape|native_io|pages64k|startup_loaders|m2_waker|m2_stdio|m2_process|m2_tty)\.py\s+build|cosmocc", step.get("run", "")):
@@ -847,17 +844,17 @@ def check_tier_transport(workflow):
         "description": "Replay a tier on this exact ref", "type": "choice", "required": True,
         "default": "cross", "options": list(ci_profiles.MANUAL)}, "Manual replay must select an explicit tier")
     jobs = workflow["jobs"]
-    required = {"tier-plan", "fast", "build", "portable-build", "offline-rebuild", "native-startup", "page-plan", "arm64-page-gaps", "startup-matrix", "full-core"}
+    required = {"tier-plan", "build", "portable-build", "offline-rebuild", "native-startup", "page-plan", "arm64-page-gaps", "startup-matrix", "full-core"}
     require(required <= jobs.keys(), "Missing required tier job")
     require(jobs.get("m3") == {"uses": "./.github/workflows/m3-acceptance.yml", "needs": "tier-plan",
-                               "if": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.m3_mode != 'none' }}"},
+                               "if": "${{ needs.tier-plan.outputs.m3_mode != 'none' }}"},
             "Run M3 only when the shared plan selects work")
     for name in SUPPORT_JOBS:
         selector = "fromJSON(needs.tier-plan.outputs.workflow_scope)." + name.replace("-", "_")
         if name == "foundation":
             selector = "(" + selector + " || (fromJSON(needs.tier-plan.outputs.workflow_scope).workflow_tools && needs.tier-plan.outputs.run_cross != 'true'))"
         call = {"uses": "./.github/workflows/" + name + ".yml", "needs": "tier-plan",
-                "if": "${{ !needs.tier-plan.outputs.feedback_run && " + selector + " }}"}
+                "if": "${{ " + selector + " }}"}
         if name == "foundation":
             call["with"] = {"portable": "${{ needs.tier-plan.outputs.run_cross == 'true' }}"}
         require(jobs.get(name) == call, "Missing or misrouted support checks: " + name)
@@ -868,33 +865,14 @@ def check_tier_transport(workflow):
                 for step in gate["steps"]) and
             [step.get("run") for step in gate["steps"] if "run" in step] ==
             ["python scripts/ci_tiers.py gate --report out/required-gate/result.json"] and
-            [step.get("env") for step in gate["steps"] if "run" in step] == [{"CI_JOB_RESULTS": "${{ toJSON(needs) }}", "GITHUB_TOKEN": "${{ github.token }}"}] and
+            [step.get("env") for step in gate["steps"] if "run" in step] == [{"CI_JOB_RESULTS": "${{ toJSON(needs) }}"}] and
             all("if" not in step for step in gate["steps"] if "run" in step),
             "Historical gate must propagate all selected failures on Ubuntu without claiming PR admission")
-    require(jobs["portable-build"].get("needs") == "tier-plan" and jobs["portable-build"].get("if") == "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}", "Only Cross/Full require the complete portable supplier")
-    require(jobs["fast"].get("if") == "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_fast == 'true' }}" and
-            jobs["fast"].get("needs") == "tier-plan" and jobs["fast"].get("runs-on") == "ubuntu-24.04", "Fast requires its real Ubuntu product job")
-    fast_runs = [step["run"] for step in jobs["fast"]["steps"] if "run" in step]
-    reuse_condition = "${{ steps.reuse.outputs.reused != 'true' }}"
-    fast_steps = jobs["fast"]["steps"]
-    reuse_steps = [step for step in fast_steps if step.get("id") == "reuse"]
-    require(len(reuse_steps) == 1 and "if" not in reuse_steps[0] and reuse_steps[0].get("run") ==
-            'python scripts/local_check.py --profile all --reuse-only --reuse-actions --output-dir out/fast --report out/fast/reuse-check.json --github-output "$GITHUB_OUTPUT"' and
-            reuse_steps[0].get("env") == {"GITHUB_TOKEN": "${{ github.token }}"},
-            "Fast must strictly verify original same-SHA successful evidence before execution")
-    require(fast_steps.index(reuse_steps[0]) < next(i for i, step in enumerate(fast_steps) if "fetch_locked_toolchain" in step.get("run", "")) and
-            all(step.get("if") == reuse_condition for step in fast_steps if "run" in step and step.get("id") != "reuse"),
-            "Only verified reuse may skip Fast acquisition/compilation/execution; miss must execute")
-    require(fast_runs[-1] == "python scripts/local_check.py --profile all --output-dir out/fast --report out/fast/check.json" and
-            not any("offline_integrity" in run or "make check " in run or "m2_" in run or "build-ape" in run for run in fast_runs),
-            "Fast must compile/run current SDK behavior without historical apps, offline pair or guest")
-    require(any(step.get("with", {}).get("path") == "out/fast/\nout/m0/\n.cache/build/local-check/\n!.cache/build/local-check/**/objects/**" and
-                step["with"].get("include-hidden-files") is True and step.get("if") == "${{ always() }}"
-                for step in jobs["fast"]["steps"]), "Fast must retain original supplier SDK/report/logs, including ARM archive, without build objects")
+    require(jobs["portable-build"].get("needs") == "tier-plan" and jobs["portable-build"].get("if") == "${{ needs.tier-plan.outputs.run_cross == 'true' }}", "Only Cross/Full require the complete portable supplier")
     selected = {
-        "native-startup": "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}",
-        "page-plan": "${{ always() && (needs.tier-plan.outputs.run_full == 'true' || needs.tier-plan.outputs.validation_profile == 'full') && needs.portable-build.result == 'success' }}",
-        "arm64-page-gaps": "${{ always() && (needs.tier-plan.outputs.run_full == 'true' || needs.tier-plan.outputs.validation_profile == 'full') && needs.portable-build.result == 'success' && needs.page-plan.outputs.needs_guest == 'true' }}",
+        "native-startup": "${{ needs.tier-plan.outputs.run_cross == 'true' }}",
+        "page-plan": "${{ always() && needs.tier-plan.outputs.run_full == 'true' && needs.portable-build.result == 'success' }}",
+        "arm64-page-gaps": "${{ always() && needs.tier-plan.outputs.run_full == 'true' && needs.portable-build.result == 'success' && needs.page-plan.outputs.needs_guest == 'true' }}",
         "startup-matrix": "${{ always() && needs.tier-plan.outputs.run_cross == 'true' && needs.portable-build.result == 'success' }}",
         "full-core": "${{ always() && needs.tier-plan.outputs.run_full == 'true' && needs.portable-build.result == 'success' }}",
     }
@@ -904,15 +882,13 @@ def check_tier_transport(workflow):
     require(planning.get("runs-on") == "ubuntu-24.04" and "if" not in planning, "Tier planner must always run on Ubuntu")
     calls = [step for step in planning["steps"] if "run" in step]
     require(len(calls) == 2 and calls[1].get("if") ==
-            "${{ !steps.plan.outputs.feedback_run && (steps.plan.outputs.foundation == 'true' || steps.plan.outputs.workflow_tools == 'true' || steps.plan.outputs.run_cross == 'true') }}"
+            "${{ (steps.plan.outputs.foundation == 'true' || steps.plan.outputs.workflow_tools == 'true' || steps.plan.outputs.run_cross == 'true') }}"
             and calls[1]["run"] == "python scripts/dev.py preflight --report out/tier/preflight.json",
             "Selected preflight must run once after planning")
     require(calls[0].get("id") == "plan" and calls[0]["run"] ==
         'python scripts/ci_tiers.py plan --event-name "$CI_EVENT_NAME" --event-json "$GITHUB_EVENT_PATH" --ref "$CI_REF" --github-output "$GITHUB_OUTPUT" --report out/tier/plan.json', "Workflow must call the shared tier planner")
     require("if" not in calls[0] and calls[0].get("env", {}).get("CI_VALIDATE_DOCS") == "true",
             "The required tier planner and documentation check cannot be skipped")
-    require(planning["outputs"].get("feedback_run") == "${{ steps.plan.outputs.feedback_run }}" and
-            calls[0]["env"].get("GITHUB_TOKEN") == "${{ github.token }}", "Missing Push feedback ownership")
     for key in TIER_OUTPUTS:
         require(planning.get("outputs", {}).get(key) == "${{ steps.plan.outputs." + key + " }}", "Required shared planner output missing: " + key)
     cache_paths = ".cache/downloads/cosmocc.zip\n.cache/quickjs\n.cache/toolchains/cosmocc\n.cache/sources/ape-loader\n.cache/tools/zig/0.15.2"
@@ -925,18 +901,16 @@ def check_tier_transport(workflow):
             if uses.startswith("actions/checkout@"):
                 require(step.get("with", {}).get("persist-credentials") is False, "Checkout cannot retain credentials")
             if uses.startswith("actions/cache/"):
-                require(name in ("portable-build", "fast", "offline-rebuild") and step.get("with", {}) == {"path": cache_paths, "key": "${{ needs.tier-plan.outputs.cache_key }}"}, "Cache must bind exact locked input bytes")
+                require(name in ("portable-build", "offline-rebuild") and step.get("with", {}) == {"path": cache_paths, "key": "${{ needs.tier-plan.outputs.cache_key }}"}, "Cache must bind exact locked input bytes")
                 if uses.startswith("actions/cache/save@"):
                     expected_save = "${{ success() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.tier-plan.outputs.write_cache == 'true' }}"
-                    if name == "fast":
-                        expected_save = expected_save.replace("${{ success()", "${{ steps.reuse.outputs.reused != 'true' && success()")
                     require(step.get("if") == expected_save, "Only verified trusted default-branch events may save caches")
                 else:
-                    require(uses.startswith("actions/cache/restore@") and (step.get("if") == reuse_condition if name == "fast" else "if" not in step), "Only split cache restore/save is permitted")
+                    require(uses.startswith("actions/cache/restore@") and ("if" not in step), "Only split cache restore/save is permitted")
             elif "actions/cache@" in uses:
                 raise ValueError("Trusted cache policy requires separate restore/save")
             if any(command in run for command in ("fetch_locked_toolchain.py", "make quickjs-fetch", "scripts/ape_helpers.py fetch", "scripts/startup_loaders.py fetch")):
-                require(step.get("if") == reuse_condition if name == "fast" else "if" not in step, "Restored cache inputs must always be verified; cache-hit bypass refused")
+                require("if" not in step, "Restored cache inputs must always be verified; cache-hit bypass refused")
     build = jobs["portable-build"]["steps"]
     require(all("if" not in step for step in build if "run" in step and not any(command in step["run"] for command in
                 ("sudo apt-get", "scripts/offline_integrity.py run", "scripts/ci_tiers.py seal-offline", "scripts/sdk.py cli-consume"))), "Required Fast input/compiler/probe commands cannot be skipped")
@@ -1004,13 +978,11 @@ def check_tier_transport(workflow):
         "python scripts/sdk_guest.py export --build-report out/sdk/build.json --distribution out/sdk/artifacts --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --report out/page-gaps/${{ matrix.page_size }}/sdk/export.json" + SDK_PLAN_ARGS,
         "python scripts/arm64_guest.py run --sdk-64k --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json"
         f" --timeout {SDK_64K_RUN_TIMEOUT} --command-timeout 60 --report out/page-gaps/${{{{ matrix.page_size }}}}/sdk/guest.json",
-        "python scripts/arm64_guest.py run --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --timeout 600 --command-timeout 30 --report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json",
         "python scripts/sdk_guest.py import --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --guest-report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json --report out/page-gaps/${{ matrix.page_size }}/sdk/import.json" + SDK_PLAN_ARGS + ' --github-output "$GITHUB_OUTPUT"'],
         "Full must execute and independently import the actual changed SDK on the missing locked 64K kernel")
     require([step.get("if") for step in sdk_guest] == [
         "${{ !cancelled() && matrix.page_size == 65536 }}",
         "${{ !cancelled() && matrix.page_size == 65536 && needs.tier-plan.outputs.validation_profile == 'qualification' }}",
-        "${{ !cancelled() && matrix.page_size == 65536 && needs.tier-plan.outputs.validation_profile == 'full' }}",
         "${{ !cancelled() && matrix.page_size == 65536 }}"],
             "SDK guest execution must preserve native-first missing-64K selection and retain failures")
     require(page_gaps.get("outputs") == {"sdk_plan_id": "${{ steps.sdk-import.outputs.sdk_plan_id }}"}
@@ -1095,31 +1067,27 @@ def selected_plan(args, results, job, keys):
     expected = plan(args, allow_replay=bool(args.needs_json))
     outputs = results[job].get("outputs", {})
     for key in keys:
-        if key == "m3_groups" and expected["m3_mode"] == "none" and key not in outputs:
-            continue
         require(outputs.get(key) == output_value(expected[key]), "Plan output missing or inconsistent: " + key)
     return expected
 
 
 def m3_gate(args):
-    import ci_targeted
-
     results = job_results(args)
-    expected = {"early-guest", "m3-plan", "supply", "oracle-inputs", "targeted", "native", "extended-endurance", "pr-replay"}
+    expected = {"early-guest", "m3-plan", "supply", "oracle-inputs", "native", "extended-endurance", "pr-replay"}
     require(isinstance(results, dict) and set(results) == expected, "Incomplete M3 job results")
     selection = selected_plan(args, results, "m3-plan", M3_OUTPUTS)
     mode = selection["m3_mode"]
+    require(mode in ("none", "native", "functional", "extended"), "Unsupported legacy execution mode")
     selected = {"m3-plan"}
     if mode != "none":
-        selected.update(("supply", "oracle-inputs", "targeted" if mode == "targeted" else "native"))
+        selected.update(("supply", "oracle-inputs", "native"))
         if mode == "extended":
             selected.add("extended-endurance")
-        if selection["validation_profile"] == "full" or mode == "functional":
+        if mode == "functional":
             selected.add("early-guest")
             guest = results["early-guest"].get("outputs", {})
             require(guest.get("plan_id") == selection["plan_id"] and guest.get("mode") == mode,
                     "Missing actual Guest for the selected plan")
-        if selection["independent_replay"] == "selected" or selection["validation_profile"] == "full":
             selected.add("pr-replay")
             replay = results["pr-replay"].get("outputs", {})
             require(replay.get("plan_id") == selection["plan_id"] and replay.get("mode") == mode,
@@ -1131,24 +1099,25 @@ def m3_gate(args):
         if selection["run_crypto"]:
             require(re.fullmatch("[0-9a-f]{64}", results["supply"].get("outputs", {}).get("crypto-sha256", "")),
                     "Missing opt-in crypto supply")
-        if mode != "targeted":
-            ci_targeted.inputs(results)
+        supply, oracle = (results[name].get("outputs", {}) for name in ("supply", "oracle-inputs"))
+        ids = [supply.get(prefix + "artifact-id") for prefix in ("", "sdk-", "c-", "npm-")]
+        ids.extend((oracle.get("artifact-id"), oracle.get("typescript-artifact-id")))
+        require(all(isinstance(i, str) and re.fullmatch("[1-9][0-9]*", i) for i in ids)
+                and len(set(ids)) == len(ids), "Missing or repeated M3 input artifact")
     for job in expected:
         required = "success" if job in selected else "skipped"
         require(results[job].get("result") == required, f"M3 job {job} must be {required}")
-    summaries = ci_targeted.verify(results, selection, args.needs_json) if mode == "targeted" else {}
     return {"status": "pass", "scope": "m3-selected-jobs", "plan_id": selection["plan_id"],
-            "targeted_summaries": summaries,
             "m3_mode": mode, "selected_jobs": sorted(selected), "job_results": results,
             "long_tests": selection["long_tests"], "pending_required": selection["pending_required"], "evidence_verified": False, "release_ready": False}
 
 
-def push_feedback_owner(selection, expected=None, observation=None, *, workflow="m0.yml", covers=None, retry_empty=False):
+def push_feedback_owner(selection, *, workflow, covers, retry_empty=False):
     """A live same-repo PR may own feedback. Never use its result to grant admission."""
     default = selection["event_inputs"].get("repository", {}).get("default_branch")
     sha, ref = selection["commit"], selection["ref"]
     if not (selection["event"] == "push" and selection["stage"] == "development"
-            and (covers or selection["run_fast"]) and (covers or not selection["deleted_paths"]) and default and ref.startswith("refs/heads/")
+            and default and ref.startswith("refs/heads/")
             and ref != "refs/heads/" + default and sha and sha == selection["event_inputs"].get("after")
             and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "push"
             and os.environ.get("GITHUB_SHA") == sha and os.environ.get("GITHUB_REF") == ref):
@@ -1156,19 +1125,13 @@ def push_feedback_owner(selection, expected=None, observation=None, *, workflow=
     from ci_evidence import actions_metadata
     try:
         repo = os.environ["GITHUB_REPOSITORY"]
-        if observation is not None:
-            observation["feedback_metadata_requests"] += 1
-        if expected:
-            require(re.fullmatch("[1-9][0-9]*", expected), "Invalid PR run")
-            runs = [json.loads(actions_metadata(repo, "runs/" + expected, timeout=5))]
-        else:
-            endpoint = f"workflows/{workflow}/runs?event=pull_request&per_page=5&head_sha=" + sha
+        endpoint = f"workflows/{workflow}/runs?event=pull_request&per_page=5&head_sha=" + sha
+        runs = json.loads(actions_metadata(repo, endpoint, timeout=5))["workflow_runs"]
+        # A PR created just after the push can appear after the first lookup.
+        # Never defer a push on the strength of a branch name or an empty response.
+        if retry_empty and runs == []:
+            time.sleep(8)
             runs = json.loads(actions_metadata(repo, endpoint, timeout=5))["workflow_runs"]
-            # A PR created just after the push can appear after the first lookup.
-            # Never defer a push on the strength of a branch name or an empty response.
-            if retry_empty and runs == []:
-                time.sleep(8)
-                runs = json.loads(actions_metadata(repo, endpoint, timeout=5))["workflow_runs"]
         for run in runs:
             if not (run["event"] == "pull_request" and run["path"] == ".github/workflows/" + workflow
                     and run["head_sha"] == sha and "refs/heads/" + run["head_branch"] == ref
@@ -1186,15 +1149,7 @@ def push_feedback_owner(selection, expected=None, observation=None, *, workflow=
             # A cumulative PR diff can omit reverted or already merged changes.
             args = argparse.Namespace(event_name="pull_request", ref="refs/pull/merge", changed_paths=None)
             coverage = decision(args, {"pull_request": pr}, None)
-            if covers:
-                if covers(coverage):
-                    return str(run["id"])
-                continue
-            if ((coverage["run_cross"] and coverage["m3_mode"] in ("native", "functional", "targeted") or coverage["tier"] == "integration")
-                    and (selection["admission_tier"] != "full" or coverage["run_full"])
-                    and (selection["admission_tier"] != "development-full" or coverage["run_cross"])
-                    and selection["sensitive_paths"]
-                    and set(selection["sensitive_paths"]) <= set(coverage["sensitive_paths"])):
+            if covers(coverage):
                 return str(run["id"])
     except (HTTPException, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
         pass  # Missing or ambiguous ownership keeps normal feedback. Gate rechecks fail closed.
@@ -1203,21 +1158,10 @@ def push_feedback_owner(selection, expected=None, observation=None, *, workflow=
 
 def required_gate(args):
     results = job_results(args)
-    expected = {"tier-plan", "m3", "fast", "portable-build", "native-startup", "page-plan", "arm64-page-gaps",
+    expected = {"tier-plan", "m3", "portable-build", "native-startup", "page-plan", "arm64-page-gaps",
                 "startup-matrix", "full-core", "offline-rebuild"}
     require(isinstance(results, dict) and set(results) == expected | set(SUPPORT_JOBS), "Complete actual job results required")
     selection = selected_plan(args, results, "tier-plan", TIER_OUTPUTS)
-    owner = results["tier-plan"]["outputs"].get("feedback_run")
-    if owner:
-        require(not args.needs_json and push_feedback_owner(selection, owner) == owner and
-                all(row.get("result") == "skipped" for key, row in results.items() if key != "tier-plan"),
-                "Only verified redundant Push feedback may be deferred to PR")
-        return {"status": "pass", "scope": "ci-required-gate", "selected_jobs": [], "job_results": results,
-                "feedback_metadata_requests": 1,
-                "plan_id": selection["plan_id"], "feedback_run": owner, "product_scope": "deferred",
-                "admission_status": "pending_required", "long_tests": selection["long_tests"], "pending_required": selection["pending_required"],
-                "reason": "Push feedback owned by exact PR run; no product result claimed",
-                "evidence_verified": False, "release_ready": False}
     support = support_jobs(selection)
     for name in SUPPORT_JOBS:
         expected_result = "success" if name in support else "skipped"
@@ -1228,35 +1172,18 @@ def required_gate(args):
     else:
         require(m3.get("result") == "success" and m3.get("outputs", {}).get("plan_id") == selection["plan_id"],
                 "M3 must complete the same plan before build can succeed")
-    if selection["tier"] == "integration":
-        require(selection["m3_mode"] == "targeted" and all(
-            row.get("result") == "skipped" for key, row in results.items() if key not in ("tier-plan", "m3", *SUPPORT_JOBS)),
-            "Integration requires only the shared M3 supply and its selected consumers")
-    if selection["execution_profile"] == "Docs":
-        # Legacy path-only replays can include surplus successes. Live gates require actual skips.
-        allowed = ("skipped", "success") if args.needs_json and args.changed_paths else ("skipped",)
-        require(all(row.get("result") in allowed for key, row in results.items()
-                    if key not in ("tier-plan", "m3")), "Scoped plans cannot hide unexpected product jobs")
-    outputs = results["tier-plan"].get("outputs", {})
-    flags = [outputs.get(key) for key in ("run_fast", "run_cross", "run_full", "run_cli")]
-    require(all(value in ("true", "false") for value in flags) and
-            not (flags[0] == flags[1] == "true") and not (flags[2] == "true" and flags[1] != "true") and
-            not (flags[3] == 'true' and flags[1] != 'true') and not (flags[2] == 'true' and flags[3] != 'true'), "Invalid selected tier outputs")
-    selected = ["fast"] if flags[0] == "true" else []
-    if flags[1] == "true": selected += ["portable-build", "native-startup", "startup-matrix"]
-    if flags[2] == "true":
-        selected += ["offline-rebuild", "full-core"]
-    if flags[2] == "true" or selection["validation_profile"] == "full":
-        selected.append("page-plan")
+    require(selection["run_cross"] and selection["validation_profile"] == "qualification",
+            "Only native replay and RC inputs are accepted by this gate")
+    selected = ["portable-build", "native-startup", "startup-matrix"]
+    if selection["run_full"]:
+        selected += ["offline-rebuild", "full-core", "page-plan"]
         needs_guest = results["page-plan"].get("outputs", {}).get("needs_guest")
         require(needs_guest in ("true", "false"), "Actual Full page-gap selection required")
-        if selection["validation_profile"] == "full":
-            require(needs_guest == "true" and results["arm64-page-gaps"].get("outputs", {}).get(
-                "sdk_plan_id") == selection["plan_id"], "Missing independently verified development SDK 64 KiB evidence")
         if needs_guest == "true":
             selected.append("arm64-page-gaps")
-    failed = [name for name in selected if results[name].get("result") != "success"]
-    require(not failed, "Required selected jobs failed, cancelled or were skipped: " + ", ".join(failed))
+    for job in expected - {"tier-plan", "m3"}:
+        state = "success" if job in selected else "skipped"
+        require(results[job].get("result") == state, f"Job {job} must report {state}")
     if selection["m3_mode"] != "none":
         selected.append("m3")
     return {"status": "pass", "scope": "ci-required-gate", "selected_jobs": selected, "support_jobs": support,
@@ -1264,13 +1191,10 @@ def required_gate(args):
             "qualification": selection["qualification"], "validation_level": selection["validation_level"],
             "stage": selection["stage"], "plan_id": selection["plan_id"], "m3_mode": selection["m3_mode"],
             "admission_tier": selection["admission_tier"], "long_tests": selection["long_tests"], "pending_required": selection["pending_required"],
-            "admission_status": "development_full_passed" if selection["validation_profile"] == "full" else
-                                "integration_passed" if selection["tier"] == "integration" else
-                                "pending_required" if selection["pending_required"] else "not_assessed",
-            "job_results": results, "product_scope": "selected" if selected or selection["tier"] == "integration" else "not_applicable",
+            "admission_status": "pending_required" if selection["pending_required"] else "not_assessed",
+            "job_results": results, "product_scope": "selected",
             "evidence_verified": False, "release_ready": False,
-            "reason": "Selected jobs succeeded. Product evidence remains in original reports" if selected or selection["tier"] == "integration" else
-                      "Scope only: no product execution selected or claimed"}
+            "reason": "Selected jobs succeeded. Product evidence remains in original reports"}
 
 
 def main():
@@ -1322,13 +1246,6 @@ def main():
                 result = collect_actions(args.output_dir.resolve(), args.commit, current_attempt=args.current_attempt)
         if args.operation == "plan" and args.github_output:
             with args.github_output.open("a", encoding="utf-8") as output:
-                if os.environ.get("CI_VALIDATE_DOCS") == "true":
-                    feedback = {"plan_id": result["plan_id"], "feedback_metadata_requests": 0}
-                    owner = push_feedback_owner(result, observation=feedback)
-                    write_json(args.report.with_name("feedback.json"), dict(feedback, pr_run=owner or None))
-                    if owner:
-                        output.write("feedback_run=" + owner + "\n")
-                        print("Push feedback deferred to PR run", owner, "(no admission claimed)")
                 for key in dict.fromkeys(TIER_OUTPUTS + M3_OUTPUTS):
                     output.write(key + "=" + output_value(result[key]) + "\n")
                 for key, value in result["workflow_scope"].items():
