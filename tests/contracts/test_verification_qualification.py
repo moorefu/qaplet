@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: MIT
+"""The short page-size experiment must retain its assertions and stay out of Qualification."""
+import json
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from build_ape import BuildError
+from core_gate import unique
+from qualification_guest import delta_commands
+import verification_qualification as reader
+
+
+class PageDeltaReadback(unittest.TestCase):
+    def test_deep_probe_cannot_choose_its_own_expected_values(self):
+        values = {"environment": 65536, "pthread-tls": 0, "allocation": 0, "unaligned-munmap-rejected": 22,
+                  "mmap-mprotect-munmap": 0, "zero-map-rejected": 22, "unaligned-map-rejected": -1,
+                  "unaligned-file-map-rejected": 22, "filesystem-cleanup": 0, "zip-resource-pages": 0,
+                  "zip-resource-bounds": 0, "zip-missing-rejected": 2}
+
+        def replay(rows, error=1):
+            return reader.check_page_observations(b"\n".join(json.dumps(dict(
+                case_id="pages64k." + name, status="pass", actual=value, expected=value,
+                observed_errno=error)).encode() for name, value in rows))
+
+        rows = list(values.items())
+        self.assertEqual(len(replay(rows)), 12)
+        self.assertEqual(replay(rows), replay(rows, 22))
+        for invalid in (rows[:-1], rows + rows[:1], [("environment", 4096), *rows[1:]],
+                        [*rows[:-1], ("zip-missing-rejected", 0)]):
+            with self.assertRaises(ValueError):
+                replay(invalid)
+        with self.assertRaisesRegex(ValueError, "map refusal"):
+            replay(rows, 0)
+
+    def test_backpressure_requires_a_real_page_drain_and_cleanup(self):
+        actual = dict(filled=1048576, drained=65536, requested=131072, write=65536, errno=11,
+                      partial_write=True, raw_bytes_match=True, would_block=True, all_closed=True)
+
+        def replay(**changes):
+            raw = json.dumps(dict(case_id="pipe.backpressure", status="pass", actual=dict(actual, **changes)))
+            reader.check_page_pipe(raw.encode(), dict(started_at="start", finished_at="end", exit_code=0))
+
+        replay()
+        for change in (dict(drained=4096), dict(write=131072), dict(errno=0),
+                       dict(raw_bytes_match=False), dict(all_closed=False)):
+            with self.assertRaises((ValueError, BuildError)):
+                replay(**change)
+
+    def test_incomplete_or_expanded_catalog_and_qualification_relabel_rejected(self):
+        commands = unique(delta_commands())
+        for name in commands:
+            altered = {key: row for key, row in commands.items() if key != name}
+            with self.assertRaisesRegex(ValueError, "page delta commands"):
+                reader.check_delta_outputs(altered, altered, None)
+        expanded = dict(commands, unrelated={})
+        with self.assertRaisesRegex(ValueError, "page delta commands"):
+            reader.check_delta_outputs(expanded, expanded, None)
+        with self.assertRaisesRegex(ValueError, "Guest origin"):
+            reader.check_guest_records({"source": {}}, {"scope": "page_delta", "status": "pass"}, "manifest")

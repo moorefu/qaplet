@@ -437,6 +437,11 @@ int main(int argc, char **argv) {
     if (evidence != stdout && fclose(evidence)) return 4;
     return failures ? 1 : 0;
   }
+  if (argc == 2 && !strcmp(argv[1], "--page-backpressure")) {
+    if (!IsLinux() || sysconf(_SC_PAGESIZE) != 65536) return 1;
+    backpressure();
+    return failures ? 1 : 0;
+  }
   if (argc != 2 || strcmp(argv[1], "--suite")) return 64;
   struct utsname host; uname(&host);
 #ifdef __aarch64__

@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 
 from ci_full import require
-from workflow_support import parse_evidence_json, read_json, write_json
+from workflow_support import identity, parse_evidence_json, read_json, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -81,6 +81,119 @@ def check_pages(plan, root, jobs):
         item = read_json(root / f"pages/m2/{probe}.json")
         require(item["status"] == "pass" and item["cases"] and all(c["status"] == "pass" for c in item["cases"]),
                 "Guest probe failed " + probe)
+
+
+def check_page_observations(raw):
+    """Compare the deep probe's original NDJSON to the Core semantic contract."""
+    import pages64k
+    from core_gate import unique
+
+    deep = {"pages64k." + name: 0 for name in pages64k.REQUIRED}
+    deep.update({"pages64k.environment": 65536, "pages64k.unaligned-munmap-rejected": 22,
+                 "pages64k.zero-map-rejected": 22, "pages64k.unaligned-map-rejected": -1,
+                 "pages64k.unaligned-file-map-rejected": 22, "pages64k.zip-missing-rejected": 2})
+    rows = unique([parse_evidence_json(line) for line in raw.splitlines()])
+    require(rows.keys() == deep.keys() and all(
+        row["status"] == "pass" and type(row["actual"]) is type(row["expected"]) is int
+        and row["actual"] == row["expected"] == deep[key] for key, row in rows.items()),
+        "Incomplete or incorrect 64 KiB observations")
+    errno = rows["pages64k.unaligned-map-rejected"]["observed_errno"]
+    require(type(errno) is int and errno in (1, 22), "Wrong unaligned map refusal")
+    return sorted(deep)
+
+
+def check_page_pipe(raw, case):
+    import m2_stdio
+
+    row = parse_evidence_json(raw)
+    m2_stdio.collect({"cases": []}, [row], dict(case, timed_out=False), {"pipe.backpressure"}, {"os": "Linux"})
+    pipe = row["actual"]
+    require(pipe["filled"] >= 65536 and pipe["drained"] == pipe["write"] == 65536
+            and pipe["requested"] == 131072 and pipe["errno"] == 11, "64 KiB pipe boundary differs")
+
+
+def check_delta_outputs(commands, cases, evidence):
+    """Replay the page-specific observations from the captured process bytes."""
+    import m2_guest_cli_matrix as cli
+    import pages64k
+    import sdk_guest
+    from arm64_guest import SDK_DEVELOPMENT_COMMAND_TIMEOUT
+    from core_gate import unique
+
+    signals = unique([row for row in cli.catalog() if row["kind"] == "signal" and row["mode"] in ("output", "help")])
+    partial = unique(sdk_guest.catalog(65536))["qaplet-host.m2-process-js-partial"]
+    expected = {*unique(pages64k.guest_commands()), partial["case_id"], *signals, "m2-stdio.pipe.backpressure"}
+    require(commands.keys() == cases.keys() == expected, "Incomplete page delta commands")
+    pages64k.check_probe_commands(commands, cases)
+    require(commands[partial["case_id"]] == partial, "Wrong SDK partial-write assertion")
+    for name, case in cases.items():
+        command = commands[name]
+        require(case["argv"] == command["argv"] and case["cwd"] == "/" and case["exit_code"] == 0
+                and case["timeout_seconds"] == SDK_DEVELOPMENT_COMMAND_TIMEOUT
+                and case["expected"] == {k: v for k, v in command.items() if k.startswith("expected_")}
+                and not evidence.read(case["stderr_log"]), "Wrong page delta command: " + name)
+        raw = evidence.read(case["stdout_log"])
+        if name == "pages64k.suite":
+            observations = check_page_observations(raw)
+        elif name in signals:
+            actual = cli.inspect_cli_capture(signals[name], raw)["actual"]
+            require(actual["pipe_capacity_bytes"] == 65536 and actual["controller_child_reaped"] is True,
+                    "Wrong CLI pipe size or missing child cleanup")
+        elif name == partial["case_id"]:
+            require(raw == partial["expected_stdout"].encode(), "Wrong runtime result: " + name)
+        elif name == "m2-stdio.pipe.backpressure":
+            check_page_pipe(raw, case)
+        else:
+            require(parse_evidence_json(raw) == dict(probe="pages64k", arch="aarch64", page_size=65536),
+                    "64 KiB loader or shell facts differ")
+    return observations
+
+
+def verify_page_delta(supply, cache, output, plan_id):
+    """Read back a single page-size experiment. Never issue a qualification verdict."""
+    import stat
+    from uuid import UUID
+    from arm64_guest import cpio
+    from core_gate import Evidence, unique, verify_guest_transport
+    from input_lock import exact_hash
+    from qualification_guest import build_delta_manifest
+    from sdk_guest import verify_64k_init
+
+    exact_hash(plan_id)
+    supply, cache, output = (path.resolve() for path in (supply, cache, output))
+    selected = build_delta_manifest(supply, cache, plan_id)
+    evidence = Evidence({}, output)
+    ref = identity(output / "guest.json")
+    item = evidence.report(ref, "arm64-guest")
+    report_id = item["report_id"]
+    require(str(UUID(report_id)) == report_id and item["plan_id"] == plan_id
+            and item["manifest"] == identity(output / "manifest.json")
+            and evidence.json(item["manifest"]) == selected and item["files"] == selected["files"],
+            "Wrong page delta plan or payload")
+    qemu = item["qemu"]
+    raw = output / "evidence" / report_id
+    require(qemu["rootfs"] == identity(cache / "build" / report_id / "initramfs.cpio.gz")
+            and qemu["init"] == identity(raw / "init") and qemu["protocol"]["log"] == identity(raw / "qemu-evidence.log")
+            and qemu["serial_log"] == identity(raw / "qemu-serial.stdout.log")
+            and qemu["stderr_log"] == identity(raw / "qemu-serial.stderr.log"), "Wrong page delta boot evidence")
+    _, cases = verify_guest_transport(evidence, item, {}, sdk_64k=True, sdk_development=True)
+    init = evidence.read(qemu["init"])
+    verify_64k_init(init, selected, "QAPLET_" + report_id.replace("-", ""))
+    lock = read_json(ROOT / "guests/arm64.lock.json")
+    unpacked = cache / "unpacked" / lock["profiles"]["65536"]["id"]
+    mode = stat.S_IFREG | 0o755
+    files = {"init": (mode, init)}
+    for name, entry in lock["rootfs_files"].items():
+        path = unpacked / entry["package"].removesuffix(".deb") / entry["path"]
+        files[name] = (mode, evidence.read(dict(entry, path=str(path))))
+    for entry in item["files"]:
+        files[entry["guest_path"].lstrip("/")] = (mode, evidence.read(entry))
+    require(cpio(files) == evidence.read(qemu["rootfs"]), "Page delta initramfs contents differ")
+    deep = check_delta_outputs(unique(selected["commands"]), cases, evidence)
+    return dict(scope="page_delta", status="pass", evidence_verified=True, release_ready=False,
+                plan_id=plan_id, source=selected["source"], execution_mode="emulated-system", native_arm64_slot=False,
+                page_size=item["guest"]["page_size"], report_id=report_id, guest_report=ref,
+                manifest=item["manifest"], rootfs=qemu["rootfs"], commands=list(cases), observations=deep)
 
 
 def check_guest(plan, root, jobs):
@@ -167,8 +280,20 @@ def readback(plan, root, jobs):
 
 
 if __name__ == "__main__":
+    from build_ape import BuildError
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("guest", "verify"))
-    parser.add_argument("--plan", type=Path, required=True)
+    phases = parser.add_subparsers(dest="phase", required=True)
+    for phase in ("guest", "verify"):
+        phases.add_parser(phase).add_argument("--plan", type=Path, required=True)
+    delta = phases.add_parser("verify-page-delta")
+    for name in ("supply", "cache", "output"):
+        delta.add_argument("--" + name, type=Path, required=True)
+    delta.add_argument("--plan-id", required=True)
     args = parser.parse_args()
-    guest(read_json(args.plan), args.phase == "verify")
+    if args.phase == "verify-page-delta":
+        try:
+            print(json.dumps(verify_page_delta(args.supply, args.cache, args.output, args.plan_id)))
+        except (BuildError, OSError, KeyError, TypeError, ValueError, AttributeError) as error:
+            parser.exit(1, f"64 KiB page delta rejected: {error}\n")
+    else:
+        guest(read_json(args.plan), args.phase == "verify")

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 
+from build_ape import BuildError
 from evidence_m3_native_provider import checked_identity, require
 from workflow_support import identity, read_json, write_json
 
@@ -154,16 +155,117 @@ def platform_manifest(manifest, bundle, inputs, supply):
     write_json(manifest, exported, exclusive=True)
 
 
-def run_guest(root, cache, manifest, development_profile=None):
+def delta_commands():
+    import m2_guest_cli_matrix as cli
+    import pages64k
+    import sdk_guest
+    from core_gate import unique
+
+    commands = pages64k.guest_commands()
+    commands.append({"case_id": "m2-stdio.pipe.backpressure",
+                     "argv": [cli.LOADER, "/payload/m2-stdio.com", "--page-backpressure"],
+                     "expected_exit_code": 0, "expected_stderr": ""})
+    commands.append(unique(sdk_guest.catalog(65536))["qaplet-host.m2-process-js-partial"])
+    signals = unique(cli.catalog())
+    for signal in ("SIGINT", "SIGTERM"):
+        for mode in ("output", "help"):
+            name = f"m2-cli.signal.{signal}.{mode}"
+            # Neither route starts the separate queue/strong signal helper.
+            commands.append({"case_id": name, "expected_exit_code": 0, "expected_stderr": "",
+                             "argv": ["/payload/m2-guest-capture.sh", *cli.invocation(signals[name])]})
+    return commands
+
+
+def build_delta_manifest(supply: Path, cache: Path, digest: str) -> dict:
+    """Select only the original APEs needed to exercise 64 KiB boundaries."""
+    import pages64k
+    import sdk_guest
+    from core_gate import Evidence, same, unique
+    from foundation import ROOT
+    from input_lock import check_portable_helper, consume_scoped_identity, exact_hash
+    from startup import probe_arm_loader
+
+    exact_hash(digest)
+    supply, cache = supply.resolve(), cache.resolve()
+    evidence = Evidence({}, supply)
+    producers = {name: identity(supply / name / ("build.json" if name == "sdk" else "build-info.json"))
+                 for name in ("sdk", "pages64k", "m2-probes/stdio", "cli")}
+    distribution = supply / "sdk/artifacts"
+    product = sdk_guest.producer(evidence, producers["sdk"], distribution, {})
+    source = product["sdk_recipe"]["git_commit"]
+    exact_hash(source, 40)
+    ci = product["ci"]
+    if ci is not None:
+        require(ci["commit"] == source and all(re.fullmatch("[1-9][0-9]*", ci[k])
+                for k in ("run_id", "run_attempt")), "Invalid SDK source or CI attempt")
+    components = unique(product["distribution"], "file")
+    loader = distribution / "ape-aarch64.elf"
+    files = [dict(checked_identity(distribution / name, components[name]), guest_path="/payload/" + name)
+             for name in ("ape-aarch64.elf", "qaplet.com", "qaplet-host.com")]
+    for folder, kind, name in (("pages64k", "pages64k-build", "pages64k"),
+                               ("m2-probes/stdio", "m2-stdio", "m2-stdio"),
+                               ("cli", "sdk-guest-cli-controller", "sdk-guest-cli")):
+        row = evidence.report(producers[folder], kind, None if name == "pages64k" else ("build",))
+        locked = consume_scoped_identity(row, {}, False)
+        check_portable_helper(row["portable_helpers"], locked)
+        require(row["ci"] == ci and same(row["portable_helpers"]["loader"], components[loader.name]),
+                "Page probe has a different CI attempt or loader: " + name)
+        artifact, = row["artifacts"]
+        require(artifact["name"] == name and artifact["audit"]["status"] == "pass",
+                "Expected one audited page probe: " + name)
+        path = supply / folder / "artifacts" / (name + ".com")
+        files.append(dict(checked_identity(path, artifact), guest_path="/payload/" + path.name))
+        if name == "pages64k":
+            checked_identity(ROOT / "tests/native/pages64k.c", row["build"]["source"])
+            page = {}
+            pages64k.guest_manifest(argparse.Namespace(input_report=Path(producers[folder]["path"]),
+                controlled_probe=False, artifact=path, loader=loader, guest_cache=cache), page)
+            require(page["producer"] == producers[folder], "Changed pages64k producer")
+            busybox = unique(page["files"], "guest_path")["/payload/busybox"]
+            files.append(dict(identity(busybox["path"]), guest_path=busybox["guest_path"]))
+        elif name == "m2-stdio":
+            require(row["source"]["git_commit"] == source and same(probe_arm_loader(row, 65536), components[loader.name]),
+                    "Page probe SDK source or loader mismatch")
+            checked_identity(ROOT / "tests/native/m2_stdio.c", row["source"]["files"][0])
+        else:
+            require(row["build"]["flags"] == ["-Os", "-D_GNU_SOURCE"] and row["build"]["public_sdk_archive"] == "not linked"
+                    and same(row["source"]["original"], row["source"]["retained"]), "Unexpected CLI controller inputs")
+            checked_identity(ROOT / "tests/native/sdk_guest_cli.c", row["source"]["retained"])
+    fixture = ROOT / "tests/fixtures/sdk/m2-guest-capture.sh"
+    files.append(dict(identity(fixture), guest_path="/payload/" + fixture.name))
+    return {"schema_version": 1, "page_size": 65536, "sdk_development_plan_id": digest,
+            "producers": producers, "source": source, "files": files, "commands": delta_commands()}
+
+
+def execute_delta(supply, cache, output, plan_id):
+    from foundation import ROOT
+
+    require(sys.platform == "linux" and platform.freedesktop_os_release()["ID"] == "ubuntu",
+            "Full-system ARM64 guests require Ubuntu")
+    supply, cache, output = (path.resolve() for path in (supply, cache, output))
+    require(not any(output.is_relative_to(path) for path in (supply, cache)), "Guest output overlaps inputs")
+    output.mkdir(parents=True)
+    manifest = output / "manifest.json"
+    write_json(manifest, build_delta_manifest(supply, cache, plan_id), exclusive=True)
+    run_guest(ROOT, cache, manifest, page_delta=True)
+    return manifest, output / "guest.json"
+
+
+def run_guest(root, cache, manifest, development_profile=None, *, page_delta=False):
     lane = manifest.parent.name
     report = manifest.with_name("guest.json")
     watchdog = ["--timeout", "3600", "--long-lifecycle"] if lane == "single-lifecycle" and not development_profile else [
         "--timeout", "600" if lane == "mixed" else "700"]
+    command_timeout = "60"
+    if page_delta:
+        from arm64_guest import SDK_DEVELOPMENT_COMMAND_TIMEOUT, SDK_DEVELOPMENT_TIMEOUT
+        watchdog = ["--timeout", str(SDK_DEVELOPMENT_TIMEOUT)]
+        command_timeout = str(SDK_DEVELOPMENT_COMMAND_TIMEOUT)
     selected = identity(manifest)
     commands = read_json(manifest)["commands"]
     require(commands, "Empty guest catalog for " + lane)
     run(root, "scripts/arm64_guest.py", "run", "--cache", cache, "--page-size", "65536",
-        "--manifest", manifest, "--report", report, "--command-timeout", "60", *watchdog)
+        "--manifest", manifest, "--report", report, "--command-timeout", command_timeout, *watchdog)
     result = read_json(report)
     guest = result["guest"]
     require(result["report_kind"] == "arm64-guest" and result["status"] == "pass"
@@ -256,14 +358,24 @@ def execute(root, staged, cache, support, output, *, development_profile=None, t
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run the nine offline ARM64 64 KiB guests on Ubuntu")
-    for name in ("root", "staged", "cache", "support", "output"):
-        parser.add_argument("--" + name, required=True, type=Path)
+    parser = argparse.ArgumentParser(description="Run offline ARM64 64 KiB guests on Ubuntu")
+    parser.add_argument("--page-delta", action="store_true", help="Only the single-boot page-size experiment")
+    for name in ("root", "staged", "cache", "support", "output", "supply"):
+        parser.add_argument("--" + name, required=name in ("cache", "output"), type=Path)
+    parser.add_argument("--plan-id")
     args = parser.parse_args()
+    deep = (args.root, args.staged, args.support)
+    if args.page_delta:
+        if any(deep) or not (args.supply and args.plan_id):
+            parser.error("--page-delta requires --supply and --plan-id instead of deep guest inputs")
+    elif args.supply or args.plan_id or not all(deep):
+        parser.error("deep guest execution requires --root, --staged and --support")
     try:
-        for path in execute(**vars(args)):
+        paths = (execute_delta(args.supply, args.cache, args.output, args.plan_id) if args.page_delta
+                 else execute(args.root, args.staged, args.cache, args.support, args.output))
+        for path in paths:
             print(path)
-    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
+    except (BuildError, OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"ARM64 guest execution failed: {error}\n")
 
 

@@ -104,7 +104,36 @@ class GuestContracts(unittest.TestCase):
             write_json(Path(options[options.index("--report") + 1]), {
                 "report_kind": "arm64-guest", "report_id": "same" if self.failure == "duplicate" else lane,
                 "manifest": identity(manifest), "status": "pass", "guest": facts,
-                "cases": [{"case_id": lane, "status": "fail" if self.failure == "case" else "pass"}]})
+                "cases": [{"case_id": item["case_id"], "status": "fail" if self.failure == "case" else "pass"}
+                          for item in read_json(manifest)["commands"]]})
+
+    def test_single_boot_page_delta_retains_pipe_regressions_and_short_watchdog(self):
+        commands = guest.delta_commands()
+        self.assertEqual([c["case_id"] for c in commands], [
+            "pages64k.facts", "pages64k.suite", "pages64k.shell-header",
+            "m2-stdio.pipe.backpressure", "qaplet-host.m2-process-js-partial",
+            "m2-cli.signal.SIGINT.output", "m2-cli.signal.SIGINT.help",
+            "m2-cli.signal.SIGTERM.output", "m2-cli.signal.SIGTERM.help"])
+        self.assertEqual(commands[3]["argv"][-1], "--page-backpressure")
+        self.assertTrue(all(c["argv"][0] == "/payload/m2-guest-capture.sh" for c in commands[-4:]))
+        digest = "ab" * 32
+        with patch.object(guest.sys, "platform", "linux"), patch.object(
+                guest.platform, "freedesktop_os_release", return_value={"ID": "ubuntu"}), patch.object(
+                guest.subprocess, "run", side_effect=self.command), patch("foundation.ROOT", self.root), patch.object(
+                guest, "build_delta_manifest", return_value={"commands": commands, "sdk_development_plan_id": digest}):
+            self.assertEqual(guest.execute_delta(self.supply, self.cache, self.output, digest),
+                             (self.output / "manifest.json", self.output / "guest.json"))
+            self.assertEqual(len(self.calls), 1)
+            self.assertEqual(self.calls[0][-4:], ["--command-timeout", "30", "--timeout", "600"])
+            with self.assertRaises(FileExistsError):
+                guest.execute_delta(self.supply, self.cache, self.output, digest)
+            self.failure = "page"
+            with self.assertRaisesRegex(ValueError, "Incomplete ARM64"):
+                guest.execute_delta(self.supply, self.cache, self.output / "bad", digest)
+            self.assertEqual(len(self.calls), 2)
+        with self.assertRaises(ValueError):
+            guest.build_delta_manifest(self.supply, self.cache, "a" * 64)
+
 
     def test_offline_guest_commands_and_selections(self):
         actual, cases = self.execute()
