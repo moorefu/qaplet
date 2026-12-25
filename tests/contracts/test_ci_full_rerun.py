@@ -22,12 +22,12 @@ class FullRerunCollection(unittest.TestCase):
             root = Path(temporary)
             archives = root / 'archives'
             archives.mkdir()
-            commit = 'a' * 40
+            commit = hashlib.sha256(b'ci-full-rerun-fixture-v2').hexdigest()[:40]
             records = []
             for number in (2, 1):
                 path = archives / (str(number) + '.zip')
                 with zipfile.ZipFile(path, 'w') as archive:
-                    archive.writestr('observation.json', json.dumps({'marker': 'new-failure' if number == 2 else 'old-success'}))
+                    archive.writestr(zipfile.ZipInfo('observation.json'), json.dumps({'marker': 'new-failure' if number == 2 else 'old-success'}))
                 records.append({'id': number, 'name': 'm0-build-' + commit, 'expired': False,
                                 'workflow_run': {'id': 17, 'head_sha': commit},
                                 'created_at': '2026-11-06T00:00:0' + str(number) + 'Z',
@@ -37,8 +37,13 @@ class FullRerunCollection(unittest.TestCase):
             opener.open.return_value = io.BytesIO(json.dumps(listing).encode())
             environment = {'GITHUB_REPOSITORY': 'owner/repo', 'GITHUB_RUN_ID': '17',
                            'GITHUB_SHA': commit, 'GITHUB_TOKEN': 'test-only-placeholder', 'GITHUB_EVENT_NAME': 'push'}
-            with mock.patch.dict(os.environ, environment), mock.patch.object(ci_full, 'git_read', return_value=(commit + '\n').encode()), mock.patch.object(ci_full.urllib.request, 'build_opener', return_value=opener):
+            with mock.patch.object(os, 'environ', {**os.environ, **environment}), mock.patch.object(ci_full, 'git_read', return_value=(commit + '\n').encode()), mock.patch.object(ci_full.urllib.request, 'build_opener', return_value=opener):
                 result = ci_full.collect_actions(archives.resolve(), commit)
+                with mock.patch.dict(os.environ, GITHUB_RUN_ATTEMPT="2"):
+                    records[0]["name"] = "m0-build-1-" + commit
+                    opener.open.return_value = io.BytesIO(json.dumps(listing).encode())
+                    with self.assertRaisesRegex(ValueError, "current-run artifacts missing"):
+                        ci_full.collect_actions((root / "retry").resolve(), commit, current_attempt=True)
             self.assertEqual(result['artifact_count'], 1)
             selected = json.loads((archives / 'archives.json').read_text(encoding='utf-8'))
             self.assertEqual([a['id'] for a in selected['artifacts']], [2])

@@ -7,7 +7,7 @@ import shutil
 import tarfile
 
 import m3_checkpoint_c as public_c
-from m3_format_c import compile_consumer, verify_fixture_tree
+from module_format import compile_consumer, verify_fixture_tree
 from node_buffer_acceptance import node_environment
 from node_oracle import supervised
 import npm_inputs

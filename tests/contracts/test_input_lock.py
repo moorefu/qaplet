@@ -125,8 +125,19 @@ class InputLockContract(unittest.TestCase):
                     result = subprocess.run([sys.executable, str(repo / "scripts" / script), operation,
                                              "--report", str(report)], cwd=repo, env=ordinary, capture_output=True,
                                             text=True, timeout=30)
-                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                     actual = json.loads(report.read_text(encoding="utf-8"))
+                    blockers = {"native_io.py": "Native I/O artifacts are built on Ubuntu only",
+                                "pages64k.py": "Probe builds require Ubuntu"}
+                    if sys.platform == "win32" and script in blockers:
+                        self.assertEqual((result.returncode, actual["status"], actual["reason"]),
+                                         (2, "blocked", blockers[script]))
+                        self.assertEqual(actual["commands"], [])
+                        # Exercise the same input guard independently of the OS build prerequisite.
+                        result = subprocess.run([sys.executable, "scripts/input_lock.py", "resolve",
+                                                 "--report", str(report.with_suffix(".lock.json"))], cwd=repo,
+                                                env=ordinary, capture_output=True, text=True, timeout=30)
+                        actual = json.loads(report.with_suffix(".lock.json").read_bytes())
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                     self.assertIn("conflict", actual["reason"].lower())
                     self.assertEqual(actual["commands"], [])
 
@@ -402,7 +413,18 @@ class InputLockContract(unittest.TestCase):
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1)
             actual = json.loads((work / "refusal.json").read_text(encoding="utf-8"))
-            self.assertIn("helper source", actual["reason"])
+            # Windows launches the PE directly. Validate the malformed loader
+            # inventory on every OS, even where the CLI does not consult it.
+            with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+                from input_lock import check_loader_bundle, consume_identity
+                bundle = json.loads((work / "helpers.json").read_bytes())
+                locked = consume_identity(bundle, {}, "probe")
+                with self.assertRaisesRegex(ValueError, "helper source"):
+                    check_loader_bundle(bundle, locked)
+            if sys.platform == "win32":
+                self.assertEqual(actual["reason"], "Producer must identify exactly Hello and eval")
+            else:
+                self.assertIn("helper source", actual["reason"])
             self.assertEqual(actual["commands"], [])
 
 

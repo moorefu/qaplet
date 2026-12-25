@@ -8,7 +8,9 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import time
 from typing import NamedTuple
 
 import ci_profiles
@@ -506,7 +508,13 @@ def plan(args, *, allow_replay=False):
 
 def decision(args, event, commit, retained_base=None):
     name, ref = args.event_name, args.ref
-    paths, deleted, added, base, narrative, imported = changed_paths(args, event, retained_base)
+    try:
+        paths, deleted, added, base, narrative, imported = changed_paths(args, event, retained_base)
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        if not getattr(args, "conservative_diff", False) or args.changed_paths or name not in ("push", "pull_request"):
+            raise
+        # An unreadable diff is unknown impact. Event, parent and checkout identity still have to pass.
+        paths, deleted, added, base, narrative, imported = [], [], [], "0" * 40, False, []
     sensitive = [path for path in paths if not documentation(path) and not (narrative and path == ROADMAP)]
     risk, scopes, risks, windows_only, groups = classify(sensitive)
     replay = name == "pull_request" and any(label["name"].lower() == "ci:full-replay"
@@ -604,7 +612,7 @@ def decision(args, event, commit, retained_base=None):
                  {"id": "offline-rebuild-refusals", "state": "implemented", "stage": "M0", "required": scopes["m0"] and tier == "full"},
                  {"id": "node-compatibility", "state": "implemented", "stage": "M3", "required": mode != "none"},
                  {"id": "runtime-soak", "state": "implemented", "stage": "M3", "required": mode == "extended"},
-                 {"id": "network-tls-security", "state": "not_implemented", "stage": "M4", "required": False},
+                 {"id": "network-tls-security", "state": "implemented", "stage": "M4", "required": False},
                  {"id": "original-archive-retention", "state": "missing_resource", "stage": "release/06", "required": False, "required_for_release": True}]
     if dev_full:
         contracts.append({"id": "sdk-and-node-64k-samples", "state": "implemented", "stage": "M0/M3", "required": True})
@@ -833,8 +841,8 @@ def check_m2_probe_transport(workflow):
 
 def check_tier_transport(workflow):
     triggers = workflow.get("on", {})
-    require(set(triggers) == {"push", "pull_request", "workflow_dispatch"}, "Use manual Full outside PRs and RC tags")
-    require(triggers["push"] == {"branches": ["**"], "tags": ["v*rc*", "v*RC*"]}, "Fast every push and Full RC tags must remain scheduled")
+    require(set(triggers) == {"push", "workflow_dispatch"}, "Compatibility verification only handles RC tags and manual replay")
+    require(triggers["push"] == {"tags": ["v*rc*", "v*RC*"]}, "Only RC tags enter compatibility verification on push")
     require(triggers["workflow_dispatch"]["inputs"]["tier"] == {
         "description": "Replay a tier on this exact ref", "type": "choice", "required": True,
         "default": "cross", "options": list(ci_profiles.MANUAL)}, "Manual replay must select an explicit tier")
@@ -855,14 +863,14 @@ def check_tier_transport(workflow):
         require(jobs.get(name) == call, "Missing or misrouted support checks: " + name)
     gate = jobs["build"]
     require(gate.get("if") == "${{ always() }}" and gate.get("runs-on") == "ubuntu-24.04" and
-            set(gate.get("needs", [])) == (required - {"build"}) | {"m3"} | set(SUPPORT_JOBS) and "name" not in gate and
+            set(gate.get("needs", [])) == (required - {"build"}) | {"m3"} | set(SUPPORT_JOBS) and gate.get("name") == "Historical replay gate" and
             any(step.get("uses", "").startswith("actions/checkout@") and step.get("with", {}).get("fetch-depth") == 0
                 for step in gate["steps"]) and
             [step.get("run") for step in gate["steps"] if "run" in step] ==
             ["python scripts/ci_tiers.py gate --report out/required-gate/result.json"] and
             [step.get("env") for step in gate["steps"] if "run" in step] == [{"CI_JOB_RESULTS": "${{ toJSON(needs) }}", "GITHUB_TOKEN": "${{ github.token }}"}] and
             all("if" not in step for step in gate["steps"] if "run" in step),
-            "Existing build required check must always propagate every selected product failure on Ubuntu")
+            "Historical gate must propagate all selected failures on Ubuntu without claiming PR admission")
     require(jobs["portable-build"].get("needs") == "tier-plan" and jobs["portable-build"].get("if") == "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_cross == 'true' }}", "Only Cross/Full require the complete portable supplier")
     require(jobs["fast"].get("if") == "${{ !needs.tier-plan.outputs.feedback_run && needs.tier-plan.outputs.run_fast == 'true' }}" and
             jobs["fast"].get("needs") == "tier-plan" and jobs["fast"].get("runs-on") == "ubuntu-24.04", "Fast requires its real Ubuntu product job")
@@ -1135,12 +1143,12 @@ def m3_gate(args):
             "long_tests": selection["long_tests"], "pending_required": selection["pending_required"], "evidence_verified": False, "release_ready": False}
 
 
-def push_feedback_owner(selection, expected=None, observation=None):
+def push_feedback_owner(selection, expected=None, observation=None, *, workflow="m0.yml", covers=None, retry_empty=False):
     """A live same-repo PR may own feedback. Never use its result to grant admission."""
     default = selection["event_inputs"].get("repository", {}).get("default_branch")
     sha, ref = selection["commit"], selection["ref"]
     if not (selection["event"] == "push" and selection["stage"] == "development"
-            and selection["run_fast"] and not selection["deleted_paths"] and default and ref.startswith("refs/heads/")
+            and (covers or selection["run_fast"]) and (covers or not selection["deleted_paths"]) and default and ref.startswith("refs/heads/")
             and ref != "refs/heads/" + default and sha and sha == selection["event_inputs"].get("after")
             and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "push"
             and os.environ.get("GITHUB_SHA") == sha and os.environ.get("GITHUB_REF") == ref):
@@ -1154,10 +1162,15 @@ def push_feedback_owner(selection, expected=None, observation=None):
             require(re.fullmatch("[1-9][0-9]*", expected), "Invalid PR run")
             runs = [json.loads(actions_metadata(repo, "runs/" + expected, timeout=5))]
         else:
-            endpoint = "workflows/m0.yml/runs?event=pull_request&per_page=5&head_sha=" + sha
+            endpoint = f"workflows/{workflow}/runs?event=pull_request&per_page=5&head_sha=" + sha
             runs = json.loads(actions_metadata(repo, endpoint, timeout=5))["workflow_runs"]
+            # A PR created just after the push can appear after the first lookup.
+            # Never defer a push on the strength of a branch name or an empty response.
+            if retry_empty and runs == []:
+                time.sleep(8)
+                runs = json.loads(actions_metadata(repo, endpoint, timeout=5))["workflow_runs"]
         for run in runs:
-            if not (run["event"] == "pull_request" and run["path"] == ".github/workflows/m0.yml"
+            if not (run["event"] == "pull_request" and run["path"] == ".github/workflows/" + workflow
                     and run["head_sha"] == sha and "refs/heads/" + run["head_branch"] == ref
                     and run["repository"]["full_name"] == run["head_repository"]["full_name"] == repo
                     and run["status"] in ("queued", "in_progress", "completed")
@@ -1173,6 +1186,10 @@ def push_feedback_owner(selection, expected=None, observation=None):
             # A cumulative PR diff can omit reverted or already merged changes.
             args = argparse.Namespace(event_name="pull_request", ref="refs/pull/merge", changed_paths=None)
             coverage = decision(args, {"pull_request": pr}, None)
+            if covers:
+                if covers(coverage):
+                    return str(run["id"])
+                continue
             if ((coverage["run_cross"] and coverage["m3_mode"] in ("native", "functional", "targeted") or coverage["tier"] == "integration")
                     and (selection["admission_tier"] != "full" or coverage["run_full"])
                     and (selection["admission_tier"] != "development-full" or coverage["run_cross"])
@@ -1269,6 +1286,7 @@ def main():
     parser.add_argument("--collection-report", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--commit")
+    parser.add_argument("--current-attempt", action="store_true")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     try:
@@ -1301,7 +1319,7 @@ def main():
                 result = manifest(args.collection_report, args.commit)
             else:
                 require(args.output_dir, "Actions collection needs an output directory")
-                result = collect_actions(args.output_dir.resolve(), args.commit)
+                result = collect_actions(args.output_dir.resolve(), args.commit, current_attempt=args.current_attempt)
         if args.operation == "plan" and args.github_output:
             with args.github_output.open("a", encoding="utf-8") as output:
                 if os.environ.get("CI_VALIDATE_DOCS") == "true":

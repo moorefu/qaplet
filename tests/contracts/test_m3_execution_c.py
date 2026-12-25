@@ -14,7 +14,7 @@ from workflow_support import identity
 
 class ExecutionReplayTest(unittest.TestCase):
     def test_execution_contracts_have_distinct_routes_and_keep_node_oracle_suites(self):
-        from m3_execution_c import CASES, CONTRACTS, PROBES
+        from public_c_execution import CASES, CONTRACTS, PROBES
 
         cases = catalog()['cases']
         controlled = set(CONTRACTS['18-controlled-execution'])
@@ -27,7 +27,7 @@ class ExecutionReplayTest(unittest.TestCase):
         self.assertTrue(cases['18-long-root-wait']['route']['suite'].endswith('oracle-root-wait-suite.json'))
 
     def test_legacy_m1_uses_the_last_live_observation_at_the_absolute_deadline(self):
-        from m3_execution_c import ACTIVE, CASES, OUTPUT_LIMIT, verify_case
+        from public_c_execution import ACTIVE, CASES, OUTPUT_LIMIT, verify_case
 
         case = CASES["18-c-legacy-m1"]
         with tempfile.TemporaryDirectory() as directory:
@@ -47,7 +47,7 @@ class ExecutionReplayTest(unittest.TestCase):
 
             def replay(running, exited):
                 command["leader_observation"] = {"running_at_seconds": running, "exited_by_seconds": exited}
-                with patch("m3_execution_c.verify_captures", return_value={"stdout": identity(stdout),
+                with patch("public_c_execution.verify_captures", return_value={"stdout": identity(stdout),
                                                                           "stderr": identity(stderr)}):
                     return verify_case(Originals([]), row, case, recorded_path(str(root)), "darwin-x64",
                                        recorded_path(str(root)), {ACTIVE: image}, {}, [])
@@ -62,7 +62,7 @@ class ExecutionReplayTest(unittest.TestCase):
                 replay(31, 32)
 
     def test_missing_malformed_and_borrowed_originals_are_preflighted_before_receipt_read(self):
-        from m3_execution_c import preflight_lane
+        from public_c_execution import preflight_lane
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -106,7 +106,7 @@ class ExecutionReplayTest(unittest.TestCase):
 
     @unittest.skipIf(os.name == 'nt', 'Requires a POSIX directory symlink')
     def test_omitted_case_directory_alias_invalidates_selected_capture(self):
-        from m3_execution_c import preflight_lane
+        from public_c_execution import preflight_lane
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

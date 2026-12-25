@@ -56,10 +56,11 @@ def run(*args, cwd=ROOT, timeout=150):
     subprocess.run(args, cwd=cwd, check=True, timeout=timeout)
 
 
-def acquire(cache):
+def acquire(cache, *, installer=True):
     from ci_preview import prepare_sources
     from m4_provider import LOCK, checked_archive
-    prepare_sources(cache)
+    if installer:
+        prepare_sources(cache)
     lock = json.loads(LOCK.read_bytes())
     name = 'mbedtls-4.1.2.tar.bz2'
     url = 'https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-4.1.2/' + name
@@ -109,11 +110,11 @@ def inventory():
             if p.is_file() and p != KIT / 'manifest.json'}
 
 
-def build():
+def build(*, shared=None):
     cache = Path(workspace(ROOT)['cache_root'])
     acquire(cache)
     KIT.mkdir(parents=True)
-    scratch = ROOT / 'out/network-build'
+    scratch = ROOT / 'out/network-trial-build'
     scratch.mkdir()
     sdk = ROOT / 'out/m3-ci/supply/sdk/artifacts/sdk'
     require(json.loads((sdk / 'manifest.json').read_bytes())['source_commit'] == identity()['commit'],
@@ -123,8 +124,11 @@ def build():
     for profile in PROFILES:
         work = scratch / profile
         optional = ['--installer'] if profile == 'combined' else []
-        run(sys.executable, 'scripts/qjb_preview.py', 'build', '--m4-provider', *optional,
-            '--check-builtins', '-o', work, timeout=1100)
+        if shared and profile == 'network':
+            work = shared
+        else:
+            run(sys.executable, 'scripts/qjb_preview.py', 'build', '--m4-provider', *optional,
+                '--check-builtins', '-o', work, timeout=1100)
         dest = KIT / profile
         dest.mkdir()
         for name in ('qaplet-one.com', 'tls-client.com', 'app-host.com', 'matrix.json'):
@@ -140,10 +144,10 @@ def build():
         print('network-sha256=' + sha(KIT / 'manifest.json'), file=output)
 
 
-def check_supply():
+def check_supply(expected=None):
     path = KIT / 'manifest.json'
     digest = sha(path)
-    require(os.environ['NETWORK_SHA'] == digest, 'Network manifest mismatch')
+    require((expected or os.environ['NETWORK_SHA']) == digest, 'Network manifest mismatch')
     files = inventory()
     require(json.loads(path.read_bytes()) == dict(identity(), files=files), 'Supply bytes or run mismatch')
     validate_files(files)
@@ -203,12 +207,15 @@ def operations(folder):
 
 
 EXACT = {
+    'server': 'loopback server, chunked echo, keep-alive, event stream and close passed',
+    'ws-lifecycle': 'ws lifecycle ok',
     'version': VERSION, 'network/sse-bounds': SSE, 'installer/codec': 'codec ok',
     'installer/fs': 'fs registered', 'installer/archive': 'archive registered',
     'crypto_provider': 'crypto provider vectors passed',
     'dns_lookup': 'M4 DNS local lookup: pass',
     'tcp_client': 'M4.1 DNS to TCP client: pass',
     'tcp_transport': 'M4 TCP loopback: pass',
+    'wait_boundary': 'socket wait 63/64 tail readiness and cleanup passed',
     'm43_echo': 'ten 65528-byte binary frames, 2049 short frames and close passed',
 }
 
@@ -236,8 +243,8 @@ def inputs(command, files):
     return result
 
 
-def check_records(folder, records):
-    require(set(records) == {key for key, _ in operations(folder)}, 'Incomplete operation logs')
+def check_records(folder, records, covered=()):
+    require(set(records) == {key for key, _ in operations(folder)} - set(covered), 'Incomplete operation logs')
     files = json.loads((KIT / 'manifest.json').read_bytes())['files']
     for key, row in records.items():
         # Derive the expected image independently of the producer's command selection.
@@ -252,21 +259,30 @@ def check_records(folder, records):
         check_record(folder.name, key, record)
 
 
-def trial_digest(host, digest):
+def trial_digest(host, digest, evidence=None):
     if host != 'win-x64':
         return None
-    evidence = RESULTS / host / 'offline.json'
+    evidence = evidence or RESULTS / host / 'offline.json'
     check_windows(json.loads(evidence.read_bytes()), digest)
     return sha(evidence)
 
 
-def check_receipt(host, digest, data):
+def check_receipt(host, digest, data, *, differential=None, trial=None):
     profiles = data['profiles']
     require(set(profiles) == set(PROFILES), 'Missing profile')
+    if differential is not None:
+        files = json.loads((KIT / 'manifest.json').read_bytes())['files']
+        replay_profile(differential, host, files)
+        covered = set(HOST_CASES[host]) & {key for key, _ in operations(KIT / 'network')}
+        require(not covered.intersection(profiles['network']), 'Duplicate network execution')
+        profiles = {**profiles, 'network': dict(profiles['network'])}
+        for key in covered:
+            measured = differential['observations'][key]
+            profiles['network'][key] = dict(measured['record'], images={measured['image']: measured['sha256']})
     for name in PROFILES:
         check_records(KIT / name, profiles[name])
-    require(data == dict(identity(), host=host, manifest=digest, profiles=profiles,
-                         trial=trial_digest(host, digest), examples={app: [output, output] for app, output in APPS.items()}),
+    require(data == dict(identity(), host=host, manifest=digest, profiles=data['profiles'],
+                         trial=trial_digest(host, digest, trial), examples={app: [output, output] for app, output in APPS.items()}),
             'Bad receipt ' + host)
 
 
@@ -299,7 +315,7 @@ def restore_execute(files):
             path.chmod(path.stat().st_mode | 0o100)
 
 
-def test():
+def test(*, supplement=False):
     digest = check_supply()
     host = HOSTS[platform.system()]
     require(platform.machine().lower() in ('x86_64', 'amd64') and os.environ['NETWORK_TARGET'] == host,
@@ -311,10 +327,13 @@ def test():
     for profile in PROFILES:
         folder = KIT / profile
         records = profiles[profile] = {}
+        covered = HOST_CASES[host] if supplement and profile == 'network' else ()
         for name, command in operations(folder):
+            if name in covered:
+                continue
             record = records[name] = dict(capture(command), images=inputs(command, files))
             print(profile, name, record['exit'], record['output'], flush=True)
-        check_records(folder, records)
+        check_records(folder, records, covered)
     with tempfile.TemporaryDirectory(prefix='network consumer ') as tmp:
         output = examples(Path(tmp), KIT / 'combined/qaplet-one.com', KIT / 'combined')
     root = RESULTS / host
@@ -367,5 +386,125 @@ def verify():
         check_receipt(host, digest, json.loads(path.read_bytes()))
     print('Verified Ubuntu supply, Windows and Linux x64 trials', identity(), digest)
 
+# Stable case IDs name product behavior. Historical observer names stay private.
+PROTOCOLS = {
+    'dns_lookup': 'dns.local', 'tcp_client': 'dns.connect', 'tcp_transport': 'tcp.ownership',
+    'tls': 'tls.handshake_cleanup', 'm4_socket_test': 'tcp.dual_stack',
+    'm4_client_test': 'http.framing_timeout_backpressure', 'm4_abort_trust_test': 'http.abort',
+    'm43_trust_test': 'https.trust', 'network/sse-bounds': 'sse.bounds',
+    'm4_ws_test': 'websocket.upgrade', 'm43_echo': 'websocket.backpressure',
+    'server': 'http.server_stream_close', 'ws-lifecycle': 'websocket.lifecycle',
+    'download': 'https.download', 'wait_boundary': 'socket.windows_wait_boundary',
+}
+HOST_CASES = {
+    'linux-x64': tuple(key for key in PROTOCOLS if key != 'wait_boundary'),
+    'win-x64': ('tcp_transport', 'wait_boundary', 'm4_socket_test', 'm4_abort_trust_test'),
+    'linux-arm64': ('tcp_client', 'tls'),
+}
+
+
+def build_profile(supply, *, qualification=False):
+    """Build the standalone network profile once. Keep installer trials in qualification."""
+    cache = Path(workspace(ROOT)['cache_root'])
+    acquire(cache, installer=False)
+    work = supply.parent / 'network-build'
+    run(sys.executable, 'scripts/qjb_preview.py', 'build', '--m4-provider',
+        '--check-builtins', '-o', work, timeout=1100)
+    if qualification:
+        build(shared=work)
+    profile = supply / 'network'
+    (profile / 'probes').mkdir(parents=True)
+    for name in ('qaplet-one.com', 'tls-client.com', 'matrix.json',
+                 'probes/test-tcp_client.com', 'probes/test-tcp_transport.com', 'probes/test-dns_lookup.com'):
+        shutil.copyfile(work / name, profile / name)
+    shutil.copytree(work / 'm4-provider', profile / 'm4-provider')
+
+
+def websocket_fixture():
+    template = (ROOT / 'tests/fixtures/network/ws-lifecycle.mjs').read_text(encoding='utf-8')
+    factory = (ROOT / 'src/network_ws.js').read_text(encoding='utf-8')
+    require(template.count('/*INSERT_WS_FACTORY*/') == 1, 'Missing WebSocket factory insertion point')
+    return template.replace('/*INSERT_WS_FACTORY*/', factory)
+
+
+def profile_commands(folder, target, output):
+    commands = dict(operations(folder))
+    commands['wait_boundary'] = [*commands['tcp_transport'], '--wait-boundary']
+    if 'ws-lifecycle' in HOST_CASES[target]:
+        generated = output.with_suffix('.ws-lifecycle.mjs')
+        generated.write_text(websocket_fixture(), encoding='utf-8')
+        launch = [*LOADER, folder / 'qaplet-one.com', 'run', '--compat=node']
+        commands['server'] = [*launch, 'tests/fixtures/network/server.mjs']
+        commands['ws-lifecycle'] = [*launch, generated]
+    commands['download'] = [*commands['tls'], '--commander-cache', folder.parent / 'npm',
+                            '--received', output]
+    return {key: commands[key] for key in HOST_CASES[target]}
+
+
+def profile_image(key):
+    if key == 'wait_boundary':
+        return 'probes/test-tcp_transport.com'
+    return ('probes/test-' + key + '.com' if key in PROBES else
+            'tls-client.com' if key in ('tls', 'download') else 'qaplet-one.com')
+
+
+def check_profile_case(key, record):
+    if key == 'download':
+        from npm_inputs import LOCK, read_lock
+        archive = read_lock(LOCK)['packages']['commander']['archive']
+        expected = 'Verified local HTTPS {} {} {}'.format(archive['file'], archive['size_bytes'], archive['sha256'])
+        lines = record['output'].splitlines()
+        require(record['exit'] == 0 and len(lines) == 10 and lines[-1] == expected, 'Incomplete TLS transfer')
+        # The transfer observer checks process exits 41/42 separately.
+        # Every connection here has already negotiated valid TLS.
+        for line in lines[:-1]:
+            require(line.startswith("TLSv1_3 archive localhost issuer b'status=0 tls=0 verify=0 "),
+                    'Wrong transfer verdict')
+    else:
+        check_record('network', key, record)
+
+
+def replay_profile(raw, target, digests):
+    records = raw['observations']
+    require(raw['target'] == target and set(records) == set(HOST_CASES[target]), 'Network selection mismatch')
+    for key, row in records.items():
+        image = 'network/' + profile_image(key)
+        require(row['image'] == image and row['sha256'] == digests[image], 'Network executable mismatch')
+        if key == 'wait_boundary':
+            require(row['argv'][-1] == '--wait-boundary', 'Wait observer was not selected')
+        check_profile_case(key, row['record'])
+    require(raw['cases'] == {PROTOCOLS[k]: 'pass' for k in HOST_CASES[target]}, 'Network case mismatch')
+
+
+def run_profile(supply, target, report):
+    from foundation import host_facts
+    host = host_facts()
+    raw = dict(status='fail', target=target, host=host, cases={}, observations={})
+    try:
+        require((host['os'], host['execution_arch']) == {
+            'linux-x64': ('Linux', 'x86_64'), 'win-x64': ('Windows', 'x86_64'),
+            'linux-arm64': ('Linux', 'aarch64')}[target], 'Unexpected network host')
+        folder = supply / 'network'
+        for key, cmd in profile_commands(folder, target, report.with_suffix('')).items():
+            image = folder / profile_image(key)
+            require(image in cmd, 'Missing network image')
+            if os.name != 'nt':
+                image.chmod(image.stat().st_mode | 0o100)
+            row = dict(image=image.relative_to(supply).as_posix(), sha256=sha(image), argv=list(map(str, cmd)))
+            raw['observations'][key] = row
+            raw['cases'][PROTOCOLS[key]] = 'fail'
+            row['record'] = capture(cmd)
+            check_profile_case(key, row['record'])
+            require(sha(image) == row['sha256'], 'Network image changed')
+            raw['cases'][PROTOCOLS[key]] = 'pass'
+        raw['status'] = 'pass'
+    except (KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        raw['reason'] = str(error)
+    write(report, raw)
+    return int(raw['status'] != 'pass')
+
+
 if __name__ == '__main__':
-    {'build': build, 'test': test, 'verify': verify}[sys.argv[1]]()
+    if sys.argv[1] == 'run-profile':
+        sys.exit(run_profile(Path(sys.argv[2]).resolve(), sys.argv[3], Path(sys.argv[4])))
+    {'build': build, 'test': test, 'verify': verify, 'supplement': lambda: test(supplement=True)}[sys.argv[1]]()

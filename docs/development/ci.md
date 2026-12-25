@@ -1,6 +1,27 @@
 # CI 编排与证据收集
 
-## CI v3 验证范围与准入
+## 开发准入
+
+[ADR 0015](../adr/0015-ci-verification-scope.md) 的开发入口为 [ci.yml](../../.github/workflows/ci.yml)。内部 job 保留 `core-evidence-gate`，仅 PR 对外使用精确名称 `build`。仓库管理员须单独配置保护规则。
+
+| 事件 | 执行责任 | 证据边界 |
+| --- | --- | --- |
+| 分支 Push | 文档仅检查工程契约，产品执行反馈。默认分支产品变更执行 Integration | 同头开放 PR 已覆盖变更和负载时仅记录所属运行。观察记录不能授予准入 |
+| PR 打开、同步、重开、转草稿、请求评审 | 包括草稿，按影响运行工程检查和合同，高风险直接执行 Qualification | `build` 重算事件计划、矩阵与 Linux 分工，检查当前 PR 合并树的原件 |
+| Integration | 手动选择或推送提交尾段 `Verification-Intent: integration` | Linux x64、Windows x64、Linux ARM64，与同头 PR 资格分开计时 |
+| 每日定时 | 同三个目标执行标准负载观察 | 完整资格仍待验证 |
+| Qualification | 高风险 PR 或手动选择 | 上述三目标加 Darwin x64 和 ARM64，独立重建、Windows 离线试运行、实测页覆盖和 Guest 原件均必需 |
+| RC 和发布 | `v*rc*`、`v*RC*` 仅由 `m0.yml` 处理，其他 `v*` 由语义入口验证候选。`release.yml` 须手动触发 | 不自动发布 |
+
+ADR 明确要求对判定器、共享资源所有权、未知影响、ABI 和锁变更升级。工程规则还覆盖 planner、目录、公共头、启动、加载器、QuickJS、Cosmopolitan、补丁及新增的产品输入。禁用 Git 重命名检测以同时查看移出和移入端。缺失差异保守升级，缺失提交、父提交或运行身份阻断。
+
+Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行的编译缓存摘要，再按锁复核 QuickJS、工具链和 APE helper 源码，单独准备 Zig，断网重建。缺失或污染的缓存直接拒绝。ARM64 启动报告决定补测页大小，64 KiB 系统模拟另用六份按 GitHub 摘要核验的供件，并行执行九组原件后独立回读。连续负载分别要求单进程 1000 和 100。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
+
+复核同一 run 和 attempt 的 `evidence-bundle-*`，核对 `plan.json` 的 head、commit、tree、inputs 和 plan_id，检查 `gate.json`、`lineage.json`、`failure-inventory.json` 与负向回放。资格还需 `core.json`、`guest.json`、SDK 页报告及 Windows 试运行。按提供方 ID、字节数与 SHA-256 重算各 ZIP。
+
+foundation、m3-acceptance、svc-job、svc-scm 仅支持复用或手动调用。acquire-nightly 和 portable-preview 仅供手动运行。下文供旧入口和历史证据回放，触发关系以上表为准。
+
+## 历史 CI v3 验证范围与准入
 
 [ADR 0015](../adr/0015-ci-verification-scope.md) 规定成本和风险的关系。下表优先于后文保留的历史命令。Docs 仅做文档分流，Release 负责最终发行编排。
 

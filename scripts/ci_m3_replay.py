@@ -445,6 +445,12 @@ def prepare_supplies(work, binding, supplies, archive, timings, *, transport_onl
              if not transport_only or role in provider.INPUTS}
     if transport_only:
         return
+    if "origin" in binding:
+        path = roots["m3-ubuntu-supply"] / "manifest.json"
+        manifest = read_json(path)
+        require(identity(path)["sha256"] == binding["producer_manifest"]
+                and manifest["origin"] == binding["origin"] and manifest["plan_id"] == binding["plan_id"]
+                and manifest["workloads"] == binding["workloads"], "Guest producer or selection differs")
     native.merge_c_supply(staged)
     commit = binding["provider"]["source_commit"]
     with timed(timings, "freeze_source"):
@@ -515,7 +521,7 @@ def split_guests(output, receipt, binding, supplies, archive, guest_artifact):
     transfer = work / "transfer"
     receipt["stage"] = "supply-verification"
     prepared = prepare_supplies(work, binding, supplies, archive, timings,
-                                transport_only=not producing and binding["scope"] == "qualification")
+                                transport_only=not producing and binding["scope"] == "qualification" and "origin" not in binding)
     with timed(timings, "guest_support"):
         support = guest_support(work, cache, cache / "support")
     if producing:
@@ -539,23 +545,26 @@ def split_guests(output, receipt, binding, supplies, archive, guest_artifact):
         require(read_json(transfer / "binding.json") == binding, "Guest plan, run or supply originals changed")
         actual, cases = bind_transfer(work, cache, producing=False)
     receipt["guest_manifests"] = [identity(actual), identity(cases)]
-    if binding["scope"] == "development":
+    if binding["scope"] == "development" or "origin" in binding:
         receipt["stage"] = "guest-readback"
-        verdict = verify_development(output, binding, prepared, actual, cases, receipt)
+        verdict = verify_guest_sections(output, binding, prepared, actual, cases, receipt)
         receipt.update(status="pass", stage="verdict", development_evidence=identity(verdict))
     return actual, cases
 
 
-def verify_development(output, binding, prepared, actual, cases, receipt):
+def verify_guest_sections(output, binding, prepared, actual, cases, receipt):
     import m3_guest_node_replay as short
 
     inputs, oracle, product = prepared
-    report = {"schema": "qaplet-m3-development-guest.v1", **binding, "provider": {"provider": binding["provider"]},
+    full = binding["scope"] == "qualification"
+    readers = native if full else short
+    schema = "qaplet-qualification-guest.v1" if full else "qaplet-m3-development-guest.v1"
+    report = {"schema": schema, **binding, "provider": {"provider": binding["provider"]},
               "product": {**product, "source": binding["provider"]["source_commit"]}, "formal_m3": False}
     endurance, base = native.supplement_manifest(actual, {"lanes"})
     selections, _ = native.supplement_manifest(cases, native.ACTUAL_64K_CASE_SCOPES.keys())
-    for name, reader in (("endurance", short.verify_endurance), ("public", native.verify_public_contracts),
-                         ("platform", short.verify_platform), ("differential", native.verify_differential)):
+    for name, reader in (("endurance", readers.verify_endurance), ("public", native.verify_public_contracts),
+                         ("platform", readers.verify_platform), ("differential", native.verify_differential)):
         group = endurance if name == "endurance" else selections[name]
         with timed(receipt["timings_seconds"], "verify/" + name):
             if name in ("endurance", "public"):
@@ -565,7 +574,7 @@ def verify_development(output, binding, prepared, actual, cases, receipt):
                 section = reader(group, base, oracle_root=oracle, **inputs)
             report["actual_64k_" + name] = section
     check_guest_verdict(report, actual, cases, receipt["guest_manifests"])
-    verdict = output / "replay/development-guest.json"
+    verdict = output / ("guest.json" if full else "replay/development-guest.json")
     write_json(verdict, {**report, "status": "pass"}, exclusive=True)
     return verdict
 

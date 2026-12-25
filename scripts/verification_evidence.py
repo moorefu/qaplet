@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Aggregate semantic receipts and issue a fail-closed gate decision."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+from collections import Counter
+from pathlib import Path
+from typing import Any, Mapping
+
+from verification_catalog import find_contract, load_contracts, load_policies, load_targets
+from verification_lineage import _sha256, verify_manifest_inputs
+from verification_plan import selected_target, matrix
+from verification_model import SCHEMA_VERSION, receipt_from_dict
+from verification_runner import input_digest_for, _report_status
+
+
+def _read_json_files(results_dir: Path) -> list[Mapping[str, Any]]:
+    if not results_dir.exists():
+        return []
+    values = []
+    for path in sorted(results_dir.rglob("*.json")):
+        if "_executions" in path.relative_to(results_dir).parts:
+            continue
+        try:
+            with path.open(encoding="utf-8") as stream:
+                value = json.load(stream)
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        if isinstance(value, Mapping):
+            values.append(value)
+    return values
+
+
+def _receipt(value: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    # Old reports are readable at the archive seam, but they are never emitted
+    # or accepted as new required evidence.
+    if value.get("schema_version") == SCHEMA_VERSION and value.get("contract_id"):
+        receipt_from_dict(value)
+        return value
+    return None
+
+
+def read_legacy_receipt(value: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Read a historical report without allowing it to become new evidence."""
+    if value.get("schema_version") != 1 and not str(value.get("report_kind", "")).startswith("m3"):
+        return None
+    alias = str(value.get("contract_id") or value.get("scope") or value.get("lane") or value.get("report_kind", ""))
+    try:
+        contract = find_contract(alias)
+        contract_id = contract.id
+    except ValueError:
+        contract_id = "historical." + alias.replace("/", "_").replace(" ", "_")
+    host = value.get("host", {}) if isinstance(value.get("host", {}), Mapping) else {}
+    target = value.get("target") or value.get("target_id") or host.get("target") or "unknown"
+    return {"schema_version": SCHEMA_VERSION, "legacy": True, "legacy_alias": alias,
+            "contract_id": contract_id, "target": target, "status": value.get("status", "not_run"),
+            "source_commit": value.get("commit") or value.get("source_commit", ""),
+            "read_only": True}
+
+
+def _scope(contract, target, policies, targets, current):
+    if contract.kind == "release" or contract.test_family in {"release_contracts", "release_validation"}:
+        return "release"
+    if contract.test_family.startswith("application") or contract.kind == "application":
+        return "application"
+    if contract.id in policies["not_implemented_contracts"] and contract.id not in policies["release_required_contracts"]:
+        return "not_implemented"
+    if contract.id == "compatibility.node_api" and current == "core":
+        return "core"
+    if contract.test_family in {"guest_contracts", "qualification", "compatibility_contracts"}:
+        return "qualification"
+    if target in policies["ordinary_push_targets"]:
+        return "core"
+    if not targets[target].release_supported:
+        return "platform_optional"
+    # A supported target selected by an integration plan is a real obligation.
+    return "core" if current == "core" else "qualification"
+
+
+def _problem(plan, contract, target, receipt, manifest, directory):
+    if receipt.get("source_commit") != plan["source"]["commit"]:
+        return "receipt source commit differs from plan"
+    if receipt["status"] != "pass":
+        return ""
+    lineage = receipt.get("artifact_lineage") or {}
+    if (not receipt.get("producer_manifest") or not receipt.get("command")
+            or not re.fullmatch(r"[0-9a-f]{64}", str(receipt.get("input_digest", "")))
+            or not lineage or receipt.get("workload_id") not in plan["workloads"]
+            or receipt.get("host", {}).get("target") != target or receipt["executor"] != contract.executor
+            or receipt["delivery_intent"] != plan["delivery_intent"]):
+        return "missing or inconsistent command, executor, target, workload or lineage"
+    if contract.kind == "product_behavior" and (
+            not lineage.get("consumed_inputs") or lineage.get("source_commit") != receipt["source_commit"]
+            or not receipt.get("cases") or set(receipt["cases"].values()) != {"pass"}):
+        return "incomplete product lineage or nonpassing cases"
+    if manifest:
+        from verification_public_c import HANDOFF
+        if receipt.get("execution_mode") != plan["execution_mode"]:
+            return "execution mode differs from plan"
+        try:
+            if plan["source"].get("run_id"):
+                if lineage["origin"] != plan["source"] or lineage["execution"] != {
+                        key: plan["source"][key] for key in ("run_id", "attempt", "commit", "repository")}:
+                    return "wrong execution origin"
+                from verification_runner import _expected_host
+                actual = receipt["host"]
+                arch = actual["arch"].lower()
+                if (actual["os"], {"amd64": "x86_64", "arm64": "aarch64"}.get(arch, arch)) != _expected_host(target):
+                    return "wrong measured execution host"
+            signature = verify_manifest_inputs(manifest, lineage["consumed_inputs"], receipt["source_commit"], plan["plan_id"])
+            if (lineage["manifest_sha256"] != signature or lineage["manifest_file"]["sha256"] != _sha256(manifest)
+                    or lineage["plan_id"] != plan["plan_id"]):
+                return "receipt does not bind this producer"
+            raw_path = directory / "_executions" / (contract.id.replace(".", "_") + ".json")
+            if _sha256(raw_path) != lineage["raw_report"]["sha256"]:
+                return "raw executor report changed"
+            digest = input_digest_for(contract.id, target, contract.compatibility, lineage["consumed_inputs"])
+            if receipt["input_digest"] != digest:
+                return "input digest differs from consumed inputs"
+            status, _, cases = _report_status(raw_path, 0, contract.id)
+            if status != "pass" or cases != receipt["cases"]:
+                return "raw report or case outcomes differ from receipt"
+            if contract.id == "planner.plan_generation" and plan["source"].get("run_id") and json.loads(raw_path.read_bytes()) != matrix(plan):
+                return "executed matrix differs from selection"
+            if contract.id in ("runtime.lifecycle", "runtime.mixed") and "guest_payload" in plan.get("artifacts", ()):
+                raw = json.loads(raw_path.read_bytes())
+                verified = raw_path.with_suffix("") / "verified.json"
+                run = verified.parent / "run/report.json"
+                check = json.loads(verified.read_bytes())
+                mode = contract.id.split(".")[1]
+                count = {"mixed": 100, "lifecycle": 1000}[mode]
+                if (len(raw["invocations"]) != 2 or any(row["exit_code"] for row in raw["invocations"])
+                        or raw["result"]["sha256"] != _sha256(verified) or check["run"]["sha256"] != _sha256(run)
+                        or json.loads(run.read_bytes())["requested"] != count
+                        or (check["source"], check["scope"], check["count"], check["mode"], check["status"]) !=
+                           (plan["source"]["commit"], "platform", count, mode, "pass")):
+                    return "continuous workload or replay identity differs"
+            if "sdk_replay" in contract.capabilities:
+                from verification_public_c import replay_cases
+                from verification_runner import _expected_host
+                raw = json.loads(raw_path.read_bytes())
+                inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
+                selection = next(item for item in plan["contracts"] if item["id"] == contract.id)
+                if (not cases or replay_cases(contract.id, raw) != cases or set(cases.values()) != {"pass"}
+                        or raw.get("suite_groups", []) != selection.get("suite_groups", [])
+                        or raw["source"] != receipt["source_commit"] or raw["target"] != target
+                        or raw["workload_id"] != receipt["workload_id"]
+                        or (raw["host"]["os"], raw["host"]["execution_arch"]) != _expected_host(target)
+                        or raw["lineage"]["sha256"] != inputs[HANDOFF]):
+                    return "replay differs from selected workload, supply or host"
+            if contract.id == "network.loopback":
+                from ci_network import replay_profile
+                from verification_runner import _expected_host
+                raw = json.loads(raw_path.read_bytes())
+                if (raw["host"]["os"], raw["host"]["execution_arch"]) != _expected_host(target):
+                    return "network execution host differs from target"
+                inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
+                if target == "linux-x64" and "npm" not in inputs:
+                    return "missing locked download fixture"
+                replay_profile(raw, target, inputs)
+            if contract.id == "runtime.startup":
+                from startup import CASES
+                if set(cases) != {case[0] for case in CASES}:
+                    return "incomplete startup selection"
+            if contract.id == "sdk.public_abi":
+                from sdk import NATIVE_SMOKE
+                from sdk_matrix import catalog
+                host = json.loads(raw_path.read_bytes())["host"]
+                expected = ({row[0] for row in catalog(host)} if (target == "linux-x64" and receipt["workload_id"] != "feedback_short") or "guest_payload" in plan.get("artifacts", ()) else
+                            {"qaplet-host." + suffix for suffix in NATIVE_SMOKE})
+                if set(cases) != expected:
+                    return "incomplete SDK case inventory"
+            if "sdk_client" in contract.capabilities:
+                raw = json.loads(raw_path.read_bytes())
+                inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
+                if (not raw.get("replay") or raw["source"] != receipt["source_commit"]
+                        or raw["target"] != target or raw["workload_id"] != receipt["workload_id"]
+                        or raw["lineage"]["sha256"] != inputs[HANDOFF]
+                        or raw["executables"]["cli"]["sha256"] != inputs["sdk/artifacts/qaplet.com"]
+                        or (target == "win-x64" and raw["loader"] != {
+                            "status": "not_applicable", "route": "Windows PE CreateProcess"})
+                        or (target != "win-x64" and (raw["loader"]["sha256"] != inputs["loaders/ape-x86_64.elf"]
+                            or raw["loader_manifest"]["sha256"] != inputs["loaders/helpers.json"]))):
+                    return "CLI command differs from SDK supply"
+            if "public_c" in contract.capabilities:
+                from verification_public_c import CLIENTS, recipe
+                raw = json.loads(raw_path.read_bytes())
+                spec = recipe(CLIENTS[contract.id])
+                inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
+                images = {name: inputs[f"{spec.scope}/artifacts/{name}.com"] for name in spec.hosts}
+                if _sha256(raw_path.with_suffix(".build.json")) != inputs[spec.receipt]:
+                    return "public consumer build report differs from producer"
+                build = json.loads(raw_path.with_suffix(".build.json").read_bytes())
+                for name, link in build.get("reused", {}).items():
+                    owner, host = link["scope"], link["host"]
+                    if (link["build"]["sha256"] != inputs[f"{owner}/build.json"]
+                            or link["image"]["sha256"] != images[name]
+                            or images[name] != inputs[f"{owner}/artifacts/{host}.com"]):
+                        return "shared executable differs from original build"
+                allowed = set(images.values())
+                if contract.id in {"sdk.builtin_discovery", "host.readline_lifecycle", "runtime.util_console", "sdk.commander_host"}:
+                    allowed.add(inputs["sdk/artifacts/qaplet.com"])
+                for case in raw.get("cases", {}).values():
+                    if "artifact" in case and case["artifact"]["sha256"] not in allowed:
+                        return "case executable differs from public build"
+                if (raw["source"] != receipt["source_commit"] or raw["build"]["sha256"] != inputs[spec.receipt]
+                        or raw["target"] != target or raw["workload_id"] != receipt["workload_id"]
+                        or raw["lineage"]["sha256"] != inputs[HANDOFF]
+                        or {k: v["sha256"] for k, v in raw["executables"].items()} != images
+                        or (target != "win-x64" and raw["loader_manifest"]["sha256"] != inputs["loaders/helpers.json"])
+                        or (target != "win-x64" and raw["loader"]["sha256"] not in
+                            {v for k, v in inputs.items() if k.startswith("loaders/")})):
+                    return "public C raw replay or executable differs from receipt"
+        except (KeyError, OSError, TypeError, ValueError, AttributeError) as error:
+            return "invalid producer or raw evidence: " + str(error)
+    return ""
+
+
+def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=None) -> dict[str, Any]:
+    contracts, targets, policies = load_contracts(), load_targets(), load_policies()
+    intent = plan.get("delivery_intent")
+    current = plan.get("gate_scope") or {"qualification": "qualification", "release_candidate": "release",
+                                         "publish": "release"}.get(intent, "core")
+    if intent in {"release_candidate", "publish"}:
+        current = "release"
+    active = {"core", current}
+    if current == "release":
+        active.add("qualification")
+    docs = plan.get("change_scope") == ["docs"] and plan["verification_level"] == "smoke" and current == "core"
+    decisions, failures = [], []
+    receipts = {}
+    legacy_files = 0
+
+    def record(cid, target, status, scope, required, classification="", reason=""):
+        decision = dict(contract_id=cid, target=target, status=status, gate_scope=scope, required=required)
+        decision["scope_status"] = classification if classification in {
+            "not_implemented", "release_scope", "platform_expected"} else status
+        decisions.append(decision)
+        if classification:
+            failures.append(dict(decision, classification=classification, blocking=required, reason=reason,
+                                 classification_reason=reason))
+
+    full = "guest_payload" in plan.get("artifacts", ())
+    if full and jobs is None and plan.get("partition") != "linux-core":
+        record("qualification", "workflow", "not_run", "qualification", True, "qualification_failure",
+               "missing independent qualification jobs and originals")
+    if jobs is not None and plan["source"].get("run_id"):
+        try:
+            from verification_lineage import _digest
+            source = plan["source"]
+            if (source["event"] == "pull_request" and plan.get("qualification_reasons") and not full):
+                raise ValueError("risk requires qualification")
+            if full and (set(plan["targets"]) != set(policies["qualification_targets"]) or
+                         plan["workloads"] != (["release_smoke"] if current == "release" else ["qualification_standard"])):
+                raise ValueError("incomplete qualification matrix or workload")
+            if jobs["plan"]["outputs"]["plan_id"] != plan["plan_id"]:
+                raise ValueError("job plan identity differs")
+            if not docs:
+                data = json.loads(manifest.read_bytes())
+                if (data.pop("manifest_sha256") != _digest(data) or data["origin"] != source
+                        or data["plan_id"] != plan["plan_id"] or data["source_tree"] != source["tree"]
+                        or data["source_commit"] != source["commit"] or data["selected_targets"] != plan["targets"]
+                        or data["selected_contracts"] != [item["id"] for item in plan["contracts"]]
+                        or data["workloads"] != plan["workloads"] or data["input_summary"]["toolchain_lock_digest"] != source["inputs"]
+                        or _sha256(manifest) != jobs["producer"]["outputs"]["manifest"]):
+                    raise ValueError("producer origin or selected inputs differ")
+        except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
+            record("origin", "workflow", "fail", "core", True, "workflow_orchestration_failure", str(error))
+    if not docs:
+        for value in _read_json_files(results_dir):
+            if value.get("schema_version") == 1:
+                legacy_files += 1
+            if value.get("schema_version") != SCHEMA_VERSION or not value.get("contract_id"):
+                continue
+            try:
+                current_receipt = _receipt(value)
+                receipts.setdefault((current_receipt["contract_id"], current_receipt["target"]), []).append(value)
+            except (ValueError, TypeError, KeyError):
+                record(value.get("contract_id"), value.get("target"), "invalid", "core", True,
+                       "workflow_orchestration_failure", "invalid receipt schema")
+    selections = {item["id"]: item.get("required", True) for item in plan["contracts"]}
+    if not selections or len(selections) != len(plan["contracts"]) or not plan["targets"]:
+        record("plan", "workflow", "invalid", "core", True, "workflow_orchestration_failure", "empty or duplicate selection")
+    for name in sorted((set(selections) - contracts.keys()) | (set(plan["targets"]) - targets.keys())):
+        record(name, "workflow", "unknown", "core", True, "unknown", "unknown contract or target")
+    pairs = {(cid, t) for cid in selections if cid in contracts and not docs
+             for t in plan["targets"] if t in targets and selected_target(plan, contracts[cid], t)}
+    if not docs:
+        for cid in sorted(set(selections).intersection(contracts) - {name for name, _ in pairs}):
+            record(cid, "workflow", "not_run", "core", True, "workflow_orchestration_failure",
+                   "selected contract has no applicable target")
+    for cid, target in sorted(receipts.keys() - pairs):
+        record(cid, target, "unexpected", "core", True, "unknown", "receipt outside selected target and contract")
+    for cid, target in sorted(pairs):
+        contract = contracts[cid]
+        scope = _scope(contract, target, policies, targets, current)
+        if scope == "platform_optional" and (full or target in policies["integration_targets"] and (plan["delivery_intent"] == "integration" or
+                                             plan["source"].get("event") in ("pull_request", "schedule"))):
+            scope = "qualification" if full else "core"
+        required = scope in active and (selections[cid] or scope == "core")
+        if scope == "release" and current == "release":
+            required = True
+        found = receipts.get((cid, target), [])
+        if len(found) != 1:
+            record(cid, target, "fail" if found else "not_run", scope, required, "workflow_orchestration_failure",
+                   "duplicate receipts" if found else ("required receipt missing" if required else "optional receipt missing"))
+            continue
+        receipt, = found
+        status, reason = receipt["status"], receipt.get("conclusion", "")
+        problem = _problem(plan, contract, target, receipt, manifest, results_dir / target)
+        if problem:
+            record(cid, target, "fail", scope, required, "workflow_orchestration_failure", problem)
+        elif scope == "not_implemented" and status == "blocked" and reason == "contract has no migrated real executor":
+            record(cid, target, status, scope, False, "not_implemented", reason)
+        elif scope == "not_implemented":
+            record(cid, target, status, scope, True, "unknown", "unexpected result for undeclared capability")
+        elif status == "pass":
+            record(cid, target, status, scope, required)
+        elif (scope == "platform_optional" and status in ("blocked", "fail")
+              and reason == policies["optional_loader_failures"].get(target)):
+            record(cid, target, status, scope, False, "platform_expected", reason)
+        else:
+            kind = {"core": "core_product_failure", "release": "release_scope", "application": "application_failure",
+                    "qualification": "qualification_failure", "platform_optional": "optional_platform_failure"}[scope]
+            if status in {"not_selected", "not_run", "not_applicable"}:
+                kind = "workflow_orchestration_failure"
+            record(cid, target, status, scope, required, kind, reason or "receipt did not pass")
+
+    if jobs is not None:
+        if full:
+            from verification_qualification import readback
+            for cid, target, reason in readback(plan, results_dir.parent, jobs):
+                record(cid, target, "fail" if reason else "pass", "qualification", True,
+                       "qualification_failure" if reason else "", reason)
+        for name in ("plan", "contracts", "producer", "consumers", "linux-core"):
+            expected = "skipped" if docs and name not in ("plan", "contracts") else "success"
+            actual = jobs.get(name, {}).get("result")
+            if actual != expected:
+                # A hosted runner can be abandoned before allocation. Keep this
+                # visible only in optional scope if entire optional rows alone
+                # are absent and every required decision has already passed.
+                missing = {t for _, t in pairs} - {t for _, t in receipts}
+                optional = (name == "consumers" and actual == "abandoned" and current == "core"
+                            and bool(missing) and any(d["required"] for d in decisions)
+                            and all(d["status"] == "pass" for d in decisions if d["required"])
+                            and all(d["gate_scope"] == "platform_optional" for d in decisions if d["target"] in missing)
+                            and all(f["target"] in missing for f in failures))
+                record(name, "workflow", actual or "missing", "platform_optional" if optional else "core",
+                       not optional, "workflow_orchestration_failure",
+                       f"job {name} expected {expected}, observed {actual}")
+    required_failures = [item for item in failures if item["blocking"]]
+    required = [item for item in decisions if item["required"]]
+    status = "fail" if required_failures else "pass"
+    return dict(schema_version=SCHEMA_VERSION, plan_id=plan.get("plan_id"), source=plan["source"], status=status,
+                conclusion=("verification_gate_failed" if required_failures else
+                            "no_product_execution_selected" if docs else "verification_gate"),
+                gate_scope=current, active_scopes=sorted(active), verification_level=plan["verification_level"],
+                decisions=decisions, required=required, required_pass=sum(row["status"] == "pass" for row in required),
+                failures=failures, required_failures=required_failures,
+                optional_failures=[row for row in failures if not row["blocking"]],
+                qualification_failures=[row for row in failures if row["gate_scope"] == "qualification"],
+                release_failures=[row for row in failures if row["gate_scope"] == "release"],
+                not_implemented=[row for row in failures if row["classification"] == "not_implemented"],
+                unknown=[row for row in failures if row["classification"] == "unknown"],
+                workflow_orchestration_failure=[row for row in failures if row["classification"] == "workflow_orchestration_failure"],
+                classification_counts=dict(Counter(row["classification"] for row in failures)),
+                legacy_files_read=legacy_files, release_ready=False)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=("gate", "read-legacy"))
+    parser.add_argument("--plan", type=Path)
+    parser.add_argument("--results", type=Path)
+    parser.add_argument("--producer-manifest", type=Path)
+    parser.add_argument("--workflow", action="store_true")
+    parser.add_argument("--report", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        if args.operation == "gate":
+            if not args.plan or not args.results:
+                raise ValueError("gate requires --plan and --results")
+            with args.plan.open(encoding="utf-8") as stream:
+                plan = json.load(stream)
+            jobs = json.loads(os.environ["CI_JOB_RESULTS"]) if args.workflow else None
+            if args.workflow and os.environ.get("PLAN_RECOMPUTED") != "success":
+                jobs["plan"]["result"] = "inconsistent"
+            result = evaluate(plan, args.results, args.producer_manifest, jobs)
+        else:
+            if not args.results:
+                raise ValueError("read-legacy requires --results")
+            converted = [converted for value in _read_json_files(args.results)
+                         if (converted := read_legacy_receipt(value)) is not None]
+            result = {"schema_version": SCHEMA_VERSION, "legacy_files_read": len(converted),
+                      "legacy_receipts": converted, "status": "pass", "mode": "read_only"}
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(json.dumps({"status": result.get("status"), "failures": len(result.get("failures", []))}))
+        return 0 if result.get("status") == "pass" else 1
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        result = {"schema_version": SCHEMA_VERSION, "status": "fail", "reason": str(error)}
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(result))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -179,6 +179,24 @@ class DevelopmentProfiles(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             endurance.check_workload('development', mode, wrong, 0, profile)
 
+    def test_catalog_counts_preserve_platform_and_extended_boundaries(self):
+        from verification_catalog import load_workloads
+        limits = load_workloads()
+        for name, scope, mode, count, interval in (
+                ("qualification_standard", "platform", "lifecycle", 1000, 0),
+                ("qualification_standard", "platform", "mixed", 100, 0),
+                ("release_endurance", "local", "mixed", 10000, 0),
+                ("release_endurance", "local", "soak", 3600, 10000)):
+            with self.subTest(name=name, mode=mode):
+                limit = limits[name]
+                requested = (limit.duration_seconds if mode == "soak" else getattr(limit, mode + "_iterations"))
+                self.assertEqual(requested, count)
+                endurance.check_workload(scope, mode, requested, interval, None)
+                with self.assertRaises(ValueError):
+                    endurance.check_workload(scope, mode, requested - 1, interval, None)
+                with self.assertRaises(ValueError):
+                    endurance.check_workload(scope, mode, True, interval, None)
+
     def test_mixed_requires_the_actual_measured_path_and_continuous_process(self):
         rows = self.cycles('mixed', 3)
         for kind, change in [('batch', dict(phase='load')), ('retained', dict(physical_pending=0)),

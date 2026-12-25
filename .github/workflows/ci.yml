@@ -1,0 +1,303 @@
+{
+  "name": "Semantic verification",
+  "on": {
+    "push": {"branches": ["**"], "tags": ["v*", "!v*rc*", "!v*RC*"]},
+    "pull_request": {"branches": ["**"], "types": ["opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft"]},
+    "schedule": [{"cron": "17 3 * * *"}],
+    "workflow_dispatch": {
+      "inputs": {
+        "delivery_intent": {
+          "description": "Semantic purpose of the verification run",
+          "type": "choice",
+          "required": true,
+          "default": "integration",
+          "options": ["developer_feedback", "integration", "qualification", "extended_endurance", "release_candidate"]
+        }
+      }
+    }
+  },
+  "permissions": {"contents": "read", "actions": "read"},
+  "env": {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.autocrlf", "GIT_CONFIG_VALUE_0": "false"},
+  "jobs": {
+    "plan": {
+      "runs-on": "ubuntu-24.04",
+      "outputs": {
+        "feedback_owner": "${{ steps.plan.outputs.feedback_owner }}",
+        "artifacts": "${{ steps.plan.outputs.artifacts }}",
+        "plan_id": "${{ steps.plan.outputs.plan_id }}",
+        "targets": "${{ steps.plan.outputs.targets }}",
+        "contracts": "${{ steps.plan.outputs.contracts }}",
+        "matrix": "${{ steps.matrix.outputs.matrix }}",
+        "needs_producer": "${{ steps.plan.outputs.needs_producer }}",
+        "gate_scope": "${{ steps.plan.outputs.gate_scope }}"
+      },
+      "steps": [
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "fetch-depth": 0}},
+        {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"id": "plan", "env": {"GITHUB_TOKEN": "${{ github.token }}"}, "name": "Create semantic verification plan", "run": "python scripts/verification_plan.py plan --event-name \"$GITHUB_EVENT_NAME\" --event-json \"$GITHUB_EVENT_PATH\" --ref \"$GITHUB_REF\" --github-output \"$GITHUB_OUTPUT\" --report out/verification/plan.json"},
+        {"id": "matrix", "name": "Export target contract matrix", "run": "python scripts/verification_plan.py matrix --plan out/verification/plan.json --github-output \"$GITHUB_OUTPUT\" --report out/verification/matrix.json"},
+        {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "verification-plan-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/", "if-no-files-found": "error", "retention-days": 7}}
+      ]
+    },
+    "contracts": {
+      "needs": "plan",
+      "if": "${{ !needs.plan.outputs.feedback_owner }}",
+      "runs-on": "ubuntu-24.04",
+      "steps": [
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false}},
+        {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"name": "Run engineering checks once", "run": "make check OUT=out/engineering", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"name": "Check feedback contracts and locked inputs", "run": "python -m unittest discover -s tests/contracts -p test_verification_semantics.py\npython scripts/input_lock.py audit --report out/engineering/input-lock.json", "if": "${{ !contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "verification-contracts-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/engineering/*.json", "if-no-files-found": "error", "retention-days": 7}}
+      ]
+    },
+    "producer": {
+      "outputs": {"canonical": "${{ steps.clients.outputs.canonical != '' }}", "manifest": "${{ steps.seal.outputs.digest }}", "network": "${{ steps.clients.outputs.network-sha256 }}", "compiler_cache": "${{ steps.compiler-cache.outputs.sha256 }}"},
+      "needs": "plan",
+      "if": "${{ !needs.plan.outputs.feedback_owner && needs.plan.outputs.needs_producer == 'true' }}",
+      "runs-on": "ubuntu-24.04",
+      "env": {"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TZ": "UTC", "SUPPLY": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') && 'out/m3-ci/supply' || 'out/verification/portable_supply' }}"},
+      "steps": [
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "verification-plan-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification"}},
+        {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"name": "Audit locked inputs", "run": "python scripts/input_lock.py audit --report $SUPPLY/input-lock.json"},
+        {"name": "Acquire the locked compiler and sources", "env": {"GH_TOKEN": "${{ github.token }}"}, "run": "set -eu\nexport LANG=C.UTF-8 LC_ALL=C.UTF-8 TZ=UTC SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)\nunset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1 || true\npython scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report $SUPPLY/toolchain-acquisition.json\nmake quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=$SUPPLY/inputs"},
+        {"env": {"HOST_PROBES": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'host_probes') }}", "NATIVE_PROBES": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'native_probes') }}"}, "name": "Build the shared Core APE, SDK and selected host probes", "run": "set -eu\nexport SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)\npython scripts/ape_helpers.py fetch --report $SUPPLY/ape-helpers.json\npython scripts/build_ape.py prepare-toolchain --report $SUPPLY/inputs/native-toolchain.json\nmake build-ape OUT=$SUPPLY/core APE_OUTPUT_DIR=$SUPPLY/core/artifacts &\nfirst=$!\npython scripts/sdk.py build --output-dir $SUPPLY/sdk/artifacts --report $SUPPLY/sdk/build.json &\nsecond=$!\nwait \"$first\"\nwait \"$second\"\nif [ \"$HOST_PROBES\" = true ]; then\npython scripts/m2_waker.py build --output-dir $SUPPLY/m2-probes/waker/artifacts --report $SUPPLY/m2-probes/waker/build-info.json &\nfirst=$!\npython scripts/m2_stdio.py build --output-dir $SUPPLY/m2-probes/stdio/artifacts --report $SUPPLY/m2-probes/stdio/build-info.json &\nsecond=$!\nwait \"$first\"\nwait \"$second\"\npython scripts/m2_process.py build --output-dir $SUPPLY/m2-probes/process/artifacts --report $SUPPLY/m2-probes/process/build-info.json\nfi\nif [ \"$NATIVE_PROBES\" = true ]; then\npython scripts/native_io.py build --output-dir $SUPPLY/io/artifacts --report $SUPPLY/io/build-info.json &\nfirst=$!\npython scripts/m2_tty.py build --output-dir $SUPPLY/m2-probes/tty/artifacts --report $SUPPLY/m2-probes/tty/build-info.json &\nsecond=$!\nwait \"$first\"\nwait \"$second\"\nfi"},
+        {"name": "Build the full loader bundle for macOS validation", "run": "set -eu\npython scripts/startup_loaders.py fetch --report $SUPPLY/loaders-acquisition.json\npython scripts/startup_loaders.py build --producer-report $SUPPLY/core/build-info.json --output-dir $SUPPLY/loaders --report $SUPPLY/loaders/helpers.json", "if": "${{ contains(fromJSON(needs.plan.outputs.targets), 'darwin-arm64') || contains(fromJSON(needs.plan.outputs.targets), 'darwin-x64') }}"},
+        {"name": "Build the independent 64 KiB probe", "run": "python scripts/pages64k.py build --output-dir $SUPPLY/pages64k/artifacts --report $SUPPLY/pages64k/build-info.json", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"id": "clients", "name": "Build selected public C clients with the producer SDK", "run": "export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)\npython scripts/verification_public_c.py --supply $SUPPLY build --plan out/verification/plan.json"},
+        {"if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'compiler_cache') }}", "name": "Bundle locked producer caches", "run": "set -eo pipefail\ntar -C .cache -cf - quickjs downloads/cosmocc.zip sources/ape-loader | zstd -1 -T2 -o \"$SUPPLY/verification-cache.tar.zst\"\necho \"sha256=$(sha256sum \"$SUPPLY/verification-cache.tar.zst\" | cut -d \" \" -f1)\" >> \"$GITHUB_OUTPUT\"", "id": "compiler-cache"},
+        {"name": "Seal one portable supply manifest", "run": "export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)\npython scripts/verification_producer.py build-supply --plan out/verification/plan.json --output $SUPPLY --scan --report $SUPPLY/producer.json\necho \"digest=$(sha256sum \"$SUPPLY/manifest.json\" | cut -d \" \" -f1)\" >> \"$GITHUB_OUTPUT\"", "id": "seal"},
+        {"if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'compiler_cache') }}", "uses": "actions/upload-artifact@v7", "with": {"name": "compiler-cache-${{ github.sha }}-${{ github.run_attempt }}", "path": "${{ env.SUPPLY }}/verification-cache.tar.zst", "compression-level": 0, "include-hidden-files": true, "if-no-files-found": "error", "retention-days": 7}},
+        {"if": "${{ success() && !contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') && steps.clients.outputs.canonical != '' }}", "uses": "actions/upload-artifact@v7", "with": {"name": "canonical-clients-${{ github.sha }}-${{ github.run_attempt }}", "path": "${{ steps.clients.outputs.canonical }}", "compression-level": 1, "include-hidden-files": true, "if-no-files-found": "error", "retention-days": 7}},
+        {"if": "${{ success() && !contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}", "uses": "actions/upload-artifact@v7", "with": {"name": "portable-supply-${{ github.sha }}-${{ github.run_attempt }}", "path": "${{ steps.clients.outputs.shared || 'out/verification/portable_supply/' }}", "compression-level": 1, "include-hidden-files": true, "if-no-files-found": "error", "retention-days": 7}},
+        {"id": "upload-npm", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}", "uses": "actions/upload-artifact@v7", "with": {"name": "m3-npm-inputs-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/m3-ci/npm/acquisition.json\n.cache/npm-m3-02/*.tgz\n.cache/npm-m3-02/*.json", "if-no-files-found": "error", "retention-days": 7, "include-hidden-files": true, "compression-level": 1}},
+        {"id": "upload-supply", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}", "uses": "actions/upload-artifact@v7", "with": {"name": "m3-ubuntu-supply-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/m3-ci/supply/\n!out/m3-ci/supply/sdk/**\n!out/m3-ci/supply/execution-c/**\n!out/m3-ci/supply/exit-finish-c/**\n!out/m3-ci/supply/process-diagnostics/**\n!out/m3-ci/supply/util-console-c/**\n!out/m3-ci/supply/checkpoint-c/**\n!out/m3-ci/supply/abort-engine-c/**\n!out/m3-ci/supply/verification-cache.tar.zst", "if-no-files-found": "error", "retention-days": 7, "include-hidden-files": true, "compression-level": 1}},
+        {"id": "upload-sdk", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}", "uses": "actions/upload-artifact@v7", "with": {"name": "m3-ubuntu-sdk-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/m3-ci/supply/sdk/", "if-no-files-found": "error", "retention-days": 7, "include-hidden-files": true, "compression-level": 1}},
+        {"id": "upload-c-supply", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}", "uses": "actions/upload-artifact@v7", "with": {"name": "m3-ubuntu-c-supply-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/m3-ci/supply/execution-c/\nout/m3-ci/supply/exit-finish-c/\nout/m3-ci/supply/process-diagnostics/\nout/m3-ci/supply/util-console-c/\nout/m3-ci/supply/checkpoint-c/\nout/m3-ci/supply/abort-engine-c/", "if-no-files-found": "error", "retention-days": 7, "include-hidden-files": true, "compression-level": 1}},
+        {"id": "upload-oracle", "uses": "actions/upload-artifact@v7", "with": {"name": "m3-oracle-inputs-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/m3-ci/oracle/\n.cache/node-oracle/v24.21.0/node-*.tar.xz\n.cache/node-oracle/v24.21.0/node-*.zip\n.cache/node-oracle/v24.21.0/SHASUMS256.txt\n.cache/node-oracle/v24.21.0/SHASUMS256.txt.sig\n.cache/node-oracle/v24.21.0/*.asc\ntoolchains/node-oracle.lock.json", "if-no-files-found": "error", "retention-days": 7, "compression-level": 0, "include-hidden-files": true}, "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"id": "upload-typescript", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}", "uses": "actions/upload-artifact@v7", "with": {"name": "m3-typescript-inputs-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/m3-ci/typescript/acquisition.json\n.cache/typescript-m3/typescript-6.0.3.tgz", "if-no-files-found": "error", "retention-days": 7, "compression-level": 0, "include-hidden-files": true}},
+        {"uses": "actions/upload-artifact@v7", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}", "with": {"name": "offline-trial-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/network/", "include-hidden-files": true, "compression-level": 1, "if-no-files-found": "error", "retention-days": 7}},
+        {"name": "Stage unchanged startup, loader, I/O and page originals", "run": "mkdir -p out/platform-supply\ncp -R \"$SUPPLY/core/.\" out/platform-supply/\ncp -R \"$SUPPLY/io\" \"$SUPPLY/loaders\" \"$SUPPLY/pages64k\" out/platform-supply/", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"uses": "actions/upload-artifact@v7", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}", "with": {"name": "m0-build-${{ github.run_attempt }}-${{ github.sha }}", "path": "out/platform-supply/", "include-hidden-files": true, "compression-level": 1, "if-no-files-found": "error", "retention-days": 7}}
+      ]
+    },
+    "consumers": {
+      "needs": ["plan", "producer"],
+      "if": "${{ !needs.plan.outputs.feedback_owner && needs.plan.outputs.needs_producer == 'true' && needs.producer.result == 'success' && !cancelled() }}",
+      "runs-on": "${{ matrix.runner }}",
+      "strategy": {"fail-fast": false, "matrix": {"include": "${{ fromJSON(needs.plan.outputs.matrix) }}"}},
+      "steps": [
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "verification-plan-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification"}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "m3-ubuntu-supply-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply"}, "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "m3-ubuntu-sdk-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply/sdk"}, "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "m3-ubuntu-c-supply-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply"}, "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "portable-supply-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply"}, "if": "${{ !contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"if": "${{ !contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') && matrix.target == 'linux-x64' && needs.producer.outputs.canonical == 'true' }}", "uses": "actions/download-artifact@v7", "with": {"name": "canonical-clients-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply"}},
+        {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"name": "Run selected contract matrix", "run": "python scripts/verification_runner.py run --plan out/verification/plan.json --target \"${{ matrix.target }}\" --contracts \"${{ join(matrix.contracts, ',') }}\" --results-dir out/verification/results/${{ matrix.target }} --producer-manifest out/verification/portable_supply/manifest.json --execute --collect --runner-label \"${{ matrix.runner }}\" --report out/verification/results/${{ matrix.target }}/matrix-summary.json"},
+        {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "verification-results-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/results/\n!out/verification/results/**/oracle/cache/executables/\n!out/verification/results/**/oracle/cache/*.tar.xz", "include-hidden-files": true, "if-no-files-found": "error", "retention-days": 7}},
+        {"uses": "actions/upload-artifact@v7", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') && matrix.target != 'linux-x64' && matrix.target != 'linux-arm64' }}", "with": {"name": "m0-startup-${{ matrix.target }}-${{ github.run_attempt }}-${{ github.sha }}", "path": "out/verification/results/${{ matrix.target }}/_executions/startup/", "include-hidden-files": true, "compression-level": 1, "if-no-files-found": "error", "retention-days": 7}},
+        {"uses": "actions/upload-artifact@v7", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}", "with": {"name": "m0-io-${{ matrix.target }}-${{ github.run_attempt }}-${{ github.sha }}", "path": "out/verification/results/${{ matrix.target }}/_executions/io/", "include-hidden-files": true, "compression-level": 1, "if-no-files-found": "error", "retention-days": 7}}
+      ]
+    },
+    "linux-core": {
+      "needs": ["plan", "producer"],
+      "if": "${{ !needs.plan.outputs.feedback_owner && needs.plan.outputs.needs_producer == 'true' && needs.producer.result == 'success' && !cancelled() }}",
+      "runs-on": "ubuntu-24.04",
+      "steps": [
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "verification-plan-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification"}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "m3-ubuntu-supply-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply"}, "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "m3-ubuntu-sdk-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply/sdk"}, "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "m3-ubuntu-c-supply-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply"}, "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'compiler_cache') }}", "uses": "actions/download-artifact@v7", "with": {"name": "compiler-cache-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply"}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "portable-supply-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply"}, "if": "${{ !contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'compiler_cache') }}", "name": "Restore locked producer caches for consumers", "run": "set -eu\ntest -n \"$CACHE_SHA256\"\nprintf '%s  %s\\n' \"$CACHE_SHA256\" out/verification/portable_supply/verification-cache.tar.zst | sha256sum -c -\nmkdir -p .cache\ntar --zstd -xf out/verification/portable_supply/verification-cache.tar.zst -C .cache quickjs downloads/cosmocc.zip sources/ape-loader\nmake quickjs-verify toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/compiler-inputs\npython scripts/build_ape.py prepare-toolchain --report out/compiler-inputs/native-toolchain.json", "env": {"CACHE_SHA256": "${{ needs.producer.outputs.compiler_cache }}"}},
+        {"name": "Record producer manifest for independent review", "run": "mkdir -p out/verification/linux-core && cp out/verification/portable_supply/manifest.json out/verification/linux-core/manifest.json"},
+        {"name": "Run the selected Linux Core contracts on hosted Ubuntu", "run": "python scripts/verification_runner.py run --plan out/verification/hosted-plan.json --target linux-x64 --results-dir out/verification/linux-core/results/linux-x64 --producer-manifest out/verification/portable_supply/manifest.json --execute --runner-label ubuntu-24.04 --report out/verification/linux-core/results/linux-x64/summary.json"},
+        {"if": "${{ always() }}", "name": "Gate Linux Core receipts", "run": "python scripts/verification_evidence.py gate --plan out/verification/hosted-plan.json --results out/verification/linux-core/results --producer-manifest out/verification/linux-core/manifest.json --report out/verification/linux-core/gate.json"},
+        {"if": "${{ always() }}", "name": "Check hosted producer receipt lineage", "run": "python scripts/verification_lineage.py --plan out/verification/hosted-plan.json --results out/verification/linux-core/results/linux-x64 --producer-manifest out/verification/portable_supply/manifest.json --report out/verification/linux-core/lineage.json"},
+        {"if": "${{ always() }}", "name": "Verify hosted negative receipt states", "run": "python scripts/verification_negative.py --plan out/verification/hosted-plan.json --producer-manifest out/verification/portable_supply/manifest.json --output out/verification/linux-core/negative"},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "offline-trial-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/network"}, "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"name": "Verify remaining network operations and combined installer", "run": "python scripts/ci_network.py supplement\ncp out/network-results/linux-x64/receipt.json out/verification/linux-core/receipt.json", "env": {"NETWORK_SHA": "${{ needs.producer.outputs.network }}", "TRIAL_ENVIRONMENT": "${{ runner.environment }}", "NETWORK_TARGET": "linux-x64"}, "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "linux-core-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/linux-core/", "include-hidden-files": true, "if-no-files-found": "error", "retention-days": 7}},
+        {"uses": "actions/upload-artifact@v7", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}", "with": {"name": "m0-startup-linux-x64-${{ github.run_attempt }}-${{ github.sha }}", "path": "out/verification/linux-core/results/linux-x64/_executions/startup/", "include-hidden-files": true, "compression-level": 1, "if-no-files-found": "error", "retention-days": 7}}
+      ]
+    },
+    "guest": {
+      "needs": ["plan", "producer"],
+      "steps": [
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "fetch-depth": 0}},
+        {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "verification-plan-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification"}},
+        {"name": "Verify locked compiler archive", "run": "python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/replay-input.json"},
+        {"name": "Install the locked QEMU major/minor runtime with repository caches", "run": "mkdir -p .cache/apt/cache/archives/partial .cache/apt/lists/partial\nsudo apt-get -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" update\nsudo apt-get -y --no-install-recommends -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" install qemu-system-arm"},
+        {"name": "Select the fixed same-repository guest input supply", "id": "guest-input-plan", "run": "python scripts/guest_inputs.py plan --config guests/ci-inputs.json --github-output \"$GITHUB_OUTPUT\" --report out/guest-inputs/supply-plan.json"},
+        {"name": "Read the pinned guest input commit from this repository", "id": "guest-input-checkout", "uses": "actions/checkout@v7", "with": {"repository": "${{ github.repository }}", "ref": "${{ steps.guest-input-plan.outputs.source_commit }}", "path": ".cache/guest-base", "persist-credentials": false}},
+        {"name": "Read the locked M3 observer and Oracle inputs", "uses": "actions/checkout@v7", "with": {"repository": "${{ github.repository }}", "ref": "d656f4423fc8db0e676cbac9d3a95d7a84b1860b", "path": ".cache/guests", "persist-credentials": false}},
+        {"name": "Verify and explicitly import the complete locked guest profile", "env": {"CI_GUEST_INPUT_COMMIT": "${{ steps.guest-input-plan.outputs.source_commit }}"}, "run": "python scripts/guest_inputs.py import --source-dir .cache/guest-base --source-commit \"$CI_GUEST_INPUT_COMMIT\" --cache .cache/guests --page-size 65536 --report out/guest-inputs/supply-import.json"},
+        {"name": "Prepare verified guest kernel and userland offline", "run": "python scripts/arm64_guest.py prepare --cache .cache/guests --page-size 65536 --report out/guest-inputs/prepared.json"},
+        {"name": "Execute nine locked 64 KiB guest lanes", "run": "python scripts/verification_qualification.py guest --plan out/verification/plan.json", "env": {"GITHUB_TOKEN": "${{ github.token }}", "PRODUCER_MANIFEST": "${{ needs.producer.outputs.manifest }}"}},
+        {"uses": "actions/upload-artifact@v7", "with": {"name": "m3-guest-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/m3-guest/transfer/", "if-no-files-found": "error", "retention-days": 7, "include-hidden-files": true}},
+        {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "m3-guest-diagnostics-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/replay-input.json\nout/guest-inputs/\nout/m3-guest/*.json\nout/m3-guest/*.log", "if-no-files-found": "error", "retention-days": 7}}
+      ],
+      "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}",
+      "runs-on": "ubuntu-22.04",
+      "timeout-minutes": 170
+    },
+    "guest-readback": {
+      "needs": ["plan", "guest", "producer"],
+      "steps": [
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "fetch-depth": 0}},
+        {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "verification-plan-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification"}},
+        {"name": "Verify locked compiler archive", "run": "python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/replay-input.json"},
+        {"name": "Install the locked QEMU major/minor runtime with repository caches", "run": "mkdir -p .cache/apt/cache/archives/partial .cache/apt/lists/partial\nsudo apt-get -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" update\nsudo apt-get -y --no-install-recommends -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" install qemu-system-arm"},
+        {"name": "Select the fixed same-repository guest input supply", "id": "guest-input-plan", "run": "python scripts/guest_inputs.py plan --config guests/ci-inputs.json --github-output \"$GITHUB_OUTPUT\" --report out/guest-inputs/supply-plan.json"},
+        {"name": "Read the pinned guest input commit from this repository", "id": "guest-input-checkout", "uses": "actions/checkout@v7", "with": {"repository": "${{ github.repository }}", "ref": "${{ steps.guest-input-plan.outputs.source_commit }}", "path": ".cache/guest-base", "persist-credentials": false}},
+        {"name": "Read the locked M3 observer and Oracle inputs", "uses": "actions/checkout@v7", "with": {"repository": "${{ github.repository }}", "ref": "d656f4423fc8db0e676cbac9d3a95d7a84b1860b", "path": ".cache/guests", "persist-credentials": false}},
+        {"name": "Verify and explicitly import the complete locked guest profile", "env": {"CI_GUEST_INPUT_COMMIT": "${{ steps.guest-input-plan.outputs.source_commit }}"}, "run": "python scripts/guest_inputs.py import --source-dir .cache/guest-base --source-commit \"$CI_GUEST_INPUT_COMMIT\" --cache .cache/guests --page-size 65536 --report out/guest-inputs/supply-import.json"},
+        {"name": "Prepare verified guest kernel and userland offline", "run": "python scripts/arm64_guest.py prepare --cache .cache/guests --page-size 65536 --report out/guest-inputs/prepared.json"},
+        {"name": "Independently read original Guest evidence", "run": "python scripts/verification_qualification.py verify --plan out/verification/plan.json", "env": {"GITHUB_TOKEN": "${{ github.token }}", "PRODUCER_MANIFEST": "${{ needs.producer.outputs.manifest }}"}},
+        {"name": "Bind independent Guest report", "run": "echo \"digest=$(sha256sum out/guest-readback/guest.json | cut -d \" \" -f1)\" >> \"$GITHUB_OUTPUT\"", "id": "bind"},
+        {"uses": "actions/upload-artifact@v7", "if": "${{ always() }}", "with": {"name": "guest-readback-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/guest-readback/*.json", "include-hidden-files": true, "compression-level": 1, "if-no-files-found": "error", "retention-days": 7}}
+      ],
+      "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}",
+      "runs-on": "ubuntu-22.04",
+      "timeout-minutes": 170,
+      "outputs": {"digest": "${{ steps.bind.outputs.digest }}"}
+    },
+    "arm-startup": {
+      "needs": ["plan", "producer"],
+      "steps": [
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "fetch-depth": 0}},
+        {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "verification-plan-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification"}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "m3-ubuntu-supply-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply"}, "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "m3-ubuntu-sdk-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply/sdk"}, "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "m3-ubuntu-c-supply-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply"}, "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"name": "Measure native ARM64 startup", "run": "python scripts/verification_runner.py run --plan out/verification/plan.json --target linux-arm64 --contracts runtime.startup --results-dir out/verification/arm/linux-arm64 --producer-manifest out/verification/portable_supply/manifest.json --execute --runner-label ubuntu-24.04-arm --report out/verification/arm/linux-arm64/arm-summary.json"},
+        {"name": "Select missing page sizes", "run": "python scripts/startup.py page-gaps --input-report out/verification/arm/linux-arm64/_executions/startup/startup.json --github-output \"$GITHUB_OUTPUT\" --report out/page-plan.json", "id": "pages"},
+        {"name": "Verify native deep probe when measured", "run": "python scripts/pages64k.py run-native --input-report out/verification/portable_supply/pages64k/build-info.json --artifact out/verification/portable_supply/pages64k/artifacts/pages64k.com --loader out/verification/portable_supply/loaders/ape-aarch64.elf --report out/pages64k/native/pages64k.json", "if": "${{ steps.pages.outputs.native_page_size == '65536' }}"},
+        {"uses": "actions/upload-artifact@v7", "if": "${{ steps.pages.outputs.native_page_size == '65536' }}", "with": {"name": "m0-pages64k-native-${{ github.run_attempt }}-${{ github.sha }}", "path": "out/pages64k/native/", "include-hidden-files": true, "compression-level": 1, "if-no-files-found": "error", "retention-days": 7}},
+        {"uses": "actions/upload-artifact@v7", "if": "${{ always() }}", "with": {"name": "native-arm-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/arm/", "include-hidden-files": true, "compression-level": 1, "if-no-files-found": "error", "retention-days": 7}},
+        {"uses": "actions/upload-artifact@v7", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}", "with": {"name": "m0-startup-linux-arm64-${{ github.run_attempt }}-${{ github.sha }}", "path": "out/verification/arm/linux-arm64/_executions/startup/", "include-hidden-files": true, "compression-level": 1, "if-no-files-found": "error", "retention-days": 7}}
+      ],
+      "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}",
+      "runs-on": "ubuntu-24.04-arm",
+      "outputs": {"matrix": "${{ steps.pages.outputs.matrix }}"}
+    },
+    "page-gaps": {
+      "needs": ["plan", "arm-startup"],
+      "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}",
+      "runs-on": "ubuntu-22.04",
+      "timeout-minutes": "${{ matrix.page_size == 65536 && 60 || 35 }}",
+      "strategy": {"fail-fast": false, "matrix": "${{ fromJSON(needs.arm-startup.outputs.matrix) }}"},
+      "steps": [
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false}},
+        {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "m0-build-${{ github.run_attempt }}-${{ github.sha }}", "path": "out/platform-supply"}},
+        {"name": "Install the locked QEMU major/minor runtime with repository caches", "run": "mkdir -p .cache/apt/cache/archives/partial .cache/apt/lists/partial\nsudo apt-get -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" update\nsudo apt-get -y --no-install-recommends -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" install qemu-system-arm"},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "m3-ubuntu-sdk-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/sdk"}, "if": "${{ matrix.page_size == 65536 }}"},
+        {"name": "Select the fixed same-repository guest input supply", "id": "guest-input-plan", "if": "${{ matrix.page_size == 65536 }}", "run": "python scripts/guest_inputs.py plan --config guests/ci-inputs.json --github-output \"$GITHUB_OUTPUT\" --report out/page-gaps/${{ matrix.page_size }}/supply-plan.json"},
+        {"name": "Read the pinned guest input commit from this repository", "id": "guest-input-checkout", "if": "${{ matrix.page_size == 65536 }}", "uses": "actions/checkout@v7", "with": {"repository": "${{ github.repository }}", "ref": "${{ steps.guest-input-plan.outputs.source_commit }}", "path": ".cache/guests/supplied", "persist-credentials": false}},
+        {"name": "Verify and explicitly import the complete locked guest profile", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "env": {"CI_GUEST_INPUT_COMMIT": "${{ steps.guest-input-plan.outputs.source_commit }}"}, "run": "python scripts/guest_inputs.py import --source-dir .cache/guests/supplied --source-commit \"$CI_GUEST_INPUT_COMMIT\" --cache .cache/guests --page-size 65536 --report out/page-gaps/${{ matrix.page_size }}/supply-import.json"},
+        {"name": "Explicitly fetch immutable locked guest inputs", "run": "python scripts/arm64_guest.py fetch --cache .cache/guests --page-size ${{ matrix.page_size }} --report out/page-gaps/${{ matrix.page_size }}/acquisition.json"},
+        {"name": "Prepare verified guest kernel and userland offline", "run": "python scripts/arm64_guest.py prepare --cache .cache/guests --page-size ${{ matrix.page_size }} --report out/page-gaps/${{ matrix.page_size }}/prepared.json"},
+        {"name": "Export seven startup cases on identical producer bytes", "run": "python scripts/startup.py guest-manifest --build-report out/platform-supply/build-info.json --artifact-dir out/platform-supply/artifacts --loader-dir out/platform-supply/loaders --page-size ${{ matrix.page_size }} --manifest out/page-gaps/${{ matrix.page_size }}/startup-manifest.json --report out/page-gaps/${{ matrix.page_size }}/startup-export.json"},
+        {"name": "Export independent native I/O suite", "run": "python scripts/native_io.py guest-manifest --build-report out/platform-supply/io/build-info.json --artifact out/platform-supply/io/artifacts/native-io.com --loader out/platform-supply/loaders/ape-aarch64.elf --page-size ${{ matrix.page_size }} --manifest out/page-gaps/${{ matrix.page_size }}/io-manifest.json --report out/page-gaps/${{ matrix.page_size }}/io-export.json"},
+        {"name": "Export deep probe only for the missing 64K target", "if": "${{ matrix.page_size == 65536 }}", "run": "python scripts/pages64k.py guest-manifest --input-report out/platform-supply/pages64k/build-info.json --artifact out/platform-supply/pages64k/artifacts/pages64k.com --loader out/platform-supply/pages64k/artifacts/ape-aarch64.elf --guest-cache .cache/guests --report out/page-gaps/${{ matrix.page_size }}/pages-manifest.json"},
+        {"name": "Merge distinct same-byte payloads for 4096 pages", "if": "${{ matrix.page_size == 4096 }}", "run": "python scripts/arm64_guest.py merge-manifests --input-manifest out/page-gaps/${{ matrix.page_size }}/startup-manifest.json --input-manifest out/page-gaps/${{ matrix.page_size }}/io-manifest.json --manifest out/page-gaps/${{ matrix.page_size }}/manifest.json --page-size 4096 --report out/page-gaps/${{ matrix.page_size }}/merged.json"},
+        {"name": "Merge distinct same-byte payloads for 65536 pages", "if": "${{ matrix.page_size == 65536 }}", "run": "python scripts/arm64_guest.py merge-manifests --input-manifest out/page-gaps/${{ matrix.page_size }}/startup-manifest.json --input-manifest out/page-gaps/${{ matrix.page_size }}/io-manifest.json --input-manifest out/page-gaps/${{ matrix.page_size }}/pages-manifest.json --manifest out/page-gaps/${{ matrix.page_size }}/manifest.json --page-size 65536 --report out/page-gaps/${{ matrix.page_size }}/merged.json"},
+        {"name": "Boot actual locked full-system TCG guest", "run": "python scripts/arm64_guest.py run --cache .cache/guests --page-size ${{ matrix.page_size }} --manifest out/page-gaps/${{ matrix.page_size }}/manifest.json --report out/page-gaps/${{ matrix.page_size }}/guest.json"},
+        {"name": "Validate actual startup semantics and transfer identities", "if": "${{ !cancelled() }}", "run": "python scripts/startup.py import-guest --build-report out/platform-supply/build-info.json --artifact-dir out/platform-supply/artifacts --guest-report out/page-gaps/${{ matrix.page_size }}/guest.json --report out/page-gaps/${{ matrix.page_size }}/startup.json"},
+        {"name": "Validate actual I/O semantics and controlled Unicode process fixture", "if": "${{ !cancelled() }}", "run": "python scripts/native_io.py import-guest --build-report out/platform-supply/io/build-info.json --artifact out/platform-supply/io/artifacts/native-io.com --guest-report out/page-gaps/${{ matrix.page_size }}/guest.json --report out/page-gaps/${{ matrix.page_size }}/io.json"},
+        {"name": "Validate all required 64K deep observations", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "run": "python scripts/pages64k.py verify-guest --input-report out/platform-supply/pages64k/build-info.json --guest-report out/page-gaps/${{ matrix.page_size }}/guest.json --report out/page-gaps/${{ matrix.page_size }}/pages64k.json"},
+        {"name": "Export the same SDK critical contracts to an independent 64K payload", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "run": "python scripts/sdk_guest.py export --build-report out/sdk/build.json --distribution out/sdk/artifacts --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --report out/page-gaps/${{ matrix.page_size }}/sdk/export.json --validation-profile \"qualification\" --plan-id \"${{ needs.plan.outputs.plan_id }}\""},
+        {"name": "Execute actual SDK contracts on the missing locked 64K kernel", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "run": "python scripts/arm64_guest.py run --sdk-64k --cache .cache/guests --page-size 65536 --manifest out/page-gaps/${{ matrix.page_size }}/sdk/payload.json --timeout 2400 --command-timeout 60 --report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json"},
+        {"name": "Independently verify the SDK 64K serial semantics and byte identities", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "run": "python scripts/sdk_guest.py import --selection out/page-gaps/${{ matrix.page_size }}/sdk/selection.json --guest-report out/page-gaps/${{ matrix.page_size }}/sdk/guest.json --report out/page-gaps/${{ matrix.page_size }}/sdk/import.json --validation-profile \"qualification\" --plan-id \"${{ needs.plan.outputs.plan_id }}\" --github-output \"$GITHUB_OUTPUT\"", "id": "sdk-import"},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "m3-ubuntu-supply-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/page-supply"}, "if": "${{ !cancelled() && matrix.page_size == 65536 }}"},
+        {"name": "Export M2 waker probes to the actual 64K kernel", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "run": "python scripts/m2_waker.py guest-manifest --build-report out/page-supply/m2-probes/waker/build-info.json --artifact out/page-supply/m2-probes/waker/artifacts/m2-waker.com --loader out/page-supply/m2-probes/waker/artifacts/ape-aarch64.elf --page-size 65536 --manifest out/page-gaps/65536/m2/waker-payload.json --report out/page-gaps/65536/m2/waker-export.json"},
+        {"name": "Export M2 pipe and stdio probes to the actual 64K kernel", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "run": "python scripts/m2_stdio.py guest-manifest --build-report out/page-supply/m2-probes/stdio/build-info.json --artifact out/page-supply/m2-probes/stdio/artifacts/m2-stdio.com --loader out/page-supply/m2-probes/stdio/artifacts/ape-aarch64.elf --page-size 65536 --manifest out/page-gaps/65536/m2/stdio-payload.json --report out/page-gaps/65536/m2/stdio-export.json"},
+        {"name": "Export M2 process probes to the actual 64K kernel", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "run": "python scripts/m2_process.py guest-manifest --build-report out/page-supply/m2-probes/process/build-info.json --artifact out/page-supply/m2-probes/process/artifacts/m2-process.com --loader out/page-supply/m2-probes/process/artifacts/ape-aarch64.elf --page-size 65536 --manifest out/page-gaps/65536/m2/process-payload.json --report out/page-gaps/65536/m2/process-export.json"},
+        {"name": "Export M2 terminal probes to the actual 64K kernel", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "run": "python scripts/m2_tty.py guest-manifest --build-report out/page-supply/m2-probes/tty/build-info.json --artifact out/page-supply/m2-probes/tty/artifacts/m2-tty.com --loader out/page-supply/m2-probes/tty/artifacts/ape-aarch64.elf --page-size 65536 --manifest out/page-gaps/65536/m2/tty-payload.json --report out/page-gaps/65536/m2/tty-export.json"},
+        {"name": "Merge independent M2 probe payloads without changing producer bytes", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "run": "python scripts/arm64_guest.py merge-manifests --page-size 65536 --input-manifest out/page-gaps/65536/m2/waker-payload.json --input-manifest out/page-gaps/65536/m2/stdio-payload.json --input-manifest out/page-gaps/65536/m2/process-payload.json --input-manifest out/page-gaps/65536/m2/tty-payload.json --manifest out/page-gaps/65536/m2/payload.json --report out/page-gaps/65536/m2/merged.json"},
+        {"name": "Execute current M2 probes on the locked actual 64K guest", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "run": "python scripts/arm64_guest.py run --cache .cache/guests --page-size 65536 --manifest out/page-gaps/65536/m2/payload.json --timeout 300 --command-timeout 60 --report out/page-gaps/65536/m2/guest.json"},
+        {"name": "Independently verify M2 guest waker and socket semantics", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "run": "python scripts/m2_waker.py import-guest --build-report out/page-supply/m2-probes/waker/build-info.json --artifact out/page-supply/m2-probes/waker/artifacts/m2-waker.com --guest-report out/page-gaps/65536/m2/guest.json --report out/page-gaps/65536/m2/waker.json"},
+        {"name": "Independently verify M2 guest pipe and stdio semantics", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "run": "python scripts/m2_stdio.py import-guest --build-report out/page-supply/m2-probes/stdio/build-info.json --artifact out/page-supply/m2-probes/stdio/artifacts/m2-stdio.com --guest-report out/page-gaps/65536/m2/guest.json --report out/page-gaps/65536/m2/stdio.json"},
+        {"name": "Independently verify M2 guest process and inheritance semantics", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "run": "python scripts/m2_process.py import-guest --build-report out/page-supply/m2-probes/process/build-info.json --artifact out/page-supply/m2-probes/process/artifacts/m2-process.com --guest-report out/page-gaps/65536/m2/guest.json --report out/page-gaps/65536/m2/process.json"},
+        {"name": "Independently verify M2 guest terminal lease semantics", "if": "${{ !cancelled() && matrix.page_size == 65536 }}", "run": "python scripts/m2_tty.py import-guest --build-report out/page-supply/m2-probes/tty/build-info.json --artifact out/page-supply/m2-probes/tty/artifacts/m2-tty.com --guest-report out/page-gaps/65536/m2/guest.json --report out/page-gaps/65536/m2/tty.json"},
+        {"name": "Retain guest failures, serial bytes and semantic reports", "if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "m0-page-gap-${{ matrix.page_size }}-${{ github.run_attempt }}-${{ github.sha }}", "path": "out/page-gaps/${{ matrix.page_size }}/", "if-no-files-found": "error", "retention-days": 7}}
+      ],
+      "outputs": {"sdk_plan_id": "${{ steps.sdk-import.outputs.sdk_plan_id }}"}
+    },
+    "windows-trial": {
+      "needs": ["plan", "producer", "linux-core"],
+      "steps": [
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "fetch-depth": 0}},
+        {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "offline-trial-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/network"}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "linux-core-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/hosted"}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "m3-ubuntu-sdk-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/sdk"}},
+        {"name": "Verify remaining network operations, combined installer and independent offline trial", "run": "python scripts/ci_network.py supplement", "env": {"NETWORK_SHA": "${{ needs.producer.outputs.network }}", "TRIAL_ENVIRONMENT": "${{ runner.environment }}", "NETWORK_TARGET": "win-x64"}},
+        {"name": "Execute supplied complete CLI contracts and controlled retirement on Windows", "run": "python scripts/sdk_cli.py --producer out/sdk/build.json --consumer out/hosted/results/linux-x64/_executions/sdk_cli_consumer.json --supplied-host out/sdk/artifacts/qaplet-host.com --artifact-dir out/hosted/results/linux-x64/_executions/sdk_cli_consumer-output --expected-os Windows --expected-arch x86_64 --runner-label windows-2022 --report out/network-results/win-x64/run.json"},
+        {"name": "Execute supplied M3 Windows CLI diagnostics", "run": "python scripts/sdk_cli.py run --m3-windows-diagnostics --producer out/sdk/build.json --consumer out/hosted/results/linux-x64/_executions/sdk_cli_consumer.json --supplied-host out/sdk/artifacts/qaplet-host.com --artifact-dir out/hosted/results/linux-x64/_executions/sdk_cli_consumer-output --expected-os Windows --expected-arch x86_64 --runner-label windows-2022 --report out/network-results/win-x64/m3-windows-diagnostics.json"},
+        {"uses": "actions/upload-artifact@v7", "if": "${{ always() }}", "with": {"name": "windows-trial-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/network-results/win-x64/", "include-hidden-files": true, "compression-level": 1, "if-no-files-found": "error", "retention-days": 7}}
+      ],
+      "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}",
+      "runs-on": "windows-2022"
+    },
+    "offline-rebuild": {
+      "name": "Qualification / independent offline rebuild",
+      "needs": ["plan", "producer"],
+      "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 30,
+      "steps": [
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false}},
+        {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "compiler-cache-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/offline-inputs"}},
+        {"name": "Verify the current compiler cache and its locked inputs", "run": "set -eu\ntest -n \"$CACHE_SHA256\"\nprintf '%s  %s\\n' \"$CACHE_SHA256\" out/offline-inputs/verification-cache.tar.zst | sha256sum -c -\nmkdir -p .cache\ntar --zstd -xf out/offline-inputs/verification-cache.tar.zst -C .cache quickjs downloads/cosmocc.zip sources/ape-loader\nmake quickjs-verify toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/full-offline/inputs", "env": {"CACHE_SHA256": "${{ needs.producer.outputs.compiler_cache }}"}},
+        {"name": "Prepare verified native compiler view", "run": "python scripts/build_ape.py prepare-toolchain --report out/full-offline/inputs/native-toolchain.json"},
+        {"name": "Verify pinned loader and packer sources", "run": "python scripts/ape_helpers.py verify --report out/full-offline/inputs/ape-helpers.json"},
+        {"name": "Explicitly acquire locked Ubuntu helper compiler", "run": "python scripts/startup_loaders.py fetch --report out/full-offline/inputs/startup-loaders.json"},
+        {"name": "Install tracing for actual disconnected Full rebuild", "run": "sudo apt-get update\nsudo apt-get install -y --no-install-recommends strace"},
+        {"name": "Execute disconnected pair and supplier refusals", "run": "mkdir -p out/full-offline/offline\nsudo --preserve-env=QAPLET_VALIDATION_LOCK_SHA256,QAPLET_VALIDATION_REF,GITHUB_REF,GITHUB_EVENT_NAME,GITHUB_ACTIONS,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_WORKFLOW,GITHUB_SHA,RUNNER_OS,RUNNER_ARCH,RUNNER_NAME,ImageOS,ImageVersion python scripts/offline_integrity.py run --cache-root \"$PWD/.cache\" --uid \"$(id -u)\" --gid \"$(id -g)\" --report out/full-offline/offline/offline-integrity.json"},
+        {"name": "Seal current offline recipe and helper bytes for transport", "run": "python scripts/ci_tiers.py seal-offline --offline-report out/full-offline/offline/offline-integrity.json --report out/full-offline/offline/transport-receipt.json"},
+        {"uses": "actions/upload-artifact@v7", "if": "${{ always() }}", "with": {"name": "m0-offline-${{ github.run_attempt }}-${{ github.sha }}", "path": "out/full-offline/", "include-hidden-files": true, "compression-level": 1, "if-no-files-found": "error", "retention-days": 7}}
+      ]
+    },
+    "core-evidence-gate": {
+      "name": "${{ github.event_name == 'pull_request' && 'build' || needs.plan.outputs.feedback_owner && 'push-observation' || format('{0} evidence', github.event_name) }}",
+      "needs": ["plan", "contracts", "producer", "consumers", "linux-core", "guest", "guest-readback", "arm-startup", "page-gaps", "windows-trial", "offline-rebuild"],
+      "if": "${{ always() && (github.event_name != 'push' || needs.plan.result != 'success' || !needs.plan.outputs.feedback_owner) }}",
+      "runs-on": "ubuntu-24.04",
+      "steps": [
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "fetch-depth": 0}},
+        {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"if": "${{ always() }}", "uses": "actions/download-artifact@v7", "with": {"pattern": "verification-*-${{ github.sha }}-${{ github.run_attempt }}", "merge-multiple": true, "path": "out/verification"}},
+        {"if": "${{ always() && needs.plan.outputs.needs_producer == 'true' }}", "uses": "actions/download-artifact@v7", "with": {"name": "linux-core-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/hosted"}},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "native-arm-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/arm"}, "if": "${{ always() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"if": "${{ always() && needs.plan.outputs.needs_producer == 'true' }}", "name": "Normalize merged verification result layout", "run": "python scripts/verification_results_layout.py --root out/verification --results out/verification/results"},
+        {"id": "recompute", "if": "${{ always() }}", "name": "Recompute required selections from the checked event", "run": "python scripts/verification_plan.py plan --event-name \"$GITHUB_EVENT_NAME\" --event-json \"$GITHUB_EVENT_PATH\" --ref \"$GITHUB_REF\" --report \"$RUNNER_TEMP/recomputed.json\"\ncmp \"$RUNNER_TEMP/recomputed.json\" out/verification/plan.json\npython scripts/verification_plan.py matrix --plan \"$RUNNER_TEMP/recomputed.json\" --github-output \"$GITHUB_OUTPUT\" --report \"$RUNNER_TEMP/matrix.json\"\ncmp \"$RUNNER_TEMP/matrix.json\" out/verification/matrix.json\nif test -f \"$RUNNER_TEMP/hosted-plan.json\"; then cmp \"$RUNNER_TEMP/hosted-plan.json\" out/verification/hosted-plan.json; fi"},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "guest-readback-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification"}, "if": "${{ always() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "windows-trial-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/windows"}, "if": "${{ always() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "offline-trial-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/network"}, "if": "${{ always() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"uses": "actions/download-artifact@v7", "with": {"name": "m0-page-gap-65536-${{ github.run_attempt }}-${{ github.sha }}", "path": "out/verification/pages"}, "if": "${{ always() && contains(needs.arm-startup.outputs.matrix, '65536') }}"},
+        {"name": "Collect original current-run ZIPs with provider digests", "env": {"GITHUB_TOKEN": "${{ github.token }}", "CI_COMMIT": "${{ github.sha }}"}, "run": "python scripts/ci_tiers.py collect-actions --current-attempt --commit \"$CI_COMMIT\" --output-dir out/full/archives --report out/full/acquisition.json", "if": "${{ always() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"name": "Select required same-commit Full inputs without rewriting reports", "env": {"CI_COMMIT": "${{ github.sha }}"}, "run": "python scripts/ci_tiers.py manifest --collection-report out/full/collection.json --commit \"$CI_COMMIT\" --report out/full/manifest.json", "if": "${{ always() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"name": "Run existing read-only full Core consumer", "run": "python scripts/core_gate.py evaluate --input-manifest out/full/manifest.json --report out/verification/core.json", "if": "${{ always() && needs.plan.result == 'success' && contains(fromJSON(needs.plan.outputs.artifacts), 'guest_payload') }}"},
+        {"if": "${{ always() }}", "name": "Evaluate semantic evidence gate", "env": {"PLAN_RECOMPUTED": "${{ steps.recompute.outcome }}", "CI_JOB_RESULTS": "${{ toJSON(needs) }}"}, "run": "python scripts/verification_evidence.py gate --workflow --plan out/verification/plan.json --results out/verification/results --producer-manifest out/verification/hosted/manifest.json --report out/verification/gate.json"},
+        {"if": "${{ always() && needs.plan.outputs.needs_producer == 'true' }}", "name": "Verify canonical receipt lineage", "run": "python scripts/verification_lineage.py --plan out/verification/plan.json --results out/verification/results/linux-x64 --producer-manifest out/verification/hosted/manifest.json --report out/verification/lineage.json"},
+        {"if": "${{ always() }}", "name": "Inventory full gate failures", "run": "python scripts/verification_failure_inventory.py --gate out/verification/gate.json --plan out/verification/plan.json --evidence-root out/verification --report out/verification/failure-inventory.json"},
+        {"if": "${{ always() }}", "name": "Write CI scope report", "run": "python scripts/verification_scope_report.py --plan out/verification/plan.json --gate out/verification/gate.json --report out/verification/ci-scope-report.json"},
+        {"if": "${{ always() }}", "name": "Write public C migration report", "run": "python scripts/verification_migration_report.py --root out/verification"},
+        {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "evidence-bundle-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/*.json\nout/verification/results/\nout/verification/hosted/*.json\nout/verification/hosted/negative/\nout/verification/windows/*.json\nout/verification/pages/sdk/import.json", "include-hidden-files": true, "if-no-files-found": "error", "retention-days": 7}}
+      ]
+    }
+  }
+}

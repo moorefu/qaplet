@@ -11,7 +11,7 @@ from m3_checkpoint_c import (ARTIFACTS, HELD as CONTROLLED_HELD, HOST_MEASUREMEN
                              PackageBuild, bound_leaf, fingerprint,
                              host_logs, native_launcher, record_path, require, selected_file, verify_interval,
                              verify_receipt_lineage)
-from m3_format_c import OUTPUT_LIMIT, STREAMS, compile_consumer
+from module_format import OUTPUT_LIMIT, STREAMS, compile_consumer
 from node_buffer_acceptance import node_environment
 from node_oracle import supervised
 from sdk import HOST_CASES
@@ -124,7 +124,7 @@ def arguments(mode, launcher, artifact, child, cwd):
     return [*launcher, artifact['path'], *(values.get(arg, arg) for arg in RELEASED[mode][0])]
 
 
-def run(output, supply, loader, report, handoff, originals):
+def run(output, supply, loader, report, handoff, originals, *, selected=None):
     report['host']['measurement'] = HOST_MEASUREMENT
     build_ref = identity(supply / SPEC.receipt)
     report.update(build=build_ref, evidence_directory=str(output), cases={}, host_logs=host_logs(report['commands']))
@@ -133,6 +133,8 @@ def run(output, supply, loader, report, handoff, originals):
     environment = dict(node_environment(), TMPDIR=report['fixture_tmpdir'])
     child = identity(Path(loader[0]) if loader else pe_child)
     for case_id, mode in applicable_cases(report['target']).items():
+        if selected is not None and case_id not in selected:
+            continue
         host = hosts[WIN_HOST if mode == WIN_MODE else HOST]
         if loader:
             host.chmod(host.stat().st_mode | 0o111)
@@ -143,7 +145,7 @@ def run(output, supply, loader, report, handoff, originals):
         command = supervised(arguments(mode, loader, image, child, here), here, TIMEOUT, environment, OUTPUT_LIMIT,
                              stdio='regular-files')
         report['cases'][case_id] = {'artifact': image, 'child': child, 'command': command}
-    outcomes = replay(originals, report, report['lineage'], handoff, report['target'])
+    outcomes = replay(originals, report, report['lineage'], handoff, report['target'], selected=selected)
     report.update(status='pass' if all(row['status'] == 'pass' for group in outcomes.values() for row in group.values())
                   else 'fail', replay=outcomes)
 
@@ -160,7 +162,7 @@ def read_lane(originals, receipt):
     bound_leaf(originals, receipt['path'], expected)
     return lane
 
-def replay(originals, lane, handoff_ref, handoff, target):
+def replay(originals, lane, handoff_ref, handoff, target, *, selected=None):
     require((lane['schema'], lane['scope'], lane['target']) == ('qaplet-m3-ci-lane.v1', SCOPE, target)
             and lane['formal_m3'] is False and lane['fixture_tmpdir'] == '.',
             'Select the native package-external child SDK lane')
@@ -173,6 +175,8 @@ def replay(originals, lane, handoff_ref, handoff, target):
     directory, native_build, launcher = native_launcher(originals, lane, handoff, target)
     cases = lane['cases']
     applicable = applicable_cases(target)
+    if selected is not None:
+        applicable = {name: applicable[name] for name in selected}
     require(isinstance(cases, dict) and cases.keys() <= applicable.keys(), 'Unexpected native child SDK case')
     child_path = record_path(launcher[0]) if launcher else native_build / ARTIFACTS / PE_CHILD
     child = originals.path(launcher[0]) if launcher else pe_child

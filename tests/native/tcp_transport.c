@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "tcp_transport.h"
+#include "net_wait.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -561,7 +562,44 @@ static void runtime_ledger(unsigned handle_limit, unsigned watch_limit, enum fd_
 }
 #endif
 
-int main(void) {
+/* Exercise the portable wait API with real, distinct descriptors. A pending
+ * connection in the tail must survive the Windows bounded sleep path. */
+static void wait_boundary(void) {
+  struct pollfd fds[64];
+  struct sockaddr_in address = {.sin_family = AF_INET,
+                                .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  for (int i = 0; i < 64; ++i) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(fd >= 0);
+    CHECK(!bind(fd, (void *)&address, sizeof(address)));
+    CHECK(!listen(fd, 1));
+    fds[i] = (struct pollfd){.fd = fd, .events = POLLIN, .revents = POLLERR};
+  }
+  CHECK(qaplet_net_wait(fds, 63, 1) == 0);
+  CHECK(qaplet_net_wait(fds, 64, 10) == 0);
+  for (int i = 0; i < 64; ++i) CHECK(!fds[i].revents);
+
+  socklen_t length = sizeof(address);
+  CHECK(!getsockname(fds[63].fd, (void *)&address, &length));
+  int client = socket(AF_INET, SOCK_STREAM, 0);
+  CHECK(client >= 0 && !connect(client, (void *)&address, length));
+  CHECK(wait_ready(fds[63]) & POLLIN);
+  CHECK(qaplet_net_wait(fds, 63, 0) == 0);
+  CHECK(qaplet_net_wait(fds, 64, 100) == 1 && (fds[63].revents & POLLIN));
+  int peer = accept(fds[63].fd, NULL, NULL);
+  CHECK(peer >= 0);
+  CHECK(qaplet_net_wait(fds, 64, 0) == 0);
+  CHECK(!close(peer) && !close(client));
+  for (int i = 0; i < 64; ++i) CHECK(!close(fds[i].fd));
+  CHECK(puts("socket wait 63/64 tail readiness and cleanup passed") >= 0 && !fflush(stdout));
+}
+
+int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--wait-boundary")) {
+    wait_boundary();
+    return 0;
+  }
+  CHECK(argc == 1);
   /* Ordinary quota cases start with occupied standard fds even under a
    * headless runner. The relocation cases create their own vacancies. */
   int supplied[3] = {0};

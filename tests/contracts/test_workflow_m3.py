@@ -742,7 +742,7 @@ class M3WorkflowContract(unittest.TestCase):
             results = root / 'receipts'
             ident = dict(run='local', attempt='1', commit='a' * 40)
             with patch.object(ci_network, 'KIT', kit), patch.object(ci_network, 'RESULTS', results), \
-                    patch.object(ci_network, 'identity', return_value=ident), patch.dict(os.environ):
+                    patch.object(ci_network, 'identity', return_value=ident), patch.object(os, 'environ', os.environ.copy()):
                 manifest = kit / 'manifest.json'
                 ci_network.write(manifest, dict(ident, files={}))
                 digest = os.environ['NETWORK_SHA'] = ci_network.sha(manifest)
@@ -766,6 +766,11 @@ class M3WorkflowContract(unittest.TestCase):
                     ci_network.check_receipt('linux-x64', digest, {'profiles': {}})
                 with self.assertRaisesRegex(ValueError, 'Incomplete operation'):
                     ci_network.check_records(kit / 'combined', {})
+                with patch.object(ci_network, 'replay_profile') as checked:
+                    duplicate = {'profiles': {'network': {'tcp_transport': {}}, 'combined': {}}}
+                    with self.assertRaisesRegex(ValueError, 'Duplicate network execution'):
+                        ci_network.check_receipt('win-x64', digest, duplicate, differential={})
+                    checked.assert_called_once_with({}, 'win-x64', {})
                 ident['attempt'] = '2'
                 with self.assertRaisesRegex(ValueError, 'run mismatch'):
                     ci_network.verify()
@@ -1288,9 +1293,9 @@ class M3WorkflowContract(unittest.TestCase):
             output.mkdir()
             for item in (root / 'acquisition.json', root / m3_ci.LINEAGE, root / 'index.json'):
                 item.write_text('{}', encoding='utf-8')
-            args = SimpleNamespace(target='linux-x64', oracle_receipt=root / 'acquisition.json')
+            args = SimpleNamespace(target='linux-x64', oracle_receipt=root / 'acquisition.json', oracle_cache=root)
             acquired = {'lock': {'path': '/producer/toolchains/node-oracle.lock.json'}}
-            lineage = {'workspace': '/producer'}
+            lineage = {'workspace': '/producer', 'supplier': {'path': str(root / 'sdk/build.json')}}
             inventory = m3_ci.catalog()
             selected = set(m3_ci.current_ci_suites(args.target, inventory))
             required = sorted(case_id for case_id, case in inventory['cases'].items()

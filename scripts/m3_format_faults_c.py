@@ -13,7 +13,7 @@ import m3_checkpoint_c as public_c
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, TIMEOUT, PackageBuild,
                              fingerprint, host_logs, native_launcher, record_path, require,
                              selected_file, verify_interval, verify_receipt_lineage)
-from m3_format_c import OUTPUT_LIMIT, STREAMS, compile_consumer, verify_fixture_tree
+from module_format import OUTPUT_LIMIT, STREAMS, compile_consumer, verify_fixture_tree
 from node_buffer_acceptance import node_environment
 from node_oracle import supervised
 from startup import check_ci_commit
@@ -106,7 +106,7 @@ def canonical_junction(row, here):
         observation['removed'] = not os.path.lexists(link)
 
 
-def run(output, supply, loader, report, lineage, originals):
+def run(output, supply, loader, report, lineage, originals, *, selected=None):
     report['host']['measurement'] = HOST_MEASUREMENT
     build_ref = identity(supply / SPEC.receipt)
     report.update(build=build_ref, evidence_directory=str(output), cases={}, host_logs=host_logs(report['commands']))
@@ -116,6 +116,8 @@ def run(output, supply, loader, report, lineage, originals):
             artifact.chmod(artifact.stat().st_mode | 0o111)
     environment = node_environment()
     for name, case in CASES.items():
+        if selected is not None and name not in selected:
+            continue
         if case.kind == CANONICAL_CLOSE and report['target'] != 'win-x64':
             continue
         here = output / 'cases' / name
@@ -132,7 +134,7 @@ def run(output, supply, loader, report, lineage, originals):
         argv = [*loader, artifact['path'], case.mode, str(here / entry)]
         with canonical_junction(row, here) if case.kind == CANONICAL_CLOSE else nullcontext():
             row['command'] = supervised(argv, here, TIMEOUT, environment, OUTPUT_LIMIT, stdio='regular-files')
-    results = replay(originals, report, report['lineage'], lineage, report['target'])
+    results = replay(originals, report, report['lineage'], lineage, report['target'], selected=selected)
     passed = all(outcome['status'] == 'pass' for name, outcome in results['controlled'].items()
                  if CASES[name].kind != CANONICAL_CLOSE or report['target'] == 'win-x64')
     report.update(status='pass' if passed else 'fail', replay=results)
@@ -215,7 +217,7 @@ def verify_case(originals, row, case, target, here, raw, captures):
     return raw
 
 
-def replay(originals, lane, handoff_ref, handoff, target):
+def replay(originals, lane, handoff_ref, handoff, target, *, selected=None):
     from m3_native_matrix import (CASE_REPLAY_ERRORS, case_capture_paths, case_file_ids, case_preflights,
                                   same_actual_leaf)
 
@@ -246,9 +248,13 @@ def replay(originals, lane, handoff_ref, handoff, target):
             return preflight_case(originals, cases[name], CASES[name], directory, local, directory / 'cases' / name,
                                   launcher, target, fixtures)
 
+    if selected is not None:
+        applicable &= selected
     prepared, errors = case_preflights(sorted(applicable), inventory, check)
     outcomes = {}
     for name, case in CASES.items():
+        if selected is not None and name not in selected:
+            continue
         outcome = outcomes[name] = {'kind': case.kind, 'status': 'not_run'}
         if name not in cases:
             if name not in applicable:

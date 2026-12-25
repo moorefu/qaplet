@@ -12,9 +12,9 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import m3_exit_finish_c
+import exit_finish
 import m3_files_c
-from m3_exit_finish_c import CASES, FINISH, RESOURCES, contract_outcomes, exit_stdout
+from exit_finish import CASES, FINISH, RESOURCES, contract_outcomes, exit_stdout
 from m3_native_matrix import Originals, TARGETS, catalog, recorded_path
 from m3_package_c import fixture_graph
 from node_oracle import DARWIN_PS
@@ -49,10 +49,10 @@ class CaseOriginals(Originals):
 
 
 def recorded_case(root, lane, stdout, target="win-x64"):
-    name = "exit-sync" if lane == m3_exit_finish_c else "directory-limits"
+    name = "exit-sync" if lane == exit_finish else "directory-limits"
     here = root / "cases" / name
     here.mkdir(parents=True)
-    if lane == m3_exit_finish_c:
+    if lane == exit_finish:
         case = CASES[name]
         args = case.arguments((PureWindowsPath if target == "win-x64" else PurePosixPath)(here.as_posix()))
         loose = here / "fixture/entry.cjs"
@@ -107,7 +107,7 @@ def recorded_case(root, lane, stdout, target="win-x64"):
 
 class ExitFinishCContract(unittest.TestCase):
     def test_cleanup_preflight_rejects_unbound_captures_before_digesting(self):
-        proofs = ((m3_exit_finish_c, SYNC_OUTPUT),
+        proofs = ((exit_finish, SYNC_OUTPUT),
                   (m3_files_c, b"file public C directory-limits: pass\n"))
         for lane, stdout in proofs:
             with self.subTest(lane=lane.SCOPE), TemporaryDirectory() as temporary:
@@ -189,7 +189,7 @@ class ExitFinishCContract(unittest.TestCase):
 
 
     def test_strong_exit_needs_both_the_full_fixed_oracle_and_c_observations(self):
-        from m3_exit_finish_c import STRONG, score_strong_exit
+        from exit_finish import STRONG, score_strong_exit
 
         contract = catalog()["cases"]["19-strong-exit"]
         route = contract["route"]
@@ -218,7 +218,7 @@ class ExitFinishCContract(unittest.TestCase):
 
 
     def test_strong_exit_keeps_a_failure_when_the_other_route_is_absent(self):
-        from m3_exit_finish_c import score_strong_exit
+        from exit_finish import score_strong_exit
 
         case = "19-strong-exit"
         contract = catalog()["cases"][case]
@@ -244,7 +244,7 @@ class ExitFinishCContract(unittest.TestCase):
     def test_exit_capture_checks_actual_combined_budget_before_reading(self):
         with TemporaryDirectory() as temp:
             output = b' ' * (65536 - len(SYNC_OUTPUT)) + SYNC_OUTPUT
-            replay, command, _, _ = recorded_case(Path(temp).resolve(), m3_exit_finish_c, output)
+            replay, command, _, _ = recorded_case(Path(temp).resolve(), exit_finish, output)
             self.assertEqual(replay(Originals([]))["raw"]["stdout"], command["logs"]["stdout"])
 
             stdout, stderr = (Path(command[name + "_log"]) for name in ("stdout", "stderr"))
@@ -265,7 +265,7 @@ class ExitFinishCContract(unittest.TestCase):
         self_test = self
         for lane, stdout, fields, reason in (
             (m3_files_c, b'file public C directory-limits: pass\n', ('stdin', 'stdout', 'stderr'), 'raw streams'),
-            (m3_exit_finish_c, SYNC_OUTPUT, ('stdin', 'stderr'), 'stdin or stderr'),
+            (exit_finish, SYNC_OUTPUT, ('stdin', 'stderr'), 'stdin or stderr'),
         ):
             for stream in fields:
                 with self.subTest(lane=lane.SCOPE, stream=stream), TemporaryDirectory() as temp:
@@ -278,7 +278,7 @@ class ExitFinishCContract(unittest.TestCase):
     def test_native_replay_binds_case_roots_and_loose_files_by_identity(self):
         for lane, stdout, loose_error in (
             (m3_files_c, b'file public C directory-limits: pass\n', 'filesystem fixture graph'),
-            (m3_exit_finish_c, SYNC_OUTPUT, 'fixture was redirected'),
+            (exit_finish, SYNC_OUTPUT, 'fixture was redirected'),
         ):
             with self.subTest(lane=lane.SCOPE), TemporaryDirectory() as temp:
                 root = Path(temp).resolve() / "lane"

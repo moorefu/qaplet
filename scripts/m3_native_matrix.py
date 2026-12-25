@@ -36,16 +36,16 @@ import m3_checkpoint_cli
 import m3_directory_os
 import m3_exception_c
 import m3_exit_finish
-import m3_exit_finish_c
-import m3_execution_c
+import exit_finish
+import public_c_execution
 import m3_files_c
 import m3_sync_files
 import m3_sync_files_c
 import m3_async_files_c
-import m3_format_c
+import module_format
 import m3_format_faults_c
 import m3_inherit_pipe
-import m3_json_c
+import public_json
 import m3_module_format_cli
 import m3_numeric_nan_profile
 import m3_package_c
@@ -75,7 +75,7 @@ import m3_tty
 import sdk_node_endurance
 import sdk_node_example
 from evidence import read_json
-from input_lock import loader_inputs, InputLock, check_loader_bundle, check_portable_helper, consume_scoped_identity
+from input_lock import loader_inputs, InputLock, check_portable_helper, consume_scoped_identity
 from node_child_process_acceptance import (CHILD_PROCESS_TEMPLATE as CHILD_PROCESS, LINUX_HELD_CASES,
                                            read_child_process_template, resolve_child_cases)
 from sdk import check_package, digest
@@ -99,6 +99,8 @@ HISTORICAL_ORACLE_HANDOFFS = {
     HISTORICAL_HANDOFF_SHA: HISTORICAL_SOURCE,
 }
 CI_SUPPLY = "qaplet-m3-ci-supply.v1"
+PORTABLE_SUPPLY = "qaplet-public-supply.v1"
+PARTIAL_SUPPLIES = (CI_SUPPLY, PORTABLE_SUPPLY)
 WINDOWS_CHILD = "sdk/process-child.exe"
 MODULE_FORMAT = "tests/fixtures/node-format/oracle-suite.json"
 PACKAGE_RESOLUTION = "tests/fixtures/node-package/oracle-suite.json"
@@ -228,7 +230,7 @@ SUPPLEMENT = {
 BACKENDS = {
     "12-c-close-canonical": ({"win-x64"}, "Win32 CloseHandle canonical failure and retry"),
     **{f"12-c-{mode}": (set(TARGETS) - {"win-x64"}, "Owned POSIX nonblocking warning pipe")
-       for mode in m3_format_c.POSIX_PIPE_MODES},
+       for mode in module_format.POSIX_PIPE_MODES},
     **{name: ({"win-x64"}, "Controlled Windows x64 NTSTATUS provider")
        for name in m3_process_diagnostics.WIN_CASES},
     "07-cwd-unc": ({"win-x64"}, "Actual Windows UNC directory and per-drive working directory"),
@@ -337,10 +339,10 @@ def catalog():
                           "applicability": "Actual Linux FIFO" if linux_fifo else "All native targets",
                           "route": oracle_cases.get(case_id)}
     for lane, contracts in (("builtin_capabilities", m3_builtin_capabilities.CONTRACTS),
-                            ("exit_finish_c", m3_exit_finish_c.CONTRACTS),
+                            ("exit_finish_c", exit_finish.CONTRACTS),
                             ("exception_c", m3_exception_c.CONTRACTS),
                             ("resource_termination_c", m3_resource_termination_c.CONTRACTS),
-                            ("execution_c", m3_execution_c.CONTRACTS), ("signals_c", m3_signals_c.CONTRACTS),
+                            ("execution_c", public_c_execution.CONTRACTS), ("signals_c", m3_signals_c.CONTRACTS),
                             ("relocated", m3_relocated.CONTRACTS),
                             ("stream_budget_c", m3_stream_budget_c.CONTRACTS)):
         for case_id, modes in contracts.items():
@@ -374,7 +376,7 @@ def catalog():
     cases["04-missing"]["native_route"] = {
         "lane": "builtin_capabilities", "modes": [m3_builtin_capabilities.MISSING_OBSERVER],
     }
-    cases["19-strong-exit"]["c_route"] = {"lane": "exit_finish_c", "modes": list(m3_exit_finish_c.STRONG)}
+    cases["19-strong-exit"]["c_route"] = {"lane": "exit_finish_c", "modes": list(exit_finish.STRONG)}
     for target, (case_id, driver) in m3_signals_cli.BACKENDS.items():
         require(cases[case_id]["route"] is None and cases[case_id]["applicable"] == [target],
                 f"Wrong or overlapping system signal evidence route: {case_id}")
@@ -492,17 +494,19 @@ def validate_loader(originals, target, host, handoff, loader, manifest_ref):
     if system == "Darwin" or portable_arm:
         require(manifest_ref, "The selected native loader requires the audited Ubuntu loader manifest")
     if manifest_ref:
-        if handoff.get("schema") == CI_SUPPLY:
+        if handoff.get("schema") in PARTIAL_SUPPLIES:
             require(same(manifest_ref, handoff["loaders"]), "Loader manifest differs from the Ubuntu supply")
+        from startup import check_native_loaders
         bundle = originals.read(manifest_ref)
+        operations = {"build"} if handoff.get("schema") == CI_SUPPLY else {"build", "distribute"}
         require(bundle["schema_version"] == 1 and bundle["report_kind"] == "ape-loaders"
-                and bundle["operation"] == "build" and bundle["host"]["os"] == "Linux"
+                and bundle["operation"] in operations and bundle["host"]["os"] == "Linux"
                 and bundle["status"] == "pass" and bundle["input_lock"] == locked.identity(),
                 "Audited Ubuntu ape-loaders v1 manifest required")
         portable = originals.read(handoff["supplier"])["portable_helpers"] if portable_arm else None
         if portable:
             check_portable_helper(portable, locked)
-        check_loader_bundle(bundle, locked, portable["loader"] if portable else None)
+        check_native_loaders(bundle, locked, system, portable["loader"] if portable else None)
     if system == "Darwin" or portable_arm:
         expected, = [entry for entry in bundle["helpers"] if (entry["os"], entry["arch"]) == (system, arch)]
         if portable_arm:
@@ -702,7 +706,7 @@ def collect_oracle(args):
     else:
         handoff = load_supply(args.handoff, args.cli)
         maps = []
-        if handoff.get("schema") == CI_SUPPLY:
+        if handoff.get("schema") in PARTIAL_SUPPLIES:
             local = args.handoff.resolve().parent
             for key, location in (("supplier", "sdk/build.json"), ("archive", "sdk/artifacts/qaplet-sdk.zip")):
                 maps.append(handoff[key]["path"] + "=" + str(local / location))
@@ -942,7 +946,7 @@ def owned_directory(originals, root, local, directory):
 
 def case_capture_paths(cwd, target):
     capture = cwd.with_name(cwd.name + "-capture")
-    yield from (capture / name for name in m3_format_c.STREAMS.values())
+    yield from (capture / name for name in module_format.STREAMS.values())
     if TARGETS[target][0] == "Darwin":
         for phase in ("before", "after"):
             for stream in ("stdout", "stderr"):
@@ -1078,7 +1082,7 @@ def preflight_native_c_cleanup(originals, command, target, capture, local_captur
         other = local_capture.with_name(case_name + "-capture")
         if other == local_capture:
             continue
-        for name in (*m3_format_c.STREAMS.values(), *samples):
+        for name in (*module_format.STREAMS.values(), *samples):
             try:
                 info = (other / name).lstat()
             except (FileNotFoundError, NotADirectoryError):
@@ -2283,7 +2287,7 @@ def evaluate(args, *, originals=None):
     try:
         if supply_ref:
             handoff = originals.read(supply_ref)
-            partial_ci = handoff.get("schema") == CI_SUPPLY
+            partial_ci = handoff.get("schema") in PARTIAL_SUPPLIES
             if partial_ci:
                 evidence["scope"] = "ci-partial"
             require(handoff["status"] == "pass", "Successful Ubuntu supply required")
@@ -2360,7 +2364,7 @@ def evaluate(args, *, originals=None):
         m3_typed_capabilities.score(row)
         m3_builtin_capabilities.score_discovery(row)
         m3_builtin_capabilities.score_missing(row, inventory["cases"]["04-missing"])
-        m3_exit_finish_c.score_strong_exit(row, inventory["cases"]["19-strong-exit"])
+        exit_finish.score_strong_exit(row, inventory["cases"]["19-strong-exit"])
         m3_sync_files.score_windows_filemap(row)
         replay_application_cases(originals, provided, target, selection, handoff, supplier, inventory, row,
                                  application_inputs, application_error)
@@ -2432,16 +2436,16 @@ NATIVE_PUBLIC_CASES = (
     ("checkpoint_c", m3_checkpoint_c), ("path_url_c", m3_path_url_c),
     ("path_url_engine_c", m3_path_url_engine_c),
     ("path_url_intrinsics", m3_path_url_cli),
-    ("exit_finish_c", m3_exit_finish_c), ("exception_c", m3_exception_c),
+    ("exit_finish_c", exit_finish), ("exception_c", m3_exception_c),
     ("resource_termination_c", m3_resource_termination_c),
-    ("format_c", m3_format_c),
+    ("format_c", module_format),
     ("format_faults_c", m3_format_faults_c), ("abort_c", m3_abort_c),
     ("abort_engine_c", m3_abort_engine_c),
     ("package_c", m3_package_c),
     ("package_controlled_c", m3_package_controlled_c),
     ("package_cache_files", m3_package_cache_files),
     ("module_format_os", m3_module_format_os),
-    ("json_c", m3_json_c), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
+    ("json_c", public_json), ("files_c", m3_files_c), ("sync_files_c", m3_sync_files_c),
     ("async_files_c", m3_async_files_c), ("cjs_interop_c", m3_cjs_interop_c),
     ("cjs_controlled_c", m3_cjs_controlled_c), ("cjs_root_metadata", m3_cjs_root_metadata),
     ("commander_host", m3_commander_host),
@@ -2450,7 +2454,7 @@ NATIVE_PUBLIC_CASES = (
     ("product_cli", m3_product_cli),
     ("readline_c", m3_readline_c), ("readline_terminal", m3_readline_terminal),
     ("tty_c", m3_tty), ("stdio_c", m3_stdio_c),
-    ("util_console_c", m3_util_console_c), ("execution_c", m3_execution_c),
+    ("util_console_c", m3_util_console_c), ("execution_c", public_c_execution),
     ("signals_c", m3_signals_c), ("signals_cli", m3_signals_cli),
     ("child_sdk_c", m3_child_sdk_c),
 )
@@ -2467,7 +2471,7 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
             require(handoff.get("schema") == CI_SUPPLY, "Public case lane requires its matching Ubuntu CI supply")
             if consumer is m3_signals_cli:
                 require(target in m3_signals_cli.BACKENDS, "No declared system signal route on this target")
-            if consumer in (m3_execution_c, m3_stream_budget_c):
+            if consumer in (public_c_execution, m3_stream_budget_c):
                 result["capture_preflight"] = consumer.preflight_lane(originals, receipt, target)
                 lane = consumer.read_lane(originals, receipt)
                 expected_receipt = recorded_path(lane["evidence_directory"]) / "lane.json"
@@ -2497,16 +2501,16 @@ def replay_public_cases(originals, provided, target, supply_ref, handoff, row, *
                 outcomes = consumer.replay(originals, lane, supply_ref, handoff, target, **inputs)
             if consumer is m3_builtin_capabilities:
                 result["ci"] = lane.get("ci")
-            if consumer is m3_format_c:
+            if consumer is module_format:
                 result["cases"] = outcomes
             elif consumer in (m3_checkpoint_c, m3_async_files_c, m3_child_sdk_c):
                 result.update(outcomes)
                 outcomes = outcomes["ordinary"] | outcomes["controlled"]
             else:
                 result.update(outcomes)
-                group = ("contracts" if consumer in (m3_builtin_capabilities, m3_exit_finish_c, m3_readline_c,
+                group = ("contracts" if consumer in (m3_builtin_capabilities, exit_finish, m3_readline_c,
                                                      m3_stdio_c, m3_util_console_c, m3_process_diagnostics,
-                                                     m3_readline_terminal, m3_execution_c, m3_exception_c,
+                                                     m3_readline_terminal, public_c_execution, m3_exception_c,
                                                      m3_resource_termination_c, m3_commander_host,
                                                      m3_event_c.SDK_LISTENERS, m3_event_c.WARNING_RETIREMENT)
                          else "controlled" if consumer in (m3_format_faults_c, m3_abort_engine_c,
@@ -2569,7 +2573,7 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     native_host(index["host"], target)
     load_supply(originals.file(index["handoff"]), originals.file(index["cli"]))
     validate_loader(originals, target, index["host"], handoff, index["loader"], index.get("loader_manifest"))
-    if handoff.get("schema") == CI_SUPPLY:
+    if handoff.get("schema") in PARTIAL_SUPPLIES:
         require(same(index["acquisition"], selected_acquisition), "CI Oracle index used a different acquisition")
     scope = index.get("scope")
     require(scope in (None, CURRENT_CI_SCOPE), "Unknown native Oracle selection scope")
@@ -2616,7 +2620,7 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     suites = {}
     for suite_name, report in index["suites"].items():
         try:
-            if (suite_name == m3_builtin_capabilities.SUITE and handoff.get("schema") == CI_SUPPLY
+            if (suite_name == m3_builtin_capabilities.SUITE and handoff.get("schema") in PARTIAL_SUPPLIES
                     and scope != HISTORICAL_CURRENT_CI_SCOPE):
                 m3_builtin_capabilities.preflight_oracle_report(originals, index_ref, report)
             if suite_name == m3_sync_files.SUITE:

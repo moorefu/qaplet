@@ -12,7 +12,7 @@ import m3_tty_classic_console as classic_console
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, PackageBuild, fingerprint,
                              host_logs, native_launcher, record_path, require, selected_file, verify_interval,
                              verify_receipt_lineage)
-from m3_format_c import compile_consumer
+from module_format import compile_consumer
 from node_oracle import TARGETS as NATIVE_TARGETS
 from node_tty_evidence import native_handle_limit_proven, posix_status_flags_restored, restoration_proven
 from workflow_support import identity, write_json

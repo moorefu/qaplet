@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "targets": [
+    {"id": "linux-x64", "os_family": "linux", "architecture": "x86_64", "abi": "gnu", "page_sizes": [4096], "execution_modes": ["native", "ape-loader"], "release_supported": true},
+    {"id": "win-x64", "os_family": "windows", "architecture": "x86_64", "abi": "pe", "page_sizes": [4096], "execution_modes": ["native"], "release_supported": true},
+    {"id": "darwin-x64", "os_family": "darwin", "architecture": "x86_64", "abi": "mach-o", "page_sizes": [4096], "execution_modes": ["native"], "release_supported": false},
+    {"id": "darwin-arm64", "os_family": "darwin", "architecture": "aarch64", "abi": "mach-o", "page_sizes": [16384], "execution_modes": ["native"], "release_supported": false},
+    {"id": "linux-arm64", "os_family": "linux", "architecture": "aarch64", "abi": "gnu", "page_sizes": [4096, 65536], "execution_modes": ["native", "ape-loader", "guest"], "release_supported": false}
+  ]
+}

@@ -6,7 +6,7 @@ import m3_checkpoint_c as public_c
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, host_logs, native_launcher,
                              record_path, require, selected_file, verify_receipt_lineage)
 from m3_files_c import FIXTURES, HOST, capture_graph, fixture_name
-from m3_format_c import OUTPUT_LIMIT, STREAMS, compile_consumer
+from module_format import OUTPUT_LIMIT, STREAMS, compile_consumer
 from m3_sync_files import (WINDOWS_FILEMAP, WINDOWS_TARGET, owned_directory, preflight_capture, preflight_file)
 from node_buffer_acceptance import node_environment
 from node_oracle import supervised

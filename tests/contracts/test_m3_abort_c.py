@@ -45,9 +45,9 @@ class AbortCBuildContract(unittest.TestCase):
             commands, links = [], []
             report = {'artifacts': []}
             args = SimpleNamespace(compile_timeout=30, helper_source_cache=root, controlled_probe=False)
-            with (patch('m3_format_c.build_command', side_effect=lambda *call: commands.append(call[3])),
-                  patch('m3_format_c.link_portable', side_effect=lambda *call, **kw: links.append(call[6])),
-                  patch('m3_format_c.publish_ape'), patch('m3_format_c.audit'), patch('ape_helpers.source_cache')):
+            with (patch('module_format.build_command', side_effect=lambda *call: commands.append(call[3])),
+                  patch('module_format.link_portable', side_effect=lambda *call, **kw: links.append(call[6])),
+                  patch('module_format.publish_ape'), patch('module_format.audit'), patch('ape_helpers.source_cache')):
                 m3_abort_c.compile_consumer(args, report, root, root, {}, sdk, root / 'work', root, spec=spec)
             objects = [root / 'work' / host / name for name in ('host.o', 'host-node-abort-gc.o')]
             self.assertEqual(commands, [

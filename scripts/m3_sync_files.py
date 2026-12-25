@@ -6,7 +6,7 @@ import stat
 from zipfile import ZipFile
 
 from m3_checkpoint_c import blob, fingerprint, record_path, require
-from m3_format_c import STREAMS
+from module_format import STREAMS
 
 
 SUITE = 'tests/fixtures/node-oracle/fs-sync-suite.json'

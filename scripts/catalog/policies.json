@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "compatibility_aliases": {
+    "fast": {"delivery_intent": "developer_feedback", "verification_level": "smoke"},
+    "cross": {"delivery_intent": "integration", "verification_level": "targeted"},
+    "full": {"delivery_intent": "qualification", "verification_level": "qualification"},
+    "functional-full": {"delivery_intent": "qualification", "verification_level": "qualification", "execution_mode": "replay"},
+    "qualification": {"delivery_intent": "qualification", "verification_level": "qualification"},
+    "legacy": {"compatibility_class": "historical"},
+    "C9": {"compatibility_class": "historical_m2"}
+  },
+  "artifact_kinds": ["portable_supply", "native_consumer", "network_profile", "compiler_cache", "host_probes", "native_probes", "guest_payload", "offline_rebuild", "windows_trial", "evidence_bundle", "release_candidate"],
+  "hosted_contracts": ["runtime.startup", "sdk.public_abi", "packaging.sdk_external", "runtime.resource_failure",
+                       "process.child_lifecycle", "host.stdio_borrowing", "host.socket_wake"],
+  "native_contracts": ["host.native_io", "host.terminal_io"],
+  "not_implemented_contracts": [],
+  "release_required_contracts": [],
+  "optional_loader_failures": {
+    "darwin-arm64": "Exactly one native loader matching actual OS/architecture required",
+    "linux-arm64": "Native loader SHA-256/size differs from manifest"
+  },
+  "ordinary_push_targets": ["linux-x64"],
+  "integration_targets": ["linux-x64", "win-x64", "linux-arm64"],
+  "qualification_targets": ["linux-x64", "win-x64", "darwin-x64", "darwin-arm64", "linux-arm64"],
+  "excluded_from_developer_feedback": ["compatibility", "endurance", "benchmark", "release"],
+  "excluded_from_qualification_default": ["release_endurance", "benchmark"]
+}

@@ -230,6 +230,12 @@ def target_argv(launcher, fixture, side):
     return [*launcher, fixture, *(['--'] if side == 'product' else [])]
 
 
+def accepted_status(target, case, side, status):
+    return status == 'pass' or (
+        status == 'observed_oracle_restoration_difference'
+        and (target, case, side) == ('win-x64', 'default-raw', 'oracle'))
+
+
 def replay(originals, lane, handoff_ref, handoff, target):
     from m3_native_matrix import CASE_REPLAY_ERRORS, same_actual_leaf, validate_loader
 
@@ -298,10 +304,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
                 mode[side] = {'status': 'fail', 'reason': str(error)}
     accepted = {(case, side): result['status'] for case, sides in modes.items() for side, result in sides.items()}
     required = set(accepted.values())
-    difference = 'observed_oracle_restoration_difference'
-    complete = required <= {'pass', difference} and all(
-        status != difference or (target, case, side) == ('win-x64', 'default-raw', 'oracle')
-        for (case, side), status in accepted.items())
+    complete = all(accepted_status(target, case, side, status) for (case, side), status in accepted.items())
     status = 'pass' if complete else 'fail' if 'fail' in required else 'not_run'
     return {'ordinary': {contract: {'status': status, 'modes': modes}}}
 

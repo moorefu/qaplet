@@ -16,7 +16,7 @@ from evidence import read_json
 from m3_checkpoint_c import (ARTIFACTS, HOST_MEASUREMENT, ORDINARY, TIMEOUT, PackageBuild, fingerprint, host_logs,
                              native_launcher, record_path, require, selected_file,
                              verify_receipt_lineage)
-from m3_format_c import compile_consumer
+from module_format import compile_consumer
 from node_buffer_acceptance import NODE_ENVIRONMENT_VARIABLES, node_environment
 from node_oracle import supervised
 from node_tty_evidence import (READLINE_DARWIN_INPUT, READLINE_OUTPUT, READLINE_ROUTES, posix_status_flags_restored,

@@ -114,9 +114,9 @@ def guest_commands():
 def guest_manifest(args, report):
     producer = read_producer(args, report)
     files = []
-    for item in (producer["loader"], producer["artifacts"][0]):
-        path = Path(item["path"])
-        if sha256(path) != item["sha256"]:
+    for item, supplied in ((producer["loader"], args.loader), (producer["artifacts"][0], args.artifact)):
+        path = supplied.resolve() if supplied else Path(item["path"])
+        if path.name != Path(item["path"]).name or sha256(path) != item["sha256"]:
             raise BuildError("Distributed probe/helper SHA-256 mismatch")
         files.append({"path": str(path), "guest_path": "/payload/" + path.name, "sha256": item["sha256"]})
     lock = read_json(ROOT / "guests/arm64.lock.json")

@@ -1,0 +1,759 @@
+"""Contracts for the semantic verification model and its fail-closed gate."""
+
+import json
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from verification_catalog import load_contracts, load_policies, load_targets, validate_catalog  # noqa: E402
+from verification_evidence import evaluate, read_legacy_receipt  # noqa: E402
+from verification_model import EvidenceReceipt  # noqa: E402
+from verification_plan import build_semantic_plan, matrix  # noqa: E402
+from verification_producer import build  # noqa: E402
+from verification_runner import _compat_context, run as run_contracts  # noqa: E402
+
+
+
+class VerificationSemanticsContract(unittest.TestCase):
+    def legacy(self, tier, paths, event="push", ref="refs/heads/topic"):
+        return {"tier": tier, "event": event, "ref": ref, "changed_paths": paths,
+                "commit": "0123456789abcdef0123456789abcdef01234567"}
+
+    def test_catalog_is_closed_and_stage_free(self):
+        validate_catalog()
+        for contract in load_contracts().values():
+            self.assertFalse(contract.id.upper().startswith("M"))
+            self.assertTrue(contract.executor)
+
+    def test_push_plan_uses_one_linux_target_and_semantic_fields(self):
+        plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        self.assertEqual(plan["schema_version"], 2)
+        self.assertEqual(plan["delivery_intent"], "developer_feedback")
+        self.assertEqual(plan["verification_level"], "smoke")
+        self.assertEqual(plan["targets"], ["linux-x64"])
+        self.assertEqual(plan["workloads"], ["feedback_short"])
+        selected_ids = json.dumps([item["id"] for item in plan["contracts"]]).lower()
+        self.assertNotIn("legacy", selected_ids)
+        self.assertNotIn("c9", selected_ids)
+        self.assertNotIn("run_full", plan)
+        self.assertNotIn("run_cross", plan)
+        self.assertNotIn("m3_mode", plan)
+
+    def test_high_legacy_risk_push_stays_in_core_scope(self):
+        plan = build_semantic_plan(self.legacy("full", [".github/workflows/ci.yml"]))
+        self.assertEqual(plan["gate_scope"], "core")
+        self.assertEqual(plan["targets"], ["linux-x64"])
+        self.assertEqual(plan["verification_level"], "smoke")
+        self.assertIn("qualification_gate", plan["pending_requirements"])
+
+    def test_qualification_failures_remain_visible_without_optional_blocking(self):
+        plan = build_semantic_plan(self.legacy("full", ["include/qaplet.h"], event="schedule", ref="refs/heads/main"))
+        with tempfile.TemporaryDirectory() as temp:
+            results = Path(temp)
+            for selection in plan["contracts"]:
+                contract = load_contracts()[selection["id"]]
+                for target in plan["targets"]:
+                    if contract.applicability(target) is None:
+                        continue
+                    receipt = EvidenceReceipt(selection["id"], plan["delivery_intent"], target,
+                                              plan["source"]["commit"], "manifest", contract.executor, {},
+                                              {"target": target}, "blocked", "not migrated",
+                                              command=("executor",), input_digest="a" * 64,
+                                              artifact_lineage={"consumed_inputs": [{}]}, workload_id="qualification_standard").to_dict()
+                    (results / (selection["id"].replace(".", "_") + "-" + target + ".json")).write_text(
+                        json.dumps(receipt), encoding="utf-8")
+            result = evaluate(plan, results)
+        self.assertEqual(result["status"], "fail")
+        self.assertTrue(result["optional_failures"])
+        self.assertTrue(result["release_failures"] or result["not_implemented"] or result["qualification_failures"])
+
+    def test_abandoned_matrix_only_isolates_unallocated_optional_targets(self):
+        plan = build_semantic_plan(dict(self.legacy("cross", ["src/main.c"]), delivery_intent="integration"))
+        cid = "runtime.startup"
+        plan.update(contracts=[{"id": cid}], targets=["linux-x64", "darwin-arm64"])
+        jobs = {k: {"result": "success"} for k in ("plan", "contracts", "producer", "linux-core")}
+        jobs["consumers"] = {"result": "abandoned"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            self.assertEqual(evaluate(plan, root, jobs=jobs)["status"], "fail")
+            receipt = EvidenceReceipt(cid, plan["delivery_intent"], "linux-x64", plan["source"]["commit"],
+                                      "manifest", load_contracts()[cid].executor, {"case": "pass"},
+                                      {"target": "linux-x64"}, "pass", "verified", command=("executor",),
+                                      input_digest="a" * 64, workload_id=plan["workloads"][0],
+                                      artifact_lineage={"source_commit": plan["source"]["commit"],
+                                                        "consumed_inputs": [{}]}).to_dict()
+            (root / "fixture.json").write_text(json.dumps(receipt), encoding="utf-8")
+            scope = evaluate(plan, root, jobs=jobs)
+            self.assertEqual(scope["required_pass"], 1)
+            self.assertEqual(scope["required_failures"], [])
+            self.assertEqual({row["status"] for row in scope["optional_failures"]}, {"abandoned", "not_run"})
+            jobs["consumers"]["result"] = "failure"
+            self.assertEqual(evaluate(plan, root, jobs=jobs)["status"], "fail")
+            jobs["consumers"]["result"] = "abandoned"
+            plan["targets"].append("win-x64")
+            self.assertEqual(evaluate(plan, root, jobs=jobs)["status"], "fail")
+
+    def test_documentation_only_plan_does_not_claim_product_execution(self):
+        plan = build_semantic_plan(self.legacy("fast", ["docs/development.md"]))
+        with tempfile.TemporaryDirectory() as temp:
+            result = evaluate(plan, Path(temp))
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(result["conclusion"], "no_product_execution_selected")
+
+    def test_qualification_plan_expands_only_by_catalog(self):
+        plan = build_semantic_plan(self.legacy("full", ["include/qaplet.h"], event="schedule", ref="refs/heads/main"))
+        self.assertEqual(plan["delivery_intent"], "qualification")
+        self.assertEqual(plan["targets"], ["linux-x64", "win-x64", "linux-arm64"])
+        self.assertEqual(plan["workloads"], ["qualification_standard"])
+        self.assertIn("sdk.public_abi", {item["id"] for item in plan["contracts"]})
+        rows = matrix(plan)["include"]
+        self.assertEqual({row["target"] for row in rows}, set(plan["targets"]))
+        self.assertTrue(all(row["contracts"] for row in rows))
+
+    def test_gate_rejects_missing_required_receipt(self):
+        plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        with tempfile.TemporaryDirectory() as temp:
+            result = evaluate(plan, Path(temp))
+        self.assertEqual(result["status"], "fail")
+        self.assertTrue(result["failures"])
+        self.assertTrue(all(item["status"] == "not_run" for item in result["failures"]))
+
+    def test_gate_rejects_receipt_from_another_commit(self):
+        plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        with tempfile.TemporaryDirectory() as temp:
+            results = Path(temp)
+            selection = plan["contracts"][0]
+            receipt = EvidenceReceipt(selection["id"], plan["delivery_intent"], "linux-x64", "f" * 40,
+                                      "manifest", load_contracts()[selection["id"]].executor, {}, {}, "pass", "ok").to_dict()
+            (results / "wrong.json").write_text(json.dumps(receipt), encoding="utf-8")
+            result = evaluate(plan, results)
+        self.assertEqual(result["status"], "fail")
+        self.assertTrue(any("source commit" in item["reason"] for item in result["failures"]))
+
+    def test_historical_receipts_are_read_only_and_mapped_by_alias(self):
+        converted = read_legacy_receipt({"schema_version": 1, "report_kind": "qaplet-m3-ci-lane.v1",
+                                         "scope": "path-url-c", "target": "linux-x64", "status": "pass"})
+        self.assertTrue(converted["legacy"])
+        self.assertEqual(converted["contract_id"], "filesystem.path_url")
+        self.assertTrue(converted["read_only"])
+
+    def test_gate_never_treats_not_selected_as_pass(self):
+        for tier in ("fast", "full"):
+            plan = build_semantic_plan(self.legacy(tier, ["src/runtime.c"], event="schedule" if tier == "full" else "push"))
+            with tempfile.TemporaryDirectory() as temp:
+                results = Path(temp)
+                for selection in plan["contracts"]:
+                    contract = load_contracts()[selection["id"]]
+                    for target in plan["targets"]:
+                        if contract.applicability(target) is None:
+                            continue
+                        receipt = EvidenceReceipt(selection["id"], plan["delivery_intent"], target,
+                                                  plan["source"]["commit"], "manifest", contract.executor, {}, {},
+                                                  "not_selected", "preview").to_dict()
+                        path = results / (selection["id"].replace(".", "_") + "-" + target + ".json")
+                        path.write_text(json.dumps(receipt), encoding="utf-8")
+                result = evaluate(plan, results)
+            self.assertEqual(result["status"], "fail")
+
+    def test_producer_manifest_uses_stage_free_artifact_kind(self):
+        plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "portable_supply"
+            manifest = build(plan, output)
+            self.assertEqual(manifest["artifact_kind"], "portable_supply")
+            self.assertNotIn("m0", json.dumps(manifest).lower())
+            self.assertNotIn("m3", json.dumps(manifest).lower())
+            self.assertTrue((output / "manifest.json").is_file())
+
+    def test_scan_seals_nested_manifests_consumed_by_the_cycle_fixture(self):
+        from verification_lineage import verify_manifest_inputs
+        from verification_runner import _file_identity
+        plan = build_semantic_plan(self.legacy("fast", ["src/events.c"]))
+        with tempfile.TemporaryDirectory() as temp:
+            supply = Path(temp)
+            fixture = supply / "fixture"
+            sdk = fixture / "sdk"
+            sdk.mkdir(parents=True)
+            for directory in (supply, sdk):
+                for name in ("manifest.json", "producer.json"):
+                    (directory / name).write_text("{}", encoding="utf-8")
+            manifest = build(plan, supply, scan=True)
+            self.assertEqual([row["name"] for row in manifest["producer"]],
+                             ["fixture/sdk/manifest.json", "fixture/sdk/producer.json"])
+            def check():
+                entry = dict(_file_identity(fixture), path="fixture")
+                return verify_manifest_inputs(supply / "manifest.json", [entry],
+                                              plan["source"]["commit"], plan["plan_id"])
+            self.assertEqual(check(), manifest["manifest_sha256"])
+            (sdk / "manifest.json").write_text('{"changed":true}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "directory differs"):
+                check()
+
+    def test_producer_manifest_records_logical_input_digests(self):
+        plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        with tempfile.TemporaryDirectory() as temp:
+            manifest = build(plan, Path(temp) / "portable_supply")
+        summary = manifest["input_summary"]
+        for field in (
+            "source_tree_digest", "submodule_state_digest", "toolchain_lock_digest",
+            "toolchain_archive_digest", "toolchain_expanded_tree_digest", "quickjs_tree_digest",
+            "patchset_digest", "ape_helper_digest", "loader_input_digest", "build_script_digest",
+            "recipe_digest", "compiler_identity_digest", "linker_identity_digest",
+            "normalized_environment_digest",
+        ):
+            self.assertIn(field, summary)
+            self.assertRegex(summary[field], r"^[0-9a-f]{64}$|^$")
+        self.assertIsInstance(summary["normalized_environment"], dict)
+        layers = manifest["digest_layers"]
+        for field in ("canonical_input_digest", "portable_artifact_digest",
+                      "host_derived_semantic_digest", "diagnostic_lineage_digest"):
+            self.assertRegex(layers[field], r"^[0-9a-f]{64}$")
+
+    def test_runner_executes_migrated_adapter_and_records_lineage(self):
+        plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        plan["contracts"] = [{"id": "planner.plan_generation", "required": True,
+                              "selection_reason": "runner test"}]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            plan_path = root / "plan.json"
+            manifest = root / "manifest.json"
+            plan_path.write_text(json.dumps(plan), encoding="utf-8")
+            manifest.write_text(json.dumps({"artifact_kind": "portable_supply", "manifest_sha256": "a" * 64}), encoding="utf-8")
+            receipts = run_contracts(plan, "linux-x64", ["planner.plan_generation"], root / "results",
+                                     producer_manifest=str(manifest), execute=True, plan_path=plan_path)
+            gate = evaluate(plan, root / "results")
+        receipt = receipts[0]
+        self.assertEqual(receipt["status"], "pass")
+        self.assertTrue(receipt["command"])
+        self.assertEqual(len(receipt["input_digest"]), 64)
+        self.assertEqual(receipt["artifact_lineage"]["manifest_sha256"], "a" * 64)
+        self.assertEqual(gate["status"], "pass")
+
+    def test_runner_blocks_a_real_lane_when_supply_is_missing(self):
+        plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        plan["contracts"] = [{"id": "runtime.startup", "required": True,
+                              "selection_reason": "runner test"}]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps({"artifact_kind": "portable_supply"}), encoding="utf-8")
+            receipt = run_contracts(plan, "linux-x64", ["runtime.startup"], root / "results",
+                                    producer_manifest=str(manifest), execute=True)[0]
+        self.assertEqual(receipt["status"], "blocked")
+        self.assertIn("required producer input is missing", receipt["conclusion"])
+
+    def test_p2_public_c_contracts_use_one_semantic_adapter(self):
+        plan = build_semantic_plan(self.legacy("fast", ["scripts/verification_runner.py"]))
+        ids = {item["id"] for item in plan["contracts"]}
+        self.assertTrue({"sdk.public_c_module_format", "sdk.public_c_json", "runtime.public_c_exit_finish"} <= ids)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps({"artifact_kind": "portable_supply", "manifest_sha256": "a" * 64}), encoding="utf-8")
+            command, report, required, metadata = _compat_context(
+                "sdk.public_c_module_format", load_contracts()["sdk.public_c_module_format"].compatibility,
+                "linux-x64", str(manifest), root / "results", {"runner_label": "ubuntu-24.04", "source_commit": "0" * 40})
+        self.assertIn("verification_public_c.py", " ".join(command))
+        self.assertNotIn("--lane", command)
+        self.assertEqual(command[command.index("--contract") + 1], "sdk.public_c_module_format")
+        self.assertIn(root / "format-c/build.json", required)
+        self.assertIn(root / "sdk/artifacts/qaplet-sdk.zip", required)
+        self.assertTrue(any(path.suffix == ".com" for path in required))
+
+    def test_differential_plan_uses_unique_public_cases_and_honors_workload(self):
+        from verification_public_c import CLIENTS, planned_cases, recipe
+        from verification_plan import partition
+        from m3_ci import PUBLIC_C
+        request = dict(event="push", ref="refs/heads/work", changed_paths=["scripts/sdk.py"])
+        self.assertEqual(build_semantic_plan(request)["targets"], ["linux-x64"])
+        plan = build_semantic_plan(dict(request, delivery_intent="integration"))
+        rows, hosted = partition(plan)
+        self.assertEqual(set(map(id, CLIENTS.values())), set(map(id, PUBLIC_C.values())))
+        self.assertEqual(len(CLIENTS), len(PUBLIC_C))
+        self.assertIn("sdk.cli_consumer", [item["id"] for item in hosted["contracts"]])
+        for row in rows:
+            selected = set(row["contracts"]) & CLIENTS.keys()
+            if row["target"] != "linux-x64":
+                self.assertLessEqual(len(selected), 6)
+                if row["target"] == "win-x64":
+                    self.assertIn("filesystem.sync_limits", selected)
+            for cid in selected:
+                self.assertTrue(planned_cases(cid, row["target"], plan["workloads"][0]))
+                self.assertEqual(recipe(CLIENTS[cid]).receipt, load_contracts()[cid].compatibility["build_report"])
+        short = planned_cases("runtime.execution_limits", "linux-x64", "feedback_short")
+        long = planned_cases("runtime.execution_limits", "linux-x64", "qualification_standard")
+        self.assertEqual(len(long - short), 3)
+        self.assertLess(short, long)
+
+    def test_windows_filemap_is_a_checked_projection_of_one_native_command(self):
+        from verification_public_c import CLIENTS, replay_statuses
+        client = CLIENTS["filesystem.sync_limits"]
+        fixtures = {client.fixture_name(mode): mode for mode in client.MODES if mode.startswith("windows-")}
+        main = {"status": "pass", "graph": {"files": ["growth-quota.tmp"]}}
+        mapped = dict(main, fixtures=fixtures)
+        outcomes = {client.CASE: main, client.WINDOWS_FILEMAP: mapped}
+        raw = {"target": "win-x64", "scope": client.SCOPE, "cases": {client.CASE: {"fixtures": fixtures}},
+               "replay": {"ordinary": outcomes}}
+        self.assertEqual(replay_statuses(raw, client), {client.CASE: "pass"})
+        for field in (dict(status="fail"), dict(graph={}), dict(fixtures={})):
+            outcomes[client.WINDOWS_FILEMAP] = dict(mapped, **field)
+            self.assertFalse(replay_statuses(raw, client))
+        del outcomes[client.WINDOWS_FILEMAP]
+        self.assertFalse(replay_statuses(raw, client))
+
+    def test_clients_and_transport_match_the_planned_platforms(self):
+        from verification_public_c import CLIENTS, SDK_CLIENTS, planned_cases, recipe, transport_paths
+        plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="integration"))
+        catalog = load_contracts()
+        paths = transport_paths(plan, Path("supply"))
+        self.assertEqual({"!" + path for path in paths["canonical"]},
+                         set(paths["shared"][2:]))
+        rows = {row["target"]: set(row["contracts"]) for row in matrix(plan)["include"]}
+        for cid, client in CLIENTS.items():
+            self.assertEqual("supply/" + recipe(client).scope in paths["canonical"],
+                             {t for t in rows if cid in rows[t]} == {"linux-x64"})
+        full = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification"))
+        windows, = [row for row in matrix(full)["include"] if row["target"] == "win-x64"]
+        additional = {"host.terminal", "host.readline_terminal", "process.terminal_signals"}
+        self.assertTrue(additional <= set(windows["contracts"]))
+        self.assertFalse(additional & rows["win-x64"])
+        from verification_migration_report import build
+        with tempfile.TemporaryDirectory() as empty:
+            for selection in (plan, full):
+                missing = build(selection, Path(empty), {"decisions": []})["errors"]
+                expected = {(cid, row["target"]) for row in matrix(selection)["include"]
+                            for cid in row["contracts"] if cid in CLIENTS}
+                self.assertEqual({tuple(pair) for pair in missing}, expected)
+        for cid in additional:
+            self.assertTrue(planned_cases(cid, "win-x64", "qualification_standard"))
+        for cid in SDK_CLIENTS:
+            self.assertNotIn(cid, rows["win-x64"])
+            self.assertTrue(planned_cases(cid, "linux-x64", "integration_standard"))
+        self.assertFalse(set(CLIENTS) & set(SDK_CLIENTS))
+
+    def test_terminal_signal_replay_preserves_only_the_windows_oracle_exception(self):
+        from verification_public_c import SDK_CLIENTS, replay_statuses
+        client = SDK_CLIENTS["process.terminal_signals"]
+        difference = "observed_oracle_restoration_difference"
+        for target, cases, default in (("win-x64", client.WINDOWS, "default-raw"),
+                                       ("linux-x64", client.LINUX, "signal-default-raw")):
+            modes = {case: {side: dict(status="pass") for side in client.SIDES} for case in cases}
+            backend = client.BACKENDS[target][0]
+            raw = dict(target=target, scope=client.SCOPE, workload_id="qualification_standard", cases=cases,
+                       replay=dict(ordinary={backend: dict(status="pass", modes=modes)}))
+
+            def accepted():
+                return replay_statuses(raw, client) == dict.fromkeys(cases, "pass")
+
+            self.assertTrue(accepted())
+            for case in cases:
+                for side in client.SIDES:
+                    modes[case][side]["status"] = difference
+                    self.assertEqual(accepted(), (target, case, side) == ("win-x64", default, "oracle"))
+                    modes[case][side]["status"] = "fail"
+                    self.assertFalse(accepted())
+                    modes[case][side]["status"] = "pass"
+
+    def test_shared_builds_require_identical_inputs_and_selected_owner(self):
+        from verification_public_c import CLIENTS, recipe, shared_builds
+        owners = shared_builds(CLIENTS)
+        self.assertEqual(sum(map(len, owners.values())), 8)
+        self.assertNotIn("host.stdio_close", owners)
+        self.assertNotIn("host.stdio_close", shared_builds(["runtime.util_console", "host.stdio_close"]))
+        for cid, hosts in owners.items():
+            self.assertFalse(shared_builds([cid]))
+            for name, (owner, original) in hosts.items():
+                self.assertNotEqual(owner.scope, recipe(CLIENTS[cid]).scope)
+                self.assertEqual(owner.link_inputs(original), recipe(CLIENTS[cid]).link_inputs(name))
+        self.assertNotIn("runtime.package_resolution_failures", owners)
+        self.assertNotIn("process.child_host_isolation", owners)
+
+    def test_raw_case_loss_and_duplicates_fail_even_on_zero_exit(self):
+        from verification_runner import _report_status
+        with tempfile.TemporaryDirectory() as temp:
+            p = Path(temp) / "raw.json"
+            for rows in ([], [{"case_id": "a", "status": "pass"}] * 2):
+                p.write_text(json.dumps(dict(status="pass", required_cases=["a"], cases=rows)), encoding="utf-8")
+                self.assertEqual(_report_status(p, 0)[0], "fail")
+
+            for cases in ({"a": "fail"}, {"b": "pass"}, [{"case_id": "a", "status": "blocked"}]):
+                p.write_text(json.dumps(dict(status="pass", required_cases=["a"], cases=cases)), encoding="utf-8")
+                self.assertEqual(_report_status(p, 0)[0], "fail")
+            p.write_text(json.dumps(dict(status="pass", cases={"a": "pass"})), encoding="utf-8")
+            self.assertEqual(_report_status(p, 0, "sdk.public_c_json")[0], "fail")
+
+    def test_public_subprocesses_keep_order_and_reject_a_second_execution(self):
+        ids = ["runtime.abort_engine_cleanup", "sdk.public_c_json", "runtime.job_checkpoints"]
+        plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        with tempfile.TemporaryDirectory() as temp, patch("verification_runner._execute") as execute:
+            execute.return_value = ("blocked", "missing", (), "", {}, {})
+            results = run_contracts(plan, "linux-x64", ids, Path(temp), execute=True)
+            self.assertEqual([item["contract_id"] for item in results], ids)
+            self.assertEqual([item["status"] for item in results], ["blocked"] * len(ids))
+            with self.assertRaisesRegex(ValueError, "receipt already exists"):
+                run_contracts(plan, "linux-x64", ids, Path(temp), execute=True)
+            self.assertCountEqual([call.args[0] for call in execute.call_args_list], ids)
+
+    def test_hosted_and_consumer_contracts_are_disjoint(self):
+        from verification_plan import partition
+        for event in ("push", "pull_request", "schedule"):
+            plan = build_semantic_plan(dict(self.legacy("full", ["src/main.c"]), event=event))
+            rows, hosted = partition(plan)
+            canonical = next(row for row in rows if row["target"] == "linux-x64")
+            reserved = {item["id"] for item in hosted["contracts"]}
+            self.assertEqual(len(reserved), 7 if event == "push" else 8)
+            self.assertFalse(reserved.intersection(canonical["contracts"]))
+            self.assertEqual(len(rows), len(plan["targets"]))
+            self.assertEqual(set(canonical["contracts"]) | reserved, set(matrix(plan)["include"][0]["contracts"]))
+
+    def failure_decision(self, cid, status, reason, target="linux-x64", scope="core"):
+        plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        plan.update(contracts=[{"id": cid, "required": True}], targets=[target], gate_scope=scope)
+        receipt = EvidenceReceipt(cid, plan["delivery_intent"], target, plan["source"]["commit"],
+                                  "manifest", load_contracts()[cid].executor, {}, {}, status, reason).to_dict()
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / "receipt.json").write_text(json.dumps(receipt), encoding="utf-8")
+            gate = evaluate(plan, Path(temp))
+        self.assertEqual(gate["required_pass"], 0)
+        failure, = gate["failures"]
+        self.assertEqual(failure["status"], status)
+        self.assertEqual(gate["status"] == "fail", failure["blocking"])
+        return failure
+
+    def test_loader_failure_is_expected_only_on_optional_platform(self):
+        target = "linux-arm64"
+        reason = load_policies()["optional_loader_failures"][target]
+        optional = self.failure_decision("runtime.startup", "fail", reason, target)
+        self.assertFalse(optional["blocking"])
+        self.assertEqual(optional["classification"], "platform_expected")
+        self.assertTrue(self.failure_decision("runtime.startup", "fail", reason)["blocking"])
+        targets = load_targets()
+        targets[target] = replace(targets[target], release_supported=True)
+        with patch("verification_evidence.load_targets", return_value=targets):
+            required = self.failure_decision("runtime.startup", "fail", reason, target, "release")
+        self.assertTrue(required["blocking"])
+        self.assertNotEqual(required["classification"], "platform_expected")
+
+    def test_undeclared_capability_and_release_failure_preserve_raw_status(self):
+        cid = "network.loopback"
+        reason = "contract has no migrated real executor"
+        self.assertTrue(self.failure_decision(cid, "blocked", reason)["blocking"])
+        with patch("verification_evidence.load_policies", return_value=dict(load_policies(), not_implemented_contracts=[cid])):
+            diagnostic = self.failure_decision(cid, "blocked", reason)
+        self.assertEqual(diagnostic["classification"], "not_implemented")
+        self.assertFalse(diagnostic["blocking"])
+        with patch("verification_evidence.load_policies", return_value=dict(load_policies(), release_required_contracts=[cid])):
+            self.assertTrue(self.failure_decision(cid, "blocked", reason)["blocking"])
+        for scope in ("core", "qualification", "release"):
+            row = self.failure_decision("packaging.release_manifest", "blocked", reason, scope=scope)
+            self.assertEqual(row["classification"], "release_scope")
+            self.assertEqual(row["blocking"], scope == "release")
+
+    def test_application_and_qualification_failures_do_not_override_core(self):
+        for scope, family in (("application", "application_validation"), ("qualification", "guest_contracts")):
+            contracts = load_contracts()
+            cid = "runtime.startup"
+            contracts[cid] = replace(contracts[cid], test_family=family)
+            with patch("verification_evidence.load_contracts", return_value=contracts):
+                self.assertFalse(self.failure_decision(cid, "fail", "raw failure")["blocking"])
+                self.assertTrue(self.failure_decision(cid, "fail", "raw failure", scope=scope)["blocking"])
+
+    def test_public_replay_requires_all_cases_and_no_duplicate_group(self):
+        from verification_public_c import CLIENTS
+        from verification_runner import replay_statuses
+        client = CLIENTS["sdk.public_c_json"]
+        ordinary = {name: {"status": "pass"} for name in client.CASES}
+        raw = dict(scope=client.SCOPE, target="linux-x64", cases=dict(ordinary), replay={"ordinary": ordinary})
+        self.assertEqual(set(replay_statuses(raw, client)), set(client.CASES))
+        key = next(iter(ordinary))
+        raw["replay"]["controlled"] = {key: ordinary[key]}
+        self.assertEqual(replay_statuses(raw, client), {})
+        raw["replay"].pop("controlled")
+        ordinary.pop(key)
+        self.assertEqual(replay_statuses(raw, client), {})
+
+    def test_normalization_rejects_duplicate_receipt_across_artifacts(self):
+        from verification_results_layout import normalize
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for source in (root, root / "hosted/results"):
+                target = source / "linux-x64"
+                target.mkdir(parents=True)
+                (target / "linux-x64-runtime_startup.json").write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "duplicate evidence"):
+                normalize(root, root / "results")
+
+    def test_explicit_intent_and_tag_cannot_be_overridden_by_legacy_risk_or_docs(self):
+        from verification_plan import partition
+        request = self.legacy("full", ["docs/development.md"], event="workflow_dispatch")
+        integration = build_semantic_plan(dict(request, delivery_intent="integration"))
+        self.assertEqual(integration["gate_scope"], "core")
+        self.assertEqual(integration["targets"], ["linux-x64", "win-x64", "linux-arm64"])
+        explicit = build_semantic_plan(dict(request, delivery_intent="qualification"))
+        self.assertEqual(set(explicit["targets"]), set(load_targets()))
+        release = build_semantic_plan(dict(request, event="push", ref="refs/tags/v1.0.0-rc1"))
+        self.assertEqual(release["gate_scope"], "release")
+        self.assertEqual(set(release["targets"]), set(load_targets()))
+        rows, hosted = partition(release)
+        self.assertEqual(len(hosted["contracts"]), 8)
+        self.assertTrue(any("packaging.release_manifest" in row["contracts"] for row in rows))
+
+    def test_linux_distribution_cannot_replace_a_full_or_darwin_bundle(self):
+        from startup import check_native_loaders, linux_loader_entries
+        from input_lock import InputLock, check_loader_bundle, loader_inputs
+        locked = InputLock()
+        launcher = loader_inputs(locked.component("cosmocc"))["bin/ape-x86_64.elf"]
+        with self.assertRaises(ValueError):
+            linux_loader_entries(dict(launcher, sha256="0" * 64), {}, locked)
+        bundle = dict(operation="distribute", helpers=[dict(os="Linux", arch=arch)
+                                                      for arch in ("x86_64", "aarch64")])
+        with self.assertRaises(ValueError):
+            check_native_loaders(bundle, locked, "Darwin")
+        with self.assertRaises(ValueError):
+            check_loader_bundle(bundle, locked)
+        with self.assertRaises(ValueError):
+            check_native_loaders(dict(bundle, helpers=bundle["helpers"][:1]), locked, "Linux")
+
+    def test_portable_handoff_binds_loader_before_replay(self):
+        from m3_native_matrix import validate_loader, PORTABLE_SUPPLY, CI_SUPPLY
+        from unittest.mock import Mock
+        from input_lock import InputLock, loader_inputs
+        loader = loader_inputs(InputLock().component("cosmocc"))["bin/ape-x86_64.elf"]
+        source = Mock()
+        source.read.return_value = {"schema_version": 1, "report_kind": "ape-loaders", "operation": "distribute",
+                                    "host": {"os": "Linux"}, "status": "pass", "input_lock": InputLock().identity()}
+        ref = {"sha256": "1"*64, "size_bytes": 100}
+        supply = dict(schema=PORTABLE_SUPPLY, loaders=ref, replay={})
+        with patch("startup.check_native_loaders") as check:
+            validate_loader(source, "linux-x64", {}, supply, loader, ref)
+            check.assert_called_once()
+            with self.assertRaisesRegex(ValueError, "manifest differs"):
+                validate_loader(source, "linux-x64", {}, supply, loader, dict(ref, size_bytes=90))
+            with self.assertRaises(ValueError):
+                validate_loader(source, "linux-x64", {}, dict(supply, schema=CI_SUPPLY), loader, ref)
+
+    def test_gate_binds_manifest_raw_report_and_receipt_digest(self):
+        plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        plan["contracts"] = [plan["contracts"][0]]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "plan.json"
+            path.write_text(json.dumps(plan), encoding="utf-8")
+            build(plan, root)
+            manifest = root / "manifest.json"
+            results = root / "results"
+            target = results / "linux-x64"
+            receipt, = run_contracts(plan, "linux-x64", ["planner.plan_generation"], target,
+                                     producer_manifest=str(manifest), execute=True, plan_path=path)
+            self.assertEqual(evaluate(plan, results, manifest)["status"], "pass")
+            stored = target / "linux-x64-planner_plan_generation.json"
+            for change in (dict(input_digest="0" * 64), dict(target="win-x64"),
+                           dict(workload_id="integration_standard"),
+                           dict(artifact_lineage=dict(receipt["artifact_lineage"], manifest_sha256="0" * 64))):
+                with self.subTest(field=next(iter(change))):
+                    stored.write_text(json.dumps(dict(receipt, **change)), encoding="utf-8")
+                    self.assertEqual(evaluate(plan, results, manifest)["status"], "fail")
+            stored.write_text(json.dumps(receipt), encoding="utf-8")
+            (target / "_executions/planner_plan_generation.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(evaluate(plan, results, manifest)["status"], "fail")
+
+    def test_semantic_workflow_does_not_select_by_legacy_flags(self):
+        workflow = json.loads((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+        text = json.dumps(workflow)
+        for name in ("m3_mode", "run_full", "run_cross", "validation_profile"):
+            self.assertNotIn(name, text)
+        self.assertIn("verification_plan.py plan", text)
+        self.assertIn("verification_evidence.py gate", text)
+        release = json.loads((ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8"))
+        release_text = json.dumps(release)
+        self.assertIn("verification_release.py assemble", release_text)
+        self.assertNotIn("build-ape", release_text)
+
+    def test_loopback_is_targeted_and_replayed_from_the_bound_image(self):
+        from ci_network import HOST_CASES, PROTOCOLS, replay_profile
+        normal = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        network = build_semantic_plan(self.legacy("fast", ["src/network_http.js"], event="pull_request"))
+        self.assertNotIn("network_profile", normal["artifacts"])
+        self.assertIn("network_profile", network["artifacts"])
+        self.assertEqual(len(PROTOCOLS), len(set(PROTOCOLS.values())))
+        common = set(HOST_CASES["linux-x64"])
+        self.assertLess(set(HOST_CASES["linux-arm64"]), common)
+        self.assertLess(set(HOST_CASES["win-x64"]) - {"wait_boundary"}, common)
+        self.assertEqual(set(HOST_CASES["win-x64"]) - common, {"wait_boundary"})
+        from ci_network import profile_commands, profile_image, check_profile_case
+        commands = profile_commands(Path("network"), "win-x64", Path("results"))
+        self.assertEqual(commands["wait_boundary"], [*commands["tcp_transport"], "--wait-boundary"])
+        self.assertEqual(profile_image("wait_boundary"), profile_image("tcp_transport"))
+        with self.assertRaises(ValueError):
+            check_profile_case("wait_boundary", {"exit": 0, "output": "M4 TCP loopback: pass"})
+        boundary = build_semantic_plan(self.legacy("fast", ["src/net_wait.h"], event="pull_request"))
+        self.assertIn("win-x64", boundary["targets"])
+        self.assertIn("network_profile", boundary["artifacts"])
+        with self.assertRaisesRegex(ValueError, "selection mismatch"):
+            replay_profile(dict(target="linux-x64", observations={}), "linux-x64", {})
+        raw = dict(target="linux-arm64", observations=dict.fromkeys(HOST_CASES["linux-arm64"], dict(image="other")))
+        with self.assertRaisesRegex(ValueError, "executable mismatch"):
+            replay_profile(raw, "linux-arm64", {})
+
+    def test_short_replay_cannot_qualify_and_extended_requires_dispatch(self):
+        from verification_public_c import replay_cases
+        from verification_plan import partition
+        default = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
+        scheduled = build_semantic_plan(dict(event="schedule"))
+        extended = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="extended_endurance"))
+        self.assertEqual(default["workloads"], ["feedback_short"])
+        self.assertEqual(scheduled["workloads"], ["qualification_standard"])
+        self.assertEqual(extended["workloads"], ["release_endurance"])
+        self.assertFalse(extended["release_ready"])
+        self.assertEqual(extended["targets"], ["linux-x64", "win-x64"])
+        self.assertNotIn("qualification.soak", {item["id"] for item in scheduled["contracts"]})
+        self.assertFalse(any(c["id"].startswith("application.") for c in default["contracts"]))
+        self.assertIn("application.commander", {c["id"] for c in scheduled["contracts"]})
+        for plan in (default, scheduled, extended):
+            partition(plan)
+        sample = dict(scope="mixed", status="pass", workload_id="feedback_short", result={"sha256": "a"*64},
+                      workload=dict(scope="development", validation_profile="fast", mode="mixed", count=3,
+                                    warmup_count=3, measured_workloads=dict(load=1, cancel=1, error=1)))
+        self.assertEqual(replay_cases("runtime.mixed", sample), {"mixed": "pass"})
+        for workload in ("qualification_standard", "release_endurance"):
+            self.assertEqual(replay_cases("runtime.mixed", dict(sample, workload_id=workload)), {})
+
+    def test_late_pr_must_cover_the_same_push_before_suppressing_a_build(self):
+        from verification_plan import feedback_owner
+        request = self.legacy("fast", ["scripts/ci_network.py"])
+        sha = request["commit"]
+        request.update(stage="development", deleted_paths=[], event_inputs={
+            "after": sha, "repository": {"default_branch": "main"}})
+        repo = {"full_name": "owner/repo", "id": 11}
+        pr = {"head": {"ref": "topic", "sha": sha, "repo": repo},
+              "base": {"ref": "main", "sha": "a" * 40, "repo": repo}}
+        run = dict(id=73, event="pull_request", path=".github/workflows/ci.yml", head_sha=sha,
+                   head_branch="topic", status="queued", conclusion=None, repository=repo,
+                   head_repository=repo, pull_requests=[pr])
+        empty = json.dumps({"workflow_runs": []})
+        plan = build_semantic_plan(request)
+        env = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="push", GITHUB_REPOSITORY=repo["full_name"],
+                   GITHUB_SHA=sha, GITHUB_REF=request["ref"])
+        with patch.dict("os.environ", env), patch("ci_tiers.time.sleep") as sleep, patch(
+                "ci_tiers.decision", return_value=dict(request, event="pull_request")):
+            for candidate, owner in ((run, "73"), (dict(run, head_sha="b" * 40), ""),
+                                     (dict(run, conclusion="failure"), "")):
+                with patch("ci_evidence.actions_metadata", side_effect=[
+                        empty, json.dumps({"workflow_runs": [candidate]})]) as fetch:
+                    self.assertEqual(feedback_owner(request, plan), owner)
+                    self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(sleep.call_count, 3)
+            with patch("ci_evidence.actions_metadata", side_effect=[empty, OSError()]):
+                self.assertFalse(feedback_owner(request, plan))
+
+    def test_targeted_feedback_and_dispatch_ownership(self):
+        from verification_plan import partition, feedback_owner
+        request = self.legacy("fast", ["src/events.c"])
+        feedback = build_semantic_plan(request)
+        self.assertNotIn("compiler_cache", feedback["artifacts"])
+        self.assertNotIn("native_probes", feedback["artifacts"])
+        rows, hosted = partition(feedback)
+        self.assertEqual({c["id"] for c in hosted["contracts"]}, {"runtime.startup", "sdk.public_abi"})
+        self.assertIn("runtime.event_listener_lifecycle", rows[0]["contracts"])
+        main = build_semantic_plan(dict(request, ref="refs/heads/main",
+            event_inputs={"repository": {"default_branch": "main"}}))
+        self.assertEqual(main["delivery_intent"], "integration")
+        self.assertIn("compiler_cache", main["artifacts"])
+        self.assertEqual(len(partition(main)[1]["contracts"]), 8)
+        for path, target in (("src/platform_win.c", "win-x64"), ("tests/native/page_size.c", "linux-arm64")):
+            pr = build_semantic_plan(self.legacy("fast", [path], event="pull_request"))
+            self.assertIn(target, pr["targets"])
+            self.assertEqual(pr["gate_scope"], "qualification")
+        def owner(selection, *, workflow, covers, retry_empty):
+            self.assertTrue(retry_empty)
+            self.assertEqual(workflow, "ci.yml")
+            self.assertFalse(covers(dict(request, event="pull_request", changed_paths=["docs/a.md"])))
+            return "42" if covers(dict(request, event="pull_request")) else ""
+        with patch("ci_tiers.push_feedback_owner", side_effect=owner):
+            self.assertEqual(feedback_owner(request, feedback), "42")
+            self.assertFalse(feedback_owner(request, main))
+        workflows = [json.loads((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+                     for name in ("ci.yml", "m0.yml", "m3-acceptance.yml")]
+        self.assertEqual(sum("schedule" in wf["on"] for wf in workflows), 1)
+        self.assertEqual(sum("pull_request" in wf["on"] for wf in workflows), 1)
+        self.assertNotIn("paths", workflows[0]["on"]["pull_request"])
+        self.assertEqual(workflows[0]["on"]["push"]["tags"][1:],
+                         ["!" + t for t in workflows[1]["on"]["push"]["tags"]])
+
+    def test_qualification_cannot_be_demoted_by_feedback(self):
+        for path in ("scripts/verification_evidence.py", "scripts/verification_plan.py", "scripts/catalog/contracts.json",
+                     "include/qaplet.h", "src/runtime.c", "src/node_resources.c", "patches/quickjs.patch",
+                     "toolchains/qaplet.lock.json", "scripts/ape_helpers.py", "third_party/cosmopolitan", "unknown", None):
+            with self.subTest(path=path):
+                change = self.legacy("fast", [path, "docs/a.md"] if path else [], event="pull_request")
+                plan = build_semantic_plan(change)
+                self.assertEqual(plan["targets"], load_policies()["qualification_targets"])
+                self.assertTrue(plan["qualification_reasons"])
+                self.assertEqual(plan["workloads"], ["qualification_standard"])
+                self.assertTrue({"guest_payload", "compiler_cache", "offline_rebuild", "windows_trial"} <= set(plan["artifacts"]))
+                self.assertNotIn("packaging.release_manifest", {c["id"] for c in plan["contracts"]})
+                for row in matrix(plan)["include"]:
+                    self.assertTrue({"runtime.lifecycle", "runtime.mixed", "compatibility.host_cycles"} <= set(row["contracts"]))
+        request = self.legacy("fast", ["src/node_events.js"], event="pull_request")
+        for delta in ({"deleted_paths": ["src/former.js"]}, {"diff_complete": False}):
+            self.assertEqual(build_semantic_plan(dict(request, **delta))["gate_scope"], "qualification")
+
+    def test_full_admission_needs_independent_originals(self):
+        plan = build_semantic_plan(self.legacy("fast", ["scripts/verification_evidence.py"], event="pull_request"))
+        with tempfile.TemporaryDirectory() as folder:
+            result = evaluate(plan, Path(folder))
+            self.assertTrue(any(f["contract_id"] == "qualification" for f in result["required_failures"]))
+            result = evaluate(plan, Path(folder), jobs={})
+            self.assertEqual({f["contract_id"] for f in result["required_failures"]
+                              if f["contract_id"].startswith("qualification.") and f["status"] == "fail"},
+                             {"qualification.guest", "qualification.page_coverage",
+                              "qualification.offline_rebuild", "qualification.windows_trial"})
+
+    def test_admission_rejects_skips_cancellation_and_wrong_plan(self):
+        plan = build_semantic_plan(self.legacy("fast", ["docs/guides/a.md"], event="pull_request"))
+        plan["source"]["run_id"] = "123"
+        jobs = {key: {"result": "skipped"} for key in ("producer", "consumers", "linux-core")}
+        jobs.update(plan={"result": "success", "outputs": {"plan_id": plan["plan_id"]}}, contracts={"result": "success"})
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(evaluate(plan, Path(folder), jobs=jobs)["status"], "pass")
+            for status in ("cancelled", "skipped"):
+                rejected = dict(jobs, contracts={"result": status})
+                self.assertEqual(evaluate(plan, Path(folder), jobs=rejected)["status"], "fail")
+            jobs["plan"]["outputs"]["plan_id"] = "other"
+            self.assertEqual(evaluate(plan, Path(folder), jobs=jobs)["status"], "fail")
+
+    def test_node_comparison_is_scoped_to_affected_api(self):
+        from verification_model import VerificationPlan
+        request = self.legacy("fast", ["src/node_package_resolver.c", "src/cjs.c"], event="pull_request")
+        plan = build_semantic_plan(request)
+        self.assertEqual(VerificationPlan.from_dict(plan).to_dict()["contracts"], plan["contracts"])
+        selected = {item["id"]: item for item in plan["contracts"]}
+        self.assertEqual(selected["compatibility.node_api"]["suite_groups"], ["files", "modules"])
+        self.assertFalse(selected["application.commander"]["required"])
+        self.assertFalse(selected["application.interactive_cli"]["required"])
+        self.assertNotIn("qualification.soak", selected)
+        self.assertNotIn("compatibility.host_cycles", selected)
+
+    def test_native_groups_follow_target_applicability(self):
+        def native_matrix(intent):
+            plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent=intent))
+            return matrix(plan)["include"]
+
+        feedback = native_matrix("developer_feedback")
+        self.assertEqual([row["target"] for row in feedback], ["linux-x64"])
+        integration = native_matrix("integration")
+        self.assertEqual([row["target"] for row in integration], ["linux-x64", "win-x64", "linux-arm64"])
+        self.assertFalse(any(row["runner"].startswith("macos-") for row in feedback + integration))
+        qualification = native_matrix("qualification")
+        self.assertEqual(len(qualification), 5)
+        self.assertIn("filesystem.async_ownership", next(row["contracts"] for row in qualification if row["target"] == "darwin-arm64"))
+
+
+if __name__ == "__main__":
+    unittest.main()
