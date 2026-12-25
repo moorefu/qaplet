@@ -244,31 +244,34 @@ def build_report(left_manifest: Path, right_manifest: Path, left_root: Path, rig
             "status": "fail" if unknown or blocking else "pass"}
 
 
-def compare_sdk(left_manifest, right_manifest, left_root, right_root):
+def compare_sdk(left_manifest, right_manifest, left_root, right_root, *, origin=None):
     """Recheck both original distributions before comparing the complete ZIP."""
     import sdk
     from workflow_support import parse_evidence_json
 
+    ci = sdk.ci_facts() if origin is None else origin
     builds = []
     for manifest, root in ((left_manifest, left_root), (right_manifest, right_root)):
         raw = manifest.read_bytes()
         build = parse_evidence_json(raw)
-        ci = sdk.ci_facts()
         recipe = build["sdk_recipe"]
         if (build["scope"] != "build" or build["status"] != "pass" or recipe["working_tree_dirty"] is not False
                 or (ci and (recipe["git_commit"] != ci["commit"] or any(
                     build["ci"][key] != ci[key] for key in ("commit", "run_id", "run_attempt"))))):
             raise ValueError("SDK build origin differs")
+        files = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+        if files != {item["file"] for item in build["distribution"]}:
+            raise ValueError("Unexpected SDK distribution inventory")
         sdk.check_package(build, root)
         builds.append((build, hashlib.sha256(raw).hexdigest()))
-    (left, a), (right, b) = builds
+    (left, first_digest), (right, second_digest) = builds
     if (left_root.samefile(right_root) or left["report_id"] == right["report_id"]
             or left["build_directory"] == right["build_directory"]):
         raise ValueError("Two independent SDK builds required")
     if (left["sdk_recipe"] != right["sdk_recipe"] or left["input_lock"]["sha256"] != right["input_lock"]["sha256"]
             or left["package"] != right["package"]):
         raise ValueError("SDK recipe, input lock or archive bytes differ")
-    return dict(status="pass", commit=left["sdk_recipe"]["git_commit"], builds=[a, b],
+    return dict(status="pass", commit=left["sdk_recipe"]["git_commit"], builds=[first_digest, second_digest],
                 members=len(left["package"]["members"]), sha256=left["package"]["sha256"])
 
 
@@ -282,12 +285,16 @@ def main() -> int:
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     compare = compare_sdk if args.sdk else build_report
-    result = compare(args.left_manifest, args.right_manifest, args.left_root, args.right_root)
+    from build_ape import BuildError
+    try:
+        result = compare(args.left_manifest, args.right_manifest, args.left_root, args.right_root)
+    except (BuildError, OSError, KeyError, TypeError, ValueError, zipfile.BadZipFile) as exc:
+        result = dict(status="fail", reason=str(exc))
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    if args.sdk:
+    if args.sdk or "reason" in result:
         print(json.dumps(result))
-        return 0
+        return int(result["status"] != "pass")
     print(json.dumps({"status": result["status"], "differing_common_files": result["differing_common_files"],
                       "blocking_files": len(result["blocking_files"]), "unknown_files": len(result["unknown_files"])}))
     return 0 if result["status"] == "pass" else 1

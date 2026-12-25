@@ -79,19 +79,15 @@ class ArtifactInventory(unittest.TestCase):
             (root / "sdk/build.json").write_bytes(b"first")
             with self.assertRaises(FileNotFoundError):
                 build(plan, root, scan=True)
-            first = hashlib.sha256(b"first").hexdigest()
             commit = plan["source"]["commit"]
-            for second in (first, hashlib.sha256(b"second").hexdigest()):
-                proof = dict(commit=commit, status="pass", builds=[first, second], members=1,
-                             sha256=hashlib.sha256(b"zip").hexdigest())
-                (root / "sdk-comparison.json").write_text(json.dumps(proof), encoding="utf-8")
-                build(plan, root, scan=True)
-                supply = ProducerManifest(root / "manifest.json", commit, plan["plan_id"])
-                if first == second:
-                    with self.assertRaisesRegex(ValueError, "SDK comparison"):
-                        supply.verify_plan(plan)
-                else:
-                    supply.verify_plan(plan)
+            plan["source"].update(run_id="21", attempt="1")
+            proof = dict(commit=commit, status="pass", members=1, sha256=hashlib.sha256(b"zip").hexdigest(),
+                         builds=[hashlib.sha256(value).hexdigest() for value in (b"first", b"second")])
+            (root / "sdk-comparison.json").write_text(json.dumps(proof), encoding="utf-8")
+            build(plan, root, scan=True)
+            supply = ProducerManifest(root / "manifest.json", commit, plan["plan_id"])
+            with self.assertRaises(FileNotFoundError):
+                supply.verify_plan(plan)
 
     def test_layout_copies_only_known_target_directories(self):
         with tempfile.TemporaryDirectory() as temp:

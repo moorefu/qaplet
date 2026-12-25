@@ -864,10 +864,10 @@ def check_tier_transport(workflow):
             set(gate.get("needs", [])) == (required - {"build"}) | {"m3"} | set(SUPPORT_JOBS) and gate.get("name") == "Historical replay gate" and
             any(step.get("uses", "").startswith("actions/checkout@") and step.get("with", {}).get("fetch-depth") == 0
                 for step in gate["steps"]) and
-            len(checks) == 2 and "if" not in checks[0] and
-            checks[0]["run"] == "python scripts/ci_tiers.py gate --report out/required-gate/result.json" and
-            checks[0]["env"] == {"CI_JOB_RESULTS": "${{ toJSON(needs) }}"} and
-            checks[1].get("if") == rc and checks[1]["run"] == (
+            len(checks) == 2 and "if" not in checks[1] and
+            checks[1]["run"] == "python scripts/ci_tiers.py gate --report out/required-gate/result.json" and
+            checks[1]["env"] == {"CI_JOB_RESULTS": "${{ toJSON(needs) }}"} and
+            checks[0].get("if") == rc and checks[0]["run"] == (
                 "python scripts/verification_artifact_inventory.py --sdk --left-manifest out/first-sdk/build.json "
                 "--left-root out/first-sdk/artifacts --right-manifest out/second-sdk/build.json "
                 "--right-root out/second-sdk/artifacts --report out/required-gate/sdk-comparison.json"),

@@ -951,6 +951,9 @@
             "python-version": "3.13"
           }
         },
+        {"uses": "actions/download-artifact@v7", "if": "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}", "with": {"name": "m1-sdk-build-${{ github.sha }}", "path": "out/first-sdk"}},
+        {"uses": "actions/download-artifact@v7", "if": "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}", "with": {"name": "m3-ubuntu-sdk-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/second-sdk"}},
+        {"name": "Compare the two independent RC SDK supplies", "if": "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}", "run": "python scripts/verification_artifact_inventory.py --sdk --left-manifest out/first-sdk/build.json --left-root out/first-sdk/artifacts --right-manifest out/second-sdk/build.json --right-root out/second-sdk/artifacts --report out/required-gate/sdk-comparison.json"},
         {
           "name": "Propagate every selected product result",
           "env": {
@@ -958,9 +961,6 @@
           },
           "run": "python scripts/ci_tiers.py gate --report out/required-gate/result.json"
         },
-        {"uses": "actions/download-artifact@v7", "if": "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}", "with": {"name": "m1-sdk-build-${{ github.sha }}", "path": "out/first-sdk"}},
-        {"uses": "actions/download-artifact@v7", "if": "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}", "with": {"name": "m3-ubuntu-sdk-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/second-sdk"}},
-        {"name": "Compare the two independent RC SDK supplies", "if": "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}", "run": "python scripts/verification_artifact_inventory.py --sdk --left-manifest out/first-sdk/build.json --left-root out/first-sdk/artifacts --right-manifest out/second-sdk/build.json --right-root out/second-sdk/artifacts --report out/required-gate/sdk-comparison.json"},
         {
           "name": "Retain required gate decision",
           "if": "${{ always() }}",
