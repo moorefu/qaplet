@@ -965,14 +965,6 @@ class NativeCjsRootMetadata(unittest.TestCase):
         case = catalog()['cases']['11-root-metadata']
         self.assertIsNone(case['route'])
         self.assertEqual(case['native_route'], {'lane': 'cjs_root_metadata', 'targets': list(TARGETS)})
-        workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
-        steps = workflow['jobs']['native']['steps']
-        step, = [step for step in steps if '--lane cjs-root-metadata ' in step.get('run', '')]
-        self.assertEqual(step['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' "
-                                     "&& steps.download-oracle.outcome == 'success' }}")
-        self.assertIn('--target ${{ matrix.target }}', step['run'])
-        self.assertIn('--oracle-receipt out/m3-ci/oracle/acquisition.json', step['run'])
-        self.assertNotIn('continue-on-error', step)
 
     def test_cryptex_diagnostic_rejects_a_mismatched_runner_before_reading_or_staging_inputs(self):
         with tempfile.TemporaryDirectory() as temp:

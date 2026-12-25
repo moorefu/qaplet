@@ -77,7 +77,7 @@ import npm_inputs
 from sdk import check_package
 from sdk_node_mixed import require_identity
 from startup import check_ci_commit, ci_facts, measured_host, select_loader
-from workflow_support import identity, read_json, write_json
+from workflow_support import identity, parse_evidence_json, read_json, write_json
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -435,6 +435,93 @@ def run_legacy_cycles(args, report, output, supply, lineage, loader):
         report['evidence_index'] = list(evidence.index.values())
 
 
+def windows_cli_contracts(output, cli):
+    """Collect the SDK's Windows cases without launching a process or changing module globals."""
+    import sdk_cli
+
+    cases = {}
+
+    def collect(args, report, directory, name, argv, code, expected, stderr=b"", **options):
+        cases["qaplet-cli." + name] = (list(map(str, argv)), code, expected, stderr, options.get("null_stdin"))
+        report["cases"].append({})  # check_child_channels annotates the controlled case.
+
+    options = SimpleNamespace(timeout=30)
+    sdk_cli.check_child_channels(options, {"cases": []}, output, [], cli, cli.parent / "qaplet-host.com",
+                                 emit=collect, windows=True)
+    sdk_cli.check_windows_null_stdin(options, {"cases": []}, output, cli, cli.parent / "sdk/modules", emit=collect)
+    return cases
+
+
+def check_console(records, output, cli):
+    from m3_tty import BRIDGE, CONSOLE_LOGS, CONSOLE_MODES
+    from sdk_cli import digest as stream_digest
+
+    def completed(command, argv, code):
+        return (command.get("argv") == argv and command.get("timed_out") is False
+                and type(command.get("exit_code")) is int and command["exit_code"] == code)
+
+    m3_groups.check_console(records)
+    contracts = windows_cli_contracts(output, cli)
+    fixture = cli.parent / "sdk/node-stdio/windows-cli.mjs"
+    commands = []
+    for case in records["cases"]:
+        name = case["case_id"]
+        if name.startswith("qaplet-cli."):
+            argv, code, stdout, stderr, access = contracts[name]
+            cwd = output / name.removeprefix("qaplet-cli.")
+            command, = case["commands"]
+            commands.append(command)
+            require(completed(command, argv, code) and command["cwd"] == str(cwd)
+                    and command["timeout_seconds"] == 30 and type(case["expected"]["exit_code"]) is int
+                    and case["expected"]["exit_code"] == code and case["expected"]["stderr_contains"] is False,
+                    "Wrong Windows CLI execution " + name)
+            if access:
+                require(case["stdin"] is None and case["native"]["stdin"] == "Windows NUL"
+                        and case["native"]["access"] == access, "Wrong Windows CLI NUL access " + name)
+            for stream, expected in (("stdout", stdout), ("stderr", stderr)):
+                log = cwd / (stream + ".log")
+                require(command[stream + "_log"] == str(log) and log.resolve().is_relative_to(output)
+                        and log.read_bytes() == expected and stream_digest(expected) ==
+                        case["actual"][stream] == case["expected"][stream], "Wrong Windows CLI output " + name)
+            continue
+        cwd = output / name
+        trace = case["trace"]
+        mode = name.rsplit("-", 1)[1]
+        argv = [str(cli.resolve()), "run", "--compat=node", str(fixture.resolve()), "--", mode]
+        require(case["cwd"] == str(cwd) and case["artifact"] == identity(cli)
+                and case["fixtures"] == [identity(fixture)], "Wrong console CLI")
+        if name.startswith("windows-console-"):
+            original = parse_evidence_json((cwd / "console.json").read_bytes())
+            screen = (cwd / "screen.bin").read_bytes()
+            require(trace == original and completed(original, argv, 0) and completed(trace, argv, 0)
+                    and original["supervisor_killed"] is False and original["terminal_restored"] is True
+                    and original["borrower_usable"] is True and b"CLACK-BORROWER" in screen
+                    and b"windows-cli-pass" in screen, "Failed private console " + name)
+        else:
+            gate = ["--input-gate"] if mode in ("menu", "destroy") else []
+            bridge = [sys.executable, str((ROOT / BRIDGE).resolve()), *gate, *argv]
+            state = parse_evidence_json((cwd / CONSOLE_MODES).read_bytes())
+            before, active, after = state["before_raw_after"]
+            restored = before == after == [503, 15, 15, 437, 1252] and all(
+                type(x) is int for values in (before, after) for x in values)
+            raw_observed = active is None and not gate or (
+                isinstance(active, list) and len(active) == 5 and
+                all(type(x) is int and 0 <= x <= 0xffffffff for x in active) and not active[0] & 7)
+            cleanup = trace["cleanup"]
+            stdout_log, stderr_log = (cwd / filename for filename in CONSOLE_LOGS)
+            raw = stdout_log.read_bytes()
+            title = b"\x1b]0;" + sys.executable.encode("utf-8")
+            raw = raw.replace(title + b"\x07", b"").replace(title + b"\x1b\\", b"")
+            raw = raw.replace(b"\x1b[?25h", b"").replace(b"\x1b[?25l", b"")
+            require(completed(trace, bridge, 0) and completed(state, argv, 0) and restored and raw_observed
+                    and trace["cwd"] == str(cwd) and trace["timeout_seconds"] == 18 and not trace["error"]
+                    and cleanup.keys() == {"process_reaped", "pseudoconsole_closed", "handles_closed", "reader_finished"}
+                    and all(value is True for value in cleanup.values()) and trace["stdout_log"] == str(stdout_log)
+                    and trace["stderr_log"] == str(stderr_log) and not stderr_log.read_bytes()
+                    and b"windows-cli-pass" in raw and b"tty:borrower" in raw, "Failed ConPTY CLI " + name)
+    require(commands == records["commands"], "Wrong console commands")
+
+
 def windows_console(args, output, supply, lineage, report):
     """Run the Windows CLI regressions on the same measured SDK as stdio-c."""
     from sdk_cli import check_windows_null_stdin, check_child_channels
@@ -456,7 +543,7 @@ def windows_console(args, output, supply, lineage, report):
     records['cases'].extend(windows_cli_streams(output, supply / CLI, root / 'sdk/node-stdio/windows-cli.mjs'))
     require_identity(supply / CLI, lineage['primary_artifacts'][0])
     check_package(sdk, root, check_archive=False)
-    m3_groups.check_console(records)
+    check_console(records, output, supply / CLI)
     report['status'] = 'pass'
 
 
@@ -518,29 +605,17 @@ def crypto_preview(supply, loader, output, report):
         report['installer'] = installer_smoke.consume(supply, os.environ['QAPLET_INSTALLER_SHA256'])
 
 
-def run(args, *, group=None):
+def run(args):
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     report = {'schema': 'qaplet-m3-ci-lane.v1', 'status': 'fail', 'scope': args.lane,
               'formal_m3': False, 'target': args.target, 'host': host_facts(), 'ci': ci_facts(),
               'commands': [], 'invocations': []}
     try:
-        if group is not None:
-            report.update(feedback_group=group, **m3_groups.plan_fields(args))
-            selected = m3_groups.target_lanes(args.development_profile, args.target, args.groups)
-            require(args.lane in selected.get(group, ()), 'Lane outside the selected feedback group')
-            error = lane_input_error(args)
-            if error:
-                report.update(status='not_run', reason=error)
-                return 1
         require(args.lane != 'm2-darwin-c9' or args.target in DARWIN_CYCLE_TARGETS,
                 'Supplemental C9 requires native Darwin x64 or ARM64')
         require(args.lane != 'm2-c9' or args.target in CYCLE_TARGETS,
                 'Historical C9 CI runs on native Linux x64, Linux ARM64 and Windows x64')
-        if group is not None and report['ci'] is not None:
-            from ci_tiers import M3_TARGETS, NATIVE
-            require(args.runner == NATIVE[M3_TARGETS.index(args.target)]['runner'],
-                    'Wrong targeted runner for this platform')
         supply, lineage, loader = native_supply(args, report, output)
         if args.lane in NATIVE_PUBLIC_CASES or args.lane in SIGNED_CLIENTS:
             source_supply = recorded_path(lineage['supplier']['path']).parent.parent
@@ -555,16 +630,14 @@ def run(args, *, group=None):
                 case_inputs = (dict(oracle_cache=args.oracle_cache, oracle_receipt=args.oracle_receipt)
                                if args.lane == m3_process_diagnostics.SCOPE else {})
                 NATIVE_PUBLIC_CASES[args.lane].run(output, supply, loader, report, lineage, originals, **case_inputs)
-            if (group == 'process' and args.lane == 'stdio-c' and args.target == 'win-x64'
+            if (args.lane == 'stdio-c' and args.target == 'win-x64'
                     and report['status'] == 'pass'):
                 windows_console(args, output, supply, lineage, report)
             return int(report['status'] != 'pass')
-        run_supplied(args, report, output, supply, lineage, loader, group=group)
+        run_supplied(args, report, output, supply, lineage, loader)
     except (AttributeError, BuildError, IndexError, KeyError, OSError, TypeError, ValueError,
             npm_inputs.InputError, zipfile.BadZipFile) as error:
         report['reason'] = str(error)
-        if group is not None and isinstance(error, FileNotFoundError):
-            report['missing_file'] = error.filename
     finally:
         write_json(output / 'lane.json', report)
         print(f'{args.target}: {args.lane}: {report["status"]}')
@@ -940,7 +1013,6 @@ def main():
     sealer = commands.add_parser('seal')
     public_builds = {f'build-{lane}': commands.add_parser(f'build-{lane}') for lane in PUBLIC_C}
     runner = commands.add_parser('run')
-    groups = commands.add_parser('groups', help='Run targeted native feedback without qualifying M3')
     acquisition = commands.add_parser('oracle-inputs')
     typescript = commands.add_parser('typescript-inputs')
     typescript.add_argument('--cache', type=Path, required=True)
@@ -949,45 +1021,26 @@ def main():
     acquisition.add_argument('--cache', type=Path, required=True)
     acquisition.add_argument('--output', type=Path, required=True)
     acquisition.add_argument('--fetch', action='store_true')
-    for operation in (sealer, *public_builds.values(), runner, groups):
+    for operation in (sealer, *public_builds.values(), runner):
         operation.add_argument('--supply', type=Path, required=True)
         operation.add_argument('--commit', required=True)
-    for operation in (runner, groups):
-        operation.add_argument('--target', choices=TARGETS, required=True)
-        operation.add_argument('--runner', required=True)
-        operation.add_argument('--output', type=Path, required=True)
-        operation.add_argument('--oracle-cache', type=Path)
-        operation.add_argument('--oracle-receipt', type=Path)
-        operation.add_argument('--typescript-receipt', type=Path)
-        operation.add_argument('--typescript-archive', type=Path)
-        operation.add_argument('--npm-cache', type=Path)
-        operation.add_argument('--npm-receipt', type=Path)
+    runner.add_argument('--target', choices=TARGETS, required=True)
+    runner.add_argument('--runner', required=True)
+    runner.add_argument('--output', type=Path, required=True)
+    runner.add_argument('--oracle-cache', type=Path)
+    runner.add_argument('--oracle-receipt', type=Path)
+    runner.add_argument('--typescript-receipt', type=Path)
+    runner.add_argument('--typescript-archive', type=Path)
+    runner.add_argument('--npm-cache', type=Path)
+    runner.add_argument('--npm-receipt', type=Path)
     runner.add_argument('--lane', required=True,
                         choices=('startup', 'legacy', 'oracle', 'commander', 'clack', 'lifecycle', 'mixed', 'full-mixed', 'soak',
                                  'm2-c9', 'm2-darwin-c9', m3_signals_cli.SCOPE, m3_numeric_nan_profile.SCOPE, m3_typed_capabilities.SCOPE,
                                  *NATIVE_PUBLIC_CASES))
-    # Preserve the local feedback command. Hosted receipts must bind the explicit v3 plan.
-    hosted = ci_facts() is not None
-    groups.add_argument('--development-profile', choices=m3_groups.DEVELOPMENT, default='integration', required=hosted)
-    groups.add_argument('--policy-version', type=int, choices=[ci_profiles.VERSION], default=ci_profiles.VERSION,
-                        required=hosted)
-    groups.add_argument('--plan-scope', choices=['development'], default='development', required=hosted)
-    groups.add_argument('--plan-id', required=hosted)
-    groups.add_argument('--groups', required=True, action='extend', type=m3_groups.parse_groups,
-                        help='Comma-separated feedback groups: ' + ', '.join(m3_groups.LANES))
     args = parser.parse_args()
-    if args.operation == 'groups':
-        if args.plan_id is not None and not re.fullmatch('[0-9a-f]{64}', args.plan_id):
-            parser.error('Invalid plan ID')
-        try:
-            m3_groups.target_lanes(args.development_profile, args.target, args.groups)
-        except ValueError as error:
-            parser.error(str(error))
     if args.operation == 'run' and (error := lane_input_error(args)):
         parser.error(error)
     try:
-        if args.operation == 'groups':
-            return m3_groups.run(args, run)
         if args.operation in public_builds:
             return build_public_c(args)
         return {'package-crypto': package_crypto, 'seal': seal, 'run': run, 'oracle-inputs': oracle_inputs,

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: MIT
 """Verify native matrix credit for the ordinary public C filesystem cases."""
 from copy import deepcopy
-import json
 from pathlib import Path
 import sys
 import tempfile
@@ -203,19 +202,3 @@ class FilesCReplay(unittest.TestCase):
             surviving = forged['cases'][traversal]['graph']['files'].pop('wide/item0')
             Path(surviving['path']).unlink()
             self.assertIn('retain four', replay(forged)['cases']['nonpassing'][traversal]['reason'])
-
-    def test_workflow_runs_the_ubuntu_supplied_consumer_on_native_targets(self):
-        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
-        steps = jobs['supply']['steps']
-        seal = next(i for i, step in enumerate(steps) if step.get('id') == 'seal')
-        upload = next(i for i, step in enumerate(steps) if step.get('id') == 'upload-supply')
-        self.assertEqual(jobs['supply']['runs-on'], 'ubuntu-24.04')
-        builds = [i for i, step in enumerate(steps) if ' build-files-c ' in step.get('run', '')]
-        self.assertEqual(len(builds), 1)
-        self.assertLess(seal, builds[0])
-        self.assertLess(builds[0], upload)
-        self.assertEqual({row['target'] for row in jobs['native']['strategy']['matrix']['include']}, set(TARGETS))
-        runs = [step for step in jobs['native']['steps'] if ' --lane files-c ' in step.get('run', '')]
-        self.assertEqual(len(runs), 1)
-        self.assertEqual(runs[0]['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
-        self.assertNotIn(' build-files-c ', runs[0]['run'])

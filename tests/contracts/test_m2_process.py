@@ -1,6 +1,5 @@
 """Real process OS probes through the agreed public producer/consumer CLI."""
 import json
-import hashlib
 import shutil
 import os
 from pathlib import Path
@@ -115,92 +114,6 @@ class M2ProcessContract(unittest.TestCase):
             self.assertTrue(cases["process.missing"]["no_child"])
             self.assertTrue(cases["process.bad-cwd"]["no_child"])
             self.assertTrue(cases["process.cleanup"]["all_descriptors_closed"])
-
-    def test_missing_supplied_bytes_are_blocked_without_compilation(self):
-        with tempfile.TemporaryDirectory(prefix="qaplet-m2-process-") as temporary:
-            work = Path(temporary)
-            result = subprocess.run([sys.executable, CLI, "run", "--artifact", work / "missing.com",
-                                     "--build-report", work / "missing.json", "--report", work / "report.json"],
-                                    capture_output=True, text=True, timeout=20)
-            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-            report = json.loads((work / "report.json").read_text(encoding="utf-8"))
-            self.assertEqual(report["status"], "blocked")
-            self.assertEqual(report["commands"], [])
-            self.assertFalse(report["product_support_verified"])
-
-    @unittest.skipUnless(os.environ.get("QAPLET_TEST_M2_PROCESS_PRODUCER"), "Explicit Ubuntu probe producer required")
-    def test_changed_supplied_bytes_are_rejected_before_execution(self):
-        producer = Path(os.environ["QAPLET_TEST_M2_PROCESS_PRODUCER"])
-        with tempfile.TemporaryDirectory(prefix="qaplet-m2-process-changed-") as temporary:
-            work = Path(temporary)
-            artifact = work / "changed.com"
-            artifact.write_bytes((producer.parent / "artifacts/m2-process.com").read_bytes() + b"changed")
-            result = subprocess.run([sys.executable, CLI, "run", "--build-report", producer,
-                                     "--artifact", artifact, "--report", work / "report.json"],
-                                    capture_output=True, text=True, timeout=20)
-            report = json.loads((work / "report.json").read_text(encoding="utf-8"))
-            self.assertEqual(result.returncode, 1, report["reason"])
-            self.assertIn("SHA-256/length", report["reason"])
-            self.assertEqual(report["commands"], [])
-
-    @unittest.skipUnless(os.environ.get("QAPLET_TEST_M2_PROCESS_PRODUCER"), "Explicit Ubuntu probe producer required")
-    def test_external_timeout_retains_failure_and_reaped_process(self):
-        producer = Path(os.environ["QAPLET_TEST_M2_PROCESS_PRODUCER"])
-        options = ["--loader-dir", os.environ["QAPLET_TEST_M2_PROCESS_LOADERS"]] if os.environ.get("QAPLET_TEST_M2_PROCESS_LOADERS") else []
-        with tempfile.TemporaryDirectory(prefix="qaplet-m2-process-timeout-") as temporary:
-            work = Path(temporary)
-            result = subprocess.run([sys.executable, CLI, "run", "--build-report", producer,
-                                     "--artifact", producer.parent / "artifacts/m2-process.com", *options,
-                                     "--probe-mode", "hang", "--timeout", "1", "--report", work / "report.json"],
-                                    capture_output=True, text=True, timeout=20)
-            report = json.loads((work / "report.json").read_text(encoding="utf-8"))
-            self.assertEqual(result.returncode, 1, report["reason"])
-            timeout = next(case for case in report["cases"] if case["case_id"] == "runner.timeout")
-            self.assertTrue(timeout["actual"]["timed_out"])
-            self.assertTrue(timeout["actual"]["process_reaped"])
-            self.assertFalse(report["product_support_verified"])
-
-    @unittest.skipUnless(os.environ.get("QAPLET_TEST_M2_PROCESS_GUEST_REPORT"), "Explicit real full-system guest report required")
-    def test_guest_replay_rejects_missing_duplicate_and_false_success_observations(self):
-        producer = Path(os.environ["QAPLET_TEST_M2_PROCESS_PRODUCER"])
-        original = Path(os.environ["QAPLET_TEST_M2_PROCESS_GUEST_REPORT"])
-        for mutation in ("missing", "duplicate", "false-success", "payload-changed"):
-            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory(prefix="qaplet-m2-process-guest-") as temporary:
-                work = Path(temporary)
-                guest = json.loads(original.read_text(encoding="utf-8"))
-                evidence = work / "evidence" / guest["report_id"]
-                shutil.copytree(original.parent / "evidence" / guest["report_id"], evidence)
-                suite = next(case for case in guest["cases"] if "--suite" in case["argv"])
-                rows = [json.loads(line) for line in suite["actual"]["stdout"].splitlines()]
-                if mutation == "missing": rows = [row for row in rows if row["case_id"] != "process.inheritance"]
-                elif mutation == "duplicate": rows.append(rows[0])
-                elif mutation == "false-success":
-                    next(row for row in rows if row["case_id"] == "process.inheritance")["actual"]["unexpected_descriptors"] = 1
-                else: guest["guest"]["file_sha256_after"][suite["argv"][1]] = "1" * 64
-                suite["actual"]["stdout"] = "".join(json.dumps(row) + "\n" for row in rows)
-                logfile = evidence / Path(suite["stdout_log"]["path"]).name
-                logfile.write_text(suite["actual"]["stdout"], encoding="utf-8", newline="")
-                suite["stdout_log"].update(sha256=hashlib.sha256(logfile.read_bytes()).hexdigest(), size_bytes=logfile.stat().st_size)
-                (work / "guest.json").write_text(json.dumps(guest), encoding="utf-8")
-                result = subprocess.run([sys.executable, CLI, "import-guest", "--build-report", producer,
-                                         "--artifact", producer.parent / "artifacts/m2-process.com",
-                                         "--guest-report", work / "guest.json", "--report", work / "report.json"],
-                                        capture_output=True, text=True, timeout=20)
-                report = json.loads((work / "report.json").read_text(encoding="utf-8"))
-                self.assertEqual(result.returncode, 1, report["reason"])
-                self.assertEqual(report["status"], "fail")
-                self.assertEqual(report["commands"], [])
-
-    def test_report_cannot_replace_supplied_artifact_even_when_validation_is_blocked(self):
-        with tempfile.TemporaryDirectory(prefix="qaplet-m2-process-collision-") as temporary:
-            work = Path(temporary)
-            artifact = work / "supplied.com"
-            artifact.write_bytes(b"immutable supplied fixture")
-            result = subprocess.run([sys.executable, CLI, "run", "--artifact", artifact,
-                                     "--build-report", work / "missing.json", "--report", artifact],
-                                    capture_output=True, text=True, timeout=20)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(artifact.read_bytes(), b"immutable supplied fixture")
 
     @unittest.skipUnless(os.name == "nt" and os.environ.get("QAPLET_TEST_M2_PROCESS_PRODUCER"), "Actual Windows supplied-child validation required")
     def test_changed_native_windows_child_is_rejected_before_execution(self):

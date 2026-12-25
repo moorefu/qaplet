@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-import m3_ci_guest as guest
+import qualification_guest as guest
 from workflow_support import EvidencePaths, identity, read_json, write_json
 
 
@@ -92,7 +92,8 @@ class GuestContracts(unittest.TestCase):
             self.assertEqual((script, operation), ("scripts/arm64_guest.py", "run"))
             manifest = Path(options[options.index("--manifest") + 1])
             lane = manifest.parent.name
-            if lane.startswith("platform-") and hasattr(self, "pair"):
+            if lane in guest.ENDURANCE and hasattr(self, "pair"):
+                self.assertTrue((self.output / "mixed-c/guest.json").is_file())
                 self.pair.wait(timeout=5)
             if lane == "platform-oracle" and self.failure == "exit":
                 raise subprocess.CalledProcessError(2, argv)
@@ -143,12 +144,13 @@ class GuestContracts(unittest.TestCase):
         self.assertEqual(paths.resolve(OLD_ORACLE + "/SHASUMS256.txt"), Path(inputs["oracle_cache"]) / "SHASUMS256.txt")
         self.assertFalse((self.oracle / "executables").exists())
 
-    def test_full_exports_and_paired_guests_have_independent_paths_and_timings(self):
+    def test_full_exports_and_concurrent_guests_have_independent_paths_and_timings(self):
         self.pair = Barrier(2)
         timings = {}
         self.execute(development_profile="full", timings=timings, parallel=True)
         exports = {Path(row[-1]).parent.name: row for row in self.calls[1:10]}
         runs = {Path(row[row.index("--report") + 1]).parent.name: row for row in self.calls[10:]}
+        self.assertEqual(len(self.calls[10:]), 9)
         self.assertEqual(set(exports), set(runs))
         self.assertEqual(len(runs), 9)
         self.assertEqual(set(timings), {"npm", *("export/" + key for key in runs), *("run/" + key for key in runs)})
@@ -160,7 +162,7 @@ class GuestContracts(unittest.TestCase):
     def test_failed_parallel_guest_prevents_both_selections(self):
         self.pair, self.failure = Barrier(2), "exit"
         with self.assertRaises(subprocess.CalledProcessError):
-            self.execute(development_profile="full", parallel=True)
+            self.execute(parallel=True)
         self.assertFalse((self.output / "cases64.json").exists())
         self.assertFalse((self.output / "actual64.json").exists())
 

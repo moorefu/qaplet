@@ -20,7 +20,6 @@ def capture_bytes(capture):
     return result + b"END\n"
 
 
-@unittest.skipUnless(os.environ.get("QAPLET_M2_GUEST_REPORT"), "explicit immutable actual CLI guest required")
 class ActualGuestEvidenceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

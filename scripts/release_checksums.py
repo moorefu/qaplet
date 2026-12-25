@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Emit or check SHA256SUMS for three originals from a pinned local Alpha supply."""
 import argparse
+import json
 from pathlib import Path, PureWindowsPath
 import sys
 
@@ -9,9 +10,71 @@ from evidence_m3_native_provider import checked_identity, positive, require, sel
 import input_lock
 from release_alpha import TARGET
 import sdk
-from workflow_support import parse_evidence_json
+from workflow_support import identity, parse_evidence_json
 
 ORIGINALS = (("cli", "qaplet.com"), ("sdk_archive", "qaplet-sdk.zip"), ("loader", "ape-aarch64.elf"))
+LIBRARIES = {"lib-x86_64": "sdk/lib/libqaplet.a", "lib-aarch64": "sdk/lib/.aarch64/libqaplet.a"}
+NOTICES = {"Qaplet": "sdk/LICENSE", "QuickJS": "sdk/QUICKJS-LICENSE",
+           "cjs-module-lexer": "sdk/CJS-MODULE-LEXER-LICENSE", "Node path": "sdk/NODE-PATH-LICENSE",
+           "URL and Unicode": "sdk/NODE-URL-NOTICES.txt", "APE": "ape-helper-notices/LICENSE",
+           "HACL": "ape-helper-notices/HACL-LICENSE.txt"}
+DOCUMENTS = ("SOURCES.json", "SBOM.json", "THIRD-PARTY-NOTICES.txt", "LICENSES.json", "provenance.json")
+
+
+def verify_rehearsal(directory, supplier, gate, selected, supply_sha):
+    """Read back the on-disk inventory against the three original files and public ABI."""
+    from release_version import check_sbom, check_source
+    raw = (directory / "manifest.json").read_bytes()
+    record = parse_evidence_json(raw)
+    if record["manifest_sha256"] != input_lock.sha(json.dumps(
+            {key: value for key, value in record.items() if key != "manifest_sha256"},
+            sort_keys=True, separators=(",", ":")).encode()):
+        raise ValueError("Rehearsal inventory digest differs")
+    package = parse_evidence_json((supplier / "artifacts/sdk/manifest.json").read_bytes())
+    require(record["artifact_kind"] == "rehearsal" and record["profile"] == "embed-sdk" and record["release_ready"] is False
+            and record["source"] == gate["source"] and record["originals"] == selected
+            and record["plan_id"] == gate["plan_id"] and record["supply_sha256"] == supply_sha
+            and record["gate_sha256"] == input_lock.sha(json.dumps(gate, sort_keys=True, separators=(",", ":")).encode())
+            and record["version"] == package["version"] == sdk.PACKAGE_VERSION
+            and type(record["sdk_abi"]) is int and record["sdk_abi"] == package["abi_version"] == sdk.RUNTIME_METADATA["abi_version"]
+            and record["publish_authorized"] is False and set(record["documents"]) == set(DOCUMENTS)
+            and set(record["files"]) == {name for _, name in ORIGINALS}, "Wrong rehearsal identity or ABI")
+    require({p.name for p in directory.iterdir()} - {"assembly.json"} ==
+            set(record["files"]) | set(DOCUMENTS) | {"manifest.json", "SHA256SUMS"}, "Unexpected candidate inventory")
+    lines = []
+    for _, name in ORIGINALS:
+        actual = checked_identity(supplier / "artifacts" / name, record["files"][name])
+        checked_identity(directory / name, actual)
+        lines.append(f"{actual['sha256']}  {name}\n")
+    for name in DOCUMENTS:
+        actual = checked_identity(directory / name, record["documents"][name])
+        lines.append(f"{actual['sha256']}  {name}\n")
+    lines.append(f"{input_lock.sha(raw)}  manifest.json\n")
+    require((directory / "SHA256SUMS").read_bytes() == "".join(lines).encode("ascii"),
+            "Rehearsal checksums differ from originals")
+    sbom, sources = check_sbom(directory, check_source(), ("cli", "sdk", "loader", *LIBRARIES))
+    components = {item["bom-ref"]: item for item in sbom["components"]}
+    require(len(components) == len(sbom["components"]) and sources["selection"]["cosmocc"]["archive"] ==
+            package["toolchain_archive"] and sources["selection"]["quickjs"]["commit"] == package["engine"]["commit"],
+            "Candidate component identities differ")
+    for ref, name in (*ORIGINALS, *LIBRARIES.items()):
+        item = components["sdk" if ref == "sdk_archive" else ref]
+        digest = record["files"][name]["sha256"] if name in record["files"] else identity(supplier / "artifacts" / name)["sha256"]
+        require(item["name"] == name and item["hashes"] == [{"alg": "SHA-256", "content": digest}],
+                "SBOM differs from " + name)
+    provenance = parse_evidence_json((directory / "provenance.json").read_bytes())
+    require(sources["source"] == provenance["source"] == gate["source"] and provenance["qualification"] == selected
+            and provenance["subject"] == record["files"] and provenance["signed"] is False
+            and provenance["publish_authorized"] is False and provenance["input_id"] == package["input_id"]
+            and provenance["recipe_sha256"] == package["sdk_recipe_id"]
+            and all(provenance[key] == record[key] for key in ("plan_id", "gate_sha256", "supply_sha256")),
+            "Candidate provenance mismatch")
+    licenses = parse_evidence_json((directory / "LICENSES.json").read_bytes())
+    notices = (directory / "THIRD-PARTY-NOTICES.txt").read_bytes()
+    for component, path in NOTICES.items():
+        original = (supplier / "artifacts" / path).read_bytes()
+        require(original and original in notices and licenses["notices"][component] ==
+                dict(file=path, sha256=input_lock.sha(original)), "Wrong license or attribution: " + component)
 
 
 def read_supply(report, digest, source_commit):

@@ -24,8 +24,8 @@ import evidence_m3_native as native
 import evidence_m3_native_provider as provider
 from evidence_store import physical
 from input_lock import InputLock
-import m3_ci_guest
-from m3_ci_guest import observer_inputs, timed
+import qualification_guest
+from qualification_guest import observer_inputs, timed
 from node_oracle import require_native_host
 from workflow_support import git_read, identity, normalized_evidence_path, parse_evidence_json, read_json, write_json
 
@@ -396,7 +396,7 @@ def run_guests(output, manifest, context):
     cache = ROOT / ".cache/guests"
     source = provider.freeze_source(ROOT, context["source_commit"], staged)
     support = guest_support(output, cache, cache / "support")
-    return m3_ci_guest.execute(source, staged, cache, support, output / "guests")
+    return qualification_guest.execute(source, staged, cache, support, output / "guests")
 
 
 def check_plan(context, mode, profile, plan_id):
@@ -473,7 +473,7 @@ def bind_transfer(work, cache, *, producing):
     oracle = work / "staged/m3-oracle-inputs/.cache/node-oracle" / version
     if not (oracle / "executables/linux-arm64/node").is_file():
         oracle = guests / "node-oracle" / version
-    platform, differential = m3_ci_guest.selected_inputs(
+    platform, differential = qualification_guest.selected_inputs(
         cache, work / "guest-support", oracle, work / "staged/m3-npm-inputs/.cache/npm-m3-02", guests)
     require(selections["platform"]["inputs"] == platform and selections["differential"]["inputs"] == differential,
             "Guest selections must reference the locked observers and same-attempt caches")
@@ -527,7 +527,7 @@ def split_guests(output, receipt, binding, supplies, archive, guest_artifact):
     if producing:
         receipt["stage"] = "actual-64k-execution"
         development = "full" if binding["scope"] == "development" else None
-        m3_ci_guest.execute(prepared[0]["product_source"], work / "staged", cache, support, transfer / "guests",
+        qualification_guest.execute(prepared[0]["product_source"], work / "staged", cache, support, transfer / "guests",
                             development_profile=development, timings=timings, parallel=True)
         with timed(timings, "pack"):
             actual, cases = bind_transfer(work, cache, producing=True)

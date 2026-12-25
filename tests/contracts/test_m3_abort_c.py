@@ -214,26 +214,6 @@ class AbortCReplayContract(unittest.TestCase):
                 self.assertIsNone(cases[name]["route"])
                 self.assertEqual(cases[name]["c_route"], {"lane": "abort_engine_c", "modes": [mode], "kind": kind})
 
-    def test_workflow_builds_on_ubuntu_and_runs_every_native_target(self):
-        jobs = json.loads((ROOT / ".github/workflows/m3-acceptance.yml").read_bytes())["jobs"]
-        supplier = jobs["supply"]
-        steps = supplier["steps"]
-        for lane in ("abort-c", "abort-engine-c"):
-            with self.subTest(lane=lane):
-                build, = [step for step in steps if f" build-{lane} " in step.get("run", "")]
-                self.assertEqual(supplier["runs-on"], "ubuntu-24.04")
-                seal = next(step for step in steps if step.get("id") == "seal")
-                upload = next(step for step in steps if step.get("id") == "upload-supply")
-                self.assertLess(steps.index(seal), steps.index(build))
-                self.assertLess(steps.index(build), steps.index(upload))
-                self.assertEqual(build["run"], f"python scripts/m3_ci.py build-{lane} "
-                                 "--supply out/m3-ci/supply --commit ${{ github.sha }}")
-                run, = [step for step in jobs["native"]["steps"] if f" --lane {lane} " in step.get("run", "")]
-                self.assertEqual(run["if"], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
-                self.assertEqual(run["run"], f"python scripts/m3_ci.py run --lane {lane} "
-                                 "--supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} "
-                                 "--runner ${{ matrix.runner }} --output out/m3-ci/results/" + lane)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -311,7 +311,7 @@ class CLIWiringContract(unittest.TestCase):
     def test_required_gate_cannot_drop_cli_from_full(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as temp:
-            names = ('tier-plan', 'm3', 'fast', 'portable-build', 'native-startup', 'page-plan', 'arm64-page-gaps',
+            names = ('tier-plan', 'm3', 'portable-build', 'native-startup', 'page-plan', 'arm64-page-gaps',
                      'startup-matrix', 'full-core', 'offline-rebuild', 'foundation', 'svc-job', 'svc-scm')
             results = {name: {'result': 'success'} for name in names}
             event = Path(temp) / 'event.json'
@@ -321,7 +321,6 @@ class CLIWiringContract(unittest.TestCase):
             plan = ci_tiers.plan(args)
             results['tier-plan']['outputs'] = {key: ci_tiers.output_value(plan[key]) for key in ci_tiers.TIER_OUTPUTS}
             results['m3']['outputs'] = {'plan_id': plan['plan_id']}
-            results['fast']['result'] = 'skipped'
             results['page-plan']['outputs'] = {'needs_guest': 'true'}
             args.needs_json.write_text(json.dumps(results), encoding='utf-8')
             self.assertEqual(ci_tiers.required_gate(args)['status'], 'pass')

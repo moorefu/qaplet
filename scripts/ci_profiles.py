@@ -2,7 +2,7 @@
 """CI v3 scopes. Counts exclude warmup. A plan is never execution evidence."""
 VERSION = 3
 
-MANUAL = ("fast", "cross", "full", "functional-full", "integration", "development-full", "qualification")
+MANUAL = ("cross", "full", "functional-full", "qualification")
 
 
 def workloads(profile):

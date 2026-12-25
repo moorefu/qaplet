@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from verification_model import SCHEMA_VERSION
+from workflow_support import parse_evidence_json
 
 
 def _sha256(path: Path) -> str:
@@ -25,50 +26,66 @@ def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def verify_manifest_inputs(path, consumed, source_commit, plan_id):
-    manifest = json.loads(path.read_bytes())
-    signature = manifest.pop("manifest_sha256")
-    if (manifest["artifact_kind"] != "portable_supply" or signature != _digest(manifest)
-            or manifest["source_commit"] != source_commit or manifest["plan_id"] != plan_id):
-        raise ValueError("producer manifest digest, plan or source differs")
-    files = {item["name"]: item for item in manifest["producer"]}
-    if len(files) != len(manifest["producer"]):
-        raise ValueError("duplicate producer file")
-    files["manifest.json"] = {"sha256": _sha256(path), "size_bytes": path.stat().st_size}
-    if not consumed or len({item["path"] for item in consumed}) != len(consumed):
-        raise ValueError("empty or duplicate consumed input list")
-    for item in consumed:
-        name = item["path"]
-        if item.get("directory"):
-            entries = [{"file": key[len(name)+1:], "sha256": row["sha256"], "size_bytes": row["size_bytes"]}
-                       for key, row in sorted(files.items()) if key.startswith(name + "/")]
-            if not entries or len(entries) != item["file_count"] or item["sha256"] != _digest(entries):
-                raise ValueError("directory differs from producer: " + name)
-        elif name not in files or any(item[key] != files[name][key] for key in ("sha256", "size_bytes")):
-            raise ValueError("input differs from producer: " + name)
-    return signature
+class ProducerManifest:
+    """Bind one read of the supply to one plan, for this verification only."""
+
+    def __init__(self, path, source_commit, plan_id):
+        raw = path.read_bytes()
+        self.data = parse_evidence_json(raw)
+        if not isinstance(self.data, dict):
+            raise ValueError("invalid producer manifest")
+        self.signature = self.data.pop("manifest_sha256")
+        if (self.data["artifact_kind"] != "portable_supply" or self.signature != _digest(self.data)
+                or self.data["source_commit"] != source_commit or self.data["plan_id"] != plan_id):
+            raise ValueError("producer manifest digest, plan or source differs")
+        self.files = {item["name"]: item for item in self.data["producer"]}
+        if len(self.files) != len(self.data["producer"]) or "manifest.json" in self.files:
+            raise ValueError("duplicate producer file")
+        self.file_sha = hashlib.sha256(raw).hexdigest()
+        self.files["manifest.json"] = {"sha256": self.file_sha, "size_bytes": len(raw)}
+
+        self.lineage = {key: self.data[key] for key in ("source_commit", "source_tree", "plan_id", "artifact_kind", "origin")}
+        self.lineage.update(manifest_path=str(path), manifest_sha256=self.signature,
+                            manifest_file=dict(path=str(path), **self.files["manifest.json"]))
+
+    def verify_plan(self, plan):
+        data, source = self.data, plan["source"]
+        if (data["origin"] != source or data["source_tree"] != source["tree"]
+                or data["selected_targets"] != plan["targets"]
+                or data["selected_contracts"] != [item["id"] for item in plan["contracts"]]
+                or data["workloads"] != plan["workloads"]
+                or data["input_summary"]["toolchain_lock_digest"] != source["inputs"]):
+            raise ValueError("producer origin or selected inputs differ")
+
+    def verify_inputs(self, consumed):
+        files = self.files
+        if not consumed or len({item["path"] for item in consumed}) != len(consumed):
+            raise ValueError("empty or duplicate consumed input list")
+        for item in consumed:
+            name = item["path"]
+            if item.get("directory"):
+                entries = [{"file": key[len(name)+1:], "sha256": row["sha256"], "size_bytes": row["size_bytes"]}
+                           for key, row in sorted(files.items()) if key.startswith(name + "/")]
+                if not entries or len(entries) != item["file_count"] or item["sha256"] != _digest(entries):
+                    raise ValueError("directory differs from producer: " + name)
+            elif name not in files or any(item[key] != files[name][key] for key in ("sha256", "size_bytes")):
+                raise ValueError("input differs from producer: " + name)
 
 
-def _receipt_paths(results: Path) -> list[Path]:
-    return sorted(path for path in results.glob("linux-x64-*.json")
-                  if path.name not in {"summary.json"})
-
-
-def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[str, Any]:
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+def build_lineage(plan, results: Path, manifest: ProducerManifest) -> dict[str, Any]:
     from verification_catalog import load_contracts
     from verification_plan import selected_target
     catalog = load_contracts()
     expected = {str(item["id"]) for item in plan.get("contracts", [])
                 if selected_target(plan, catalog[item["id"]], "linux-x64")}
     source_commit = str(plan.get("source", {}).get("commit", ""))
-    manifest_file_sha = _sha256(manifest_path)
+    if (manifest.data["origin"] != plan["source"] or manifest.data["source_tree"] != plan["source"]["tree"]):
+        raise ValueError("manifest origin or tree differs from plan")
     rows: list[dict[str, Any]] = []
     failures: list[str] = []
     found: set[str] = set()
-    for path in _receipt_paths(results):
-        value = json.loads(path.read_text(encoding="utf-8"))
+    for path in sorted(results.glob("linux-x64-*.json")):
+        value = parse_evidence_json(path.read_bytes())
         contract_id = str(value.get("contract_id", ""))
         duplicate = contract_id in found
         found.add(contract_id)
@@ -76,9 +93,10 @@ def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[s
         consumed = lineage.get("consumed_inputs") if isinstance(lineage.get("consumed_inputs"), list) else []
         reason = ""
         try:
-            signature = verify_manifest_inputs(manifest_path, consumed, source_commit, plan["plan_id"])
-            if signature != lineage["manifest_sha256"] or lineage["plan_id"] != plan["plan_id"]:
-                raise ValueError("lineage manifest digest or plan differs")
+            manifest.verify_inputs(consumed)
+            if (manifest.signature != lineage["manifest_sha256"] or lineage["plan_id"] != plan["plan_id"]
+                    or lineage.get("origin") != plan["source"]):
+                raise ValueError("lineage manifest digest, plan or origin differs")
         except (OSError, KeyError, ValueError, TypeError) as error:
             reason = str(error)
         checks = [
@@ -92,8 +110,8 @@ def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[s
             bool(value.get("input_digest")),
             bool(value.get("workload_id")),
             value.get("source_commit") == source_commit,
-            lineage.get("source_commit") == manifest.get("source_commit") == source_commit,
-            lineage.get("manifest_file", {}).get("sha256") == manifest_file_sha,
+            lineage.get("source_commit") == source_commit,
+            lineage.get("manifest_file", {}).get("sha256") == manifest.file_sha,
             bool(consumed),
             all(isinstance(item, dict) and item.get("sha256") for item in consumed),
         ]
@@ -108,8 +126,8 @@ def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[s
     if missing:
         failures.extend(missing)
     return {"schema_version": 1, "all_checks_pass": bool(expected) and not failures and found == expected,
-            "source_commit": source_commit, "manifest_file_sha256": manifest_file_sha,
-            "manifest_sha256": manifest.get("manifest_sha256", ""),
+            "source_commit": source_commit, "manifest_file_sha256": manifest.file_sha,
+            "manifest_sha256": manifest.signature,
             "required_checks_pass": bool(expected - optional_apps) and not (set(failures) - optional_apps),
             "optional_application_failures": sorted(set(failures) & optional_apps),
             "expected_contracts": sorted(expected), "missing_contracts": missing,
@@ -124,14 +142,20 @@ def main() -> int:
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     try:
-        result = build_lineage(args.plan, args.results, args.producer_manifest)
+        plan = parse_evidence_json(args.plan.read_bytes())
+        manifest = ProducerManifest(args.producer_manifest, plan["source"]["commit"], plan["plan_id"])
+        result = build_lineage(plan, args.results, manifest)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        result = dict(schema_version=1, all_checks_pass=False, required_checks_pass=False,
+                      failures=[str(error)], receipts=[])
+    try:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(json.dumps({"status": "pass" if result["all_checks_pass"] else "fail",
                           "receipts": len(result["receipts"]),
                           "failures": result["failures"]}))
         return 0 if result["required_checks_pass"] else 1
-    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as error:
+    except OSError as error:
         print(json.dumps({"status": "fail", "reason": str(error)}))
         return 1
 

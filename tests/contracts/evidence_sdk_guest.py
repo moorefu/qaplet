@@ -80,7 +80,6 @@ def selected_path(inputs_path, inputs, reference):
     return (path if path.is_absolute() else inputs_path.parent / path).resolve()
 
 
-@unittest.skipUnless(os.environ.get("QAPLET_SDK_BUILD"), "Explicit actual SDK producer required")
 class ActualSDKGuestExport(unittest.TestCase):
     def test_exports_the_complete_supplied_public_contract_catalog(self):
         producer = Path(os.environ["QAPLET_SDK_BUILD"])
@@ -149,7 +148,6 @@ class ActualSDKGuestExport(unittest.TestCase):
             self.assertEqual(copied.read_bytes(), before, "Original selected producer was overwritten by rejection reporting")
 
 
-@unittest.skipUnless(os.environ.get("QAPLET_SDK_GUEST_INPUTS"), "Explicit actual SDK guest closure required")
 class ActualSDKGuestImport(unittest.TestCase):
     def test_loose_serial_input_is_preserved_and_unrelated_sibling_output_is_allowed(self):
         inputs_path = Path(os.environ["QAPLET_SDK_GUEST_INPUTS"]).resolve()
@@ -270,19 +268,25 @@ class ActualSDKGuestImport(unittest.TestCase):
             guest = json.loads(json.dumps(original))
             case = guest["cases"][0]
             actual = "forged success that violates the public SDK contract\n"
-            serial_path = directory / "serial.log"
-            serial = selected_path(inputs_path, inputs, guest["qemu"]["serial_log"]).read_text(encoding="utf-8")
-            token = "QAPLET_" + guest["report_id"].replace("-", "")
-            old = token + " CASE " + case["case_id"] + " STDOUT " + base64.b64encode(case["actual"]["stdout"].encode()).decode()
-            new = token + " CASE " + case["case_id"] + " STDOUT " + base64.b64encode(actual.encode()).decode()
-            self.assertIn(old, serial)
-            serial_path.write_bytes(serial.replace(old, new).encode("utf-8"))
+            journal = guest["qemu"]["protocol"]["log"]
+            token = ("QAPLET_" + guest["report_id"].replace("-", "")).encode()
+            marker = token + b" JOURNAL "
+            body = selected_path(inputs_path, inputs, journal).read_bytes().rpartition(marker)[0]
+            prefix = token + b" CASE " + case["case_id"].encode() + b" STDOUT "
+            old = prefix + base64.b64encode(case["actual"]["stdout"].encode())
+            self.assertEqual(body.count(old), 1)
+            body = body.replace(old, prefix + base64.b64encode(actual.encode()))
+            sealed = body + marker + f"{len(body)} {hashlib.sha256(body).hexdigest()}\n".encode()
+            replacement = directory / "journal.log"
+            replacement.write_bytes(sealed)
+            journal.update(sha256=hashlib.sha256(sealed).hexdigest(), size_bytes=len(sealed))
+            for item in guest["cases"]:
+                item["protocol_log"] = journal
+            inputs.setdefault("path_mappings", []).append({"source": journal["path"], "root": str(replacement)})
             raw = directory / "stdout.log"
             raw.write_bytes(actual.encode("utf-8"))
             def identity(path):
                 return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "size_bytes": path.stat().st_size}
-            guest["qemu"]["serial_log"] = identity(serial_path)
-            next(command for command in guest["commands"] if "-accel" in command["argv"])["stdout_log"] = str(serial_path)
             case["stdout_log"] = identity(raw)
             case["actual"]["stdout"] = actual
             (directory / "guest.json").write_text(json.dumps(guest), encoding="utf-8")

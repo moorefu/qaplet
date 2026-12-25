@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Ubuntu producer and same-byte consumer for real M2 process/inheritance OS probes."""
-import argparse
 import hashlib
 import json
 import os
@@ -9,7 +8,6 @@ from pathlib import Path, PureWindowsPath
 import platform
 import shutil
 import sys
-import uuid
 import struct
 import tempfile
 import ape_helpers
@@ -18,13 +16,11 @@ from build_ape import publish_ape
 
 from build_ape import (BuildError, audit, identity, native_toolchain, run, verify_inputs,
                        prepare_portable_helpers, link_portable)
-from input_lock import component, consume_identity
-from evidence import read_json
-from foundation import ROOT, host_facts, now, sha256
+from input_lock import component
+from foundation import ROOT, sha256
 from native_toolchain import recheck
-from nightly_toolchain import write_json
-from startup import ci_facts, check_ci_commit, measured_host, probe_loader, probe_arm_loader
-from workflow_support import guard_evidence_outputs
+from startup import check_ci_commit, measured_host, probe_loader
+import probe_cli
 
 
 def build(args, report, directory):
@@ -46,7 +42,7 @@ def build(args, report, directory):
     output.mkdir(parents=True, exist_ok=True)
     source = ROOT / "tests/native/m2_process.c"
     recipe_files = [source, ROOT / "tests/native/m2_process_winchild.c", *(ROOT / "scripts" / name for name in
-        ("m2_process.py", "m2_process_pe.py", "build_ape.py", "ape_helpers.py", "native_toolchain.py", "foundation.py", "evidence.py", "nightly_toolchain.py", "workflow_support.py"))]
+        ("m2_process.py", "m2_process_pe.py", "probe_cli.py", "build_ape.py", "ape_helpers.py", "native_toolchain.py", "foundation.py", "evidence.py", "nightly_toolchain.py", "workflow_support.py"))]
     files = [identity(p) for p in recipe_files]
     git = shutil.which("git")
     commit = None
@@ -105,35 +101,7 @@ def build(args, report, directory):
 
 
 def producer_inputs(args, report):
-    if not args.artifact or not args.artifact.is_file() or not args.build_report or not args.build_report.is_file():
-        raise BuildError("Supplied artifact and producer build report are required; no compilation on validation hosts", "blocked")
-    producer = read_json(args.build_report)
-    consume_identity(producer, report)
-    if not isinstance(producer, dict) or producer.get("report_kind") != "m2-process" or producer.get("status") != "pass":
-        raise BuildError("Invalid or nonpassing M2 process/inheritance producer report")
-    artifacts = [a for a in producer["artifacts"] if a["name"] == "m2-process"]
-    if len(artifacts) != 1:
-        raise BuildError("Producer must identify exactly one M2 process/inheritance artifact")
-    artifact = artifacts[0]
-    if sha256(args.artifact) != artifact["sha256"] or args.artifact.stat().st_size != artifact["size_bytes"]:
-        raise BuildError("Artifact SHA-256/length differs from Ubuntu producer; refused before execution")
-    if producer.get("scope") != "build":
-        raise BuildError("A host run report cannot substitute for the Ubuntu producer report")
-    if producer.get("schema_version") != 1 or not isinstance(producer.get("source"), dict) or not isinstance(producer.get("build"), dict):
-        raise BuildError("Producer schema/source/build identity is missing")
-    if producer.get("host", {}).get("distribution", {}).get("ID") != "ubuntu":
-        raise BuildError("Probe producer must record its actual Ubuntu distribution")
-    digests = (producer["source"].get("sha256"), producer["build"].get("sha256"))
-    if not all(isinstance(value, str) and len(value) == 64 and set(value) <= set("0123456789abcdef") for value in digests):
-        raise BuildError("Producer schema/source/build identity is missing")
-    for name, payload in (("source", producer["source"].get("files")),
-                          ("build", {key: value for key, value in producer["build"].items() if key != "sha256"})):
-        if hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest() != producer[name]["sha256"]:
-            raise BuildError("Producer " + name + " recipe digest conflicts with recorded fields")
-    if artifact.get("audit", {}).get("status") != "pass" or [s.get("machine") for s in artifact.get("headers", {}).get("slices", [])] != [62, 183]:
-        raise BuildError("Producer does not prove audited fat x86_64/AArch64 content")
-    report.update(source=producer["source"], toolchain=producer["toolchain"], build=producer["build"],
-                  producer_report=identity(args.build_report), artifacts=[{**artifact, "path": str(args.artifact.resolve())}])
+    producer, artifact = probe_cli.producer_inputs(args, report, "m2-process")
     if report["host"]["os"] == "Windows" and args.operation == "run":
         child = args.artifact.resolve().parent / "m2-process-winchild.exe"
         expected = producer.get("windows_child", {})
@@ -143,7 +111,6 @@ def producer_inputs(args, report):
     if args.operation == "run":
         check_ci_commit(producer, report)
     return producer, artifact
-
 
 
 REQUIRED = {"facts", "process.path", "process.argv-env-cwd", "process.pipe", "process.inherit",
@@ -280,171 +247,17 @@ def consume(args, report, directory):
         raise BuildError("Supplied Windows child changed during execution")
     report.update(status="pass", reason="Same supplied probe bytes passed on measured host; product support and full M2 matrix remain separate")
 
-def import_guest(args, report):
-    if not args.guest_report or not args.guest_report.is_file():
-        raise BuildError("Full-system guest evidence report is required", "blocked")
-    producer, artifact = producer_inputs(args, report)
-    guest_report = read_json(args.guest_report)
-    check_ci_commit(producer, guest_report)
-    report["guest_report"] = identity(args.guest_report)
-    if guest_report.get("schema_version") != 1 or guest_report.get("report_kind") != "arm64-guest" or guest_report.get("status") != "pass":
-        raise BuildError("Complete successful arm64-guest v1 transport evidence is required")
-    guest, qemu = guest_report["guest"], guest_report["qemu"]
-    if guest.get("os") != "Linux" or guest.get("architecture") != "aarch64" or guest.get("execution_mode") != "emulated-system" or guest.get("page_size") not in (4096, 65536):
-        raise BuildError("Actual full-system Linux ARM64 4K/64K guest facts are required")
-    if guest.get("page_size_alias") != guest["page_size"] or guest.get("smaps_kib") != guest["page_size"] // 1024 or not guest.get("kernel"):
-        raise BuildError("Independent guest page-size/kernel observations conflict")
-    execution = {"os": "Linux", "execution_arch": "aarch64", "kernel": guest["kernel"],
-                 "page_size": guest["page_size"], "execution_mode": "emulated-system"}
-    if args.expected_os and args.expected_os != "Linux" or args.expected_arch and args.expected_arch != "aarch64":
-        raise BuildError("Guest execution identity differs from requested target")
-    cleanup = guest_report["cleanup"]
-    transports = [c for c in guest_report["commands"] if "-kernel" in c["argv"] and "-initrd" in c["argv"]]
-    if qemu.get("guest_arch") != "aarch64" or qemu.get("acceleration") != "tcg,thread=single" or not qemu.get("machine") or not qemu.get("cpu") or not qemu.get("version"):
-        raise BuildError("Full-system QEMU/TCG machine, CPU, and version identities are required")
-    if len(transports) != 1 or "qemu-system-aarch64" not in Path(transports[0]["argv"][0]).name or transports[0]["exit_code"] != 0 or transports[0]["timed_out"] or not cleanup["qemu_exited"] or cleanup["timed_out"]:
-        raise BuildError("Full-system guest transport/cleanup did not finish successfully")
-    for name in ("kernel", "config", "rootfs", "executable", "serial_log"):
-        value = qemu[name]["sha256"]
-        if not isinstance(value, str) or len(value) != 64 or set(value) - set("0123456789abcdef"):
-            raise BuildError("Missing QEMU/guest input SHA-256 identity: " + name)
-    files = guest_report["files"]
-    before = {item["guest_path"]: item["sha256"] for item in files}
-    if len(before) != len(files) or guest["file_sha256"] != before or guest["file_sha256_after"] != before:
-        raise BuildError("Guest payload before/after SHA-256 identities conflict")
-    targets = [item for item in files if item["sha256"] == artifact["sha256"] and item["size_bytes"] == artifact["size_bytes"]]
-    if len(targets) != 1:
-        raise BuildError("Guest did not execute the same process artifact as the Ubuntu producer")
-    target = targets[0]["guest_path"]
-    suites = [case for case in guest_report["cases"] if target in case["argv"] and "--suite" in case["argv"]]
-    if len(suites) != 1:
-        raise BuildError("Exactly one actual M2 process/inheritance suite command is required")
-    suite = suites[0]
-    loader = suite["argv"][0]
-    if suite["argv"] != [loader, target, "--suite", "--launcher", loader, "--fixture-root", "/tmp"] or loader not in before:
-        raise BuildError("Guest process must use explicit loader/program argv with no shell")
-    expected_loader = probe_arm_loader(producer, guest["page_size"])["sha256"]
-    if before[loader] != expected_loader:
-        raise BuildError("Guest loader differs from producer's derived portable helper")
-    if suite["status"] != "pass" or suite["exit_code"] != 0 or suite["actual"]["exit_code"] != 0 or suite["actual"]["stderr"]:
-        raise BuildError("Guest M2 process/inheritance command did not return a clean success")
-    paths = {}
-    for kind in ("stdout", "stderr"):
-        entry = suite[kind + "_log"]
-        path = args.guest_report.parent / "evidence" / guest_report["report_id"] / Path(entry["path"]).name
-        if not path.is_file():
-            raise BuildError("Guest raw " + kind + " evidence is missing", "blocked")
-        if sha256(path) != entry["sha256"] or path.stat().st_size != entry["size_bytes"] or path.read_bytes().decode("utf-8") != suite["actual"][kind]:
-            raise BuildError("Guest raw " + kind + " log differs from reported bytes")
-        paths[kind] = str(path.resolve())
-    records = [json.loads(line) for line in suite["actual"]["stdout"].splitlines() if line.strip()]
-    report.update(validation_host=report["host"], validation_ci=report["ci"], host=guest_report["host"],
-                  ci=guest_report.get("ci"), guest=guest, qemu=qemu, transport_commands=guest_report["commands"],
-                  transport_cleanup=cleanup, loader={"guest_path": loader, "sha256": before[loader]},
-                  process_fixture={"guest_path": target, "sha256": artifact["sha256"]},
-                  validation_started_at=report["started_at"],
-                  guest_execution_window={"started_at": guest_report["started_at"], "finished_at": guest_report["finished_at"]})
-    event = {"argv": suite["argv"], "cwd": "guest:/", "started_at": suite["started_at"], "finished_at": suite["finished_at"],
-             "timeout_seconds": suite["timeout_seconds"], "exit_code": 0, "timed_out": False,
-             "stdout_log": paths["stdout"], "stderr_log": paths["stderr"], "guest_report": report["guest_report"]}
-    collect_observations(report, records, event, identity(args.artifact), execution, suite["timeout_seconds"])
-    report.update(status="pass", reason="Same-artifact full-system guest process observations validated; no native hardware claim")
 
-
-def guest_manifest(args, report):
-    producer, artifact = producer_inputs(args, report)
-    if not args.manifest or not args.loader or not args.loader.is_file():
-        raise BuildError("Guest manifest output and supplied ARM64 loader are required", "blocked")
-    loader = identity(args.loader)
-    expected_loader = probe_arm_loader(producer, args.page_size)["sha256"]
-    if loader["sha256"] != expected_loader:
-        raise BuildError("Guest loader SHA-256 differs from producer's supplied/locked ARM64 helper")
-    arm = next(item for item in artifact["headers"]["slices"] if item["machine"] == 183)
-    if not all(load["alignment"] >= args.page_size and (load["virtual_address"] - load["offset"]) % args.page_size == 0 for load in arm["load_segments"]):
-        raise BuildError("Producer ARM64 LOAD layout is not proven for the requested guest page size", "blocked")
-    guest_loader, guest_program = "/payload/m2-process/ape-aarch64.elf", "/payload/m2-process/进程 空格/m2-process.com"
-    payload = {"schema_version": 1, "page_size": args.page_size,
-               "files": [{**loader, "guest_path": guest_loader}, {**identity(args.artifact), "guest_path": guest_program}],
-               "commands": [{"case_id": "m2-process.suite", "argv": [guest_loader, guest_program, "--suite", "--launcher", guest_loader, "--fixture-root", "/tmp"],
-                             "expected_exit_code": 0, "expected_stderr": ""}]}
-    write_json(args.manifest, payload)
-    report.update(status="pass", reason="Same-byte Unicode/space process guest payload exported; guest execution not performed",
-                  manifest=identity(args.manifest), loader=loader)
+def guest_argv(loader, program):
+    return [loader, program, "--suite", "--launcher", loader, "--fixture-root", "/tmp"]
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("build", "run", "import-guest", "guest-manifest"))
-    parser.add_argument("--artifact", type=Path)
-    parser.add_argument("--build-report", type=Path)
-    parser.add_argument("--guest-report", type=Path)
-    parser.add_argument("--manifest", type=Path)
-    parser.add_argument("--page-size", type=int, choices=(4096, 65536), default=65536)
-    parser.add_argument("--toolchain-cache", type=Path, default=ROOT / ".cache/toolchains/cosmocc")
-    parser.add_argument("--helper-source-cache", type=Path, default=ROOT / ".cache/sources/ape-loader")
-    parser.add_argument("--build-dir", type=Path, default=ROOT / ".cache/build")
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "out/m2/process/artifacts")
-    parser.add_argument("--loader", type=Path)
-    parser.add_argument("--loader-dir", type=Path)
-    parser.add_argument("--loader-manifest", type=Path)
-    parser.add_argument("--probe-mode", choices=("suite", "hang"), default="suite", help="hang is the deliberate deadline negative fixture")
-    parser.add_argument("--expected-os", choices=("Linux", "Windows", "Darwin"))
-    parser.add_argument("--expected-arch", choices=("x86_64", "aarch64"))
-    parser.add_argument("--runner-label")
-    parser.add_argument("--timeout", type=int, default=30)
-    parser.add_argument("--compile-timeout", type=int, default=300)
-    parser.add_argument("--cflag", action="append", default=[])
-    parser.add_argument("--report", type=Path, required=True)
-    args = parser.parse_args()
-    if not 1 <= args.timeout <= 300 or not 1 <= args.compile_timeout <= 900:
-        parser.error("timeout outside allowed bounds")
-    args.report = args.report.resolve()
-    try:
-        if args.manifest and args.manifest.resolve() == args.report:
-            raise ValueError("Manifest and report must have separate output paths")
-        guard_evidence_outputs([args.report, args.manifest],
-                               [path for path in (args.build_report, args.guest_report, args.loader_manifest) if path],
-                               files=[args.artifact, args.loader])
-    except (OSError, ValueError) as error:
-        print(json.dumps({"status": "fail", "reason": str(error)}))
-        return 1
-    directory = args.report.parent / "evidence" / str(uuid.uuid4())
-    directory.mkdir(parents=True)
-    report = {"schema_version": 1, "report_kind": "m2-process", "report_id": directory.name,
-              "scope": {"build": "build", "run": "host", "import-guest": "guest", "guest-manifest": "manifest"}[args.operation],
-              "started_at": now(), "finished_at": None, "status": "not_run", "product_support_verified": False,
-              "reason": "", "host": host_facts(), "ci": ci_facts(), "qemu": None, "source": None,
-              "toolchain": None, "build": None, "artifacts": [], "cases": [], "commands": [],
-              "input_reports": {}, "evidence_directory": str(directory)}
-    report["required_cases"] = sorted(REQUIRED) if args.operation in ("run", "import-guest") else []
-    report["runner"] = [identity(ROOT / "scripts" / name) for name in ("m2_process.py", "startup.py")]
-    report["requested_host"] = {"os": args.expected_os, "arch": args.expected_arch, "runner_label": args.runner_label}
-    try:
-        if args.operation in ("run", "build") and (args.expected_os and args.expected_os != report["host"]["os"] or args.expected_arch and args.expected_arch != report["host"]["execution_arch"]):
-            raise BuildError("Actual host OS/execution architecture differs from scheduled target")
-        if args.operation == "run":
-            consume(args, report, directory)
-        elif args.operation == "import-guest":
-            import_guest(args, report)
-        elif args.operation == "guest-manifest":
-            guest_manifest(args, report)
-        else:
-            build(args, report, directory)
-    except BuildError as error:
-        report.update(status=error.status, reason=str(error))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        report.update(status="fail", reason=str(error))
-    report["finished_at"] = now()
-    if "guest_execution_window" in report:
-        report["validation_finished_at"] = report["finished_at"]
-        report.update(report["guest_execution_window"])
-    if not report["cases"] and report["status"] != "pass":
-        report["cases"].append({"case_id": "m2-process." + args.operation, "status": report["status"],
-                                "reason": report["reason"], "commands": report["commands"],
-                                "started_at": report["started_at"], "finished_at": report["finished_at"]})
-    write_json(args.report, report)
-    print(json.dumps({"status": report["status"], "reason": report["reason"], "report": str(args.report)}))
-    return {"pass": 0, "fail": 1, "blocked": 2}[report["status"]]
+    return probe_cli.main(
+        __doc__, kind="m2-process", output="out/m2/process/artifacts",
+        required=REQUIRED, runner=("m2_process.py",),
+        guest_paths=("/payload/m2-process/ape-aarch64.elf", "/payload/m2-process/进程 空格/m2-process.com"),
+        build=build, consume=consume, inputs=producer_inputs, collect=collect_observations, suite_argv=guest_argv)
 
 
 if __name__ == "__main__":

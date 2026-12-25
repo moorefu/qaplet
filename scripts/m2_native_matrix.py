@@ -1144,6 +1144,9 @@ def preview_backend_producer(module, incoming, producer, evidence, commit):
     scripts = {"m2-process": [stem + ".py", "m2_process_pe.py"],
                "m2-tty": [stem + ".py", "m2_tty_terminal.py", "native_io_terminal.py"],
                "m2-stdio": runner}.get(kind, [stem + ".py"])
+    if kind != "m2-stdio":
+        scripts.append("probe_cli.py")
+        runner.insert(-1, "probe_cli.py")
     scripts = [*scripts, "build_ape.py", "ape_helpers.py", "native_toolchain.py", "foundation.py",
                "evidence.py", "nightly_toolchain.py", "input_lock.py" if kind == "m2-stdio" else "workflow_support.py"]
 

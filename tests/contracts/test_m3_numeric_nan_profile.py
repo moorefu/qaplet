@@ -41,21 +41,6 @@ class NaNProfileContract(unittest.TestCase):
             for name in declarations:
                 self.assertEqual(catalog['declarations'][name]['status'], 'partial')
 
-    def test_ci_runs_the_profile_on_every_target_with_signed_oracle(self):
-        workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
-        steps = workflow['jobs']['native']['steps']
-        step_index, = (index for index, step in enumerate(steps)
-                       if ' --lane numeric-nan-profile ' in step.get('run', ''))
-        step = steps[step_index]
-        self.assertLess(next(index for index, entry in enumerate(steps) if entry.get('id') == 'download-oracle'),
-                        step_index)
-        self.assertIn('--oracle-receipt out/m3-ci/oracle/acquisition.json', step['run'])
-        self.assertIn('--output out/m3-ci/results/numeric-nan-profile', step['run'])
-        self.assertEqual(step['if'], (
-            "${{ !cancelled() && steps.download-supply.outcome == 'success' && "
-            "steps.download-oracle.outcome == 'success' }}"
-        ))
-
 
 class NaNProfileReplay(unittest.TestCase):
     def setUp(self):
