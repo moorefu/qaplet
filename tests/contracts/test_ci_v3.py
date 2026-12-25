@@ -35,7 +35,16 @@ class Policy(unittest.TestCase):
             workflow = json.loads(path.read_bytes())
             self.assertIn("workflow_dispatch", workflow["on"])
             self.assertEqual(set(workflow["on"]) & {"push", "pull_request", "schedule", "pull_request_target"},
-                             {"ci": {"push", "pull_request", "schedule"}, "m0": {"push"}}.get(path.stem, set()), path)
+                             {"ci": {"push", "pull_request", "schedule"}, "m0": {"push"},
+                              "acquire-nightly": {"push"}}.get(path.stem, set()), path)
+            if path.stem == "acquire-nightly":
+                push = workflow["on"]["push"]
+                self.assertEqual(push["branches"], ["main"])
+                self.assertTrue(push["paths"] and all(p.endswith(".lock.json") or p in {
+                    "guests/ci-inputs.json", "scripts/m3_typed_capabilities.py",
+                    ".github/workflows/acquire-nightly.yml"} for p in push["paths"]))
+                self.assertEqual(workflow["permissions"], {"contents": "read"})
+                self.assertIn("github.event_name == 'workflow_dispatch'", workflow["jobs"]["download"]["if"])
             if path.stem == "ci":
                 trigger = workflow["on"]["pull_request"]
                 self.assertTrue({"opened", "synchronize", "reopened", "ready_for_review"} <= set(trigger["types"]))

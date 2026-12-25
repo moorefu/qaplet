@@ -245,7 +245,13 @@ def acquire(plan, supply):
         npm = ROOT / ".cache/npm-m3-02"
         subprocess.run([sys.executable, "scripts/npm_inputs.py", "fetch", "--cache", str(npm),
                         "--report", str(supply / "npm-acquisition.json")], check=True)
-        shutil.copytree(npm, supply / "npm")
+        import npm_inputs
+        (supply / "npm").mkdir()
+        for package in npm_inputs.read_lock(npm_inputs.LOCK)["packages"].values():
+            for kind in ("registry", "archive"):
+                original = package[kind]
+                name = original["file"]
+                require_identity(shutil.copy2(npm / name, supply / "npm" / name), original)
     if full:
         for name, original in (("npm", "npm-acquisition.json"), ("typescript", "typescript/acquisition.json")):
             destination = supply.parent / name

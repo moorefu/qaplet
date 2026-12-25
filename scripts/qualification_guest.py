@@ -223,8 +223,17 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str) -> dict:
         require(artifact["name"] == name and artifact["audit"]["status"] == "pass",
                 "Expected one audited page probe: " + name)
         verify_artifact(evidence, artifact)
+        negative = None
+        if name == "pages64k":
+            from workflow_support import parse_evidence_json
+            refused, = row["negative_cases"]
+            negative = refused["command"]
+            require(negative in row["commands"] and negative["argv"][-2:] == [artifact["path"], "--suite"]
+                    and refused["actual"]["case_id"] == "pages64k.environment" and refused["actual"]["status"] == "fail"
+                    and parse_evidence_json(evidence.read(negative["stdout_log"])) == refused["actual"],
+                    "Missing actual native wrong-environment rejection")
         for command in row["commands"]:
-            evidence.command(command, 0)
+            evidence.command(command, 1 if command == negative else 0)
         path = supply / folder / "artifacts" / (name + ".com")
         files.append(dict(checked_identity(path, artifact), guest_path="/payload/" + path.name))
         if name == "pages64k":
