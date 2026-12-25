@@ -60,9 +60,9 @@ class ArtifactInventory(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             left, right = root / "left", root / "right"
-            left.write_text(json.dumps(dict(producer=[entry])))
+            left.write_text(json.dumps(dict(producer=[entry])), encoding="utf-8")
             for rows in ([], [{}], [entry, entry], [dict(entry, name="other")], [dict(entry, name="../file")]):
-                right.write_text(json.dumps(dict(producer=rows)))
+                right.write_text(json.dumps(dict(producer=rows)), encoding="utf-8")
                 with self.subTest(rows=rows), self.assertRaises((ValueError, KeyError)):
                     build_report(left, right, root, root)
 
@@ -112,7 +112,7 @@ class ArtifactInventory(unittest.TestCase):
                             ci=dict(commit=commit, run_id="21", run_attempt="1"),
                             package=dict(members=["file"], sha256=proof["sha256"]),
                             distribution=[dict(file="qaplet-sdk.zip", sha256=proof["sha256"], size_bytes=3)])
-                (folder / "build.json").write_text(json.dumps(item))
+                (folder / "build.json").write_text(json.dumps(item), encoding="utf-8")
             from verification_artifact_inventory import compare_sdk
             with patch("sdk.check_package"):
                 first, second = pair / "first", pair / "second"
@@ -131,7 +131,7 @@ class ArtifactInventory(unittest.TestCase):
                         supply.verify_plan(plan)
                     supply.files[key] = original
                 item["input_lock"]["sha256"] = "0" * 64
-                (second / "build.json").write_text(json.dumps(item))
+                (second / "build.json").write_text(json.dumps(item), encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "input lock"):
                     supply.verify_plan(plan)
 
