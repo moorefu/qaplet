@@ -2,16 +2,15 @@
 # SPDX-License-Identifier: MIT
 """Classify and inspect common producer files from two manifests.
 
-The report deliberately keeps byte identity separate from semantic evidence.  A
-portable artifact byte difference is blocking until an explicit canonicalization
-policy proves it equivalent.  Host launchers and diagnostics have narrower
-policies, while every file still receives a machine-readable inspection record.
+Portable artifacts, including the SDK, require byte identity. Native loader
+bundles and diagnostic records have separate comparison policies.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import re
 import stat
@@ -21,36 +20,22 @@ from pathlib import Path
 from typing import Any, Mapping
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _json_digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def artifact_class(name: str) -> str:
     path = name.replace("\\", "/").lower()
-    suffix = Path(path).suffix
     if path.startswith("loaders/"):
         return "host_derived"
-    if path.startswith("core/artifacts/") or path.startswith("m2-probes/"):
-        if suffix in {".com", ".elf", ".macho", ".exe"}:
-            return "portable_canonical"
-    if path.endswith("qaplet-sdk.zip"):
-        return "portable_canonical"
-    if path.startswith("sdk/artifacts/") and suffix in {".com", ".elf", ".macho", ".tgz"}:
-        return "portable_canonical"
-    if path.endswith(".com") or path.endswith(".elf") or path.endswith(".macho"):
+    if (path.endswith((".com", ".elf", ".macho", "qaplet-sdk.zip"))
+            or path.startswith(("core/artifacts/", "m2-probes/")) and path.endswith(".exe")
+            or path.startswith("sdk/artifacts/") and path.endswith(".tgz")):
         return "portable_canonical"
     return "diagnostic_only"
 
 
-def _file_type(data: bytes, path: Path) -> str:
+def _file_type(data: bytes) -> str:
     if data.startswith(b"\x7fELF"):
         return "ELF/APE"
     if data.startswith(b"MZ"):
@@ -172,17 +157,17 @@ def _native_metadata(data: bytes, artifact_type: str) -> dict[str, Any]:
     return result
 
 
-def _inspection(path: Path, manifest_entry: Mapping[str, Any]) -> dict[str, Any]:
+def _inspection(path: Path) -> dict[str, Any]:
     exists = path.is_file()
     data = path.read_bytes() if exists else b""
-    artifact_type = _file_type(data, path)
+    artifact_type = _file_type(data)
     mode = stat.S_IMODE(path.stat().st_mode) if exists else None
     strings = re.findall(rb"[ -~]{4,}", data[: min(len(data), 32 * 1024 * 1024)])
     path_strings = sorted({item.decode("utf-8", "replace") for item in strings
                            if re.search(r"(?:[A-Za-z]:[\\/]|/(?:home|mnt|tmp|var|opt|workspace|build)/)", item.decode("utf-8", "replace"))})
     timestamps = sorted({item.decode() for item in re.findall(rb"20[0-9]{2}[-/:][0-9]{1,2}[-/:][0-9]{1,2}(?:[ T][0-9:.+-]+)?", data)})
     random_identifiers = sorted({item.decode() for item in re.findall(rb"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", data)})
-    metadata = {"file_type": artifact_type, "size_bytes": len(data), "sha256": _sha256(path) if exists else "",
+    metadata = {"file_type": artifact_type, "size_bytes": len(data), "sha256": hashlib.sha256(data).hexdigest() if exists else "",
                 "permissions": oct(mode) if mode is not None else None, "symlink": path.is_symlink(),
                 "embedded_paths": path_strings[:200], "timestamps": timestamps[:100],
                 "random_identifiers": random_identifiers[:100],
@@ -194,7 +179,7 @@ def _inspection(path: Path, manifest_entry: Mapping[str, Any]) -> dict[str, Any]
         metadata.update(_native_metadata(data, artifact_type))
     if artifact_type == "ZIP archive" and exists:
         try:
-            with zipfile.ZipFile(path) as archive:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 metadata["archive_entries"] = [{"name": item.filename, "date_time": item.date_time,
                                                 "size": item.file_size, "compress_size": item.compress_size}
                                                for item in archive.infolist()]
@@ -203,28 +188,10 @@ def _inspection(path: Path, manifest_entry: Mapping[str, Any]) -> dict[str, Any]
     return metadata
 
 
-def _semantic_digest(path: Path, metadata: Mapping[str, Any]) -> str:
-    """Digest structural product facts while excluding runner paths and reports."""
+def _semantic_digest(metadata: Mapping[str, Any]) -> str:
+    """Preserve all archive bytes. Only native loader comparisons use structural facts."""
     if metadata.get("file_type") == "ZIP archive":
-        try:
-            with zipfile.ZipFile(path) as archive:
-                members = []
-                for item in archive.infolist():
-                    suffix = Path(item.filename.lower()).suffix
-                    if suffix not in {".com", ".elf", ".macho", ".exe"}:
-                        continue
-                    data = archive.read(item)
-                    nested = {"file_type": _file_type(data, Path(item.filename)), "size_bytes": len(data)}
-                    nested.update(_elf_metadata(data))
-                    members.append({"name": item.filename, "facts": {
-                        "file_type": nested.get("file_type"), "size_bytes": nested.get("size_bytes"),
-                        "class": nested.get("class"), "entry_point": nested.get("entry_point"),
-                        "section_digest": nested.get("section_digest"), "symbols_digest": nested.get("symbols_digest"),
-                        "load_segments": nested.get("load_segments"),
-                    }})
-                return _json_digest(members)
-        except (OSError, zipfile.BadZipFile):
-            return _json_digest({"file_type": metadata.get("file_type"), "size_bytes": metadata.get("size_bytes")})
+        return metadata["sha256"]
     facts = {key: metadata.get(key) for key in
              ("file_type", "size_bytes", "class", "endianness", "entry_point", "section_digest",
               "symbols_digest", "load_segments", "rpath", "runpath", "build_id")}
@@ -246,9 +213,9 @@ def build_report(left_manifest: Path, right_manifest: Path, left_root: Path, rig
     for name in differing:
         kind = artifact_class(name)
         left_path, right_path = left_root / name, right_root / name
-        left_meta, right_meta = _inspection(left_path, left[name]), _inspection(right_path, right[name])
-        left_semantic = _semantic_digest(left_path, left_meta)
-        right_semantic = _semantic_digest(right_path, right_meta)
+        left_meta, right_meta = _inspection(left_path), _inspection(right_path)
+        left_semantic = _semantic_digest(left_meta)
+        right_semantic = _semantic_digest(right_meta)
         semantic_equal = left_semantic == right_semantic
         if kind == "portable_canonical":
             difference_kind, policy, blocking = "portable_artifact_byte_difference", "artifact_reproducible", True
@@ -257,7 +224,7 @@ def build_report(left_manifest: Path, right_manifest: Path, left_root: Path, rig
             difference_kind, policy, blocking = ("host_derived_metadata_difference" if semantic_equal else "host_derived_semantic_difference"), "host_semantic_reproducible", not semantic_equal
             evidence = ["host launcher or native loader is runner-derived", "header, entry, load-segment and embedded-path evidence must agree"]
             if semantic_equal:
-                evidence.append("structural semantic digest is equal after excluding runner paths and diagnostic archive members")
+                evidence.append("native loader structural facts agree")
         else:
             difference_kind, policy, blocking = "diagnostic_metadata_difference", "lineage_reproducible", False
             evidence = ["report, log, map, source or debug file is diagnostic-only", "difference is retained for lineage and does not block product bytes"]
