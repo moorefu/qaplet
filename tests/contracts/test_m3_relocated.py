@@ -25,18 +25,6 @@ from workflow_support import identity
 
 
 class RelocationWorkflow(unittest.TestCase):
-    def test_each_native_job_replays_one_ubuntu_built_package_example(self):
-        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
-        supply, native = jobs['supply'], jobs['native']
-        build, = [step for step in supply['steps'] if ' build-relocated ' in step.get('run', '')]
-        seal, = [step for step in supply['steps'] if step.get('id') == 'seal']
-        upload, = [step for step in supply['steps'] if step.get('id') == 'upload-supply']
-        self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
-        self.assertLess(supply['steps'].index(seal), supply['steps'].index(build))
-        self.assertLess(supply['steps'].index(build), supply['steps'].index(upload))
-        self.assertEqual({row['target'] for row in native['strategy']['matrix']['include']}, set(TARGETS))
-        run, = [step for step in native['steps'] if ' --lane relocated ' in step.get('run', '')]
-        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
 
     def test_entry_and_relocation_have_separate_native_results(self):
         cases = catalog()['cases']

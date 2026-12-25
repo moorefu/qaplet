@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODULES = ("test_core_gate", "test_core_gate_pages", "test_ape_publication", "test_recipe_comparison")
 SELECTION = {"input_manifest": "QAPLET_GATE_MANIFEST", "guest_report": "QAPLET_GATE_4K_GUEST",
              "publication_inputs": "QAPLET_PUBLICATION_REPORTS", "guest_manifest": "QAPLET_GATE_4K_MANIFEST"}
-M1_MODULES = ("test_m1_evidence", "test_sdk_guest.ActualSDKGuestImport", "test_evidence_preservation")
+M1_MODULES = ("evidence_sdk_closure", "evidence_sdk_guest.ActualSDKGuestImport", "test_evidence_preservation")
 
 
 NOTICES = ("LICENSE", "source.lock.json", "HACL-LICENSE.txt")
@@ -236,7 +236,7 @@ def run(config, output, preflight_only=False):
             sys.path.insert(0, str(ROOT / "tests/contracts"))
             loader = unittest.TestLoader()
             modules = tuple(name for name in M1_MODULES if manifest["sdk_guest"] is not None or
-                            name != "test_sdk_guest.ActualSDKGuestImport") if m1 else MODULES
+                            name != "evidence_sdk_guest.ActualSDKGuestImport") if m1 else MODULES
             report["regression_sources"] = [identity(ROOT / "tests/contracts" / (name.split(".")[0] + ".py")) for name in modules]
             suite = loader.loadTestsFromNames(modules)
             expected = suite.countTestCases()

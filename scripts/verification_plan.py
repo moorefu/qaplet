@@ -32,6 +32,7 @@ def _git(*args: str) -> str:
 
 
 def _change_scopes(paths: list[str]) -> tuple[str, ...]:
+    from ci_network import ISOLATION, PROFILE_INPUTS
     if not paths:
         return ("unknown",)
     scopes: set[str] = set()
@@ -39,11 +40,12 @@ def _change_scopes(paths: list[str]) -> tuple[str, ...]:
         normalized = path.replace("\\", "/")
         if normalized.startswith(("docs/", ".scratch/")) or normalized in {"README.md", "GLOSSARY.md", "LICENSE", "AGENTS.md"}:
             scopes.add("docs")
-        elif normalized.startswith(("src/network", "src/crypto_provider", "src/tcp", "src/dns", "src/tls",
-                                    "src/reactor", "src/socket", "src/net_", "src/http_", "tests/contracts/test_m4", "scripts/m4", "scripts/ci_network",
-                                    "scripts/network_", "tests/fixtures/network/", "tests/native/tcp",
-                                    "tests/native/dns", "tests/native/tls", "tests/contracts/test_network",
-                                    "toolchains/m4-tls", "scripts/qjb_preview", "scripts/npm_inputs")):
+        elif normalized in PROFILE_INPUTS or normalized.startswith((
+                ISOLATION, "src/network", "src/crypto_provider", "src/tcp", "src/dns", "src/tls",
+                "src/reactor", "src/socket", "src/net_", "src/http_", "scripts/ci_network",
+                "scripts/network_", "tests/fixtures/network/", "tests/native/tcp",
+                "tests/native/dns", "tests/native/tls", "tests/contracts/test_network",
+                "scripts/qjb_preview", "scripts/npm_inputs")):
             scopes.add("network")
         elif normalized.startswith(("src/", "include/", "types/")):
             scopes.add("runtime")
@@ -85,11 +87,11 @@ def _runtime_change(paths):
     # Only known pure runtime changes use the small supply. Unrecognized inputs get full feedback.
     product = [p for p in paths if _change_scopes([p]) != ("docs",)]
     return bool(product) and all(p.startswith(("src/events.", "src/node_events.", "src/node_abort.",
-        "src/node_checkpoints.", "tests/contracts/test_sdk_node_endurance.", "tests/contracts/test_m3_abort_c.",
+        "src/node_checkpoints.", "tests/contracts/test_sdk_node_endurance.",
         "tests/native/sdk_node_endurance.", "tests/fixtures/node-endurance.")) for p in product)
 
 
-def _selected_contracts(paths: list[str], intent: str, level: str, *, narrow=False) -> tuple[ContractSelection, ...]:
+def _selected_contracts(paths: list[str], level: str, *, narrow=False) -> tuple[ContractSelection, ...]:
     contracts = load_contracts()
     ids = ["planner.plan_generation", "input.lock_integrity"]
     policies = load_policies()
@@ -184,7 +186,14 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         intent, level, execution_mode, evidence_policy = "qualification", "qualification", "consume", "qualification_gate"
     narrow = (event in {"push", "pull_request"} and level == "smoke" and _runtime_change(paths)
               and not legacy.get("deleted_paths") and not legacy.get("added_paths"))
-    contracts = _selected_contracts(paths, intent, level, narrow=narrow)
+    # The generated header belongs to the same change only when its bytes agree.
+    # Keep required PR selection and integration independent of this Push shortcut.
+    if (event == "push" and level == "smoke" and not risks
+            and set(paths) == {"src/node_events.js", "src/node_events_source.h"}):
+        from embed_node_events import generate
+        generate(check=True)
+        narrow = True
+    contracts = _selected_contracts(paths, level, narrow=narrow)
     if event == "pull_request" and level == "smoke":
         from ci_tiers import node_groups
         from m3_groups import SUITES
@@ -252,19 +261,6 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
                               {"legacy_tier": tier, "evidence_policy": evidence_policy}).to_dict()
     result["gate_scope"] = gate_scope
     result["qualification_reasons"] = risks
-    return result
-
-
-def enrich_legacy_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
-    """Attach the semantic object to a legacy plan without changing old fields."""
-    result = dict(legacy)
-    semantic = build_semantic_plan(legacy)
-    result["semantic_plan"] = semantic
-    for key in ("change_scope", "delivery_intent", "verification_level", "execution_mode", "selected_contracts",
-                "selected_targets", "selected_workloads", "artifacts", "pending_requirements", "gate_scope"):
-        source_key = {"selected_contracts": "contracts", "selected_targets": "targets", "selected_workloads": "workloads"}.get(key, key)
-        value = semantic[source_key]
-        result[key] = [item["id"] for item in value] if key == "selected_contracts" else value
     return result
 
 

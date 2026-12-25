@@ -25,6 +25,15 @@ PROFILES = ('network', 'combined')
 HOSTS = {'Linux': 'linux-x64', 'Windows': 'win-x64'}
 SUITES = ('m4_socket_test', 'm4_client_test', 'm4_ws_test', 'm43_trust_test',
           'm4_abort_trust_test', 'm43_echo')
+PROFILE_LOCKS = ('qaplet.lock.json', 'm4-tls-candidate.lock.json', 'installer-deps.lock.json')
+ISOLATION = 'scripts/m44/isolation/'
+WINDOWS_TRIAL = 'scripts/m44/windows.ps1'
+TLS_TEST = 'scripts/m4_tls_test.py'
+# Track concrete profile inputs, including suites with historical filenames.
+PROFILE_INPUTS = {WINDOWS_TRIAL, TLS_TEST, 'scripts/m4_provider.py', 'scripts/m4_application_test.py',
+                  'tests/contracts/test_m41_ws.py',
+                  *('scripts/' + suite + '.py' for suite in SUITES),
+                  *('toolchains/' + name for name in PROFILE_LOCKS)}
 LOADER = [] if os.name == 'nt' else ['/bin/bash']
 
 
@@ -48,8 +57,7 @@ def identity():
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     require(commit == os.environ['GITHUB_SHA'], 'Unexpected checkout')
     return dict(commit=commit, run=os.environ['GITHUB_RUN_ID'], attempt=os.environ['GITHUB_RUN_ATTEMPT'],
-                locks={name: sha(ROOT / 'toolchains' / name) for name in (
-                    'qaplet.lock.json', 'm4-tls-candidate.lock.json', 'installer-deps.lock.json')})
+                locks={name: sha(ROOT / 'toolchains' / name) for name in PROFILE_LOCKS})
 
 
 def run(*args, cwd=ROOT, timeout=150):
@@ -119,7 +127,7 @@ def build(*, shared=None):
     sdk = ROOT / 'out/m3-ci/supply/sdk/artifacts/sdk'
     require(json.loads((sdk / 'manifest.json').read_bytes())['source_commit'] == identity()['commit'],
             'Isolation SDK checkout mismatch')
-    run('bash', 'scripts/m44/isolation/build.sh', cache, sdk, scratch / 'owners')
+    run('bash', ISOLATION + 'build.sh', cache, sdk, scratch / 'owners')
     shutil.copy(scratch / 'owners/isolation.com', KIT)
     for profile in PROFILES:
         work = scratch / profile
@@ -197,13 +205,13 @@ def operations(folder):
         yield name, [*LOADER, tool, 'run', '--compat=node', 'tests/fixtures/' + name + '.mjs']
     for probe in PROBES:
         yield probe, [*LOADER, folder / 'probes' / ('test-' + probe + '.com')]
-    yield 'tls', [sys.executable, 'scripts/m4_tls_test.py', folder / 'tls-client.com']
+    yield 'tls', [sys.executable, TLS_TEST, folder / 'tls-client.com']
     for suite in SUITES:
         yield suite, [sys.executable, 'scripts/' + suite + '.py', tool]
     for name in ('fs', 'archive'):
         yield 'installer/' + name, [*LOADER, tool, 'run', '--compat=node',
                                     'tests/fixtures/network/profile-' + name + '.mjs']
-    yield 'isolation', [sys.executable, 'scripts/m44/isolation/run.py', folder, KIT / 'isolation.com']
+    yield 'isolation', [sys.executable, ISOLATION + 'run.py', folder, KIT / 'isolation.com']
 
 
 EXACT = {
@@ -287,7 +295,7 @@ def check_receipt(host, digest, data, *, differential=None, trial=None):
 
 
 def windows_trial(evidence):
-    cmd = ['pwsh', '-NoProfile', '-File', 'scripts/m44/windows.ps1', '-Evidence', evidence]
+    cmd = ['pwsh', '-NoProfile', '-File', WINDOWS_TRIAL, '-Evidence', evidence]
     env = dict(os.environ, NETWORK_TRIAL_ID=uuid.uuid4().hex)
 
     def cleanup():
@@ -351,13 +359,21 @@ def check_windows(data, digest):
     require({k: v for k, v in data.items() if k != 'trials'} ==
             dict(commit=current['commit'], run=current['run'], attempt=current['attempt'], manifest=digest),
             'Windows trial identity')
-    data = data['trials']
+    folder = KIT / 'combined'
+    check_trial_records(data['trials'], folder / 'qaplet-one.com')
+    for name, result in data['trials']['loopback-only']['examples'].items():
+        for kind, suffix in [('qjb', '.qjb'), ('ape', '.com')]:
+            require(result[kind + '_sha256'] == sha(folder / (name + suffix)), 'Windows rebuild mismatch')
+
+
+def check_trial_records(data, cli):
+    require(set(data) == {'outbound-any', 'loopback-only'}, 'Missing Windows trial')
+    cli_sha = sha(cli) if isinstance(cli, Path) else cli
+    require(re.fullmatch('[a-f0-9]{64}', cli_sha), 'Invalid trial CLI digest')
     outside = ['0.0.0.0-126.255.255.255', '128.0.0.0-255.255.255.255',
                '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff']
-    require(set(data) == {'outbound-any', 'loopback-only'}, 'Missing Windows trial')
-    tool = KIT / 'combined/qaplet-one.com'
     for mode, row in data.items():
-        require(row['version'] == VERSION and row['cli_sha256'] == sha(tool), 'Wrong trial CLI')
+        require(row['version'] == VERSION and row['cli_sha256'] == cli_sha, 'Wrong trial CLI')
         offline = mode == 'outbound-any'
         expected = {'offline': ['offline ok']} if offline else APPS
         require(set(row['rules']) == {'cli', *expected} and set(row['examples']) == set(expected),
@@ -365,18 +381,16 @@ def check_windows(data, digest):
         folder = PureWindowsPath(row['rules']['cli']['program']).parent
         require(folder.is_absolute() and folder.name.lower() == mode, 'Wrong trial folder')
         for key, rule in row['rules'].items():
-            name = tool.name if key == 'cli' else key + '.com'
+            name = 'qaplet-one.com' if key == 'cli' else key + '.com'
             require(PureWindowsPath(rule['program']) == folder / name and rule['enabled'] is True
                     and rule['direction'] == 'Outbound' and rule['action'] == 'Block' and rule['profile'] == 'Any'
                     and sorted(rule['remote_address']) == sorted(['Any'] if offline else outside),
                     'Firewall evidence mismatch for ' + key)
         for name, output in expected.items():
             result = row['examples'][name]
-            for kind, suffix in [('qjb', '.qjb'), ('ape', '.com')]:
-                digest = result[kind + '_sha256']
+            for kind in ('qjb', 'ape'):
                 require(result[kind + '_output'] == output, 'Windows execution mismatch')
-                require(re.fullmatch('[a-f0-9]{64}', digest) and
-                        (offline or digest == sha(tool.parent / (name + suffix))), 'Windows rebuild mismatch')
+                require(re.fullmatch('[a-f0-9]{64}', result[kind + '_sha256']), 'Windows rebuild mismatch')
 
 
 def verify():

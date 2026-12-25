@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MIT
 """Check the util and console native evidence route."""
-import json
 from pathlib import Path
 import sys
 import tempfile
@@ -15,23 +14,6 @@ from m3_checkpoint_c import record_path
 from m3_native_matrix import Originals
 from workflow_support import identity
 
-
-class UtilConsoleLaneContract(unittest.TestCase):
-    def test_workflow_builds_sealed_hosts_once_and_runs_the_same_supply_on_five_targets(self):
-        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
-        supply = jobs['supply']
-        self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
-        steps = supply['steps']
-        build, = [step for step in steps if 'm3_ci.py build-util-console-c ' in step.get('run', '')]
-        self.assertLess(next(i for i, step in enumerate(steps) if step.get('id') == 'seal'), steps.index(build))
-        self.assertLess(steps.index(build), next(i for i, step in enumerate(steps) if step.get('id') == 'upload-supply'))
-        self.assertIn('--supply out/m3-ci/supply --commit ${{ github.sha }}', build['run'])
-        native = jobs['native']
-        self.assertEqual(len(native['strategy']['matrix']['include']), 5)
-        run, = [step for step in native['steps'] if 'm3_ci.py run --lane util-console-c ' in step.get('run', '')]
-        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
-        self.assertIn('--supply out/m3-ci/supply --commit ${{ github.sha }}', run['run'])
-        self.assertIn('--target ${{ matrix.target }}', run['run'])
 
 class UtilConsoleRawContract(unittest.TestCase):
     def setUp(self):

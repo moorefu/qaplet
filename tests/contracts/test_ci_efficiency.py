@@ -53,7 +53,7 @@ class EfficiencyContract(unittest.TestCase):
                 self.assertEqual(value["pending_required"], ["full-qualification"])
                 self.assertEqual(value["tier"], "fast")
                 self.assertEqual(len(value["native_matrix"]["include"]), 5)
-        forced = self.plan(["toolchains/qaplet.lock.json"], "workflow_dispatch", inputs={"tier": "fast"})
+        forced = self.plan(["toolchains/qaplet.lock.json"], "workflow_dispatch", inputs={"tier": "cross"})
         self.assertEqual(forced["tier"], "full")
 
     def test_actual_private_paths_and_unknown_service_names_preserve_dependency_boundaries(self):
@@ -163,14 +163,14 @@ class RequiredGateContract(unittest.TestCase):
     def test_legacy_build_gate_rejects_selected_job_failure_skips_and_planner_failure(self):
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
-            for mode in ("fast-pass", "fast-fail", "fast-skip", "plan-fail", "docs", "cross-missing", "cross-pass",
+            for mode in ("plan-fail", "cross-missing", "cross-pass",
                          "full-offline-fail", "full-guest-fail", "full-pass", "full-native-pass"):
                 with self.subTest(mode=mode):
-                    results = {name: {"result": "skipped"} for name in ("fast", "portable-build", "native-startup", "page-plan",
+                    results = {name: {"result": "skipped"} for name in ("portable-build", "native-startup", "page-plan",
                         "arm64-page-gaps", "startup-matrix", "full-core", "offline-rebuild", "svc-scm", "svc-job", "foundation")}
                     event, changed, output = work / "event.json", work / "paths.json", work / "outputs"
                     event.write_text("{}", encoding="utf-8")
-                    source = "docs/INDEX.md" if mode == "docs" else "src/cli.c"
+                    source = "src/cli.c"
                     if mode.startswith("full-"):
                         source = "include/qaplet.h"
                     changed.write_text(json.dumps([source]), encoding="utf-8")
@@ -188,13 +188,9 @@ class RequiredGateContract(unittest.TestCase):
                     if outputs["m3_mode"] == "none":
                         results["m3"] = {"result": "skipped"}
                     results["tier-plan"] = {"result": "success", "outputs": outputs}
-                    results["fast"]["result"] = "success"
-                    if mode == "fast-fail": results["fast"]["result"] = "failure"
-                    if mode == "fast-skip": results["fast"]["result"] = "skipped"
                     if mode == "plan-fail": results["tier-plan"]["result"] = "failure"
-                    if mode == "docs": outputs["run_fast"] = "false"
                     if mode.startswith(("cross-", "full-")):
-                        outputs.update(run_fast="false", run_cross="true")
+                        outputs.update(run_cross="true")
                         results["portable-build"]["result"] = "success"
                     if mode.startswith("cross-"):
                         for name in ("foundation", "svc-job", "svc-scm"):
@@ -213,7 +209,7 @@ class RequiredGateContract(unittest.TestCase):
                     path.write_text(json.dumps(results), encoding="utf-8")
                     result = subprocess.run([sys.executable, str(ROOT / "scripts/ci_tiers.py"), "gate",
                         *context, "--needs-json", str(path), "--report", str(work / (mode + "-report.json"))], capture_output=True, text=True, timeout=20)
-                    self.assertEqual(result.returncode, 0 if mode in ("fast-pass", "docs", "cross-pass", "full-pass", "full-native-pass") else 1, result.stdout + result.stderr)
+                    self.assertEqual(result.returncode, 0 if mode in ("cross-pass", "full-pass", "full-native-pass") else 1, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

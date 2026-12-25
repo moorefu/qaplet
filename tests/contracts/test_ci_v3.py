@@ -63,22 +63,27 @@ class Policy(unittest.TestCase):
                                 (["tests/contracts/test_foundation.py"], ["foundation"])):
             result = self.select(*paths)
             self.assertEqual(tiers.support_jobs(result), selected)
-        jobs = {name: {"result": "skipped"} for name in (
-            "fast", "portable-build", "native-startup", "page-plan", "arm64-page-gaps", "startup-matrix",
+
+        result = self.select(manual="full")
+        jobs = {name: {"result": "success"} for name in (
+            "portable-build", "native-startup", "page-plan", "arm64-page-gaps", "startup-matrix",
             "full-core", "offline-rebuild", "m3", *tiers.SUPPORT_JOBS)}
         jobs["tier-plan"] = {"result": "success", "outputs": {k: tiers.output_value(result[k]) for k in tiers.TIER_OUTPUTS}}
-        for outcome in ("skipped", "cancelled", "failure", "success"):
-            jobs["foundation"]["result"] = outcome
+        jobs["page-plan"]["outputs"] = {"needs_guest": "true"}
+        jobs["m3"]["outputs"] = {"plan_id": result["plan_id"]}
+
+        def gate():
             self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
-            if outcome == "success":
-                self.assertEqual(tiers.required_gate(self.args)["support_jobs"], selected)
-            else:
-                with self.assertRaisesRegex(ValueError, "foundation"):
-                    tiers.required_gate(self.args)
+            return tiers.required_gate(self.args)
+
+        self.assertCountEqual(gate()["support_jobs"], tiers.SUPPORT_JOBS)
+        for name in jobs:
+            for status in ("skipped", "cancelled", "failure"):
+                with self.subTest(job=name, status=status), patch.dict(jobs[name], result=status), self.assertRaises(ValueError):
+                    gate()
         del jobs["foundation"]
-        self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Complete"):
-            tiers.required_gate(self.args)
+            gate()
 
     def test_impact_closure(self):
         for profile, paths in (
@@ -127,51 +132,14 @@ class Policy(unittest.TestCase):
                         tiers.plan(self.args, allow_replay=True)
 
     def test_full_is_never_reinterpreted(self):
-        for name, profile, counts in (("fast", "fast", (3, 3)), ("integration", "integration", (5, 6)),
-                                      ("development-full", "full", (10, 12)), ("full", "qualification", (1000, 100)),
-                                      ("functional-full", "qualification", (1000, 100)),
-                                      ("qualification", "qualification", (1000, 100))):
+        for name in ("full", "functional-full", "qualification"):
             value = self.select(manual=name)
-            self.assertEqual(value["validation_profile"], profile)
-            self.assertEqual(value["samples"], dict(zip(("lifecycle", "mixed"), counts)))
-            self.assertEqual(value["run_full"], profile == "qualification")
-        with self.assertRaises(ValueError):
-            self.select(manual="almost-full")
+            self.assertEqual(value["validation_profile"], "qualification")
+            self.assertEqual(value["samples"], {"lifecycle": 1000, "mixed": 100})
+            self.assertTrue(value["run_full"])
+        for name in ("almost-full", "fast", "integration", "development-full"):
+            with self.assertRaises(ValueError):
+                self.select(manual=name)
         with self.assertRaises(ValueError):
             ci_profiles.workloads("legacy")
-        self.assertTrue(self.select("src/loop.c", manual="development-full")["run_full"])
-
-    def test_development_full_still_requires_selected_guest_and_all_platforms(self):
-        result = self.select("src/node_stream.js", "src/node_events.js")
-        jobs = {name: {"result": "success"} for name in
-                ("tier-plan", "m3", "portable-build", "native-startup", "page-plan", "arm64-page-gaps", "startup-matrix")}
-        jobs.update({name: {"result": "skipped"} for name in ("fast", "full-core", "offline-rebuild", *tiers.SUPPORT_JOBS)})
-        jobs["tier-plan"]["outputs"] = {k: tiers.output_value(result[k]) for k in tiers.TIER_OUTPUTS}
-        jobs["m3"]["outputs"] = {"plan_id": result["plan_id"]}
-        jobs["page-plan"]["outputs"] = {"needs_guest": "true"}
-
-        jobs["arm64-page-gaps"]["outputs"] = {"sdk_plan_id": result["plan_id"]}
-
-        def gate():
-            self.args.needs_json.write_text(json.dumps(jobs), encoding="utf-8")
-            return tiers.required_gate(self.args)
-
-        actual = gate()
-        self.assertEqual(actual["qualification"], "deferred")
-        self.assertFalse(actual["release_ready"])
-        for name in ("arm64-page-gaps", "native-startup", "m3", "startup-matrix"):
-            for status in ("failed", "cancelled", "skipped"):
-                jobs[name]["result"] = status
-                with self.assertRaises(ValueError):
-                    gate()
-            jobs[name]["result"] = "success"
-        jobs["page-plan"]["outputs"]["needs_guest"] = "false"
-        with self.assertRaisesRegex(ValueError, "64 KiB"):
-            gate()
-        jobs["page-plan"]["outputs"]["needs_guest"] = "true"
-        jobs["arm64-page-gaps"]["outputs"]["sdk_plan_id"] = "a different plan"
-        with self.assertRaisesRegex(ValueError, "64 KiB"):
-            gate()
-        jobs["tier-plan"]["outputs"]["validation_profile"] = "qualification"
-        with self.assertRaises(ValueError):
-            gate()
+        self.assertTrue(self.select("src/loop.c", manual="cross")["run_full"])

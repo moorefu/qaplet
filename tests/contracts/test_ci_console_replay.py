@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-import ci_targeted
+import m3_ci
 import sdk_cli
 from workflow_support import identity
 
@@ -41,7 +41,7 @@ class ConsoleReplay(unittest.TestCase):
 
             conpty = self.terminal("windows-cli-" + mode, fixture)
             cwd = Path(conpty["cwd"])
-            bridge = ci_targeted.matrix.ROOT / "scripts/m3_tty_console_bridge.py"
+            bridge = m3_ci.ROOT / "scripts/m3_tty_console_bridge.py"
             gate = ["--input-gate"] if mode in ("menu", "destroy") else []
             state = dict(child, before_raw_after=[[503, 15, 15, 437, 1252], [504, 7, 7, 65001, 65001] if gate else None, [503, 15, 15, 437, 1252]])
             (cwd / "console-modes.json").write_bytes(json.dumps(state).encode())
@@ -81,7 +81,7 @@ class ConsoleReplay(unittest.TestCase):
                                     expected=dict(streams, exit_code=code, stderr_contains=False)))
 
     def replay(self):
-        ci_targeted.check_console(self.records, self.output, self.cli)
+        m3_ci.check_console(self.records, self.output, self.cli)
 
     def test_complete_catalog_including_expected_nonzero_exit(self):
         self.replay()

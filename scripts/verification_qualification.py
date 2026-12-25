@@ -3,13 +3,13 @@
 """Join independent Guest, disconnected rebuild and Windows originals to the event plan."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 
 from ci_full import require
-from verification_lineage import _sha256
-from workflow_support import read_json, write_json
+from workflow_support import parse_evidence_json, read_json, write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -84,13 +84,17 @@ def check_pages(plan, root, jobs):
 
 
 def check_guest(plan, root, jobs):
+    raw = (root / "guest.json").read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == jobs["guest-readback"]["outputs"]["digest"], "Guest digest differs")
+    check_guest_records(plan, parse_evidence_json(raw), jobs["producer"]["outputs"]["manifest"])
+
+
+def check_guest_records(plan, report, manifest):
     from ci_m3_replay import GUEST_SCOPES, SUPPLY_ROLES
     source = plan["source"]
-    path = root / "guest.json"
-    report = read_json(path)
-    require(_sha256(path) == jobs["guest-readback"]["outputs"]["digest"] and report["status"] == "pass"
+    require(report["status"] == "pass"
             and report["scope"] == "qualification" and report["plan_id"] == plan["plan_id"]
-            and report["producer_manifest"] == jobs["producer"]["outputs"]["manifest"]
+            and report["producer_manifest"] == manifest
             and report["workloads"] == plan["workloads"] and report["origin"] == source
             and report["page_size"] == 65536 and report["target"] == "linux-arm64"
             and report["product"]["source"] == source["commit"], "Guest origin differs")
@@ -115,6 +119,10 @@ def check_windows(plan, root, jobs):
         differential = read_json(root / "results" / host / "_executions/network_loopback.json")
         ci_network.check_receipt(host, digest, read_json(root / folder / "receipt.json"),
                                  differential=differential, trial=root / "windows/offline.json")
+    check_windows_diagnostics(root)
+
+
+def check_windows_diagnostics(root):
     expected = read_json(root / "results/linux-x64/linux-x64-sdk_cli_consumer.json")
     for key in ("run", "m3-windows-diagnostics"):
         report = read_json(root / f"windows/{key}.json")
@@ -133,14 +141,22 @@ def check_core(plan, root, jobs):
         ci = producer["ci"]
         require((ci["run_id"], ci["run_attempt"], ci["commit"]) ==
                 tuple(plan["source"][key] for key in ("run_id", "attempt", "commit")), "Wrong Core origin")
+    return data
+
+
+def supplements():
+    from verification_catalog import load_policies
+    policies = load_policies()
+    rows = policies["qualification_readbacks"]
+    readers = {fn.__name__: fn for fn in (check_core, check_pages, check_guest, check_windows)}
+    require(len(rows) == len(readers) and {item["reader"] for item in rows.values()} == set(readers)
+            and all(item["jobs"] and item["target"] in policies["qualification_targets"] for item in rows.values()),
+            "Incomplete qualification readback catalog")
+    return [(cid, item["target"], item["jobs"], readers[item["reader"]]) for cid, item in rows.items()]
 
 
 def readback(plan, root, jobs):
-    for cid, target, prerequisites, verify in (
-            ("qualification.offline_rebuild", "linux-x64", ("offline-rebuild",), check_core),
-            ("qualification.page_coverage", "linux-arm64", ("arm-startup", "page-gaps"), check_pages),
-            ("qualification.guest", "linux-arm64", ("guest", "guest-readback"), check_guest),
-            ("qualification.windows_trial", "win-x64", ("windows-trial",), check_windows)):
+    for cid, target, prerequisites, verify in supplements():
         try:
             for job in prerequisites:
                 require(jobs[job]["result"] == "success", job + " did not pass")

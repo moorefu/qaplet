@@ -272,8 +272,12 @@ def mutation_test(family, name):
     return test
 
 
-@unittest.skipUnless(os.environ.get("QAPLET_M1_INPUTS"), "Explicit actual complete M1 closure required")
-class ActualM1Evidence(unittest.TestCase):
+class SuppliedSDKClosure(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not os.environ.get("QAPLET_M1_INPUTS"):
+            raise RuntimeError("QAPLET_M1_INPUTS must select a complete SDK closure")
+
     def test_failed_loose_m0_evidence_cannot_replace_a_consumed_raw_log(self):
         original = json.loads(Path(os.environ["QAPLET_M1_INPUTS"]).read_text(encoding="utf-8"))
         selected = json.loads(selected_path(original, original["m0_manifest"]).read_text(encoding="utf-8"))
@@ -335,7 +339,7 @@ class ActualM1Evidence(unittest.TestCase):
             clone = root / "checkout"
             names = subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "-z"]).decode().split("\x00")
             names += [str(path.relative_to(ROOT)) for path in (ROOT / "scripts").glob("*.py")]
-            names += ["tests/contracts/test_m1_evidence.py"]
+            names += ["tests/contracts/evidence_sdk_closure.py"]
             for name in set(filter(None, names)):
                 source, destination = ROOT / name, clone / name
                 if source.is_file():
@@ -349,8 +353,8 @@ class ActualM1Evidence(unittest.TestCase):
                                ("error", "raise RuntimeError('required fixture error')"),
                                ("interrupt", "raise KeyboardInterrupt()"), ("empty", "pass")):
                 with self.subTest(name=name):
-                    (clone / "tests/contracts/test_m1_evidence.py").write_text("import unittest\nclass Required(unittest.TestCase):\n def test_required(self):\n  " + body + "\n", encoding="utf-8")
-                    modules = 'M1_MODULES = ()' if name == "empty" else 'M1_MODULES = ("test_m1_evidence",)'
+                    (clone / "tests/contracts/evidence_sdk_closure.py").write_text("import unittest\nclass Required(unittest.TestCase):\n def test_required(self):\n  " + body + "\n", encoding="utf-8")
+                    modules = 'M1_MODULES = ()' if name == "empty" else 'M1_MODULES = ("evidence_sdk_closure",)'
                     runner.write_text(re.sub(r'^M1_MODULES = .*$', modules, original, flags=re.MULTILINE), encoding="utf-8")
                     report = root / ("runner-" + name + ".json")
                     process = subprocess.run([sys.executable, str(runner), "--config", str(config), "--report", str(report)],
@@ -492,7 +496,7 @@ for family, names in (("native", NATIVE_MUTATIONS), ("sdk", SDK_MUTATIONS), ("gu
     if family == "guest" and os.environ.get("QAPLET_M1_INPUTS") and json.loads(Path(os.environ["QAPLET_M1_INPUTS"]).read_text(encoding="utf-8"))["sdk_guest"] is None:
         continue  # No guest branch is selected when the actual native kernel is 64K.
     for name in names:
-        setattr(ActualM1Evidence, "test_" + family + "_" + name, mutation_test(family, name))
+        setattr(SuppliedSDKClosure, "test_" + family + "_" + name, mutation_test(family, name))
 
 
 if __name__ == "__main__":

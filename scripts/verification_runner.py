@@ -22,19 +22,13 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any, Mapping
 
+from verification_lineage import ProducerManifest, _sha256
+from workflow_support import parse_evidence_json
 from verification_catalog import load_contracts, load_targets
 from verification_model import EvidenceReceipt, SCHEMA_VERSION
 
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _file_identity(path: Path | None) -> dict[str, Any] | None:
@@ -50,26 +44,6 @@ def _file_identity(path: Path | None) -> dict[str, Any] | None:
         digest = hashlib.sha256(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         return {"path": str(path), "sha256": digest, "file_count": len(entries), "directory": True}
     return {"path": str(path), "sha256": _sha256(path), "size_bytes": path.stat().st_size}
-
-
-def _manifest_lineage(manifest: str) -> dict[str, Any]:
-    if not manifest:
-        return {}
-    path = Path(manifest)
-    lineage: dict[str, Any] = {"manifest_path": str(path)}
-    if not path.is_file():
-        return lineage
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return lineage
-    for key in ("manifest_sha256", "source_commit", "source_tree", "plan_id", "artifact_kind", "origin"):
-        if key in value:
-            lineage[key] = value[key]
-    identity = _file_identity(path)
-    if identity:
-        lineage["manifest_file"] = identity
-    return lineage
 
 
 def _canonical_identity(identity: Mapping[str, Any], root: Path | None) -> dict[str, Any]:
@@ -196,31 +170,22 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
         if contract_id == "sdk.public_abi" and not context.get("full_native") and (target != "linux-x64" or
                                              context.get("workload_id") == "feedback_short"):
             command.append("--native-smoke")
-        if script in {"scripts/sdk.py", "scripts/m2_process.py", "scripts/m2_stdio.py"}:
+        if script == "scripts/sdk.py" or contract_id in {"process.child_lifecycle", "host.stdio_borrowing"}:
             command += ["--output-dir", str(output_dir)]
 
     required = list(dict.fromkeys(p for p in (build_report, artifact, artifact_dir, loader_dir, *extra, manifest_path) if p))
-    inputs = [item for path in required if (item := _file_identity(path))]
+    lineage = context.get("lineage", {})
+    inputs = [item for path in required
+              if (item := lineage.get("manifest_file") if path == manifest_path else _file_identity(path))]
     canonical_inputs = [_canonical_identity(item, supply) for item in inputs]
     input_digest = input_digest_for(contract_id, target, config, canonical_inputs)
     return command, report, required, {
-        "input_digest": input_digest, "inputs": inputs, "canonical_inputs": canonical_inputs,
-        "manifest": _manifest_lineage(producer_manifest),
+        "input_digest": input_digest, "canonical_inputs": canonical_inputs,
+        "manifest": lineage,
     }
 
 
-def replay_statuses(raw, client):
-    from verification_public_c import replay_statuses as replay
-    return replay(raw, client)
-
-
-def _report_status(path: Path, returncode: int, contract_id: str = "") -> tuple[str, str, dict[str, str]]:
-    if not path.is_file():
-        return "fail", "executor did not produce a report", {}
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        return "fail", "executor report is not valid JSON: " + str(error), {}
+def report_status(value, returncode, contract_id):
     if not isinstance(value, dict):
         return "fail", "executor report is not an object", {}
     raw = str(value.get("status", "not_run"))
@@ -232,7 +197,7 @@ def _report_status(path: Path, returncode: int, contract_id: str = "") -> tuple[
     else:
         status = "fail"
     if contract_id and ("replay" in value or (status == "pass" and not matrix)):
-        from verification_public_c import DRIVERS
+        from verification_public_c import DRIVERS, replay_statuses
         if contract_id in DRIVERS:
             if not value.get("replay"):
                 return "fail", "missing public replay", {}
@@ -246,6 +211,8 @@ def _report_status(path: Path, returncode: int, contract_id: str = "") -> tuple[
                 return "fail", str(value.get("reason", raw)), cases
             return "pass", "all public C cases replayed", cases
     raw_cases = value.get("cases", [])
+    if not isinstance(raw_cases, (list, Mapping)):
+        return "fail", "invalid raw cases", {}
     if isinstance(raw_cases, Mapping):
         cases = {str(key): str(item) for key, item in raw_cases.items()}
     else:
@@ -272,12 +239,12 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
     if missing:
         return "blocked", "required producer input is missing: " + ", ".join(missing), tuple(command), metadata["input_digest"], metadata["manifest"], {}
     public_c = contract.compatibility["script"] == "scripts/verification_public_c.py"
-    if "run_id" in metadata["manifest"].get("origin", {}) or public_c or "network_profile" in contract.inputs:
-        from verification_lineage import verify_manifest_inputs
+    if producer_manifest or public_c or "network_profile" in contract.inputs:
         try:
-            verify_manifest_inputs(Path(producer_manifest), metadata["canonical_inputs"], context["source_commit"],
-                                   context["plan_id"])
-        except (KeyError, OSError, ValueError, TypeError) as error:
+            if not context.get("producer"):
+                raise ValueError(context.get("manifest_error", "missing producer manifest"))
+            context["producer"].verify_inputs(metadata["canonical_inputs"])
+        except (KeyError, ValueError, TypeError) as error:
             return "fail", str(error), tuple(command), metadata["input_digest"], metadata["manifest"], {}
     report.parent.mkdir(parents=True, exist_ok=True)
     if "public_c" in contract.capabilities:
@@ -287,13 +254,16 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
         completed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=False)
     except OSError as error:
         return "blocked", "executor could not start: " + str(error), tuple(command), metadata["input_digest"], metadata["manifest"], {}
-    status, reason, cases = _report_status(report, completed.returncode, contract_id)
-    lineage = dict(metadata["manifest"])
-    lineage["consumed_inputs"] = metadata["canonical_inputs"]
-    if report.is_file():
+    lineage = dict(metadata["manifest"], consumed_inputs=metadata["canonical_inputs"])
+    try:
+        raw = report.read_bytes()
         if context.get("full_native") and contract_id in ("runtime.startup", "host.native_io"):
-            shutil.copyfile(report, results_dir / "_executions" / (contract_id.replace(".", "_") + ".json"))
-        lineage["raw_report"] = _canonical_identity(_file_identity(report), results_dir)
+            (results_dir / "_executions" / (contract_id.replace(".", "_") + ".json")).write_bytes(raw)
+        lineage["raw_report"] = dict(path=report.relative_to(results_dir).as_posix(),
+                                     sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw))
+        status, reason, cases = report_status(parse_evidence_json(raw), completed.returncode, contract_id)
+    except (OSError, ValueError, TypeError) as error:
+        status, reason, cases = "fail", "executor report missing or invalid: " + str(error), {}
     if public_c and not cases and status == "pass":
         status, reason = "fail", "public C executor supplied no replay"
     if metadata["manifest"].get("origin", {}).get("run_id"):
@@ -332,13 +302,18 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
             raise ValueError("unknown contract: " + cid)
 
     selections = {item["id"]: item for item in plan["contracts"]}
+    if producer_manifest:
+        try:
+            producer = ProducerManifest(Path(producer_manifest), context["source_commit"], plan["plan_id"])
+            context.update(producer=producer, lineage=producer.lineage)
+        except (KeyError, OSError, ValueError, TypeError) as error:
+            context.update(manifest_error=str(error), lineage={"manifest_path": producer_manifest})
 
     def execute_one(contract_id):
         contract = contracts[contract_id]
         from verification_plan import selected_target
         command: tuple[str, ...] = ()
         input_digest = ""
-        lineage = _manifest_lineage(producer_manifest)
         cases: dict[str, str] = {}
         if not selected_target(plan, contract, target):
             status, conclusion = "not_applicable", "contract not applicable to target"
@@ -352,6 +327,8 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
             status, conclusion, command, input_digest, lineage, cases = _execute(
                 contract_id, contract, target, producer_manifest, results_dir,
                 dict(context, suite_groups=selections[contract_id].get("suite_groups", ())))
+        if not command:
+            lineage = context.get("lineage", {})
         host = {"os": platform.system(), "arch": platform.machine(), "target": target}
         try:
             expected_os, expected_arch = _expected_host(target)

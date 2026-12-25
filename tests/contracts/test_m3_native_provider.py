@@ -619,7 +619,7 @@ class NativeProviderSelection(unittest.TestCase):
               patch.object(zipfile.ZipFile, "open", counted),
               patch.object(ci_m3_replay.provider, "freeze_source"),
               patch.object(ci_m3_replay, "guest_support"),
-              patch("m3_ci_guest.execute") as execute):
+              patch("qualification_guest.execute") as execute):
             ci_m3_replay.run_guests(output, self.manifest, self.selection)
             execute.assert_called_once()
         expected = []

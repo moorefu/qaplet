@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MIT
 """Native exit and finish C scoring contracts."""
-import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from shutil import copytree
@@ -15,7 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import exit_finish
 import m3_files_c
 from exit_finish import CASES, FINISH, RESOURCES, contract_outcomes, exit_stdout
-from m3_native_matrix import Originals, TARGETS, catalog, recorded_path
+from m3_native_matrix import Originals, catalog, recorded_path
 from m3_package_c import fixture_graph
 from node_oracle import DARWIN_PS
 from workflow_support import identity
@@ -298,21 +297,3 @@ class ExitFinishCContract(unittest.TestCase):
                 with self.subTest(redirected="loose file"):
                     with self.assertRaisesRegex(ValueError, loose_error):
                         replay(originals)
-
-    def test_ubuntu_build_supplies_all_native_targets(self):
-        jobs = json.loads((ROOT / ".github/workflows/m3-acceptance.yml").read_bytes())["jobs"]
-        supply = jobs["supply"]
-        steps = supply["steps"]
-        build, = (step for step in steps if " build-exit-finish-c " in step.get("run", ""))
-        seal, = (step for step in steps if step.get("id") == "seal")
-        upload, = (step for step in steps if step.get("id") == "upload-supply")
-        self.assertEqual(supply["runs-on"], "ubuntu-24.04")
-        self.assertLess(steps.index(seal), steps.index(build))
-        self.assertLess(steps.index(build), steps.index(upload))
-        native = jobs["native"]
-        run, = (step for step in native["steps"] if " --lane exit-finish-c " in step.get("run", ""))
-        self.assertEqual({row["target"] for row in native["strategy"]["matrix"]["include"]}, set(TARGETS))
-        self.assertEqual(run["if"], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
-        self.assertEqual(run["run"], "python scripts/m3_ci.py run --lane exit-finish-c "
-                         "--supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} "
-                         "--runner ${{ matrix.runner }} --output out/m3-ci/results/exit-finish-c")

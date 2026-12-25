@@ -354,7 +354,8 @@ def check_sdk_commands(step, producer, root, work, tools, output):
     host = []
     for _, delivered, obj, label in sdk.HOST_UNITS:
         if obj is not None:
-            step(label, work, cc, "-Os", "-D_GNU_SOURCE", include, "-c", public / delivered, "-o", work / obj)
+            step(label, work, cc, "-Os", "-D_GNU_SOURCE", include, f"-ffile-prefix-map={public}=sdk",
+                 "-c", public / delivered, "-o", work / obj)
             host.append(work / obj)
     helpers = producer["portable_helpers"]
     for name, subdir in PRODUCTS.items():

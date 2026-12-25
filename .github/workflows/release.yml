@@ -4,6 +4,8 @@
     "workflow_dispatch": {
       "inputs": {
         "qualification_run_id": {"description": "Completed qualification run containing the evidence bundle", "required": true, "type": "string"},
+        "attempt": {"description": "Exact successful qualification attempt", "required": true, "type": "string"},
+        "rehearse": {"description": "Rehearse without release admission", "required": true, "type": "boolean", "default": true},
         "source_commit": {"description": "Exact source commit proven by the qualification gate", "required": true, "type": "string"},
         "version": {"description": "Candidate version", "required": true, "type": "string"}
       }
@@ -16,18 +18,10 @@
       "steps": [
         {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "ref": "${{ inputs.source_commit }}"}},
         {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
-        {"uses": "actions/download-artifact@v8", "with": {"run-id": "${{ inputs.qualification_run_id }}", "github-token": "${{ github.token }}", "pattern": "evidence-bundle-*", "merge-multiple": true, "path": "out/verification"}},
-        {"name": "Require the qualification plan and gate", "run": "python -c \"import json, pathlib; p=json.loads(pathlib.Path('out/verification/plan.json').read_text()); g=json.loads(pathlib.Path('out/verification/gate.json').read_text()); assert p['source']['commit'] == '${{ inputs.source_commit }}'; assert g['status'] == 'pass'; assert p['verification_level'] == 'qualification'\""},
-        {"name": "Assemble deterministic candidate kit", "run": "python scripts/verification_release.py assemble --plan out/verification/plan.json --gate out/verification/gate.json --output out/verification/release_candidate --report out/verification/release_candidate/assembly.json"},
-        {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "release-candidate-${{ inputs.version }}-${{ inputs.source_commit }}", "path": "out/verification/release_candidate/", "if-no-files-found": "error", "retention-days": 30}}
-      ]
-    },
-    "candidate-gate": {
-      "needs": "candidate-assemble",
-      "runs-on": "ubuntu-24.04",
-      "steps": [
-        {"uses": "actions/download-artifact@v7", "with": {"name": "release-candidate-${{ inputs.version }}-${{ inputs.source_commit }}", "path": "out/verification/release_candidate"}},
-        {"name": "Verify candidate manifest identity", "run": "python -c \"import json, pathlib; m=json.loads(pathlib.Path('out/verification/release_candidate/manifest.json').read_text()); assert m['artifact_kind'] == 'release_candidate'; assert m['release_ready'] is True\""}
+        {"name": "Verify the provider archives and read back the rehearsal", "env": {"GITHUB_TOKEN": "${{ github.token }}", "SOURCE": "${{ inputs.source_commit }}", "RUN": "${{ inputs.qualification_run_id }}", "ATTEMPT": "${{ inputs.attempt }}", "VERSION": "${{ inputs.version }}"},
+         "run": "set -euo pipefail\n[[ \"$RUN\" =~ ^[0-9]+$ && \"$ATTEMPT\" =~ ^[0-9]+$ ]]\ngh api \"repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT\" > \"$RUNNER_TEMP/run.json\"\ngh api --paginate --slurp \"repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?per_page=100\" | jq '{total_count: .[0].total_count, artifacts: [.[].artifacts[]]}' > \"$RUNNER_TEMP/catalog.json\"\npython scripts/verification_release.py assemble --run \"$RUNNER_TEMP/run.json\" --catalog \"$RUNNER_TEMP/catalog.json\" ${{ inputs.rehearse && '--rehearse' || '' }} --commit \"$SOURCE\" --run-id \"$RUN\" --attempt \"$ATTEMPT\" --version \"$VERSION\" --output out/verification/inventory"},
+        {"id": "checksums", "name": "Recheck the assembled candidate", "working-directory": "out/verification/inventory", "run": "sha256sum --strict -c SHA256SUMS"},
+        {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "rehearsal-${{ inputs.version }}-${{ inputs.source_commit }}-${{ inputs.attempt }}", "path": "${{ steps.checksums.outcome == 'success' && 'out/verification/inventory/' || 'out/verification/inventory/assembly.json' }}", "if-no-files-found": "error", "retention-days": 30}}
       ]
     }
   }

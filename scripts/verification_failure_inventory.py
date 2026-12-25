@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+from collections import Counter
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -97,10 +99,7 @@ def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_r
             "fix": action,
             "verification_run": source_commit,
         })
-    counts: dict[str, int] = {}
-    for record in records:
-        key = str(record["final_classification"])
-        counts[key] = counts.get(key, 0) + 1
+    counts = Counter(row["final_classification"] for row in records)
     return {
         "schema_version": 1,
         "plan_id": plan.get("plan_id"),
@@ -115,6 +114,21 @@ def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_r
     }
 
 
+def write_summary(gate, summary):
+    print("## Verification scope", file=summary)
+    for scope in sorted(set(gate["active_scopes"]) | {row["gate_scope"] for row in gate["decisions"]}):
+        rows = [row for row in gate["decisions"] if row["gate_scope"] == scope]
+        failures = sum(row["gate_scope"] == scope for row in gate["failures"])
+        status = "not_selected" if not rows else "pass" if not failures else "fail"
+        if scope == "not_implemented" and failures:
+            status = scope
+        print(f"- {scope} — {status} ({failures} failures)", file=summary)
+    for key in ("required_failures", "optional_failures"):
+        for row in gate[key]:
+            print(f"- {key} — {row['target']} / {row['contract_id']} / {row['status']} "
+                  f"({row['classification']})", file=summary)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gate", type=Path, required=True)
@@ -126,7 +140,12 @@ def main() -> int:
     plan = _read(args.plan)
     if gate is None or plan is None or "failures" not in gate:
         raise SystemExit("gate and plan must be JSON objects")
+    if gate["plan_id"] != plan["plan_id"] or gate["source"] != plan["source"]:
+        raise SystemExit("gate and plan identities differ")
     result = build_inventory(gate, plan, args.evidence_root)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            write_summary(gate, summary)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps({

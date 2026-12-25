@@ -270,7 +270,7 @@ class M3PullReplay(unittest.TestCase):
         self.output = self.root / "out" / name
         stream = io.StringIO()
         argv = ["replay", "--output-dir", str(self.output), "--mode", self.mode, *self.guest_inputs]
-        with patch.dict(os.environ, self.env), patch.object(sys, "argv", argv), \
+        with patch.object(os, "environ", {**os.environ, **self.env}), patch.object(sys, "argv", argv), \
                 redirect_stdout(stream):
             code = replay.main()
         receipt = self.output / "receipt.json"
@@ -330,7 +330,7 @@ class M3PullReplay(unittest.TestCase):
         stack.enter_context(patch.object(replay.provider, "freeze_source", return_value=self.root))
         stack.enter_context(patch.object(replay.native, "bind_oracle_lock"))
         stack.enter_context(patch.object(replay.native, "supply_selection", return_value=({}, PRODUCT, self.compiler, PRODUCT)))
-        self.launch = stack.enter_context(patch.object(replay.m3_ci_guest, "execute", side_effect=self.produce_guests))
+        self.launch = stack.enter_context(patch.object(replay.qualification_guest, "execute", side_effect=self.produce_guests))
 
     def produce_guests(self, root, staged, cache, support, output, **options):
         self.assertEqual(root, self.root)
@@ -355,7 +355,7 @@ class M3PullReplay(unittest.TestCase):
 
         write_json(output / "actual64.json", {"schema_version": 1, **group("endurance")})
         write_json(output / "npm/materialized.json", {"fixture": "npm"})
-        platform, differential = replay.m3_ci_guest.selected_inputs(
+        platform, differential = replay.qualification_guest.selected_inputs(
             cache, support, output / "node-oracle/v24.21.0", staged / "m3-npm-inputs/.cache/npm-m3-02", output)
         write_json(output / "cases64.json", {"schema_version": 1, "public": group("public"),
                    "platform": dict(group("platform"), inputs=platform),
@@ -811,7 +811,7 @@ class M3PullReplay(unittest.TestCase):
         prior = self.output / "receipt.json"
         prior.write_bytes(b"original")
         for path in (self.output, self.root / "out", self.root / "other"):
-            with self.subTest(path=path), patch.dict(os.environ, self.env), \
+            with self.subTest(path=path), patch.object(os, "environ", {**os.environ, **self.env}), \
                     patch.object(sys, "argv", ["replay", "--output-dir", str(path)]), \
                     redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 replay.main()

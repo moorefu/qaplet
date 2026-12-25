@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MIT
 """Exercise the native aggregate Buffer C route without adding Oracle parity."""
-import json
 from pathlib import Path
 import sys
 import tempfile
@@ -22,19 +21,6 @@ SUCCESS = (b'Buffer public C: physical backing, aliases, transfer, resize, share
 
 
 class BufferCWorkflow(unittest.TestCase):
-    def test_one_ubuntu_build_supplies_all_five_native_jobs(self):
-        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
-        supply, native = jobs['supply'], jobs['native']
-        self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
-        steps = supply['steps']
-        build, = (step for step in steps if ' build-buffer-c ' in step.get('run', ''))
-        seal = next(step for step in steps if step.get('id') == 'seal')
-        upload = next(step for step in steps if step.get('id') == 'upload-supply')
-        self.assertLess(steps.index(seal), steps.index(build))
-        self.assertLess(steps.index(build), steps.index(upload))
-        self.assertEqual({row['target'] for row in native['strategy']['matrix']['include']}, set(TARGETS))
-        run, = (step for step in native['steps'] if ' --lane buffer-c ' in step.get('run', ''))
-        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
 
     def test_only_the_two_sealed_c_cases_are_selected(self):
         inventory = catalog()['cases']

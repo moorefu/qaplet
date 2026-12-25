@@ -7,50 +7,299 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
+import zipfile
 from pathlib import Path
 
+from build_ape import BuildError
+from release_alpha import check_distribution
+from release_checksums import ORIGINALS, LIBRARIES, NOTICES, DOCUMENTS, verify_rehearsal
+from release_version import check_source
+from verification_lineage import ProducerManifest, _digest, build_lineage
 from verification_model import SCHEMA_VERSION
+from verification_plan import build_semantic_plan, matrix
+from verification_qualification import supplements, check_core, check_guest_records, check_windows_diagnostics
+from workflow_support import parse_evidence_json, git_read, identity, workspace, write_json
 
 
-def assemble(plan: dict, evidence: dict, output_dir: Path) -> dict:
-    if plan.get("verification_level") not in {"qualification", "release"}:
-        raise ValueError("release assembly requires qualification or release verification")
-    if evidence.get("status") != "pass":
-        raise ValueError("release assembly requires a passing semantic gate")
-    if evidence.get("plan_id") != plan.get("plan_id") or evidence.get("release_failures"):
-        raise ValueError("mismatched plan or unresolved release evidence")
-    if not any(row.get("contract_id") == "packaging.release_manifest" and row.get("status") == "pass"
-               for row in evidence.get("decisions", [])):
-        raise ValueError("release manifest evidence is required")
-    output_dir.mkdir(parents=True, exist_ok=True)
-    manifest = {"schema_version": SCHEMA_VERSION, "artifact_kind": "release_candidate",
-                "source": plan.get("source", {}), "plan_id": plan.get("plan_id"),
-                "evidence": evidence, "release_ready": True}
-    manifest["manifest_sha256"] = hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    (output_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+def check_qualification(plan, evidence, commit, run_id, attempt):
+    source = plan["source"]
+    if (not all((commit, run_id, attempt, source["tree"], source["inputs"]))
+            or (source["commit"], source["run_id"], source["attempt"]) != (commit, run_id, attempt)
+            or source["repository"] != "moorefu/qaplet" or evidence["source"] != source):
+        raise ValueError("qualification source, run or attempt differs")
+    body = {key: value for key, value in plan.items() if key not in ("plan_id", "compatibility")}
+    if plan["plan_id"] != _digest(body) or evidence["plan_id"] != plan["plan_id"]:
+        raise ValueError("mismatched plan")
+    full = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification"))
+    if any(plan[key] != full[key] for key in ("schema_version", "delivery_intent", "verification_level",
+           "execution_mode", "gate_scope", "contracts", "targets", "workloads", "artifacts")):
+        raise ValueError("complete qualification plan required")
+    receipts = {(row["target"], cid) for row in matrix(plan)["include"] for cid in row["contracts"]}
+    extra = supplements()
+    expected = receipts | {(target, cid) for cid, target, _, _ in extra}
+    decisions = evidence["decisions"]
+    mandatory = {item["id"] for item in plan["contracts"] if item["required"]}
+    mandatory.update(cid for cid, *_ in extra)
+    if (evidence["status"] != "pass" or evidence["gate_scope"] != "qualification"
+            or evidence["conclusion"] != "verification_gate" or evidence["release_ready"] is not False
+            or evidence["verification_level"] != plan["verification_level"] or evidence["classification_counts"] != {}
+            or any(evidence[key] != [] for key in ("failures", "required_failures", "optional_failures",
+                   "qualification_failures", "release_failures", "unknown", "not_implemented",
+                   "workflow_orchestration_failure"))
+            or len(decisions) != len(expected) or any(row["status"] != "pass" for row in decisions)
+            or {(row["target"], row["contract_id"]) for row in decisions} != expected
+            or any(row["required"] is not (row["contract_id"] in mandatory) for row in decisions)
+            or evidence["required"] != [row for row in evidence["decisions"] if row["required"]]
+            or evidence["required_pass"] != len(evidence["required"])):
+        raise ValueError("incomplete or failed qualification decisions")
+    return receipts
+
+
+def acquire(args, run):
+    import ci_evidence
+    from ci_m3_replay import select
+    from evidence_m3_native_provider import SUPPLIES, catalogue_rows
+    if (run["repository"]["full_name"] != "moorefu/qaplet" or run["path"] != ".github/workflows/ci.yml"
+            or str(run["id"]) != args.run_id or str(run["run_attempt"]) != args.attempt
+            or run["status"] != "completed" or run["conclusion"] != "success"
+            or run["event"] not in ("workflow_dispatch", "pull_request")):
+        raise ValueError("successful qualification attempt required")
+    context = dict(repository=run["repository"]["full_name"], repository_id=run["repository"]["id"],
+                   run_id=run["id"], attempt=run["run_attempt"])
+    if run["event"] == "workflow_dispatch":
+        context["dispatch_event"] = True
+    head = dict(ref=run["head_branch"], sha=run["head_sha"])
+    sdk_role, = (name for name in SUPPLIES if name.endswith("-sdk"))
+    destinations = {f"{role}-{args.commit}-{args.attempt}": path
+                    for role, path in (("evidence-bundle", args.plan.parent), (sdk_role, args.sdk))}
+    names = list(destinations)
+    rows, _ = catalogue_rows(identity(args.catalog.resolve()), args.catalog.resolve().parent, unique_names=set(names))
+    selected = select(context, head, rows, names)
+    cache = Path(workspace(Path.cwd())["cache_root"]) / "downloads/ci"
+    if cache.resolve() != cache:
+        raise ValueError("archive cache is not physical")
+    archives = {item["name"]: ci_evidence.acquire(item, cache, args.catalog, True) for item in selected}
+    for name, path in archives.items():
+        ci_evidence.unpack(path, destinations[name], 8 * 1024**3)
+    return selected
+
+
+def check_originals(plan, gate, root, supply, selected, pending):
+    from ci_network import check_trial_records
+    from input_lock import exact_hash
+    from verification_catalog import load_contracts
+    from verification_evidence import _problem, _read_json_files
+    from verification_failure_inventory import build_inventory
+    from verification_model import receipt_from_dict
+
+    def read(name):
+        return parse_evidence_json((root / name).read_bytes())
+
+    contracts = load_contracts()
+    for path, receipt in _read_json_files(root / "results"):
+        if not receipt.get("contract_id") and not path.name.startswith(path.parent.name + "-"):
+            continue
+        receipt_from_dict(receipt)
+        target, cid = receipt["target"], receipt["contract_id"]
+        if ((target, cid) not in pending or receipt["status"] != "pass"
+                or path != root / "results" / target / (target + "-" + cid.replace(".", "_") + ".json")):
+            raise ValueError("unexpected qualification receipt")
+        problem = _problem(plan, contracts[cid], target, receipt, supply, path.parent)
+        if problem:
+            raise ValueError(f"{target} {cid}: {problem}")
+        pending.remove((target, cid))
+    if pending:
+        raise ValueError("missing qualification receipts: " + str(sorted(pending)))
+    if read("failure-inventory.json") != build_inventory(gate, plan, root):
+        raise ValueError("failure inventory differs from qualification")
+    negative = read("hosted/negative/summary.json")
+    expected = {"missing": "blocked", "raw-failure": "fail", "not-selected": "not_selected"}
+    if (negative["all_negative_checks_pass"] is not True or len(negative["cases"]) != len(expected)
+            or {item["case"]: item["status"] for item in negative["cases"]} != expected
+            or any(item["passed"] is not True or item["expected_status"] != item["status"]
+                   for item in negative["cases"])):
+        raise ValueError("hosted negative replay differs")
+    core = check_core(plan, root, None)
+    source = plan["source"]
+    guest = read("guest.json")
+    check_guest_records(plan, guest, supply.file_sha)
+    sdk, = (item for item in selected if not item["name"].startswith("evidence-bundle-"))
+    if dict(name=sdk["name"], id=sdk["id"], sha256=sdk["archive"]["sha256"],
+            size_bytes=sdk["archive"]["size_bytes"]) not in guest["supplies"]:
+        raise ValueError("Guest used a different SDK archive")
+    native = read("results/linux-arm64/_executions/runtime_startup.json")["host"]
+    if native["page_size"] != 65536:
+        page = read("pages/sdk/import.json")
+        if (native["page_size"] != 4096 or page["status"] != "pass" or page["evidence_verified"] is not True
+                or page["plan_id"] != plan["plan_id"] or page["qaplet_commit"] != source["commit"]
+                or page["page_size"] != 65536):
+            raise ValueError("SDK page evidence differs")
+    raw = (root / "windows/offline.json").read_bytes()
+    trial, receipt = parse_evidence_json(raw), read("windows/receipt.json")
+    exact_hash(trial["manifest"])
+    if (any((row["commit"], row["run"], row["attempt"]) != (source["commit"], source["run_id"], source["attempt"])
+            for row in (trial, receipt)) or receipt["trial"] != hashlib.sha256(raw).hexdigest()
+            or trial["manifest"] != receipt["manifest"] or trial["manifest"] != read("hosted/receipt.json")["manifest"]):
+        raise ValueError("Windows trial differs")
+    check_trial_records(trial["trials"], receipt["profiles"]["combined"]["version"]["images"]["combined/qaplet-one.com"])
+    check_windows_diagnostics(root)
+    return core["dependencies"]
+
+
+def candidate_documents(directory, artifacts, manifest, build, dependencies, facts):
+    """Use the qualified distribution and its own locks, including the limits of libc attribution."""
+    from release_version import ROOT
+    source = manifest["source"]
+    version = manifest["version"]
+    lock = (ROOT / "toolchains/qaplet.lock.json").read_bytes()
+    selection = parse_evidence_json(lock)["selection"]
+    engine, compiler = selection["quickjs"], selection["cosmocc"]
+    if (hashlib.sha256(lock).hexdigest() != source["inputs"] or build["input_lock"]["sha256"] != source["inputs"]
+            or build["sdk_recipe"]["working_tree_dirty"] is not False
+            or build["source"]["commit"] != engine["commit"] or dependencies["quickjs"]["commit"] != engine["commit"]
+            or build["toolchain"]["archive"] != compiler["archive"] or dependencies["runtime_libc"]["archive"] != compiler["archive"]
+            or build["portable_helpers"]["source"]["commit"] != selection["ape_helpers"]["commit"]):
+        raise ValueError("Candidate inputs differ from qualification")
+    recipe = {item["path"]: item for item in build["build"]["recipe_files"]}
+    inputs = {}
+    for name in ("node-url", "node-path", "cjs-module-lexer"):
+        path = f"third_party/{name}/source.lock.json"
+        raw = (ROOT / path).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != recipe[path]["sha256"]:
+            raise ValueError("Source attribution differs from SDK recipe: " + name)
+        inputs[name] = parse_evidence_json(raw)
+    sources = dict(version=version, sdk_abi=facts["sdk_abi"], source=source, selection=selection,
+                   files={"compat/matrix.json": {"sha256": facts["matrix_sha256"]}},
+                   inputs=inputs, libc=dependencies["runtime_libc"], patches=dependencies["quickjs"]["patches"])
+    write_json(directory / "SOURCES.json", sources)
+    write_json(directory / "provenance.json", dict(
+        source=source, builder=build["ci"], recipe_sha256=build["sdk_recipe"]["sha256"],
+        input_id=build["input_lock"]["input_id"], plan_id=manifest["plan_id"], gate_sha256=manifest["gate_sha256"],
+        supply_sha256=manifest["supply_sha256"], qualification=manifest["originals"],
+        subject=manifest["files"], signed=False, publish_authorized=False))
+    notices = [f"Qaplet {version}\n", dependencies["runtime_libc"]["licensing"] + "\n"]
+    licenses = {}
+    for component, path in NOTICES.items():
+        raw = (artifacts / path).read_bytes()
+        notices.extend((f"\n## {component}\n\n", raw.decode("utf-8"), "\n"))
+        licenses[component] = dict(file=path, sha256=hashlib.sha256(raw).hexdigest())
+    (directory / "THIRD-PARTY-NOTICES.txt").write_bytes("".join(notices).encode())
+    write_json(directory / "LICENSES.json", dict(notices=licenses, libc=dependencies["runtime_libc"]["licensing"]))
+
+    def component(ref, name, digest, kind="library", revision=version, **properties):
+        return {"bom-ref": ref, "type": kind, "name": name, "version": revision,
+                "hashes": [{"alg": "SHA-256", "content": digest}],
+                "properties": [{"name": "qaplet:" + key, "value": str(value)} for key, value in properties.items()]}
+
+    abi = facts["sdk_abi"]
+    product = component("qaplet", "Qaplet", manifest["files"]["qaplet.com"]["sha256"], "application", sdk_abi=abi,
+                        source_commit=source["commit"], tree=source["tree"],
+                        matrix_sha256=facts["matrix_sha256"], sources_sha256=identity(directory / "SOURCES.json")["sha256"])
+    rows = [component("sdk" if role == "sdk_archive" else role, name, manifest["files"][name]["sha256"],
+                      "file", **({"sdk_abi": abi} if role == "sdk_archive" else {})) for role, name in ORIGINALS]
+    rows.extend(component(ref, path, identity(artifacts / path)["sha256"]) for ref, path in LIBRARIES.items())
+    rows.append(component("quickjs", "QuickJS", engine["source_sha256"], revision=engine["commit"]))
+    for lib in dependencies["runtime_libc"]["archives"]:
+        rows.append(component(lib["path"], "libcosmo", lib["sha256"], revision=compiler["release"]["tag"]))
+    rows.append(component("node-path", "node-path", inputs["node-path"]["files"]["path.js"]["sha256"],
+                          revision=inputs["node-path"]["version"]))
+    lexer = inputs["cjs-module-lexer"]
+    rows.append(component(lexer["name"], lexer["name"], lexer["archive"]["sha256"], revision=lexer["version"]))
+    for key, package in inputs["node-url"]["packages"].items():
+        if package["manifest"]["name"] in ("whatwg-url", "tr46", "punycode"):
+            rows.append(component(key, package["manifest"]["name"], package["archive_sha256"],
+                                  revision=package["manifest"]["version"]))
+    write_json(directory / "SBOM.json", dict(bomFormat="CycloneDX", specVersion="1.5", version=1,
+                                           metadata=dict(component=product), components=rows))
+
+
+def assemble(plan, gate, args, run, selected):
+    pending = check_qualification(plan, gate, args.commit, args.run_id, args.attempt)
+    if not args.rehearse:
+        raise ValueError("independent release manifest evidence is required")
+    source = plan["source"]
+    repo = Path(__file__).resolve().parents[1]
+    if (git_read(repo, "rev-parse", "HEAD").decode().strip() != args.commit or
+            git_read(repo, "rev-parse", "HEAD^{tree}").decode().strip() != source["tree"]):
+        raise ValueError("checkout differs from qualified source")
+    if run["event"] != source["event"] or run["head_sha"] != source["head"]:
+        raise ValueError("qualification provider head or event differs")
+    facts = check_source()
+    if facts["version"] != args.version:
+        raise ValueError("version differs from checkout")
+    supply = ProducerManifest(args.plan.parent / "hosted/manifest.json", args.commit, plan["plan_id"])
+    supply.verify_plan(plan)
+    lineage = parse_evidence_json((args.plan.parent / "lineage.json").read_bytes())
+    replay = build_lineage(plan, args.plan.parent / "results/linux-x64", supply)
+    if lineage != replay or replay["all_checks_pass"] is not True or replay["required_checks_pass"] is not True:
+        raise ValueError("independent producer lineage differs")
+    dependencies = check_originals(plan, gate, args.plan.parent, supply, selected, pending)
+    raw = (args.sdk / "build.json").read_bytes()
+    build = parse_evidence_json(raw)
+    ci = build["ci"]
+    if (build["status"] != "pass" or build["sdk_recipe"]["git_commit"] != args.commit
+            or (ci["commit"], ci["run_id"], ci["run_attempt"]) != (args.commit, args.run_id, args.attempt)):
+        raise ValueError("SDK producer differs from qualification")
+    if build["sdk"]["abi_version"] != facts["sdk_abi"]:
+        raise ValueError("SDK producer ABI differs from public header")
+    check_distribution(build, args.sdk / "artifacts", facts)
+    supply.verify_inputs([dict(path="sdk/build.json", sha256=hashlib.sha256(raw).hexdigest(),
+                               size_bytes=len(raw)),
+                          *(dict(path="sdk/artifacts/" + name, **facts[role]) for role, name in ORIGINALS)])
+    manifest = dict(schema_version=SCHEMA_VERSION, artifact_kind="rehearsal", profile="embed-sdk",
+                    version=args.version, source=plan["source"], plan_id=plan["plan_id"], gate_sha256=_digest(gate),
+                    supply_sha256=supply.file_sha, files={name: facts[role] for role, name in ORIGINALS},
+                    sdk_abi=facts["sdk_abi"], originals=selected, release_ready=False, publish_authorized=False)
+    for _, name in ORIGINALS:
+        shutil.copyfile(args.sdk / "artifacts" / name, args.output / name)
+    candidate_documents(args.output, args.sdk / "artifacts", manifest, build, dependencies, facts)
+    manifest["documents"] = {name: {k: v for k, v in identity(args.output / name).items() if k != "path"}
+                             for name in DOCUMENTS}
+    manifest["manifest_sha256"] = _digest(manifest)
+    write_json(args.output / "manifest.json", manifest)
+    members = {**manifest["files"], **manifest["documents"], "manifest.json": identity(args.output / "manifest.json")}
+    (args.output / "SHA256SUMS").write_bytes("".join(
+        f"{item['sha256']}  {name}\n" for name, item in members.items()).encode("ascii"))
+    verify_rehearsal(args.output, args.sdk, gate, selected, supply.file_sha)
     return manifest
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("assemble",))
-    parser.add_argument("--plan", type=Path, required=True)
-    parser.add_argument("--gate", type=Path, required=True)
+    parser.add_argument("--rehearse", action="store_true", help="Check the supplied SDK without release admission")
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--run", type=Path, required=True)
+    parser.add_argument("--catalog", type=Path, required=True)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--attempt", required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
+    # A failed attempt must not replace an earlier inventory or any selected input.
+    report = args.output / "assembly.json"
     try:
-        plan = json.loads(args.plan.read_text(encoding="utf-8"))
-        gate = json.loads(args.gate.read_text(encoding="utf-8"))
-        result = assemble(plan, gate, args.output)
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        print(json.dumps({"status": "pass", "artifact_kind": "release_candidate"}))
+        args.output.mkdir(parents=True, exist_ok=False)
+    except OSError as error:
+        print(json.dumps(dict(status="fail", reason=str(error))))
+        return 1
+    try:
+        args.sdk = args.output.parent / "sdk"
+        args.plan = args.output.parent / "bundle/plan.json"
+        run = parse_evidence_json(args.run.read_bytes())
+        selected = acquire(args, run)
+        plan = parse_evidence_json(args.plan.read_bytes())
+        gate = parse_evidence_json(args.plan.with_name("gate.json").read_bytes())
+        manifest = assemble(plan, gate, args, run, selected)
+        result = dict(status="pass", artifact_kind=manifest["artifact_kind"], release_ready=False,
+                      manifest_sha256=manifest["manifest_sha256"])
+        report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(json.dumps(result))
         return 0
-    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+    except (BuildError, OSError, ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile) as error:
         result = {"status": "fail", "reason": str(error)}
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(result))
         return 1
 
