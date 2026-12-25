@@ -95,7 +95,7 @@ class ReleaseChecksums(unittest.TestCase):
         supplier = self.root / "supplier"
         original = supplier / "artifacts/sdk/manifest.json"
         original.parent.mkdir(parents=True)
-        original.write_text(json.dumps(package))
+        original.write_text(json.dumps(package), encoding="utf-8")
         folder = self.root / "kit"
         folder.mkdir()
         for name in (*DOCUMENTS, *(name for _, name in ORIGINALS), "SHA256SUMS"):
@@ -108,7 +108,7 @@ class ReleaseChecksums(unittest.TestCase):
 
         def rejected(version, reason):
             body = dict(record, version=version)
-            (folder / "manifest.json").write_text(json.dumps(dict(body, manifest_sha256=_digest(body))))
+            (folder / "manifest.json").write_text(json.dumps(dict(body, manifest_sha256=_digest(body))), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, reason):
                 verify_rehearsal(folder, supplier, gate, [], "supply")
 

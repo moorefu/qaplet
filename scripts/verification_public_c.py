@@ -355,7 +355,9 @@ def run(args, supply):
         invocation = (output, supply, loader, raw, handoff, originals)
         # Oracle extraction writes executables. Never extract into the sealed supply.
         cache = ROOT / ".cache/node-oracle" / args.target
-        full = bool(handoff.get("official_arm_loader"))
+        full = args.full_native
+        if full != bool(handoff.get("official_arm_loader")):
+            raise ValueError("Native supply differs from the planned scope")
         names = planned_cases(args.contract, args.target, args.workload, full_native=full) if client else set()
         dependencies = load_contracts()[args.contract].inputs
         if "oracle" in dependencies and (args.target == "linux-x64" or full):
@@ -446,6 +448,7 @@ def main():
     commands.add_parser("build").add_argument("--plan", type=Path, required=True)
     consumer = commands.add_parser("run")
     consumer.add_argument("--contract", choices=sorted(DRIVERS.keys() | REPLAYS.keys()), required=True)
+    consumer.add_argument("--full-native", action="store_true")
     consumer.add_argument("--suite-group", action="append", default=[])
     consumer.add_argument("--target", required=True)
     consumer.add_argument("--workload", required=True)

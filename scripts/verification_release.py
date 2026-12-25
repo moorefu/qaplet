@@ -32,6 +32,10 @@ def check_qualification(plan, evidence, commit, run_id, attempt):
     if plan["plan_id"] != _digest(body) or evidence["plan_id"] != plan["plan_id"]:
         raise ValueError("mismatched plan")
     full = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification"))
+    # A recipe-changing PR can have a stricter producer than a manual qualification.
+    # ProducerManifest.verify_plan also requires that comparison on readback.
+    if "sdk_comparison" in plan["artifacts"]:
+        full["artifacts"].append("sdk_comparison")
     if any(plan[key] != full[key] for key in ("schema_version", "delivery_intent", "verification_level",
            "execution_mode", "gate_scope", "contracts", "targets", "workloads", "artifacts")):
         raise ValueError("complete qualification plan required")

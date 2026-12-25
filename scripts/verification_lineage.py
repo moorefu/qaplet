@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +57,16 @@ class ProducerManifest:
                 or data["workloads"] != plan["workloads"]
                 or data["input_summary"]["toolchain_lock_digest"] != source["inputs"]):
             raise ValueError("producer origin or selected inputs differ")
+
+        if "sdk_comparison" in plan.get("artifacts", ()):
+            proof = data["sdk_comparison"]
+            first, second = proof["builds"]
+            if (proof["status"] != "pass" or proof["commit"] != source["commit"]
+                    or first != self.files["sdk/build.json"]["sha256"] or first == second
+                    or not re.fullmatch("[0-9a-f]{64}", second)
+                    or proof["sha256"] != self.files["sdk/artifacts/qaplet-sdk.zip"]["sha256"]
+                    or proof["members"] < 1 or "sdk-comparison.json" not in self.files):
+                raise ValueError("Missing or inconsistent SDK comparison")
 
     def verify_inputs(self, consumed):
         files = self.files

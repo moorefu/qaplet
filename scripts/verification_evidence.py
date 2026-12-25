@@ -129,10 +129,29 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                 mode = contract.id.split(".")[1]
                 count = {"mixed": 100, "lifecycle": 1000}[mode]
                 if (len(raw["invocations"]) != 2 or any(row["exit_code"] for row in raw["invocations"])
-                        or observed["requested"] != count
+                        or observed["requested"] != count or observed["mode"] != mode
+                        or observed["status"] != "observed" or observed["scope"] != "platform"
+                        or check["host"] != observed["host"]
+                        or any(check["host"][key] != raw["host"][key] for key in ("os", "execution_arch", "page_size"))
+                        or any(check[key] != raw[key] or observed[key] != raw[key] for key in ("source", "sdk", "recipe"))
+                        or check["producer"] != observed["producer"]
+                        or observed["producer"]["sha256"] != manifest.files["endurance/report.json"]["sha256"]
+                        or observed["handoff"]["sha256"] != inputs[HANDOFF]
                         or (check["source"], check["scope"], check["count"], check["mode"], check["status"]) !=
                            (plan["source"]["commit"], "platform", count, mode, "pass")):
                     return mismatch
+                if target == "win-x64":
+                    if observed["loader"] is not None or raw["loader"] != {
+                            "status": "not_applicable", "route": "Windows PE CreateProcess"}:
+                        return mismatch
+                else:
+                    system, arch = _expected_host(target)
+                    loader = "loaders/ape-" + arch + (".macho" if system == "Darwin" else ".elf")
+                    if target == "linux-arm64" and raw["host"]["page_size"] != 65536:
+                        loader = "official-arm64/ape-aarch64.elf"
+                    if (observed["loader"]["sha256"] != inputs[loader] or raw["loader"]["sha256"] != inputs[loader]
+                            or system == "Darwin" and observed["loader_manifest"]["sha256"] != inputs["loaders/helpers.json"]):
+                        return mismatch
             if "sdk_replay" in contract.capabilities:
                 from verification_public_c import replay_cases
                 selection = next(item for item in plan["contracts"] if item["id"] == contract.id)

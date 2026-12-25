@@ -140,6 +140,8 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
                    "--contract", contract_id, "--source-commit", str(context["source_commit"]),
                    "--target", target, "--workload", context.get("workload_id", "feedback_short"),
                    "--runner-label", str(context.get("runner_label", "semantic-runner")), "--report", str(report)]
+        if context.get("full_native"):
+            command.append("--full-native")
         if contract_id == "compatibility.node_api":
             for group in context.get("suite_groups", ()):
                 command.extend(["--suite-group", group])

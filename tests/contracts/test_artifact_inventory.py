@@ -58,12 +58,40 @@ class ArtifactInventory(unittest.TestCase):
     def test_double_sdk_build_scope(self):
         from verification_plan import needs_sdk_comparison
         for path, expected in (("scripts/sdk.py", True), ("scripts/sdk_link.py", True),
+                               ("scripts/m2_process_pe.py", True),
                                ("toolchains/qaplet.lock.json", True), ("scripts/native_toolchain.py", True),
                                ("src/node_events.js", False), ("src/runtime.c", False), ("docs/development.md", False)):
             with self.subTest(path=path):
                 change = {"changed_paths": [path]}
-                self.assertEqual(needs_sdk_comparison(change, {"verification_level": "smoke"}), expected)
-                self.assertTrue(needs_sdk_comparison(change, {"verification_level": "release"}))
+                self.assertEqual(needs_sdk_comparison(change, "smoke"), expected)
+                self.assertTrue(needs_sdk_comparison(change, "release"))
+
+    def test_recipe_change_requires_two_distinct_build_reports_at_the_gate(self):
+        import hashlib
+        from verification_plan import build_semantic_plan
+        from verification_lineage import ProducerManifest
+        plan = build_semantic_plan(dict(event="pull_request", changed_paths=["scripts/sdk.py"]))
+        self.assertIn("sdk_comparison", plan["artifacts"])
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "sdk/artifacts").mkdir(parents=True)
+            (root / "sdk/artifacts/qaplet-sdk.zip").write_bytes(b"zip")
+            (root / "sdk/build.json").write_bytes(b"first")
+            with self.assertRaises(FileNotFoundError):
+                build(plan, root, scan=True)
+            first = hashlib.sha256(b"first").hexdigest()
+            commit = plan["source"]["commit"]
+            for second in (first, hashlib.sha256(b"second").hexdigest()):
+                proof = dict(commit=commit, status="pass", builds=[first, second], members=1,
+                             sha256=hashlib.sha256(b"zip").hexdigest())
+                (root / "sdk-comparison.json").write_text(json.dumps(proof), encoding="utf-8")
+                build(plan, root, scan=True)
+                supply = ProducerManifest(root / "manifest.json", commit, plan["plan_id"])
+                if first == second:
+                    with self.assertRaisesRegex(ValueError, "SDK comparison"):
+                        supply.verify_plan(plan)
+                else:
+                    supply.verify_plan(plan)
 
     def test_layout_copies_only_known_target_directories(self):
         with tempfile.TemporaryDirectory() as temp:

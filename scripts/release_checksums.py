@@ -52,6 +52,31 @@ def rehearsal_notes(source, version, abi):
             "For rollback restore the previous complete kit.\n").encode()
 
 
+def check_dependencies(components, sources, dependencies):
+    inputs, selection = sources["inputs"], sources["selection"]
+    require(sources["libc"] == dependencies["runtime_libc"] and
+            sources["patches"] == dependencies["quickjs"]["patches"], "Unqualified library or patch list")
+    engine, helper = selection["quickjs"], selection["ape_helpers"]
+    lexer, node = inputs["cjs-module-lexer"], inputs["node-path"]
+    expected = {
+        "quickjs": ("QuickJS", engine["commit"], engine["source_sha256"]),
+        "ape-helpers": ("APE helper inputs", helper["commit"], helper["component_manifest_sha256"]),
+        "node-path": ("node-path", node["version"], node["files"]["path.js"]["sha256"]),
+        lexer["name"]: (lexer["name"], lexer["version"], lexer["archive"]["sha256"]),
+    }
+    for lib in sources["libc"]["archives"]:
+        expected[lib["path"]] = ("libcosmo", selection["cosmocc"]["release"]["tag"], lib["sha256"])
+    for key, package in inputs["node-url"]["packages"].items():
+        meta = package["manifest"]
+        if meta["name"] in ("whatwg-url", "tr46", "punycode"):
+            expected[key] = (meta["name"], meta["version"], package["archive_sha256"])
+    require(set(components) == {"cli", "sdk", "loader", *LIBRARIES, *expected}, "Unexpected SBOM inventory")
+    for key, (name, version, digest) in expected.items():
+        item = components[key]
+        require(item["name"] == name and item["version"] == version and
+                item["hashes"] == [{"alg": "SHA-256", "content": digest}], "SBOM dependency differs: " + key)
+
+
 def verify_rehearsal(directory, supplier, gate, selected, supply_sha):
     """Read back the on-disk inventory against the three original files and public ABI."""
     from release_version import ROOT, check_sbom, check_source
@@ -93,6 +118,11 @@ def verify_rehearsal(directory, supplier, gate, selected, supply_sha):
     require((directory / "SHA256SUMS").read_bytes() == "".join(lines).encode("ascii"),
             "Rehearsal checksums differ from originals")
     sbom, sources = check_sbom(directory, check_source(), ("cli", "sdk", "loader", *LIBRARIES))
+    product = sbom["metadata"]["component"]
+    require(sbom["bomFormat"] == "CycloneDX" and sbom["specVersion"] == "1.5" and sbom["version"] == 1
+            and product["bom-ref"] == "qaplet" and product["hashes"] == [
+                {"alg": "SHA-256", "content": record["files"]["qaplet.com"]["sha256"]}],
+            "Wrong SBOM or product digest")
     components = {item["bom-ref"]: item for item in sbom["components"]}
     require(len(components) == len(sbom["components"]) and sources["selection"]["cosmocc"]["archive"] ==
             package["toolchain_archive"] and sources["selection"]["quickjs"]["commit"] == package["engine"]["commit"],
@@ -107,6 +137,8 @@ def verify_rehearsal(directory, supplier, gate, selected, supply_sha):
             sources["selection"] == parse_evidence_json(lock)["selection"], "Wrong source selection")
     require(sources["inputs"] == {name: parse_evidence_json((ROOT / "third_party" / name / "source.lock.json").read_bytes())
                                   for name in ("node-url", "node-path", "cjs-module-lexer")}, "Wrong source inventory")
+    core = parse_evidence_json((supplier.parent / "bundle/core.json").read_bytes())["core"]
+    check_dependencies(components, sources, core["dependencies"])
     build = parse_evidence_json((supplier / "build.json").read_bytes())
     provenance = parse_evidence_json((directory / "provenance.json").read_bytes())
     require(sources["source"] == provenance["source"] == gate["source"] and provenance["qualification"] == selected
