@@ -14,6 +14,7 @@ import time
 from typing import NamedTuple
 
 import ci_profiles
+from input_lock import component
 from arm64_guest import SDK_64K_RUN_TIMEOUT
 from workflow_support import git_read, identity, now, parse_evidence_json, read_json, write_json
 
@@ -665,7 +666,7 @@ def decision(args, event, commit, retained_base=None):
             "workflow_scope": scopes, "risk_reasons": risks,
             "native_matrix": {"include": matrix}, "contracts": contracts,
             "release_ready": False, "execution_status": "not_run",
-            "cache_key": "locked-inputs-v1-" + lock_digest}
+            "cache_key": "qaplet-cosmocc-" + component("cosmocc", purpose="fetch")["archive"]["sha256"]}
     return result
 
 
@@ -896,12 +897,12 @@ def check_tier_transport(workflow):
             "The required tier planner and documentation check cannot be skipped")
     for key in TIER_OUTPUTS:
         require(planning.get("outputs", {}).get(key) == "${{ steps.plan.outputs." + key + " }}", "Required shared planner output missing: " + key)
-    cache_paths = ".cache/downloads/cosmocc.zip\n.cache/quickjs\n.cache/toolchains/cosmocc\n.cache/sources/ape-loader\n.cache/tools/zig/0.15.2"
+    cache_paths = ".cache/downloads/cosmocc.zip"
     for name, job in jobs.items():
         require(name == "ci-efficiency" or not job.get("continue-on-error"), "Required product jobs cannot tolerate failures: " + name)
         for step in job.get("steps", []):
             run, uses = step.get("run", ""), step.get("uses", "")
-            require(not step.get("continue-on-error") or uses.startswith("actions/download-artifact@"), "Required probe cannot tolerate failures: " + name)
+            require(not step.get("continue-on-error") or uses.startswith(("actions/download-artifact@", "actions/cache/restore@")), "Required probe cannot tolerate failures: " + name)
             require("secrets." not in json.dumps(step), "Tiered CI must not require third-party secrets, including fork PRs")
             if uses.startswith("actions/checkout@"):
                 require(step.get("with", {}).get("persist-credentials") is False, "Checkout cannot retain credentials")

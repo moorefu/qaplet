@@ -194,10 +194,19 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str) -> dict:
     product = sdk_guest.producer(evidence, producers["sdk"], distribution, {})
     source = product["sdk_recipe"]["git_commit"]
     exact_hash(source, 40)
+    from verification_plan import build_semantic_plan
+    from m2_guest_cli_matrix import verify_artifact
+    plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification",
+                                    run_context=os.environ))
+    require(product["sdk_recipe"]["working_tree_dirty"] is False and source == plan["source"]["commit"]
+            and product["input_lock"]["sha256"] == plan["source"]["inputs"] and plan["plan_id"] == digest,
+            "Page delta requires the exact clean source, lock and plan")
     ci = product["ci"]
     if ci is not None:
         require(ci["commit"] == source and all(re.fullmatch("[1-9][0-9]*", ci[k])
                 for k in ("run_id", "run_attempt")), "Invalid SDK source or CI attempt")
+    require(all((ci or {}).get(k) == plan["source"].get(key)
+                for k, key in (("run_id", "run_id"), ("run_attempt", "attempt"))), "Wrong SDK run or attempt")
     components = unique(product["distribution"], "file")
     loader = distribution / "ape-aarch64.elf"
     files = [dict(checked_identity(distribution / name, components[name]), guest_path="/payload/" + name)
@@ -213,6 +222,9 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str) -> dict:
         artifact, = row["artifacts"]
         require(artifact["name"] == name and artifact["audit"]["status"] == "pass",
                 "Expected one audited page probe: " + name)
+        verify_artifact(evidence, artifact)
+        for command in row["commands"]:
+            evidence.command(command, 0)
         path = supply / folder / "artifacts" / (name + ".com")
         files.append(dict(checked_identity(path, artifact), guest_path="/payload/" + path.name))
         if name == "pages64k":

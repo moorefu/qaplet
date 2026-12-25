@@ -968,11 +968,11 @@ def oracle_inputs(args):
     require(match, 'Expected an official Node release-key source')
     url = key['source'].replace('https://github.com/', 'https://raw.githubusercontent.com/').replace('/blob/main/', '/main/')
     armor = cache / key['source'].rsplit('/', 1)[-1]
-    obtain(url, armor, args.fetch)
-    raw = armor.read_bytes()
-    git_blob = hashlib.sha1(f'blob {len(raw)}\0'.encode() + raw).hexdigest()
-    require(hashlib.sha256(raw).hexdigest() == key['sha256'] and git_blob == key['git_blob'],
-            'Node release key differs from the pinned original')
+    with obtain(url, armor, args.fetch, 65536) as candidate:
+        raw = candidate.read_bytes()
+        git_blob = hashlib.sha1(f'blob {len(raw)}\0'.encode() + raw).hexdigest()
+        require(hashlib.sha256(raw).hexdigest() == key['sha256'] and git_blob == key['git_blob'],
+                'Node release key differs from the pinned original')
     keyring = output / 'release-key.gpg'
     record, _, _ = command(['gpg', '--batch', '--dearmor', '--output', str(keyring), str(armor)], output, 'dearmor', 30)
     require(record['exit_code'] == 0 and keyring.is_file(), 'Node release-key conversion failed')

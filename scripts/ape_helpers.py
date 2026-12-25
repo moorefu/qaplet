@@ -14,6 +14,7 @@ import platform
 import shutil
 import struct
 import sys
+import tempfile
 import uuid
 
 from foundation import ROOT, host_facts, now, sha256
@@ -168,29 +169,29 @@ def prepare(args, report, directory, tree, run):
     return result
 
 
-def fetch(args, report, directory, run):
+def fetch(args, report):
+    """Materialize the original commit layout without contacting the supplier."""
     from build_ape import BuildError
-    cache = source_cache(args.cache.resolve(), "fetch")
-    for entry in component("ape_helpers", purpose="fetch")["files"]:
-        destination = cache / entry["path"]
-        if destination.exists():
-            if sha256(destination) != entry["sha256"]:
-                raise BuildError("Existing helper source is corrupt; refusing replacement")
-            continue
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        part = destination.with_suffix(destination.suffix + ".part")
-        try:
-            run(report, directory, "fetch-" + entry["path"].replace("/", "-"), ["curl", "--fail", "--show-error", "--location", "--proto", "=https", "--connect-timeout", "20", "--max-time", "120", "-o", part, entry["raw_url"]], 130)
-            if part.stat().st_size != entry["size_bytes"] or sha256(part) != entry["sha256"]:
-                raise BuildError("Fetched helper source differs from pinned identity")
-            part.replace(destination)
-        finally:
-            part.unlink(missing_ok=True)
+    cache = source_cache(args.cache.absolute(), "fetch")
+    if cache.resolve() != cache or cache.is_relative_to(LOCK.parent):
+        raise BuildError("Expected a physical helper cache outside the vendored source")
+    vendored = verify_source(LOCK.parent, "fetch")
+    if not cache.exists():
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=cache.parent) as directory:
+            staged = Path(directory) / cache.name
+            for item in vendored["files"]:
+                original = Path(item["path"])
+                destination = staged / original.relative_to(LOCK.parent)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(original, destination)
+            verify_source(staged, "fetch")
+            staged.rename(cache)
     report["source"] = verify_source(cache, "fetch")
 
 
 def main():
-    from build_ape import BuildError, run
+    from build_ape import BuildError
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("verify", "fetch", "check-loads"))
     parser.add_argument("--controlled-probe", action="store_true")
@@ -211,7 +212,7 @@ def main():
             report["loads"] = loads(args.artifact.read_bytes(), require_arm64=True)
             report["artifact"] = identity(args.artifact)
         elif args.operation == "fetch":
-            fetch(args, report, directory, run)
+            fetch(args, report)
         else:
             report["source"] = verify_source(source_cache(args.cache.resolve(), purpose), purpose)
         report.update(status="pass", reason="Locked helper input/layout check completed; no runtime claim")

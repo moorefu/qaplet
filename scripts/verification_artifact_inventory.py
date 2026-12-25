@@ -220,6 +220,16 @@ def build_report(left_manifest: Path, right_manifest: Path, left_root: Path, rig
     left, right = _load(left_manifest), _load(right_manifest)
     if left.keys() != right.keys():
         raise ValueError("Producer inventories differ")
+    from workflow_support import identity
+    for root, entries in ((left_root, left), (right_root, right)):
+        for name, expected in entries.items():
+            original = root / name
+            if not original.is_file() or original.resolve() != root.resolve() / name:
+                raise ValueError("Missing or aliased producer file: " + name)
+            measured = identity(original)
+            if type(expected.get("size_bytes")) is not int or any(
+                    measured[k] != expected.get(k) for k in ("sha256", "size_bytes")):
+                raise ValueError("Producer inventory differs from original: " + name)
     common = sorted(left)
     differing = [name for name in common if left[name].get("sha256") != right[name].get("sha256")]
     records = []

@@ -14,7 +14,7 @@ import uuid
 
 from network_observations import check_suite
 from network_process import capture, run_child
-from workflow_support import workspace
+from workflow_support import acquire_archive, workspace
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = ROOT / 'out/network'
@@ -64,25 +64,17 @@ def run(*args, cwd=ROOT, timeout=150):
     subprocess.run(args, cwd=cwd, check=True, timeout=timeout)
 
 
-def acquire(cache, *, installer=True):
+def acquire(cache, *, installer=True, fetch=True):
     from ci_preview import prepare_sources
-    from m4_provider import LOCK, checked_archive
+    from m4_provider import LOCK
     if installer:
-        prepare_sources(cache)
+        prepare_sources(cache, fetch=fetch)
     lock = json.loads(LOCK.read_bytes())
     name = 'mbedtls-4.1.2.tar.bz2'
     url = 'https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-4.1.2/' + name
     require(lock['url'] == url and lock['archive'] == name, 'Unexpected provider input')
     dest = cache / 'sources/mbedtls-4.1.2' / name
-    if not dest.exists():
-        dest.parent.mkdir(exist_ok=True, parents=True)
-        with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-            path = Path(tmp) / name
-            run('curl', '-fsSL', '--retry', '2', '--proto', '=https', '--proto-redir', '=https',
-                '--max-filesize', str(lock['size_bytes']), '-o', path, url, timeout=240)
-            checked_archive(path, lock)
-            path.replace(dest)
-    checked_archive(dest, lock)
+    acquire_archive(dest, lock, fetch=fetch)
 
 
 def examples(folder, tool, reference=None):
@@ -118,9 +110,9 @@ def inventory():
             if p.is_file() and p != KIT / 'manifest.json'}
 
 
-def build(*, shared=None):
+def build(*, shared=None, fetch=True):
     cache = Path(workspace(ROOT)['cache_root'])
-    acquire(cache)
+    acquire(cache, fetch=fetch)
     KIT.mkdir(parents=True)
     scratch = ROOT / 'out/network-trial-build'
     scratch.mkdir()
@@ -417,15 +409,15 @@ HOST_CASES = {
 }
 
 
-def build_profile(supply, *, qualification=False):
+def build_profile(supply, *, qualification=False, fetch=True):
     """Build the standalone network profile once. Keep installer trials in qualification."""
     cache = Path(workspace(ROOT)['cache_root'])
-    acquire(cache, installer=False)
+    acquire(cache, installer=False, fetch=fetch)
     work = supply.parent / 'network-build'
     run(sys.executable, 'scripts/qjb_preview.py', 'build', '--m4-provider',
         '--check-builtins', '-o', work, timeout=1100)
     if qualification:
-        build(shared=work)
+        build(shared=work, fetch=fetch)
     profile = supply / 'network'
     (profile / 'probes').mkdir(parents=True)
     for name in ('qaplet-one.com', 'tls-client.com', 'matrix.json',

@@ -17,6 +17,37 @@ PREVIEW = "src/fixture_preview.js"
 
 
 class Profile(unittest.TestCase):
+    def test_archive_selection_depends_only_on_the_individual_lock(self):
+        import installer_deps
+        import verification_public_c as clients
+        from verification_plan import build_semantic_plan
+        plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification"))
+        keys = clients.archive_keys(plan)
+        self.assertEqual(set(keys), {"cosmocc", "zig", "tls", "xz", "libarchive", "npm", "node", "typescript"})
+        self.assertEqual(keys, clients.archive_keys(dict(plan, source={"commit": "f" * 40, "attempt": "2"})))
+        lock = json.loads(installer_deps.LOCK.read_bytes())
+        lock["xz"]["sha256"] = "1" * 64
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "installer.json"
+            path.write_text(json.dumps(lock), encoding="utf-8")
+            with patch.object(installer_deps, "LOCK", path):
+                self.assertEqual(clients.archive_keys(plan), dict(keys, xz="1" * 64))
+
+    def test_only_raw_archives_are_shared_after_verification(self):
+        workflows = ROOT / ".github/workflows"
+        job = json.loads((workflows / "acquire-nightly.yml").read_bytes())["jobs"]["warm"]
+        self.assertIn("github.event.repository.default_branch", job["if"])
+        self.assertNotIn("pull_request", job["if"])
+        caches = {s["with"]["key"]: s["with"]["path"] for s in job["steps"]
+                  if s.get("uses", "").startswith("actions/cache/save@") and "success()" in s.get("if", "")}
+        self.assertEqual(len(caches), 9)
+        for name in ("ci", "svc-scm", "svc-job", "m3-acceptance"):
+            for job in json.loads((workflows / (name + ".yml")).read_bytes())["jobs"].values():
+                for step in job.get("steps", []):
+                    if step.get("uses", "").startswith("actions/cache"):
+                        self.assertTrue(step["uses"].startswith("actions/cache/restore@"))
+                        self.assertEqual(caches[step["with"]["key"]], step["with"]["path"])
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

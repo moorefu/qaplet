@@ -138,8 +138,8 @@
     },
     {
       "path": "scripts/ape_helpers.py",
-      "sha256": "444dacc3777bb0ffba8d80d00a3f9de3c6c042bb5a69dd37a330d4ce53de52a1",
-      "size_bytes": 14062
+      "sha256": "ca0a056c72aaef45012d6eeb7d0604f4b7d64a466eedfbdff3fee53478ede0fe",
+      "size_bytes": 13935
     },
     {
       "path": "scripts/build_ape.py",
@@ -173,18 +173,18 @@
     },
     {
       "path": "scripts/quickjs_source.py",
-      "sha256": "c69eb098ec5c4c276cd2df2f063212902fa22aa07607da4c7d7579f8480ff1e1",
-      "size_bytes": 20870
+      "sha256": "93f170c079a8e6982595af63acde3ab282a517d6d5ac5be52aa20e5322741a29",
+      "size_bytes": 24618
     },
     {
       "path": "scripts/startup_loaders.py",
-      "sha256": "d2b3e2ed92edd2c6a3d896d1ceffa8b0cdcaa4802f46bd54a12e722b97877240",
-      "size_bytes": 17072
+      "sha256": "fb057219557ac7494cdd9c5022a04a5bcf5c175f119258a455d5d6744e82ab62",
+      "size_bytes": 16683
     },
     {
       "path": "scripts/workflow_support.py",
-      "sha256": "e77e77ea0f7a83be77d4f666fe632779d65a5be2c09f187726078964306250a4",
-      "size_bytes": 12292
+      "sha256": "075d066f6047a10ecfa5e6705ed19f25e7027cc951dfcf7e1acf377658851f68",
+      "size_bytes": 14642
     },
     {
       "path": "tests/native/ape_hello.c",

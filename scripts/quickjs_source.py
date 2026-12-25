@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Explicit QuickJS source acquisition and offline verification (Python 3.10+)."""
+"""Prepare locked QuickJS offline. Only explicit selection acquires upstream (Python 3.10+)."""
 
 import argparse
 from datetime import datetime, timezone
@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import sys
 import uuid
 
@@ -60,6 +61,12 @@ def run(report, argv, cwd, timeout):
     directory = Path(report["evidence_directory"])
     label = str(len(report["commands"]))
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1")
+    if report.get("vendored"):
+        # Never stage source into the caller's index, including when invoked from a hook.
+        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_TEMPLATE_DIR"):
+            env.pop(key, None)
+        env.update(GIT_ALLOW_PROTOCOL="", GIT_CONFIG_GLOBAL=os.devnull, GIT_NO_REPLACE_OBJECTS="1")
     record, _, _ = command(argv, directory, label, timeout, cwd=cwd, env=env)
     report["commands"].append(record)
     if record["exit_code"] != 0 or record["timed_out"]:
@@ -67,18 +74,48 @@ def run(report, argv, cwd, timeout):
     return Path(record["stdout_log"]).read_bytes()
 
 
-def manifest(source):
+def physical(path):
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise SourceError("Source symlink or junction is unsupported: " + str(path))
+    return info.st_mode
+
+
+def manifest(source, *, checkout=True):
+    if source.resolve() != source.absolute():
+        raise SourceError("Source directory must be physical")
     files = []
-    for path in sorted(source.rglob("*"), key=lambda item: item.relative_to(source).as_posix()):
-        relative = path.relative_to(source)
-        if relative.parts[0] == ".git":
-            continue
-        if path.is_symlink():
-            raise SourceError("Source symlink is unsupported: " + relative.as_posix())
-        if path.is_file():
-            data = path.read_bytes()
-            files.append({"path": relative.as_posix(), "size": len(data), "sha256": digest(data)})
+    pending = [source]
+    while pending:
+        for path in pending.pop().iterdir():
+            mode = physical(path)
+            if path == source / ".git":
+                if not checkout or not stat.S_ISDIR(mode):
+                    raise SourceError("Unexpected Git metadata in source")
+                continue
+            if stat.S_ISDIR(mode):
+                pending.append(path)
+            elif stat.S_ISREG(mode):
+                data = path.read_bytes()
+                files.append({"path": path.relative_to(source).as_posix(), "size": len(data), "sha256": digest(data)})
+            else:
+                raise SourceError("Unexpected source file type: " + str(path))
+    files.sort(key=lambda entry: entry["path"])
     return {"sha256": digest(canonical(files)), "files": files}
+
+
+def verify_vendor(metadata, lock, tree):
+    upstream = metadata / "upstream"
+    if manifest(upstream, checkout=False) != lock["upstream"]:
+        raise SourceError("Vendored QuickJS content differs from the locked upstream")
+    path = metadata / "upstream.commit"
+    if not stat.S_ISREG(physical(path)):
+        raise SourceError("Expected regular upstream commit metadata")
+    data = path.read_bytes()
+    # Compare Git's exact object identity, including the parent and author fields.
+    oid = hashlib.sha1(b"commit %d\0" % len(data) + data).hexdigest()
+    if oid != lock["commit"] or not data.startswith(b"tree " + tree.encode() + b"\n"):
+        raise SourceError("Vendored QuickJS commit or tree differs from the lock")
 
 
 def cache_path(args, lock):
@@ -174,7 +211,7 @@ def verify(args, lock):
     if manifest(source) != lock["source"]:
         raise SourceError("Source content differs from the locked clean snapshot")
     head = source / ".git/HEAD"
-    if not head.is_file() or head.read_text(encoding="ascii").strip() != lock["commit"]:
+    if not head.is_file() or not stat.S_ISREG(physical(head)) or head.read_text(encoding="ascii").strip() != lock["commit"]:
         raise SourceError("Cached checkout commit differs from the lock")
     license_path = args.lock.parent / "LICENSE"
     if not license_path.is_file() or digest(license_path.read_bytes()) != lock["license"]["sha256"]:
@@ -188,7 +225,7 @@ def verify(args, lock):
             "clean": True, "patches": lock["patches"], "lock_sha256": digest(args.lock.read_bytes())}
 
 
-def acquire(args, report, commit):
+def acquire(args, report, commit, tree=None):
     git = shutil.which("git")
     if not git:
         raise SourceError("Git is required for explicit acquisition", "blocked")
@@ -197,8 +234,25 @@ def acquire(args, report, commit):
     run(report, [git, "init", str(source)], GIT_CWD, args.timeout)
     for key, value in (("core.autocrlf", "false"), ("core.eol", "lf")):
         run(report, [git, "-C", str(source), "config", key, value], GIT_CWD, args.timeout)
-    run(report, [git, "-C", str(source), "fetch", "--depth=1", args.repository, commit], GIT_CWD, args.timeout)
-    run(report, [git, "-C", str(source), "checkout", "--detach", "FETCH_HEAD"], GIT_CWD, args.timeout)
+    if tree is None:
+        run(report, [git, "-C", str(source), "fetch", "--depth=1", args.repository, commit], GIT_CWD, args.timeout)
+        run(report, [git, "-C", str(source), "checkout", "--detach", "FETCH_HEAD"], GIT_CWD, args.timeout)
+    else:
+        # Recreate the shallow checkout for existing Tree/HEAD readers, even
+        # from a source archive or a Windows checkout lacking executable bits.
+        metadata = args.lock.parent
+        shutil.copytree(metadata / "upstream", source, dirs_exist_ok=True, symlinks=True, copy_function=shutil.copyfile)
+        local = [git, "-C", str(source)]
+        executables = ("release.sh", "unicode_download.sh")
+        for name in executables:
+            (source / name).chmod(0o755)
+        run(report, [*local, "-c", "core.filemode=false", "add", "-f", "--", "."], GIT_CWD, args.timeout)
+        run(report, [*local, "update-index", "--chmod=+x", "--", *executables], GIT_CWD, args.timeout)
+        if run(report, [*local, "write-tree"], GIT_CWD, args.timeout).decode().strip() != tree:
+            raise SourceError("Reconstructed QuickJS Git tree differs from the lock")
+        run(report, [*local, "hash-object", "-w", "-t", "commit", str(metadata / "upstream.commit")], GIT_CWD, args.timeout)
+        (source / ".git/shallow").write_bytes(commit.encode() + b"\n")
+        run(report, [*local, "update-ref", "--no-deref", "HEAD", commit], GIT_CWD, args.timeout)
     actual = run(report, [git, "-C", str(source), "rev-parse", "HEAD"], GIT_CWD, args.timeout).decode().strip()
     if actual != commit:
         raise SourceError("Fetched commit differs from the resolved commit")
@@ -266,7 +320,7 @@ def create_source_lock(args, report):
     return verify(args, lock)
 
 
-def fetch(args, report, lock):
+def fetch(args, report, lock, tree=None):
     patch_file = args.lock.parent / "patches.json"
     if not patch_file.is_file():
         raise SourceError("Ordered patch manifest is missing")
@@ -278,8 +332,11 @@ def fetch(args, report, lock):
         raise SourceError("Ordered patch manifest differs from the lock")
     target = cache_path(args, lock)
     if not target.exists():
-        args.repository = str(args.mirror) if args.mirror else lock["repository"]
-        source = acquire(args, report, lock["commit"])
+        if args.fixture_lock:
+            args.repository = str(args.mirror) if args.mirror else lock["repository"]
+        elif not tree:
+            raise SourceError("Locked QuickJS fetch requires the vendored Git tree")
+        source = acquire(args, report, lock["commit"], tree)
         if manifest(source) != lock["upstream"]:
             raise SourceError("Fetched upstream content differs from the lock")
         apply_patches(args, report, source, patches)
@@ -300,7 +357,7 @@ def main():
     parser.add_argument("--cache", type=Path, default=ROOT / ".cache/quickjs")
     parser.add_argument("--report", type=Path, default=ROOT / "out/quickjs-source.json")
     parser.add_argument("--repository", default=OFFICIAL)
-    parser.add_argument("--mirror", type=Path, help="explicit local Git object repository for offline fetch; locked official identity remains unchanged")
+    parser.add_argument("--mirror", type=Path, help="local Git repository for isolated fixture fetch only")
     parser.add_argument("--timeout", type=int, default=120)
     args = parser.parse_args()
     if not 1 <= args.timeout <= 300:
@@ -309,8 +366,8 @@ def main():
         parser.error("select requires --commit with an exact 40-hex object ID")
     if args.commit and args.operation != "select":
         parser.error("--commit is only supported by select")
-    if args.mirror and (args.operation != "fetch" or not args.mirror.is_absolute()):
-        parser.error("--mirror requires fetch and an absolute local Git repository")
+    if args.mirror and (not args.fixture_lock or args.operation != "fetch" or not args.mirror.is_absolute()):
+        parser.error("--mirror requires fixture fetch and an absolute local Git repository")
     report = {"schema_version": 1, "scope": "quickjs-source", "report_id": str(uuid.uuid4()),
               "operation": args.operation, "started_at": now(), "commands": [],
               "status": "blocked", "reason": "Source lock is missing", "source": None,
@@ -318,6 +375,9 @@ def main():
               "toolchain": None, "build": None, "artifact": None,
               "runner": {"path": str(Path(__file__).resolve()), "sha256": digest(Path(__file__).read_bytes())}}
     args.lock, args.cache, args.report = args.lock.resolve(), args.cache.resolve(), args.report.resolve()
+    metadata = ROOT / "third_party/quickjs"
+    if args.report.is_relative_to(metadata) or args.cache.is_relative_to(metadata):
+        parser.error("Cache and report must be outside the read-only vendored source directory")
     if args.operation == "select" and (args.report.is_relative_to(args.lock.parent) or args.report.is_relative_to(args.cache)):
         print(json.dumps({"status": "fail", "reason": "Selection report must be outside candidate metadata and source cache", "report_written": False}))
         return 1
@@ -352,7 +412,12 @@ def main():
         elif args.lock.is_file():
             lock = locked.component("quickjs", args.lock) if locked else json.loads(args.lock.read_text(encoding="utf-8"))
             validate_lock(lock)
-            report["source"] = fetch(args, report, lock) if args.operation == "fetch" else verify(args, lock)
+            tree = None
+            if locked:
+                report["vendored"] = True
+                tree = locked.value["selection"]["quickjs"]["git_tree_oid"]
+                verify_vendor(args.lock.parent, lock, tree)
+            report["source"] = fetch(args, report, lock, tree) if args.operation == "fetch" else verify(args, lock)
         else:
             raise SourceError("Source lock is missing", "blocked")
         if locked:

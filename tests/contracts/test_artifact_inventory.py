@@ -33,12 +33,17 @@ class ArtifactInventory(unittest.TestCase):
             entries = [{"name": "core/artifacts/hello.com", "sha256": "x", "size_bytes": 4}]
             for target, data in ((left, b"left"), (right, b"right")):
                 digest = __import__("hashlib").sha256(data).hexdigest()
-                (target / "manifest.json").write_text(json.dumps({"producer": [{"name": entries[0]["name"], "sha256": digest, "size_bytes": 5}]}), encoding="utf-8")
+                (target / "manifest.json").write_text(json.dumps({"producer": [{"name": entries[0]["name"], "sha256": digest, "size_bytes": len(data)}]}), encoding="utf-8")
             report = build_report(left / "manifest.json", right / "manifest.json", left, right)
             self.assertEqual(report["unknown_files"], [])
             self.assertEqual(report["differing_common_files"], 1)
             self.assertEqual(report["status"], "fail")
             self.assertEqual(report["blocking_files"], ["core/artifacts/hello.com"])
+
+            self.assertEqual(build_report(left / "manifest.json", left / "manifest.json", left, left)["status"], "pass")
+            (left / entries[0]["name"]).write_bytes(b"fake")
+            with self.assertRaisesRegex(ValueError, "differs from original"):
+                build_report(left / "manifest.json", left / "manifest.json", left, left)
 
     def test_sdk_zip_metadata_alone_changes_the_portable_digest(self):
         with tempfile.TemporaryDirectory() as temp:

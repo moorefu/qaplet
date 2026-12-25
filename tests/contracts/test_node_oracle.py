@@ -22,6 +22,34 @@ from node_oracle import compare
 
 
 class NodeOracleContracts(unittest.TestCase):
+    def test_only_validated_downloads_become_visible_and_cached_bytes_are_rechecked(self):
+        from hashlib import sha256
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "archive"
+            expected = sha256(b"original").hexdigest()
+
+            def fetch():
+                with node_oracle.obtain("https://example.invalid/archive", path, True, 64) as candidate:
+                    self.assertEqual(path.exists(), candidate == path)
+                    node_oracle.checked(candidate, expected)
+
+            def transfer(url, staged, limit, **options):
+                staged.write_bytes(body)
+
+            with patch("workflow_support.download_archive", side_effect=transfer) as calls:
+                body = b"truncated"
+                with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                    fetch()
+                self.assertFalse(path.exists())
+                body = b"original"
+                fetch()
+                fetch()
+                path.write_bytes(b"modified")
+                with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                    fetch()
+                self.assertEqual(path.read_bytes(), b"modified")
+                self.assertEqual(calls.call_count, 2)
+
     def companion_probe(self, root, inputs):
         (root / 'entry.cjs').write_bytes(b'original entry\r\n')
         (root / 'child.cjs').write_bytes(b'original companion\x00\xff\r\n')

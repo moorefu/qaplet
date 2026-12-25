@@ -166,6 +166,9 @@ def verify_page_delta(supply, cache, output, plan_id):
     ref = identity(output / "guest.json")
     item = evidence.report(ref, "arm64-guest")
     report_id = item["report_id"]
+    producer_ci = read_json(supply / "sdk/build.json")["ci"] or {}
+    require(all((item["ci"] or {}).get(k) == producer_ci.get(k) for k in ("commit", "run_id", "run_attempt")),
+            "Guest execution differs from the SDK run or attempt")
     require(str(UUID(report_id)) == report_id and item["plan_id"] == plan_id
             and item["manifest"] == identity(output / "manifest.json")
             and evidence.json(item["manifest"]) == selected and item["files"] == selected["files"],

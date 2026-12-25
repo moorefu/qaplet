@@ -182,44 +182,48 @@ def shared_builds(selected):
     return aliases
 
 
-def build(plan, supply):
-    commit = plan["source"]["commit"]
-    sdk = supplier(supply, commit)
-    from m3_native_matrix import PORTABLE_SUPPLY
-    from verification_producer import distribute_loaders
-    distribute_loaders(plan, supply)
-    handoff = dict(schema=PORTABLE_SUPPLY, input_lock=identity(ROOT / "toolchains/qaplet.lock.json"),
-                   loaders=identity(supply / "loaders/helpers.json"),
-                   status="pass", source=commit, workspace=str(ROOT), recipe=sdk["sdk_recipe"]["sha256"],
-                   sdk=sdk["sdk"]["sha256"], supplier=identity(supply / "sdk/build.json"),
-                   archive=require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", sdk["package"]),
-                   primary_artifacts=[identity(supply / CLI)], replay={})
-    full = "guest_payload" in plan["artifacts"]
-    if full:
-        from m3_ci import seal
-        # Historical readers bind this original path and the official ARM loader.
-        (supply / "startup").mkdir()
-        shutil.copyfile(supply / "core/build-info.json", supply / "startup/build-info.json")
-        seal(SimpleNamespace(supply=supply, commit=commit))
-        handoff = read_json(supply / HANDOFF)
-    else:
-        write_json(supply / HANDOFF, handoff)
-    selected = [item["id"] for item in plan["contracts"] if item["id"] in CLIENTS]
-    if len(set(selected)) != len(selected):
-        raise ValueError("duplicate public consumer")
+def client_inputs(plan):
     catalog = load_contracts()
-    dependencies = {requirement for item in plan["contracts"] for requirement in catalog[item["id"]].inputs}
-    if "endurance" in dependencies:
-        subprocess.run([sys.executable, "scripts/sdk_node_endurance.py", "build", "--handoff", supply / HANDOFF,
-                        "--supplier", supply / "sdk/build.json", "--archive", supply / "sdk/artifacts/qaplet-sdk.zip",
-                        "--output-dir", supply / "endurance"], check=True)
-    if "cycle_fixture" in dependencies:
-        subprocess.run([sys.executable, "scripts/sdk_m2_cycles.py", "build", "--producer", supply / "sdk/build.json",
-                        "--supplied", supply / "sdk/artifacts", "--output-dir", supply / "m2-cycles/artifacts",
-                        "--report", supply / "m2-cycles/build.json"], check=True)
+    return {requirement for item in plan["contracts"] for requirement in catalog[item["id"]].inputs}
+
+
+def archive_keys(plan):
+    """Choose data archives only. Results, working directories and run identity never enter cache keys."""
+    from input_lock import InputLock
+    from npm_inputs import LOCK as npm_lock
+    from m4_provider import LOCK as tls_lock
+    from installer_deps import LOCK as installer_lock
+
+    locked = InputLock()
+    deps = client_inputs(plan)
+    keys = {"cosmocc": locked.component("cosmocc")["archive"]["sha256"]}
+    if any(t.startswith("darwin-") for t in plan["targets"]):
+        keys["zig"] = locked.component("startup_loaders")["zig"]["sha256"]
+    if "network_profile" in deps:
+        keys["tls"] = read_json(tls_lock)["sha256"]
+        if "guest_payload" in plan["artifacts"]:
+            installer = read_json(installer_lock)
+            keys.update({name: installer[name]["sha256"] for name in ("libarchive", "xz")})
+    if "typescript" in deps:
+        keys["typescript"] = SDK_CLIENTS["sdk.type_declarations"].PIN["sha256"]
+    if "oracle" in deps:
+        keys["node"] = identity(ORACLE_LOCK)["sha256"]
+    if "npm" in deps:
+        keys["npm"] = identity(npm_lock)["sha256"]
+    return keys
+
+
+def acquire(plan, supply):
+    """Verify or obtain the signed and digest-locked inputs before running compilers."""
+    dependencies = client_inputs(plan)
+    full = "guest_payload" in plan["artifacts"]
+    if "network_profile" in dependencies:
+        from ci_network import acquire as network_inputs
+        from workflow_support import workspace
+        network_inputs(Path(workspace(ROOT)["cache_root"]), installer=full)
     if "typescript" in dependencies:
         types = SDK_CLIENTS["sdk.type_declarations"]
-        cache = ROOT / (".cache/typescript-m3" if full else ".cache/typescript")
+        cache = ROOT / ".cache/typescript-m3"
         if types.acquire(SimpleNamespace(output=supply / "typescript", cache=cache, fetch=True)):
             raise ValueError("Pinned TypeScript compiler unavailable")
         shutil.copy2(cache / types.ARCHIVE, supply / "typescript" / types.ARCHIVE)
@@ -247,9 +251,45 @@ def build(plan, supply):
             destination = supply.parent / name
             destination.mkdir()
             shutil.copyfile(supply / original, destination / "acquisition.json")
+
+
+def build(plan, supply):
+    commit = plan["source"]["commit"]
+    sdk = supplier(supply, commit)
+    from m3_native_matrix import PORTABLE_SUPPLY
+    from verification_producer import distribute_loaders
+    distribute_loaders(plan, supply)
+    handoff = dict(schema=PORTABLE_SUPPLY, input_lock=identity(ROOT / "toolchains/qaplet.lock.json"),
+                   loaders=identity(supply / "loaders/helpers.json"),
+                   status="pass", source=commit, workspace=str(ROOT), recipe=sdk["sdk_recipe"]["sha256"],
+                   sdk=sdk["sdk"]["sha256"], supplier=identity(supply / "sdk/build.json"),
+                   archive=require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", sdk["package"]),
+                   primary_artifacts=[identity(supply / CLI)], replay={})
+    full = "guest_payload" in plan["artifacts"]
+    if full:
+        from m3_ci import seal
+        # Historical readers bind this original path and the official ARM loader.
+        (supply / "startup").mkdir()
+        shutil.copyfile(supply / "core/build-info.json", supply / "startup/build-info.json")
+        seal(SimpleNamespace(supply=supply, commit=commit))
+        handoff = read_json(supply / HANDOFF)
+    else:
+        write_json(supply / HANDOFF, handoff)
+    selected = [item["id"] for item in plan["contracts"] if item["id"] in CLIENTS]
+    if len(set(selected)) != len(selected):
+        raise ValueError("duplicate public consumer")
+    dependencies = client_inputs(plan)
+    if "endurance" in dependencies:
+        subprocess.run([sys.executable, "scripts/sdk_node_endurance.py", "build", "--handoff", supply / HANDOFF,
+                        "--supplier", supply / "sdk/build.json", "--archive", supply / "sdk/artifacts/qaplet-sdk.zip",
+                        "--output-dir", supply / "endurance"], check=True)
+    if "cycle_fixture" in dependencies:
+        subprocess.run([sys.executable, "scripts/sdk_m2_cycles.py", "build", "--producer", supply / "sdk/build.json",
+                        "--supplied", supply / "sdk/artifacts", "--output-dir", supply / "m2-cycles/artifacts",
+                        "--report", supply / "m2-cycles/build.json"], check=True)
     if "network_profile" in dependencies:
         from ci_network import build_profile
-        build_profile(supply, qualification=full)
+        build_profile(supply, qualification=full, fetch=False)
     ref = identity(supply / HANDOFF)
     aliases = shared_builds(selected)
     native = sdk["native_toolchain"]
@@ -447,7 +487,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--supply", type=Path, required=True)
     commands = parser.add_subparsers(dest="operation", required=True)
-    commands.add_parser("build").add_argument("--plan", type=Path, required=True)
+    for operation in ("keys", "acquire", "build"):
+        commands.add_parser(operation).add_argument("--plan", type=Path, required=operation == "build")
     consumer = commands.add_parser("run")
     consumer.add_argument("--contract", choices=sorted(DRIVERS.keys() | REPLAYS.keys()), required=True)
     consumer.add_argument("--full-native", action="store_true")
@@ -458,8 +499,21 @@ def main():
     consumer.add_argument("--runner-label", required=True)
     consumer.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
-    if args.operation == "build":
-        plan = read_json(args.plan)
+    if args.operation != "run":
+        if args.plan:
+            plan = read_json(args.plan)
+        else:
+            from verification_plan import build_semantic_plan
+            plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification"))
+        if args.operation == "keys":
+            from input_lock import exact_hash
+            for name, digest in archive_keys(plan).items():
+                exact_hash(digest)
+                print(f"{name}=qaplet-{name}-{digest}")
+            return 0
+        if args.operation == "acquire":
+            acquire(plan, args.supply.resolve())
+            return 0
         build(plan, args.supply.resolve())
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:

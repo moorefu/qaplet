@@ -14,6 +14,22 @@ CLI = ROOT / "scripts/guest_inputs.py"
 
 
 class GuestInputSupplyPlan(unittest.TestCase):
+    def test_partial_restore_needs_source_and_corruption_is_fatal(self):
+        lock = json.loads((ROOT / "guests/arm64.lock.json").read_bytes())
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            inputs = root / "inputs"
+            inputs.mkdir()
+            for mode in ("empty", "corrupt"):
+                if mode == "corrupt":
+                    (inputs / next(iter(lock["metadata"]))).write_bytes(b"corrupt")
+                output = root / mode
+                result = subprocess.run([sys.executable, str(CLI), "plan", "--restored-dir", str(inputs),
+                    "--github-output", str(output), "--report", str(output.with_suffix(".json"))],
+                    capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, int(mode == "corrupt"), result.stdout + result.stderr)
+                self.assertNotIn("sparse=", output.read_text(encoding="utf-8"))
+
     def test_absent_explicit_source_is_missing_resource_and_never_populates_cache(self):
         with tempfile.TemporaryDirectory(prefix="qaplet-input-missing-") as temp:
             work = Path(temp)

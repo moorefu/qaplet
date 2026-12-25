@@ -50,7 +50,7 @@ def main():
                                files=[args.archive, args.lock])
     except ValueError as error:
         parser.error(str(error))
-    args.archive, args.report = args.archive.resolve(), args.report.resolve()
+    args.archive, args.report = args.archive.absolute(), args.report.resolve()
     directory = args.report.parent / "evidence" / str(uuid.uuid4())
     directory.mkdir(parents=True)
     report = {"schema_version": 1, "report_kind": "locked-nightly-download", "report_id": directory.name,
@@ -70,6 +70,8 @@ def main():
         if lock["source"]["provider"] == "github-release":
             report["report_kind"] = "locked-release-download"
         report["source"] = lock["source"]
+        if args.archive.is_symlink() or args.archive.exists() and not args.archive.is_file():
+            raise ValueError("Expected a regular locked archive")
         if not args.archive.exists():
             try:
                 url, headers, token = download_request(lock["source"])
@@ -89,7 +91,8 @@ def main():
                 endpoints.append(lock["source"]["url"])
             for attempt, endpoint in enumerate(endpoints, 1):
                 argv = [curl, "--disable", "--proto", "=https", "--proto-redir", "=https",
-                        "--location", "--fail", "--silent", "--show-error", "--max-time", str(args.timeout),
+                        "--location", "--fail", "--silent", "--show-error", "--connect-timeout", "20",
+                        "--retry", "2", "--retry-max-time", str(args.timeout), "--max-time", str(args.timeout),
                         "--header", "@-", "--output", str(partial), endpoint]
                 record = {"argv": argv, "cwd": str(ROOT), "started_at": now(), "exit_code": None,
                           "timeout_seconds": args.timeout + 10, "timed_out": False,

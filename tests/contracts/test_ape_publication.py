@@ -6,13 +6,32 @@ import os
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
+import ape_helpers
 import build_ape
 
 
 class APEPublication(unittest.TestCase):
+    def test_offline_staging_checks_both_vendor_and_cache(self):
+        with tempfile.TemporaryDirectory() as temporary, patch("subprocess.run") as process:
+            args = SimpleNamespace(cache=Path(temporary).resolve())
+            report = {}
+            ape_helpers.fetch(args, report)
+            cache = args.cache / report["source"]["commit"]
+            lock = json.loads(ape_helpers.LOCK.read_bytes())
+            self.assertEqual({p.relative_to(cache).as_posix() for p in cache.rglob("*") if p.is_file()},
+                             {row["path"] for row in lock["files"]})
+            ape_helpers.fetch(args, {})
+            loader = cache / "ape/loader.c"
+            loader.write_bytes(b"x" * loader.stat().st_size)
+            with self.assertRaisesRegex(build_ape.BuildError, "source identity mismatch"):
+                ape_helpers.fetch(args, {})
+            process.assert_not_called()
+
     @unittest.skipUnless(os.environ.get("QAPLET_PUBLICATION_REPORTS"), "Explicit five actual Ubuntu producer reports required")
     def test_all_five_actual_producer_distributions_ship_matching_maps_and_notices(self):
         selection = json.loads(Path(os.environ["QAPLET_PUBLICATION_REPORTS"]).read_text(encoding="utf-8"))

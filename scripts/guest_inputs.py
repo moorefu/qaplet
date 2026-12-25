@@ -32,6 +32,18 @@ def plan(args, report):
     report.update(config=identity(args.config), source_commit=config["source_commit"], execution_status="not_run")
     if args.github_output:
         with args.github_output.open("a", encoding="utf-8") as output:
+            if args.restored_dir:
+                lock = read_json(arm64_guest.LOCK)
+                names = [*lock["metadata"], *lock["common_packages"], *lock["profiles"]["65536"]["packages"]]
+                present = set()
+                for name in names:
+                    path = args.restored_dir / name
+                    if path.exists() or path.is_symlink():
+                        unaliased(path, regular=True)
+                        arm64_guest.checked(path, lock["metadata"].get(name) or lock["packages"][name])
+                        present.add(name)
+                if present == set(names):
+                    output.write("sparse=manifest.json\n")
             output.write("source_commit=" + config["source_commit"] + "\n")
 
 
@@ -142,6 +154,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("import", "plan"))
     parser.add_argument("--source-dir", type=Path)
+    parser.add_argument("--restored-dir", type=Path)
     parser.add_argument("--source-commit")
     parser.add_argument("--config", type=Path, default=ROOT / "guests/ci-inputs.json")
     parser.add_argument("--github-output", type=Path)
@@ -160,6 +173,8 @@ def main():
         lock = read_json(arm64_guest.LOCK)
         names = [*lock["metadata"], *lock["packages"]]
         protected.extend(args.cache / "inputs" / name for name in names)
+        if args.restored_dir:
+            roots.append(args.restored_dir)
         if args.source_dir:
             roots.append(args.source_dir)
             protected.append(args.source_dir / "manifest.json")

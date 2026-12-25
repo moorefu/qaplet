@@ -73,8 +73,8 @@ def acquire(args):
               'source': SOURCE, 'integrity': SRI}
     try:
         report['origin'] = 'existing-verified' if archive.is_file() else 'fetched'
-        node_oracle.obtain(SOURCE, archive, args.fetch)
-        compiler_files(archive)
+        with node_oracle.obtain(SOURCE, archive, args.fetch, PIN['size_bytes']) as candidate:
+            compiler_files(candidate)
         report.update(status='pass', archive=identity(archive))
         return 0
     except (OSError, ValueError) as error:
