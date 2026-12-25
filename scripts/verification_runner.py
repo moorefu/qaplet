@@ -169,7 +169,7 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
         if contract_id == "sdk.public_abi" and not context.get("full_native") and (target != "linux-x64" or
                                              context.get("workload_id") == "feedback_short"):
             command.append("--native-smoke")
-        if script in {"scripts/sdk.py", "scripts/m2_process.py", "scripts/m2_stdio.py"}:
+        if script == "scripts/sdk.py" or contract_id in {"process.child_lifecycle", "host.stdio_borrowing"}:
             command += ["--output-dir", str(output_dir)]
 
     required = list(dict.fromkeys(p for p in (build_report, artifact, artifact_dir, loader_dir, *extra, manifest_path) if p))
@@ -210,6 +210,8 @@ def report_status(value, returncode, contract_id):
                 return "fail", str(value.get("reason", raw)), cases
             return "pass", "all public C cases replayed", cases
     raw_cases = value.get("cases", [])
+    if not isinstance(raw_cases, (list, Mapping)):
+        return "fail", "invalid raw cases", {}
     if isinstance(raw_cases, Mapping):
         cases = {str(key): str(item) for key, item in raw_cases.items()}
     else:
@@ -255,11 +257,11 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
     try:
         raw = report.read_bytes()
         if context.get("full_native") and contract_id in ("runtime.startup", "host.native_io"):
-            (report.parent.parent / (contract_id.replace(".", "_") + ".json")).write_bytes(raw)
+            (results_dir / "_executions" / (contract_id.replace(".", "_") + ".json")).write_bytes(raw)
         lineage["raw_report"] = dict(path=report.relative_to(results_dir).as_posix(),
                                      sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw))
         status, reason, cases = report_status(json.loads(raw), completed.returncode, contract_id)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, TypeError) as error:
         status, reason, cases = "fail", "executor report missing or invalid: " + str(error), {}
     if public_c and not cases and status == "pass":
         status, reason = "fail", "public C executor supplied no replay"

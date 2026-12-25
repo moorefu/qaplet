@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Emit or check SHA256SUMS for three originals from a pinned local Alpha supply."""
 import argparse
+import json
 from pathlib import Path, PureWindowsPath
 import sys
 
@@ -12,6 +13,27 @@ import sdk
 from workflow_support import parse_evidence_json
 
 ORIGINALS = (("cli", "qaplet.com"), ("sdk_archive", "qaplet-sdk.zip"), ("loader", "ape-aarch64.elf"))
+
+
+def verify_rehearsal(directory, supplier, source, selected):
+    """Read back the on-disk inventory against the three original files and public ABI."""
+    record = parse_evidence_json((directory / "manifest.json").read_bytes())
+    if record["manifest_sha256"] != input_lock.sha(json.dumps(
+            {key: value for key, value in record.items() if key != "manifest_sha256"},
+            sort_keys=True, separators=(",", ":")).encode()):
+        raise ValueError("Rehearsal inventory digest differs")
+    package = parse_evidence_json((supplier / "artifacts/sdk/manifest.json").read_bytes())
+    require(record["artifact_kind"] == "rehearsal" and record["release_ready"] is False
+            and record["source"] == source and record["originals"] == selected
+            and record["version"] == package["version"] == sdk.PACKAGE_VERSION
+            and type(record["sdk_abi"]) is int and record["sdk_abi"] == package["abi_version"] == sdk.RUNTIME_METADATA["abi_version"]
+            and set(record["files"]) == {name for _, name in ORIGINALS}, "Wrong rehearsal identity or ABI")
+    lines = []
+    for _, name in ORIGINALS:
+        actual = checked_identity(supplier / "artifacts" / name, record["files"][name])
+        lines.append(f"{actual['sha256']}  {name}\n")
+    require((directory / "SHA256SUMS").read_bytes() == "".join(lines).encode("ascii"),
+            "Rehearsal checksums differ from originals")
 
 
 def read_supply(report, digest, source_commit):

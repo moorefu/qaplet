@@ -2,7 +2,7 @@
 
 ## 候选清单演练
 
-手动运行 `release.yml` 时选择已包含本版装配器的完整 Qualification，指定受测提交、run ID、成功 attempt 和源码版本，保持 `rehearse` 启用。供件与证据按精确名称分别取得。演练用同轮的 SDK build、原始目录和 ZIP 校验版本、ABI、分发成员、源码和 loader，并给三份原件生成校验清单。在 SDK 的 `artifacts/` 下用 `sha256sum -c /path/to/SHA256SUMS` 独立复核。
+手动运行 `release.yml` 时选择已包含本版装配器的完整 Qualification，指定受测提交、run ID、成功 attempt 和源码版本，保持 `rehearse` 启用。按提供方目录和运行身份选取供件与证据，按 ID 下载，重算两份 ZIP 的字节数和 SHA-256 后再解包。演练用同轮的 SDK build、原始目录和 ZIP 校验版本、ABI、分发成员、源码和 loader，并给三份原件生成校验清单。独立校验器重新读取清单、ABI、发布标记和三份原件。也可在 SDK 的 `artifacts/` 下用 `sha256sum -c /path/to/SHA256SUMS` 独立复核。
 
 演练仅归档清单，`artifact_kind=rehearsal`，`release_ready=false`。它不签发发布合同，也不能替代完整 SBOM、许可证、冻结候选 Windows 离线试用或发布授权。普通 Qualification 缺少独立发布清单时，关闭演练应失败。旧 RC 调度保留至全部独有职责已实测交接。
 

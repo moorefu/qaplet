@@ -14,26 +14,13 @@
   "permissions": {"contents": "read", "actions": "read"},
   "jobs": {
     "candidate-assemble": {
-      "outputs": {"inventory": "${{ steps.inventory.outputs.sha }}"},
       "runs-on": "ubuntu-24.04",
       "steps": [
         {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "ref": "${{ inputs.source_commit }}"}},
         {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
-        {"name": "Read the exact workflow attempt", "env": {"GH_TOKEN": "${{ github.token }}", "RUN": "${{ inputs.qualification_run_id }}", "ATTEMPT": "${{ inputs.attempt }}"}, "run": "[[ \"$RUN\" =~ ^[0-9]+$ && \"$ATTEMPT\" =~ ^[0-9]+$ ]]\ngh api \"repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT\" > \"$RUNNER_TEMP/run.json\""},
-        {"uses": "actions/download-artifact@v8", "with": {"run-id": "${{ inputs.qualification_run_id }}", "github-token": "${{ github.token }}", "name": "evidence-bundle-${{ inputs.source_commit }}-${{ inputs.attempt }}", "path": "out/verification"}},
-        {"uses": "actions/download-artifact@v8", "with": {"run-id": "${{ inputs.qualification_run_id }}", "github-token": "${{ github.token }}", "name": "m3-ubuntu-sdk-${{ inputs.source_commit }}-${{ inputs.attempt }}", "path": "out/sdk"}},
-        {"name": "Check the pinned qualification and assemble the inventory", "env": {"SOURCE": "${{ inputs.source_commit }}", "RUN": "${{ inputs.qualification_run_id }}", "ATTEMPT": "${{ inputs.attempt }}", "VERSION": "${{ inputs.version }}"},
-         "run": "python scripts/verification_release.py assemble --run \"$RUNNER_TEMP/run.json\" ${{ inputs.rehearse && '--rehearse' || '' }} --commit \"$SOURCE\" --run-id \"$RUN\" --attempt \"$ATTEMPT\" --version \"$VERSION\" --sdk out/sdk --plan out/verification/plan.json --gate out/verification/gate.json --output out/verification/inventory --report out/verification/inventory/assembly.json"},
-        {"id": "inventory", "run": "cd out/verification/inventory\necho \"sha=$(sha256sum manifest.json SHA256SUMS | sha256sum | cut -c1-64)\" >> \"$GITHUB_OUTPUT\""},
+        {"name": "Verify the provider archives and read back the rehearsal", "env": {"GITHUB_TOKEN": "${{ github.token }}", "SOURCE": "${{ inputs.source_commit }}", "RUN": "${{ inputs.qualification_run_id }}", "ATTEMPT": "${{ inputs.attempt }}", "VERSION": "${{ inputs.version }}"},
+         "run": "set -euo pipefail\n[[ \"$RUN\" =~ ^[0-9]+$ && \"$ATTEMPT\" =~ ^[0-9]+$ ]]\ngh api \"repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT\" > \"$RUNNER_TEMP/run.json\"\ngh api --paginate --slurp \"repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?per_page=100\" | jq '{total_count: .[0].total_count, artifacts: [.[].artifacts[]]}' > \"$RUNNER_TEMP/catalog.json\"\npython scripts/verification_release.py assemble --run \"$RUNNER_TEMP/run.json\" --catalog \"$RUNNER_TEMP/catalog.json\" ${{ inputs.rehearse && '--rehearse' || '' }} --commit \"$SOURCE\" --run-id \"$RUN\" --attempt \"$ATTEMPT\" --version \"$VERSION\" --output out/verification/inventory --report out/verification/inventory/assembly.json"},
         {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "${{ inputs.rehearse && 'rehearsal' || 'release-candidate' }}-${{ inputs.version }}-${{ inputs.source_commit }}-${{ inputs.attempt }}", "path": "out/verification/inventory/", "if-no-files-found": "error", "retention-days": 30}}
-      ]
-    },
-    "candidate-gate": {
-      "needs": "candidate-assemble",
-      "runs-on": "ubuntu-24.04",
-      "steps": [
-        {"uses": "actions/download-artifact@v7", "with": {"name": "${{ inputs.rehearse && 'rehearsal' || 'release-candidate' }}-${{ inputs.version }}-${{ inputs.source_commit }}-${{ inputs.attempt }}", "path": "out/verification/inventory"}},
-        {"name": "Verify the transferred inventory", "env": {"EXPECTED": "${{ needs.candidate-assemble.outputs.inventory }}"}, "run": "cd out/verification/inventory\ntest -n \"$EXPECTED\" && test \"$(sha256sum manifest.json SHA256SUMS | sha256sum | cut -c1-64)\" = \"$EXPECTED\""}
       ]
     }
   }

@@ -123,10 +123,13 @@ class VerificationSemanticsContract(unittest.TestCase):
         required = [r for r in decisions if r["required"]]
         gate = dict(status="pass", gate_scope="qualification", plan_id=plan["plan_id"], source=plan["source"],
                     required=required, required_pass=len(required), decisions=decisions, failures=[],
-                    required_failures=[], release_failures=[])
+                    required_failures=[], release_failures=[], optional_failures=[], qualification_failures=[],
+                    unknown=[], not_implemented=[], workflow_orchestration_failure=[], classification_counts={},
+                    release_ready=False, conclusion="verification_gate", verification_level="qualification")
         check_qualification(plan, gate, "a"*40, "42", "2")
-        with self.assertRaises(ValueError):
-            check_qualification(plan, dict(gate, failures=[{"blocking": True}]), "a"*40, "42", "2")
+        for field in ("failures", "optional_failures", "qualification_failures", "release_failures"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                check_qualification(plan, {**gate, field: [{"blocking": True}]}, "a"*40, "42", "2")
         with self.assertRaises(ValueError):
             extra = dict(contract_id="packaging.release_manifest", required=True, status="pass")
             check_qualification(plan, dict(gate, decisions=decisions + [extra]), "a"*40, "42", "2")
@@ -384,7 +387,7 @@ class VerificationSemanticsContract(unittest.TestCase):
 
     def test_raw_case_loss_and_duplicates_fail_even_on_zero_exit(self):
         from verification_runner import report_status
-        for cases in ([], [{"case_id": "a", "status": "pass"}] * 2, {"a": "fail"}, {"b": "pass"},
+        for cases in (None, "bad", [], [{"case_id": "a", "status": "pass"}] * 2, {"a": "fail"}, {"b": "pass"},
                       [{"case_id": "a", "status": "blocked"}]):
             with self.subTest(cases=cases):
                 report = dict(status="pass", required_cases=["a"], cases=cases)
