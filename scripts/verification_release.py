@@ -84,6 +84,8 @@ def acquire(args, run):
 
 
 def check_originals(plan, gate, root, supply):
+    from ci_network import check_trial_records
+    from input_lock import exact_hash
     from verification_catalog import load_contracts
     from verification_evidence import _problem, _read_json_files
     from verification_failure_inventory import build_inventory
@@ -131,11 +133,14 @@ def check_originals(plan, gate, root, supply):
                 or page["plan_id"] != plan["plan_id"] or page["qaplet_commit"] != source["commit"]
                 or page["page_size"] != 65536):
             raise ValueError("SDK page evidence differs")
-    trial = read("windows/offline.json")
-    if ((trial["commit"], trial["run"], trial["attempt"]) != (source["commit"], source["run_id"], source["attempt"])
-            or set(trial["trials"]) != {"outbound-any", "loopback-only"}
-            or trial["manifest"] != read("windows/receipt.json")["manifest"]):
+    raw = (root / "windows/offline.json").read_bytes()
+    trial, receipt = parse_evidence_json(raw), read("windows/receipt.json")
+    exact_hash(trial["manifest"])
+    if (any((row["commit"], row["run"], row["attempt"]) != (source["commit"], source["run_id"], source["attempt"])
+            for row in (trial, receipt)) or receipt["trial"] != hashlib.sha256(raw).hexdigest()
+            or trial["manifest"] != receipt["manifest"] or trial["manifest"] != read("hosted/receipt.json")["manifest"]):
         raise ValueError("Windows trial differs")
+    check_trial_records(trial["trials"], receipt["profiles"]["combined"]["version"]["images"]["combined/qaplet-one.com"])
 
 
 def assemble(plan, gate, args, run, selected):

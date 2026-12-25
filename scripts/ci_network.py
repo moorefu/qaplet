@@ -351,13 +351,21 @@ def check_windows(data, digest):
     require({k: v for k, v in data.items() if k != 'trials'} ==
             dict(commit=current['commit'], run=current['run'], attempt=current['attempt'], manifest=digest),
             'Windows trial identity')
-    data = data['trials']
+    folder = KIT / 'combined'
+    check_trial_records(data['trials'], folder / 'qaplet-one.com')
+    for name, result in data['trials']['loopback-only']['examples'].items():
+        for kind, suffix in [('qjb', '.qjb'), ('ape', '.com')]:
+            require(result[kind + '_sha256'] == sha(folder / (name + suffix)), 'Windows rebuild mismatch')
+
+
+def check_trial_records(data, cli):
+    require(set(data) == {'outbound-any', 'loopback-only'}, 'Missing Windows trial')
+    cli_sha = sha(cli) if isinstance(cli, Path) else cli
+    require(re.fullmatch('[a-f0-9]{64}', cli_sha), 'Invalid trial CLI digest')
     outside = ['0.0.0.0-126.255.255.255', '128.0.0.0-255.255.255.255',
                '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff']
-    require(set(data) == {'outbound-any', 'loopback-only'}, 'Missing Windows trial')
-    tool = KIT / 'combined/qaplet-one.com'
     for mode, row in data.items():
-        require(row['version'] == VERSION and row['cli_sha256'] == sha(tool), 'Wrong trial CLI')
+        require(row['version'] == VERSION and row['cli_sha256'] == cli_sha, 'Wrong trial CLI')
         offline = mode == 'outbound-any'
         expected = {'offline': ['offline ok']} if offline else APPS
         require(set(row['rules']) == {'cli', *expected} and set(row['examples']) == set(expected),
@@ -365,18 +373,16 @@ def check_windows(data, digest):
         folder = PureWindowsPath(row['rules']['cli']['program']).parent
         require(folder.is_absolute() and folder.name.lower() == mode, 'Wrong trial folder')
         for key, rule in row['rules'].items():
-            name = tool.name if key == 'cli' else key + '.com'
+            name = 'qaplet-one.com' if key == 'cli' else key + '.com'
             require(PureWindowsPath(rule['program']) == folder / name and rule['enabled'] is True
                     and rule['direction'] == 'Outbound' and rule['action'] == 'Block' and rule['profile'] == 'Any'
                     and sorted(rule['remote_address']) == sorted(['Any'] if offline else outside),
                     'Firewall evidence mismatch for ' + key)
         for name, output in expected.items():
             result = row['examples'][name]
-            for kind, suffix in [('qjb', '.qjb'), ('ape', '.com')]:
-                digest = result[kind + '_sha256']
+            for kind in ('qjb', 'ape'):
                 require(result[kind + '_output'] == output, 'Windows execution mismatch')
-                require(re.fullmatch('[a-f0-9]{64}', digest) and
-                        (offline or digest == sha(tool.parent / (name + suffix))), 'Windows rebuild mismatch')
+                require(re.fullmatch('[a-f0-9]{64}', result[kind + '_sha256']), 'Windows rebuild mismatch')
 
 
 def verify():
