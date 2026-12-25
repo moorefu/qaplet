@@ -6,9 +6,8 @@ import re
 from types import SimpleNamespace
 from uuid import UUID
 
-from core_gate import Evidence, digest, parse_evidence_json, require, same, unique
-from evidence import read_json
-from evidence_m3_native_provider import checked_identity, selected_file
+from core_gate import Evidence, require, same, unique
+from evidence_m3_native_provider import checked_identity, selected_file, selected_original
 from input_lock import InputLock
 import m3_guest_node as guest_node
 from sdk_node_endurance import FIXTURE, HOST, SOURCE
@@ -44,7 +43,7 @@ def read_lanes(selection, base, lanes, description, *, selected_reports=None):
                     "Select a manifest and guest report for " + lane)
             guest_path = selected_file(pair["guest_report"]["path"], base, basename="guest.json")
             try:
-                guest, guest_body = selected_json(guest_path, pair["guest_report"])
+                guest, guest_body = selected_original(guest_path, pair["guest_report"])
                 report_id = guest_body["report_id"]
                 require(isinstance(report_id, str) and str(UUID(report_id)) == report_id, "Invalid guest report identity")
                 if selected_reports is not None:
@@ -54,7 +53,7 @@ def read_lanes(selection, base, lanes, description, *, selected_reports=None):
                 manifest_path = selected_file(pair["manifest"]["path"], base, basename="manifest.json")
                 require(manifest_path.parent == guest_path.parent, "Select each guest and manifest from one original lane")
                 directories.append(manifest_path.parent)
-            manifest, manifest_body = selected_json(manifest_path, pair["manifest"])
+            manifest, manifest_body = selected_original(manifest_path, pair["manifest"])
             originals[lane] = (manifest, guest, manifest_body, guest_body)
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as failure:
             error = error or failure
@@ -68,23 +67,13 @@ def read_lanes(selection, base, lanes, description, *, selected_reports=None):
     return originals
 
 
-def selected_json(path, expected):
-    size = expected["size_bytes"]
-    require(type(size) is int and size > 0 and path.stat().st_size == size, "Provider original size mismatch: " + path.name)
-    raw = path.read_bytes()
-    sha256 = digest(raw)
-    require(len(raw) == size and sha256 == expected["sha256"], "Provider original SHA-256/size mismatch: " + path.name)
-    return {"path": str(path), "sha256": sha256, "size_bytes": size}, parse_evidence_json(raw)
-
-
 def hosted_supplier(supply_root, product_source, supply_refs, handoff, provider, toolchain_archive):
     # The caller has already authenticated these identities against the provider archives and exact Git source.
     lineage_path = selected_file((supply_root / "lineage.json").as_posix(), supply_root)
     supplier_path = selected_file((supply_root / "sdk/build.json").as_posix(), supply_root)
-    lineage = checked_identity(lineage_path, supply_refs["handoff"])
-    supplier = checked_identity(supplier_path, handoff["supplier"])
-    require(read_json(lineage_path) == handoff, "Staged Ubuntu supply lineage changed")
-    producer = read_json(supplier_path)
+    lineage, body = selected_original(lineage_path, supply_refs["handoff"])
+    supplier, producer = selected_original(supplier_path, handoff["supplier"])
+    require(body == handoff, "Staged Ubuntu supply lineage changed")
     recipe, ci = producer["sdk_recipe"], producer["ci"]
     require((handoff["schema"], handoff["status"], producer["status"], producer["host"]["os"],
              producer["controlled_probe"], recipe["working_tree_dirty"]) ==
@@ -113,8 +102,7 @@ def hosted_supplier(supply_root, product_source, supply_refs, handoff, provider,
 def hosted_inputs(supply_root, product_source, supply_refs, handoff, provider, toolchain_archive):
     args, bindings = hosted_supplier(supply_root, product_source, supply_refs, handoff, provider, toolchain_archive)
     host_path = supply_root / "endurance/report.json"
-    endurance = checked_identity(host_path, supply_refs["endurance_producer"])
-    claim = read_json(host_path)
+    endurance, claim = selected_original(host_path, supply_refs["endurance_producer"])
     cli, = handoff["primary_artifacts"]
     require(claim["schema"] == "qaplet-node-endurance-build.v1" and
             (claim["source"], claim["recipe"], claim["sdk"]) == (handoff["source"], handoff["recipe"], handoff["sdk"]) and

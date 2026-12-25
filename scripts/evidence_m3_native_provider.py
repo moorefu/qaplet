@@ -17,7 +17,7 @@ import zlib
 from ci_evidence import matches, members, selection, unpack
 from evidence_store import metadata, physical
 from node_oracle import TARGETS
-from workflow_support import identity, normalized_evidence_path, parse_evidence_json, read_json
+from workflow_support import identity, normalized_evidence_path, parse_evidence_json
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ".github/workflows/m3-acceptance.yml"
@@ -143,22 +143,18 @@ def freeze_source(repository, commit, output):
     return source
 
 
-def original_bytes(reference, base, label):
-    path = selected_file(reference["path"], base)
-    original = checked_identity(path, reference)
+def selected_original(path, expected, *, binary=False):
+    """Authenticate the exact bytes we interpret. Large archives use checked_identity."""
+    size = expected["size_bytes"]
+    require(positive(size) and path.stat().st_size == size, "Provider original size mismatch: " + path.name)
     raw = path.read_bytes()
-    require(len(raw) == original["size_bytes"] and hashlib.sha256(raw).hexdigest() == original["sha256"],
-            f"Provider {label} changed during verification")
-    return raw, original
-
-
-def original_json(reference, base, label):
-    raw, original = original_bytes(reference, base, label)
-    return parse_evidence_json(raw), original
+    sha256 = hashlib.sha256(raw).hexdigest()
+    require(len(raw) == size and sha256 == expected["sha256"], "Provider original SHA-256/size mismatch: " + path.name)
+    return {"path": str(path), "sha256": sha256, "size_bytes": size}, raw if binary else parse_evidence_json(raw)
 
 
 def catalogue_rows(reference, base, *, allow_repeated_names=False, unique_names=None):
-    catalogue, original = original_json(reference, base, "catalogue")
+    original, catalogue = selected_original(selected_file(reference["path"], base), reference)
     rows = catalogue["artifacts"]
     require(isinstance(rows, list) and type(catalogue["total_count"]) is int
             and len(rows) == catalogue["total_count"], "Provider catalogue is incomplete")
@@ -180,9 +176,8 @@ def event_original(reference, label, *, binary=False):
     require(isinstance(reference, dict) and set(reference) == {"path", "sha256", "size_bytes"}
             and isinstance(reference["path"], str) and Path(reference["path"]).is_absolute(),
             f"Expected an absolute {label} original with SHA-256 and size")
-    if binary:
-        return original_bytes(reference, Path.cwd(), label)
-    return original_json(reference, Path.cwd(), label)
+    original, value = selected_original(selected_file(reference["path"], Path.cwd()), reference, binary=binary)
+    return value, original
 
 
 def same_repository(repository, provider):
@@ -355,8 +350,9 @@ def stage_supply(role, archive, output):
 def verify_native_provider(manifest, repo, source_commit, *, local_useful_cli_only=False, guest_stage=None):
     """Bind originals and return stageable partition selections for semantic replay."""
     manifest = selected_file(str(manifest), Path.cwd())
-    selection_identity = identity(manifest)
-    selected = read_json(manifest)
+    raw = manifest.read_bytes()
+    selection_identity = {"path": str(manifest), "sha256": hashlib.sha256(raw).hexdigest(), "size_bytes": len(raw)}
+    selected = parse_evidence_json(raw)
     require(identity(manifest) == selection_identity, "Provider selection changed during verification")
     artifacts = selection(manifest, selected)
     require(type(selected["schema_version"]) is int, "Expected native provider selection schema version 1")
