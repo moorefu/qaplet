@@ -238,7 +238,7 @@ def acquire(plan, supply):
             receipt = supply / "oracle"
         (receipt / "cache").mkdir()
         signed = read_json(ORACLE_LOCK)["targets"]
-        archives = [signed[t]["archive"] for t in (("linux-x64", "win-x64") if full else ("linux-x64",))]
+        archives = [signed[t]["archive"] for t in (plan["targets"] if full else ("linux-x64",))]
         for name in (*archives, "SHASUMS256.txt", "SHASUMS256.txt.sig"):
             shutil.copy2(cache / name, receipt / "cache" / name)
     if "npm" in dependencies:
@@ -398,7 +398,7 @@ def run(args, supply):
         options = SimpleNamespace(expected_os=system, expected_arch=arch, runner_label=args.runner_label,
                                   timeout=30, loader_dir=supply / "loaders", loader_manifest=None)
         measured_host(options, raw, output)
-        loader = (replay_loader(options, raw, supply) if args.contract in REPLAYS else select_loader(options, raw))
+        loader = (replay_loader(options, raw, supply) if args.full_native else select_loader(options, raw))
         original = recorded_path(handoff["supplier"]["path"]).parent.parent
         originals = Originals([str(original) + "=" + supply.as_posix()])
         invocation = (output, supply, loader, raw, handoff, originals)

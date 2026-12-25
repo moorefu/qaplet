@@ -14,6 +14,30 @@ CLI = ROOT / "scripts/guest_inputs.py"
 
 
 class GuestInputSupplyPlan(unittest.TestCase):
+    def test_qemu_requires_locked_bytes_before_execution_and_after_install(self):
+        from unittest.mock import patch
+        sys.path.insert(0, str(CLI.parent))
+        try:
+            import guest_inputs
+            from evidence_m3_actual64k import QEMU_ID, QEMU_MEMBER
+        finally:
+            sys.path.pop(0)
+        path = str(Path("/") / QEMU_MEMBER)
+        with tempfile.TemporaryDirectory() as directory, patch.object(guest_inputs, "ROOT", Path(directory)), \
+                patch.object(shutil, "which", return_value=path), patch.object(subprocess, "run") as apt, \
+                patch.object(subprocess, "check_output", return_value="QEMU emulator version 6.2.0") as banner, \
+                patch.object(guest_inputs, "identity", side_effect=[QEMU_ID, {}, QEMU_ID, {}, {}]), \
+                patch.object(guest_inputs, "qemu_archive", return_value="original.deb") as archive:
+            self.assertEqual(guest_inputs.ensure_qemu("6.2.0"), "preinstalled")
+            apt.assert_not_called()
+            archive.assert_not_called()
+            self.assertEqual(guest_inputs.ensure_qemu("6.2.0"), "installed")
+            self.assertEqual(apt.call_args.args[0][-3:], ["original.deb", "qemu-system-common=1:6.2+dfsg-2ubuntu6.32",
+                                                         "qemu-system-data=1:6.2+dfsg-2ubuntu6.32"])
+            with self.assertRaisesRegex(guest_inputs.BuildError, "Expected QEMU"):
+                guest_inputs.ensure_qemu("6.2.0")
+            self.assertEqual(banner.call_count, 2)
+
     def test_partial_restore_needs_source_and_corruption_is_fatal(self):
         lock = json.loads((ROOT / "guests/arm64.lock.json").read_bytes())
         with tempfile.TemporaryDirectory() as temp:

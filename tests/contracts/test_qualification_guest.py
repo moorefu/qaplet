@@ -113,9 +113,11 @@ class GuestContracts(unittest.TestCase):
             "pages64k.facts", "pages64k.suite", "pages64k.shell-header",
             "m2-stdio.pipe.backpressure", "qaplet-host.m2-process-js-partial",
             "m2-cli.signal.SIGINT.output", "m2-cli.signal.SIGINT.help",
-            "m2-cli.signal.SIGTERM.output", "m2-cli.signal.SIGTERM.help"])
+            "m2-cli.signal.SIGTERM.output", "m2-cli.signal.SIGTERM.help",
+            "qaplet-host.facts", "m2-stdio.facts", "m2-process.facts", "m2-tty.facts", "m2-waker.facts",
+            "hello.facts", "quickjs-eval.facts", "native-io.facts"])
         self.assertEqual(commands[3]["argv"][-1], "--page-backpressure")
-        self.assertTrue(all(c["argv"][0] == "/payload/m2-guest-capture.sh" for c in commands[-4:]))
+        self.assertTrue(all(c["argv"][0] == "/payload/m2-guest-capture.sh" for c in commands[5:9]))
         digest = "ab" * 32
         with patch.object(guest.sys, "platform", "linux"), patch.object(
                 guest.platform, "freedesktop_os_release", return_value={"ID": "ubuntu"}), patch.object(

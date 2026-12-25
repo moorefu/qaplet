@@ -124,14 +124,17 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
             extra += [supply / "loaders/helpers.json", supply / "loaders" / ("ape-" + expected_arch +
                       (".macho" if expected_os == "Darwin" else ".elf"))]
         dependencies = load_contracts()[contract_id].inputs
-        if target == "linux-arm64" and {"endurance", "cycle_fixture"}.intersection(dependencies):
+        if target == "linux-arm64" and context.get("full_native"):
             extra.append(supply / "official-arm64/ape-aarch64.elf")
         if "endurance" in dependencies:
             extra.append(supply / "endurance")
         if "cycle_fixture" in dependencies:
             extra.append(supply / "m2-cycles")
         if "oracle" in dependencies and (target == "linux-x64" or context.get("full_native")):
-            extra += [supply / "oracle/acquisition.json", supply / "oracle/cache"]
+            from m3_ci import ORACLE_LOCK
+            archive = parse_evidence_json(ORACLE_LOCK.read_bytes())["targets"][target]["archive"]
+            extra.append(supply / "oracle/acquisition.json")
+            extra.extend(supply / "oracle/cache" / name for name in (archive, "SHASUMS256.txt", "SHASUMS256.txt.sig"))
         if "npm" in dependencies:
             extra += [supply / "npm", supply / "npm-acquisition.json"]
         if "typescript" in dependencies:

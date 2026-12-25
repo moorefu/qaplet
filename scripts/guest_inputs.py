@@ -153,16 +153,34 @@ def import_inputs(args, report, directory):
         report["inputs"] = [identity(target / item["name"]) for item in manifest["inputs"]]
 
 
+QEMU_PACKAGE_VERSION = "6.2+dfsg-2ubuntu6.32"
+
+
+def qemu_archive(root, *, fetch):
+    from workflow_support import acquire_archive
+
+    name = f"qemu-system-arm_{QEMU_PACKAGE_VERSION}_amd64.deb"
+    archive = root / ".cache/guest-raw/tools" / name
+    # The signed jammy-updates Packages index locks the archive independently
+    # of the runner distribution, so warming on Ubuntu 24.04 also works.
+    return acquire_archive(archive, dict(url="https://archive.ubuntu.com/ubuntu/pool/main/q/qemu/" + name,
+        size_bytes=10070682, sha256="d8af25c8ca8b99e18dab05cfd0c21ca04f30e1f8c496727057a29c69ff972c7b"), fetch=fetch)
+
+
 def ensure_qemu(version):
+    from core_gate import same
+    from evidence_m3_actual64k import QEMU_ID, QEMU_MEMBER
+
     def installed():
         executable = shutil.which("qemu-system-aarch64")
-        if not executable:
+        if not executable or Path(executable) != Path("/") / QEMU_MEMBER or not same(identity(Path(executable)), QEMU_ID):
             return False
         banner = subprocess.check_output([executable, "--version"], text=True, timeout=15)
         return bool(re.match(r"QEMU emulator version " + re.escape(version) + r"(?:\s|$)", banner))
 
     if installed():
         return "preinstalled"
+    archive = qemu_archive(ROOT, fetch=True)
     cache = ROOT / ".cache/apt"
     for part in ("cache/archives/partial", "lists/partial"):
         (cache / part).mkdir(parents=True, exist_ok=True)
@@ -170,7 +188,9 @@ def ensure_qemu(version):
            "-o", "Acquire::https::Timeout=30", "-o", f"Dir::Cache={cache / 'cache'}",
            "-o", f"Dir::State::lists={cache / 'lists'}"]
     subprocess.run([*apt, "update"], check=True, timeout=240)
-    subprocess.run([*apt, "-y", "--no-install-recommends", "install", "qemu-system-arm"], check=True, timeout=240)
+    subprocess.run([*apt, "-y", "--no-install-recommends", "install", str(archive),
+                    f"qemu-system-common=1:{QEMU_PACKAGE_VERSION}", f"qemu-system-data=1:{QEMU_PACKAGE_VERSION}"],
+                   check=True, timeout=240)
     if not installed():
         raise BuildError(f"Expected QEMU {version} after Ubuntu package installation")
     return "installed"

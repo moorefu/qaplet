@@ -34,7 +34,7 @@ CASES = {
 }
 SPEC = PackageBuild(SCOPE, FIXTURES, (*(f'node-process-{mode}.mjs' for mode in CASES.values()), ISOLATION_CHILD),
                     {HOST: (SOURCE, SOURCE_REPO, ())}, 'process_view_consumers')
-REVIEWED_HOST = 'f06787e55d2ee3098faa3a4a155d2c69c950133fb7ec1c0bd5ad13a473cae965'
+REVIEWED_HOST = '7572726ebea476abaffc07aba27fd0504fbdef2012003c4277931047a679a947'
 DRIVER = 'scripts/sdk_node_process.py'
 OUTPUT_LIMIT = 65536
 SUCCESS = b'process07 public budgets, owner/POD, first cause, safe diagnostics and quiescent destruction: pass\n'

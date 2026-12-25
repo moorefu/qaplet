@@ -540,6 +540,7 @@ int main(int argc, char **argv) {
   char json[1024]; struct utsname u; uname(&u);
   snprintf(json, sizeof(json), "{\"probe\":\"m2-tty\",\"os\":\"%s\",\"arch\":\"%s\",\"page_size\":%ld}", u.sysname, u.machine, sysconf(_SC_PAGESIZE));
   if (!console) result("facts", 1, json);
+  if (argc == 2 && !strcmp(argv[1], "--facts")) return 0;
   snprintf(json, sizeof(json), "{\"type\":\"%s\",\"actual_fd\":0,\"private_terminal_inference\":false}", stdin_type());
   result(console ? "stdin.terminal" : "stdin.observed", 1, json);
   if (IsWindows() && !console) { stdin_routes(-1); return failures ? 1 : 0; }

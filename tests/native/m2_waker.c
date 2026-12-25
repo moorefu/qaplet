@@ -377,7 +377,7 @@ static void sockets(int completion_gate) {
 }
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--hang")) for (;;) pause();
-  if (argc != 2 || (strcmp(argv[1], "--suite") && strcmp(argv[1], "--connect-error-ready"))) return 64;
+  if (argc != 2 || (strcmp(argv[1], "--suite") && strcmp(argv[1], "--connect-error-ready") && strcmp(argv[1], "--facts"))) return 64;
   signal(SIGPIPE, SIG_IGN);
   struct utsname u;
   uname(&u);
@@ -392,6 +392,7 @@ int main(int argc, char **argv) {
       "\"symbolic_flags\":{\"POLLIN\":%d,\"POLLOUT\":%d,\"POLLERR\":%d,\"POLLHUP\":%d,\"POLLNVAL\":%d}}",
       u.sysname, arch, sysconf(_SC_PAGESIZE), POLLIN, POLLOUT, POLLERR, POLLHUP, POLLNVAL);
   result("facts", true, json);
+  if (argc == 2 && !strcmp(argv[1], "--facts")) return 0;
   wakers(); sockets(!strcmp(argv[1], "--connect-error-ready"));
   return failures ? 1 : 0;
 }

@@ -51,7 +51,7 @@ Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行�
 - 单独回放时将 `tests/contracts` 加入 `PYTHONPATH`。用 `python -m unittest evidence_sdk_guest.ActualSDKGuestExport` 核对 `QAPLET_SDK_BUILD`，或用 `evidence_sdk_guest.ActualSDKGuestImport` 核对 `QAPLET_SDK_GUEST_INPUTS`。
 - CLI 使用 [Guest 回放](m2-64k.md) 中的 `QAPLET_M2_GUEST_REPORT` 和 `evidence_cli_guest`。
 
-foundation、m3-acceptance、svc-job、svc-scm 仅支持复用或手动调用。acquire-nightly 和 portable-preview 仅供手动运行。下文供旧入口和历史证据回放，触发关系以上表为准。
+foundation、m3-acceptance、svc-job、svc-scm 仅支持复用或手动调用。portable-preview 仅供手动运行。acquire-nightly 的 nightly 仅供手动运行，main 上命中该工作流 paths 列表的变更还会自动预热固定输入。页专项优先核验 runner 的 QEMU 文件摘要和版本，缺失时复用与独立回读相同的 Jammy DEB，安装同版本的 common 和 data。其余系统依赖仍由签名 APT 索引解析。断网重建前核验 Noble 的 strace 6.8-0ubuntu2，缺少时才安装指定版本。下文供旧入口和历史证据回放，触发关系以上表为准。
 
 ## 历史 CI v3 验证范围与准入
 

@@ -46,6 +46,26 @@ class WindowsCLIReportContract(unittest.TestCase):
             with self.assertRaises(BuildError):
                 sdk_cli.checked_build(producer, build, report, root)
 
+    def test_cli_readback_requires_each_scope_and_its_exact_commands(self):
+        from verification_qualification import windows_cli_inventory
+        from m2_native_matrix import preview_additions
+        cli = json.loads((ROOT / "scripts/m2_native_catalog.json").read_bytes())["platforms"]["Windows"]["cli"]
+        diagnostics = ("node-null-stdin-write-only", "node-null-stdin-readable", "node-null-stdin-eof",
+                       "relay-egress-ready-held-distinct", "relay-egress-ready-held-aliased",
+                       "relay-egress-relay-released-after-cutoff", "relay-egress-multichunk-deadline",
+                       "relay-egress-writer-return-held", "node-implicit-drive")
+        for scope, names in (("run", [*cli, *preview_additions(True)]),
+                             ("windows-cli-diagnostics", ["qaplet-cli." + name for name in diagnostics])):
+            rows = [dict(case_id=name, commands=[dict(cwd=name)]) for name in names]
+            commands = [r["commands"][0] for r in rows]
+            report = dict(scope=scope, cases=rows, commands=commands)
+            self.assertEqual(set(windows_cli_inventory(report)), set(names))
+            for change in (dict(cases=rows[:-1], commands=commands[:-1]), dict(cases=rows + rows[:1]),
+                           dict(scope="m3-windows-diagnostics"), dict(commands=commands + commands[:1]),
+                           dict(commands=commands[1:]), dict(commands=[*commands[1:], commands[0]])):
+                with self.subTest(scope=scope, change=change.keys()), self.assertRaises(ValueError):
+                    windows_cli_inventory(dict(report, **change))
+
     def test_windows_wait_wrap_tracks_the_frozen_process_fixture_in_both_readers(self):
         from m2_native_matrix import auxiliary_units
         from sdk_m2_guest import special_build_units

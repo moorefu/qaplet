@@ -89,9 +89,29 @@ def acquire(args, run):
     return selected
 
 
-def check_originals(plan, gate, root, supply, selected, pending):
-    from ci_network import check_trial_records, replay_offline
+def check_windows_originals(plan, root, producer_digest):
+    from ci_network import replay_offline
     from input_lock import exact_hash
+
+    def read(name):
+        return parse_evidence_json((root / name).read_bytes())
+
+    source = plan["source"]
+    trial, receipt = read("windows/offline.json"), read("windows/receipt.json")
+    exact_hash(receipt["manifest"])
+    if (receipt["trial"] is not None or receipt["host"] != "win-x64"
+            or (receipt["commit"], receipt["run"], receipt["attempt"]) != (source["commit"], source["run_id"], source["attempt"])
+            or receipt["manifest"] != read("hosted/receipt.json")["manifest"]):
+        raise ValueError("Windows trial differs")
+    replay = replay_offline(root / "windows", source, plan["plan_id"], producer_digest,
+                            trial["consumed_artifact_digest"])
+    combined = receipt["profiles"]["combined"]
+    if (trial != replay or replay["candidate_identity"]["profile"] != "combined"
+            or replay["program_identity"]["qaplet-one.com"] != combined["installer/codec"]["images"]["combined/qaplet-one.com"]):
+        raise ValueError("Windows trial originals differ")
+
+
+def check_originals(plan, gate, root, supply, selected, pending):
     from verification_catalog import load_contracts
     from verification_evidence import _problem, _read_json_files
     from verification_failure_inventory import build_inventory
@@ -124,6 +144,8 @@ def check_originals(plan, gate, root, supply, selected, pending):
             or any(item["passed"] is not True or item["expected_status"] != item["status"]
                    for item in negative["cases"])):
         raise ValueError("hosted negative replay differs")
+    from verification_qualification import verify_fixtures
+    verify_fixtures(read("results/linux-x64/_executions/linux-fixtures.json"), plan, supply)
     core = check_core(plan, root, None)
     source = plan["source"]
     guest = read("guest.json")
@@ -139,26 +161,8 @@ def check_originals(plan, gate, root, supply, selected, pending):
                 or page["plan_id"] != plan["plan_id"] or page["qaplet_commit"] != source["commit"]
                 or page["page_size"] != 65536):
             raise ValueError("SDK page evidence differs")
-    raw = (root / "windows/offline.json").read_bytes()
-    trial, receipt = parse_evidence_json(raw), read("windows/receipt.json")
-    exact_hash(receipt["manifest"])
-    if ((receipt["commit"], receipt["run"], receipt["attempt"]) != (source["commit"], source["run_id"], source["attempt"])
-            or receipt["manifest"] != read("hosted/receipt.json")["manifest"]):
-        raise ValueError("Windows trial differs")
-    legacy = receipt["trial"] is not None
-    combined = receipt["profiles"]["combined"]
-    if legacy:
-        if (receipt["trial"] != hashlib.sha256(raw).hexdigest() or trial["manifest"] != receipt["manifest"]
-                or any(trial[k] != receipt[k] for k in ("commit", "run", "attempt"))):
-            raise ValueError("Legacy Windows trial differs")
-        check_trial_records(trial["trials"], combined["version"]["images"]["combined/qaplet-one.com"])
-    else:
-        replay = replay_offline(root / "windows", source, plan["plan_id"], supply.file_sha,
-                                trial["consumed_artifact_digest"])
-        if (trial != replay or replay["candidate_identity"]["profile"] != "combined"
-                or replay["program_identity"]["qaplet-one.com"] != combined["installer/codec"]["images"]["combined/qaplet-one.com"]):
-            raise ValueError("Windows trial originals differ")
-    check_windows_diagnostics(root, legacy=legacy)
+    check_windows_originals(plan, root, supply.file_sha)
+    check_windows_diagnostics(plan, root)
     return core["dependencies"]
 
 

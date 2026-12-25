@@ -367,6 +367,24 @@ class VerificationSemanticsContract(unittest.TestCase):
         del outcomes[client.WINDOWS_FILEMAP]
         self.assertFalse(replay_statuses(raw, client))
 
+    def test_native_consumer_loader_follows_actual_host_and_page_measurement(self):
+        from verification_evidence import _native_loader
+        from verification_runner import _expected_host
+        inputs = {"loaders/helpers.json": "bundle", "loaders/ape-aarch64.elf": "portable",
+                  "official-arm64/ape-aarch64.elf": "official", "loaders/ape-aarch64.macho": "arm",
+                  "loaders/ape-x86_64.macho": "intel", "loaders/ape-x86_64.elf": "linux"}
+        for target, size, expected in (("linux-arm64", 4096, "official"), ("linux-arm64", 65536, "portable"),
+                                       ("darwin-arm64", 16384, "arm"), ("darwin-x64", 4096, "intel"),
+                                       ("linux-x64", 4096, "linux"), ("linux-arm64", 0, None)):
+            system, arch = _expected_host(target)
+            for digest in inputs.values():
+                raw = dict(host=dict(os=system, execution_arch=arch, page_size=size), loader=dict(sha256=digest),
+                           loader_manifest=dict(sha256="bundle"))
+                self.assertEqual(_native_loader(target, raw, inputs), digest == expected)
+        full = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification"))
+        self.assertIn("sdk_comparison", load_policies()["artifact_kinds"])
+        self.assertLessEqual(set(full["artifacts"]), set(load_policies()["artifact_kinds"]))
+
     def test_clients_and_transport_match_the_planned_platforms(self):
         from verification_public_c import CLIENTS, SDK_CLIENTS, planned_cases, recipe, transport_paths
         plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="integration"))
@@ -844,7 +862,7 @@ class VerificationSemanticsContract(unittest.TestCase):
             result = evaluate(plan, Path(folder), jobs={})
             self.assertEqual({f["contract_id"] for f in result["required_failures"]
                               if f["contract_id"].startswith("qualification.") and f["status"] == "fail"},
-                             {"qualification.guest", "qualification.page_coverage",
+                             {"qualification.guest", "qualification.linux_fixtures", "qualification.page_coverage",
                               "qualification.offline_rebuild", "qualification.windows_trial"})
 
     def test_admission_rejects_skips_cancellation_and_wrong_plan(self):

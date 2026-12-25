@@ -9,7 +9,7 @@
     "legacy": {"compatibility_class": "historical"},
     "C9": {"compatibility_class": "historical_m2"}
   },
-  "artifact_kinds": ["portable_supply", "native_consumer", "network_profile", "compiler_cache", "host_probes", "native_probes", "guest_payload", "page_variant", "offline_rebuild", "windows_trial", "evidence_bundle", "release_candidate"],
+  "artifact_kinds": ["portable_supply", "sdk_comparison", "native_consumer", "network_profile", "compiler_cache", "host_probes", "native_probes", "guest_payload", "page_variant", "offline_rebuild", "windows_trial", "evidence_bundle", "release_candidate"],
   "hosted_contracts": ["runtime.startup", "sdk.public_abi", "packaging.sdk_external", "runtime.resource_failure",
                        "process.child_lifecycle", "host.stdio_borrowing", "host.socket_wake"],
   "native_contracts": ["host.native_io", "host.terminal_io"],
@@ -17,6 +17,7 @@
     "qualification.offline_rebuild": {"target": "linux-x64", "jobs": ["offline-rebuild"], "reader": "check_core"},
     "qualification.page_coverage": {"target": "linux-arm64", "jobs": ["arm-startup", "page-gaps"], "reader": "check_pages"},
     "qualification.guest": {"target": "linux-arm64", "jobs": ["guest", "guest-readback"], "reader": "check_guest"},
+    "qualification.linux_fixtures": {"target": "linux-x64", "jobs": ["consumers"], "reader": "check_fixtures"},
     "qualification.windows_trial": {"target": "win-x64", "jobs": ["windows-offline-trial", "consumers", "linux-core"], "reader": "check_windows"}
   },
   "not_implemented_contracts": [],

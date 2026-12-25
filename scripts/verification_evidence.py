@@ -76,6 +76,23 @@ def _bound_report(path, expected, mismatch):
     return parse_evidence_json(raw)
 
 
+def _native_loader(target, raw, inputs):
+    system, arch = _expected_host(target)
+    host = raw["host"]
+    if (host["os"], host["execution_arch"]) != (system, arch):
+        return False
+    if system == "Windows":
+        return raw["loader"] == {"status": "not_applicable", "route": "Windows PE CreateProcess"} and not raw.get("loader_manifest")
+    path = "loaders/ape-" + arch + (".macho" if system == "Darwin" else ".elf")
+    if target == "linux-arm64":
+        if host["page_size"] not in (4096, 65536):
+            return False
+        if host["page_size"] == 4096:
+            path = "official-arm64/ape-aarch64.elf"
+    return (raw["loader"]["sha256"] == inputs[path]
+            and raw["loader_manifest"]["sha256"] == inputs["loaders/helpers.json"])
+
+
 def _problem(plan, contract, target, receipt, manifest, directory):
     if receipt.get("source_commit") != plan["source"]["commit"]:
         return "receipt source commit differs from plan"
@@ -181,15 +198,14 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                             {"qaplet-host." + suffix for suffix in NATIVE_SMOKE})
                 if set(cases) != expected:
                     return "incomplete SDK case inventory"
+            if {"sdk_client", "public_c", "sdk_replay"}.intersection(contract.capabilities):
+                if not _native_loader(target, raw, inputs):
+                    return "native loader differs from measured host or supply"
             if "sdk_client" in contract.capabilities:
                 if (not raw.get("replay") or raw["source"] != receipt["source_commit"]
                         or raw["target"] != target or raw["workload_id"] != receipt["workload_id"]
                         or raw["lineage"]["sha256"] != inputs[HANDOFF]
-                        or raw["executables"]["cli"]["sha256"] != inputs["sdk/artifacts/qaplet.com"]
-                        or (target == "win-x64" and raw["loader"] != {
-                            "status": "not_applicable", "route": "Windows PE CreateProcess"})
-                        or (target != "win-x64" and (raw["loader"]["sha256"] != inputs["loaders/ape-x86_64.elf"]
-                            or raw["loader_manifest"]["sha256"] != inputs["loaders/helpers.json"]))):
+                        or raw["executables"]["cli"]["sha256"] != inputs["sdk/artifacts/qaplet.com"]):
                     return "CLI command differs from SDK supply"
             if "public_c" in contract.capabilities:
                 from verification_public_c import CLIENTS, recipe
@@ -218,10 +234,7 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                 if (raw["source"] != receipt["source_commit"] or raw["build"]["sha256"] != inputs[spec.receipt]
                         or raw["target"] != target or raw["workload_id"] != receipt["workload_id"]
                         or raw["lineage"]["sha256"] != inputs[HANDOFF]
-                        or {k: v["sha256"] for k, v in raw["executables"].items()} != images
-                        or (target != "win-x64" and raw["loader_manifest"]["sha256"] != inputs["loaders/helpers.json"])
-                        or (target != "win-x64" and raw["loader"]["sha256"] not in
-                            {v for k, v in inputs.items() if k.startswith("loaders/")})):
+                        or {k: v["sha256"] for k, v in raw["executables"].items()} != images):
                     return "public C raw replay or executable differs from receipt"
         except (KeyError, OSError, TypeError, ValueError, AttributeError) as error:
             return "invalid producer or raw evidence: " + str(error)

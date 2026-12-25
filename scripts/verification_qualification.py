@@ -23,17 +23,12 @@ def prepare_qemu(root, *, fetch=False, warm=False):
     from core_gate import same
     from evidence_m3_actual64k import QEMU_ID, QEMU_MEMBER
     from evidence_m3_native_provider import checked_identity
-    from workflow_support import acquire_archive
+    from guest_inputs import qemu_archive
 
-    name = "qemu-system-arm_6.2+dfsg-2ubuntu6.32_amd64.deb"
-    archive = root / ".cache/guest-raw/tools" / name
     installed = Path("/") / QEMU_MEMBER
     if not warm and installed.is_file() and same(identity(installed), QEMU_ID):
         return identity(installed)
-    # The signed jammy-updates Packages index locks the archive independently
-    # of the runner distribution, so warming on Ubuntu 24.04 also works.
-    acquire_archive(archive, dict(url="https://archive.ubuntu.com/ubuntu/pool/main/q/qemu/" + name,
-        size_bytes=10070682, sha256="d8af25c8ca8b99e18dab05cfd0c21ca04f30e1f8c496727057a29c69ff972c7b"), fetch=fetch)
+    archive = qemu_archive(root, fetch=fetch)
     selected = root / ".cache/guests/tools" / installed.name
     require(selected.resolve() == selected and not selected.is_symlink(), "Aliased QEMU readback path")
     if not selected.exists():
@@ -92,6 +87,97 @@ def guest(plan, verify):
     receipt = dict(timings_seconds={})
     replay.split_guests(output, receipt, binding, originals, archive, transfer)
     write_json(output / "receipt.json", receipt)
+
+
+def linux_fixtures():
+    """The original Linux cases, including CR without LF and deferred stream destruction."""
+    from node_writable_acceptance import LIFECYCLE_CASES
+    return {
+        "node-readline/redirected.cjs": ("one\r\ntwo\rthree\nfour", [], '["one","two","three","four"]\n'),
+        "node-writable/lifecycle.cjs": ("", ["async-destroy", "result.json"],
+                                         json.dumps(LIFECYCLE_CASES["async-destroy"], separators=(",", ":"))),
+        "node-fs/permissions.mjs": ("", [], "x"),
+        "node-fs/metadata-permissions.mjs": ("", [], None),
+    }
+
+
+def fixture_inputs():
+    from node_oracle import LOCK
+    node = read_json(LOCK)["targets"]["linux-x64"]
+    return ["loaders/ape-x86_64.elf", "sdk/artifacts/qaplet.com", "oracle/cache/" + node["archive"]]
+
+
+def compare_linux_fixtures(supply, plan):
+    import platform
+    import shutil
+    import subprocess
+    import tempfile
+    from node_oracle import oracle_binary, LOCK
+    from verification_lineage import ProducerManifest
+
+    require((platform.system(), platform.machine()) == ("Linux", "x86_64"), "Native Linux x64 required")
+    producer = ProducerManifest(supply / "manifest.json", plan["source"]["commit"], plan["plan_id"])
+    inputs = [dict(identity(supply / name), path=name) for name in fixture_inputs()]
+    producer.verify_inputs(inputs)
+    runs = []
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+        root = Path(tmp)
+        loader, cli, archive = [Path(shutil.copyfile(supply / row["path"], root / Path(row["path"]).name))
+                                for row in inputs]
+        loader.chmod(0o755)
+        cli.chmod(0o755)
+        node, _, _ = oracle_binary(root, "linux-x64", read_json(LOCK))
+        root.chmod(0o711)
+        for fixture, (stdin, args, _) in linux_fixtures().items():
+            script = Path(shutil.copyfile(ROOT / "tests/fixtures" / fixture, root / Path(fixture).name))
+            script.chmod(0o644)
+            for side, command in (("product", [loader, cli, "run", "--compat=node"]), ("oracle", [node])):
+                case = root / (script.name + "-" + side)
+                case.mkdir()
+                if script.name == "permissions.mjs":
+                    (case / "denied").write_bytes(b"secret")
+                    (case / "denied").chmod(0)
+                    (case / "readonly").mkdir(mode=0o555)
+                if script.name == "metadata-permissions.mjs":
+                    for name, contents, mode in (("permission-denied", b"private", 0),
+                                                 ("permission-readonly", b"kept", 0o555)):
+                        (case / name).mkdir()
+                        (case / name / "file").write_bytes(contents)
+                        (case / name).chmod(mode)
+                (case / "stdin").write_bytes(stdin.encode())
+                argv = [*command, script, *(["--"] if args and side == "product" else []), *args]
+                launch = [] if os.getuid() == 65534 else ["sudo", "-n", "-u", "#65534", "-g", "#65534", "--"]
+                case.chmod(0o733)
+                with (case / "stdin").open("rb") as inp, (case / "stdout").open("wb") as out, (
+                        case / "stderr").open("wb") as err:
+                    result = subprocess.run([*launch, "/usr/bin/env", "-i", "PATH=", "HOME=" + str(case),
+                        "/bin/sh", "-c", '/usr/bin/id -u >uid && exec "$@"', "fixture", *argv],
+                        cwd=case, stdin=inp, stdout=out, stderr=err, timeout=30)
+                sidecar = case / ("mode.tmp" if fixture.startswith("node-fs/") else "result.json")
+                runs.append(dict(fixture=fixture, sha256=identity(script)["sha256"], side=side, args=args,
+                                 uid=int((case / "uid").read_text()), exit_code=result.returncode,
+                                 sidecar=sidecar.read_bytes().decode() if sidecar.exists() else None,
+                                 **{k: (case / k).read_bytes().decode() for k in ("stdin", "stdout", "stderr")}))
+    report = dict(plan_id=plan["plan_id"], producer_manifest=producer.file_sha, inputs=inputs, runs=runs)
+    verify_fixtures(report, plan, producer)
+    return report
+
+
+def verify_fixtures(report, plan, producer):
+    producer.verify_inputs(report["inputs"])
+    expected = [dict(fixture=name, sha256=identity(ROOT / "tests/fixtures" / name)["sha256"], side=side, args=args,
+                     uid=65534, exit_code=0, stdin=stdin, stdout="", stderr="", sidecar=result)
+                for name, (stdin, args, result) in linux_fixtures().items() for side in ("product", "oracle")]
+    require(report["plan_id"] == plan["plan_id"] and report["producer_manifest"] == producer.file_sha
+            and [row["path"] for row in report["inputs"]] == fixture_inputs() and report["runs"] == expected,
+            "Linux stream or unprivileged filesystem result differs")
+
+
+def check_fixtures(plan, root, jobs):
+    from verification_lineage import ProducerManifest
+    supply = ProducerManifest(root / "hosted/manifest.json", plan["source"]["commit"], plan["plan_id"])
+    require(supply.file_sha == jobs["producer"]["outputs"]["manifest"], "Linux fixture supply differs")
+    verify_fixtures(read_json(root / "results/linux-x64/_executions/linux-fixtures.json"), plan, supply)
 
 
 def check_pages(plan, root, jobs):
@@ -157,8 +243,9 @@ def check_delta_outputs(commands, cases, evidence):
 
     signals = unique([row for row in cli.catalog() if row["kind"] == "signal" and row["mode"] in ("output", "help")])
     partial = unique(sdk_guest.catalog(65536))["qaplet-host.m2-process-js-partial"]
-    expected = {*unique(pages64k.guest_commands()), partial["case_id"], *signals, "m2-stdio.pipe.backpressure"}
-    require(commands.keys() == cases.keys() == expected, "Incomplete page delta commands")
+    from qualification_guest import delta_commands
+    expected = unique(delta_commands())
+    require(commands == expected and commands.keys() == cases.keys(), "Incomplete page delta commands")
     pages64k.check_probe_commands(commands, cases)
     require(commands[partial["case_id"]] == partial, "Wrong SDK partial-write assertion")
     for name, case in cases.items():
@@ -178,6 +265,15 @@ def check_delta_outputs(commands, cases, evidence):
             require(raw == partial["expected_stdout"].encode(), "Wrong runtime result: " + name)
         elif name == "m2-stdio.pipe.backpressure":
             check_page_pipe(raw, case)
+        elif name.endswith(".facts") and (name.startswith("m2-") or name == "native-io.facts"):
+            expected = dict(probe=name.removesuffix(".facts"), os="Linux", arch="aarch64", page_size=65536)
+            if name == "m2-waker.facts":
+                expected.update(helper_limit=1, symbolic_flags=dict(POLLIN=1, POLLOUT=4, POLLERR=8, POLLHUP=16, POLLNVAL=32))
+            require(parse_evidence_json(raw) == dict(case_id="facts", status="pass", actual=expected),
+                    "Wrong 64 KiB OS probe: " + name)
+        elif name in ("qaplet-host.facts", "hello.facts", "quickjs-eval.facts"):
+            require(parse_evidence_json(raw) == dict(probe=name.removesuffix(".facts"), arch="aarch64", page_size=65536),
+                    "Wrong 64 KiB startup: " + name)
         else:
             require(parse_evidence_json(raw) == dict(probe="pages64k", arch="aarch64", page_size=65536),
                     "64 KiB loader or shell facts differ")
@@ -300,29 +396,180 @@ def check_windows(plan, root, jobs):
     for host, folder in (("linux-x64", "hosted"), ("win-x64", "windows")):
         differential = read_json(root / "results" / host / "_executions/network_loopback.json")
         ci_network.check_receipt(host, digest, read_json(root / folder / "receipt.json"), differential=differential)
-    check_windows_diagnostics(root)
+    check_windows_diagnostics(plan, root)
 
 
-def check_windows_diagnostics(root, *, legacy=False):
-    expected = read_json(root / "results/linux-x64/linux-x64-sdk_cli_consumer.json")
-    digest = expected["artifact_lineage"]["raw_report"]["sha256"]
-    diagnostic = "m3-windows-diagnostics"
-    if not legacy:
-        diagnostic = "windows-cli-diagnostics"
-        raw = root / "results/linux-x64/_executions/sdk_cli_consumer.json"
-        require(identity(raw)["sha256"] == digest, "Linux CLI execution differs")
-        linux = read_json(raw)
-        digest = linux["consumer_report"]["sha256"]
-        supplied, = (row for row in read_json(root / "hosted/manifest.json")["producer"]
-                     if row["name"] == "cli-contract/build.json")
-        require(linux["scope"] == "cli-consume" and linux["status"] == "pass"
-                and digest == supplied["sha256"], "CLI build differs from Ubuntu producer")
-    for key in ("run", diagnostic):
-        report = read_json(root / f"windows/{key}.json")
-        require(report["scope"] == key and report["status"] == "pass" and report["host"]["os"] == "Windows"
-                and report["consumer_report"]["sha256"] == digest
-                and report["cases"] and all(c["status"] == "pass" for c in report["cases"]),
-                "Windows CLI diagnostics differ")
+def check_windows_diagnostics(plan, root):
+    from ci_identity import validate_ci_identity
+    from core_gate import same, unique
+    from verification_lineage import ProducerManifest
+
+    def execution(target, name):
+        directory = root / "results" / target
+        receipt = read_json(directory / f"{target}-{name}.json")
+        raw = directory / "_executions" / (name + ".json")
+        require(identity(raw)["sha256"] == receipt["artifact_lineage"]["raw_report"]["sha256"],
+                "Changed Windows CLI prerequisite " + name)
+        return read_json(raw)
+
+    source = plan["source"]
+    files = ProducerManifest(root / "hosted/manifest.json", source["commit"], plan["plan_id"]).files
+    linux = execution("linux-x64", "sdk_cli_consumer")
+    windows = execution("win-x64", "sdk_public_abi")
+    require(linux["scope"] == "cli-consume" and linux["status"] == "pass"
+            and same(linux["consumer_report"], files["cli-contract/build.json"]), "CLI build differs from Ubuntu producer")
+    for scope in ("run", "windows-cli-diagnostics"):
+        report = read_json(root / f"windows/{scope}.json")
+        ci, host = report["ci"], report["host"]
+        validate_ci_identity(ci)
+        require((report["schema_version"], report["report_kind"], report["scope"], report["status"]) ==
+                (1, "qaplet-sdk-cli", scope, "pass") and ci == windows["ci"] and host == windows["host"]
+                and (ci["commit"], ci["run_id"], ci["run_attempt"], ci["runner_os"], ci["runner_arch"]) ==
+                (source["commit"], source["run_id"], source["attempt"], "Windows", "X64")
+                and (host["os"], host["cpu"], host["execution_arch"], host["execution_mode"]) ==
+                ("Windows", "x86_64", "x86_64", "native")
+                and report["loader"] == {"status": "not_applicable", "route": "Windows PE CreateProcess"}
+                and report["sdk_recipe"]["git_commit"] == source["commit"]
+                and all(report[k] == linux[k] for k in ("sdk", "sdk_recipe"))
+                and same(report["consumer_report"], linux["consumer_report"])
+                and same(report["producer_report"], files["sdk/build.json"])
+                and same(report["cli_artifact"], files["sdk/artifacts/qaplet.com"]), "Windows CLI execution identity differs")
+        check_windows_cli_cases(root / "windows", report, files, unique(linux["cases"]))
+
+
+def windows_cli_inventory(report):
+    from core_gate import unique
+    from m2_native_matrix import preview_additions
+    cases = unique(report["cases"])
+    if report["scope"] == "run":
+        expected = set(read_json(ROOT / "scripts/m2_native_catalog.json")["platforms"]["Windows"]["cli"])
+        expected.update(preview_additions(True))
+    elif report["scope"] == "windows-cli-diagnostics":
+        expected = {"qaplet-cli." + name for name in ("node-null-stdin-write-only", "node-null-stdin-readable",
+                    "node-null-stdin-eof", "node-implicit-drive", "relay-egress-ready-held-distinct",
+                    "relay-egress-ready-held-aliased", "relay-egress-relay-released-after-cutoff",
+                    "relay-egress-multichunk-deadline", "relay-egress-writer-return-held")}
+    else:
+        raise ValueError("Unknown Windows CLI scope")
+    require(cases.keys() == expected and report["commands"] and
+            report["commands"] == [cmd for row in cases.values() for cmd in row.get("commands", [])],
+            "Incomplete Windows CLI cases or commands")
+    return cases
+
+
+def windows_cli_arguments(base, cli, host, modules):
+    from sdk import producer_cli_cases
+    from sdk_cli import check_windows_null_stdin, digest, dual_channel_source
+
+    args = {name: [cli, *(s.replace("{modules}", str(modules)) for s in argv)]
+            for name, argv, *_ in producer_cli_cases()}
+    args["sdk-results"] = [host, "--m2-cli-results"]
+    for name in ("process-dual-channel", "process-read-backpressure"):
+        source = dual_channel_source([str(host), "--m2-cli-emit"], name.endswith("backpressure"))
+        args[name] = [cli, "eval", "--source", source]
+    extra = {}
+
+    def expect(name, argv, code, out, err=b""):
+        args[name] = argv
+        extra["qaplet-cli." + name] = dict(expected=dict(exit_code=code, stdout=digest(out),
+                                                        stderr=digest(err), stderr_contains=False))
+
+    check_windows_null_stdin(None, None, None, cli, modules, emit=lambda *a, **kw: expect(*a[3:]))
+    entry = base / "node-implicit-drive/entry.mjs"
+    expect("node-implicit-drive", [cli, "run", "--compat=node", entry.name], 0,
+           "\n".join(map(str, (entry.parent, entry, entry, cli))).encode())
+    expect("synchronous-pipes-unsupported", [cli, "eval", "--source",
+           "import('qaplet:stdio').then(s=>s.stdin===null&&s.stdout===null&&s.stderr===null)"], 0, b"true\n")
+    return args, extra
+
+
+def check_windows_cli_cases(directory, report, files, linux):
+    from pathlib import PureWindowsPath as Win
+    from core_gate import Evidence, same, unique, interval
+    from m2_native_matrix import validate_cli
+
+    cli = Win(report["cli_artifact"]["path"])
+    require(cli.is_absolute() and cli.parts[-3:] == ("sdk", "artifacts", "qaplet.com"), "Invalid Windows CLI path")
+    fixtures = cli.parents[2] / "cli-contract/artifacts"
+    host, modules = fixtures / "qaplet-cli-host.com", cli.parent / "sdk/modules"
+    required = {str(fixtures / suffix): files["cli-contract/artifacts/" + suffix]
+                for suffix in ("qaplet-cli-host.com", "qaplet-cli-output-observer.com",
+                               "qaplet-cli-relay-retirement.com", "qaplet-cli-posix-relay.com")}
+    supplied = unique(report["artifacts"], "path")
+    require(supplied.keys() == required.keys() and all(same(supplied[k], v) for k, v in required.items()),
+            "Windows CLI fixtures differ from supply")
+    cases = windows_cli_inventory(report)
+    base = Win(report["commands"][0]["cwd"]).parent
+    require(base.is_absolute() and base.parent.name == "evidence" and ".." not in base.parts,
+            "Invalid Windows CLI evidence directory")
+    originals = Evidence({"path_mappings": [{"source": str(base), "root": "evidence/" + base.name}]}, directory)
+    args, extra = windows_cli_arguments(base, cli, host, modules)
+    begin, end = interval(report)
+    ordinary, contracts = [], []
+    for key, row in cases.items():
+        name = key.removeprefix("qaplet-cli.")
+        work = base / name
+        terminal, native = name.startswith("terminal-"), name.startswith("overlapped-")
+        require(row["required"] is True and row["status"] == "pass" and "command" not in row, "Incomplete " + key)
+        require(("terminal_readback" in row) == terminal and ("native_record" in row) == native, key)
+        if native:
+            cmd = row["actual"]
+            observer = not name.startswith("overlapped-normal-")
+            artifact = supplied[str(fixtures / "qaplet-cli-output-observer.com")] if observer else report["cli_artifact"]
+            require("commands" not in row and row["artifact"] == artifact and len(cmd["argv"]) == 4
+                    and cmd["argv"][0] == artifact["path"] and bool(cmd["argv"][3])
+                    and cmd["mode"] == ("diagnostic" if name.endswith("diagnostic") else "value")
+                    and cmd["fault_injected"] is name.endswith("unknown-completion")
+                    and cmd["argv"][1:3] == ["eval", "--source"] and row["controlled_system_fixture"] is observer
+                    and row["native_record"]["path"] == str(work / "result.json")
+                    and begin.timestamp() <= cmd["started_unix"] <= cmd["finished_unix"] <= end.timestamp(), key)
+            if cmd["events"]:
+                require([parse_evidence_json(line) for line in originals.read(work / "host-output-native.ndjson").splitlines()]
+                        == cmd["events"], "Changed OVERLAPPED trace")
+        else:
+            cmd, = row["commands"]
+            start, finish = interval(cmd)
+            require(begin <= start <= finish <= end and cmd["timed_out"] is False, key)
+        prefix = "conpty." if terminal else ""
+        require(cmd["cwd"] == str(work) and all(cmd[k + "_log"] == str(work / (prefix + k + ".log"))
+                for k in ("stdout", "stderr")), "Windows CLI log or cwd differs for " + key)
+        if name.startswith("relay-"):
+            relay = fixtures / "qaplet-cli-relay-retirement.com"
+            argv = ["capabilities", "--json"] if name.endswith("multichunk-deadline") else ["--help"]
+            released = name == "relay-retirement-released"
+            require(cmd["argv"] == [str(relay), *argv] and cmd["exit_code"] == int(not released)
+                    and row["native_cleanup_complete"] is released and row["trace"]["path"] == str(work / "relay-retirement.ndjson")
+                    and row["observations"] and row["observations"] == [parse_evidence_json(line) for line in
+                        originals.read(row["trace"]).splitlines()], "Windows relay differs")
+            originals.command(cmd)
+            continue
+        if terminal:
+            args[name] = [host, "--m2-cli-terminal", cli, host, "-", modules / "cli-terminal.mjs", name.removeprefix("terminal-")]
+            require(row["native_cleanup_complete"] is True and row["terminal_readback"]["path"] == str(work / "cli-terminal.ndjson")
+                    and row["startup_observations"]["path"] == str(work / "cli-startup.ndjson")
+                    and row["child_status"] == originals.json(work / "cli-child-status.json")
+                    and row["startup_codepages"] == originals.json(work / "cli-startup-codepages.json")
+                    and not cmd["error"] and cmd["cleanup"] and all(cmd["cleanup"].values()), "Windows terminal readback differs")
+            if name.endswith("unicode"):
+                require(row["codepage"] == originals.json(work / "cli-codepage.json"), "Windows codepage differs")
+        if not native:
+            if name not in args:
+                # Shared literal eval arguments follow the Linux loader and CLI.
+                args[name] = [cli, *linux[key]["commands"][0]["argv"][2:]]
+            require(cmd["argv"] == list(map(str, args[name])), "Windows CLI argv differs for " + key)
+        if not terminal and not native:
+            if name.startswith("node-null-stdin-"):
+                require(row["stdin"] is None and row["native"]["access"] == ("wb" if name.endswith("write-only") else "rb"), key)
+            else:
+                require(row["stdin"]["path"] == str(work / "stdin.bin") and row["native_cleanup_complete"] is True, key)
+            if name == "node-implicit-drive":
+                require(row["native"]["entry"]["path"] == str(work / "entry.mjs") and row["native"]["COSMOSDRIVE"] == work.drive, key)
+                originals.read(row["native"]["entry"])
+        ordinary.append(row)
+        contract = {} if terminal or native else {"expected": (extra.get(key) or linux[key])["expected"]}
+        contracts.append(dict(contract, case_id=key))
+    # The matrix reader replays raw byte expectations, ConPTY restoration and OVERLAPPED ownership.
+    validate_cli(dict(cases=ordinary, host=report["host"]), dict(cases=contracts), originals)
 
 
 def check_core(plan, root, jobs):
@@ -341,7 +588,7 @@ def supplements():
     from verification_catalog import load_policies
     policies = load_policies()
     rows = policies["qualification_readbacks"]
-    readers = {fn.__name__: fn for fn in (check_core, check_pages, check_guest, check_windows)}
+    readers = {fn.__name__: fn for fn in (check_core, check_pages, check_guest, check_windows, check_fixtures)}
     require(len(rows) == len(readers) and {item["reader"] for item in rows.values()} == set(readers)
             and all(item["jobs"] and item["target"] in policies["qualification_targets"] for item in rows.values()),
             "Incomplete qualification readback catalog")
@@ -368,6 +615,9 @@ if __name__ == "__main__":
     tool.add_argument("--warm", action="store_true", help="Check the archive even when the installed member matches")
     for phase in ("guest", "verify"):
         phases.add_parser(phase).add_argument("--plan", type=Path, required=True)
+    fixtures = phases.add_parser("linux-fixtures")
+    for name in ("supply", "plan", "output"):
+        fixtures.add_argument("--" + name, type=Path, required=True)
     delta = phases.add_parser("verify-page-delta")
     for name in ("supply", "cache", "output"):
         delta.add_argument("--" + name, type=Path, required=True)
@@ -378,6 +628,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.phase == "prepare-qemu":
         print(json.dumps(prepare_qemu(ROOT, fetch=args.fetch, warm=args.warm)))
+    elif args.phase == "linux-fixtures":
+        write_json(args.output, compare_linux_fixtures(args.supply, read_json(args.plan)), exclusive=True)
     elif args.phase == "verify-page-delta":
         try:
             print(json.dumps(verify_page_delta(args.supply, args.cache, args.output, args.plan_id,

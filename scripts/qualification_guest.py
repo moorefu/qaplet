@@ -155,6 +155,9 @@ def platform_manifest(manifest, bundle, inputs, supply):
     write_json(manifest, exported, exclusive=True)
 
 
+PAGE_PROBES = ("stdio", "process", "tty", "waker")
+
+
 def delta_commands():
     import m2_guest_cli_matrix as cli
     import pages64k
@@ -173,6 +176,14 @@ def delta_commands():
             # Neither route starts the separate queue/strong signal helper.
             commands.append({"case_id": name, "expected_exit_code": 0, "expected_stderr": "",
                              "argv": ["/payload/m2-guest-capture.sh", *cli.invocation(signals[name])]})
+    commands.append(unique(sdk_guest.catalog(65536))["qaplet-host.facts"])
+    for probe in PAGE_PROBES:
+        commands.append(dict(case_id=f"m2-{probe}.facts", argv=[cli.LOADER, f"/payload/m2-{probe}.com", "--facts"],
+                             expected_exit_code=0, expected_stderr=""))
+    for probe in ("hello", "quickjs-eval", "native-io"):
+        args = [] if probe == "hello" else ["--facts"]
+        commands.append(dict(case_id=probe + ".facts", argv=[cli.LOADER, f"/payload/{probe}.com", *args],
+                             expected_exit_code=0, expected_stderr=""))
     return commands
 
 
@@ -235,7 +246,7 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str, *, plan=None, p
                                 ("qualification_guest.py", "arm64_guest.py", "verification_qualification.py")})
     evidence = Evidence({"path_mappings": mappings}, supply)
     producers = {name: identity(supply / name / ("build.json" if name == "sdk" else "build-info.json"))
-                 for name in ("sdk", "pages64k", "m2-probes/stdio", "cli")}
+                 for name in ("sdk", "pages64k", "cli", *("m2-probes/" + key for key in PAGE_PROBES))}
     distribution = supply / "sdk/artifacts"
     product = sdk_guest.producer(evidence, producers["sdk"], distribution, {})
     source = product["sdk_recipe"]["git_commit"]
@@ -254,7 +265,7 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str, *, plan=None, p
     files = [dict(checked_identity(distribution / name, components[name]), guest_path="/payload/" + name)
              for name in ("ape-aarch64.elf", "qaplet.com", "qaplet-host.com")]
     for folder, kind, name in (("pages64k", "pages64k-build", "pages64k"),
-                               ("m2-probes/stdio", "m2-stdio", "m2-stdio"),
+                               *((f"m2-probes/{key}", f"m2-{key}", f"m2-{key}") for key in PAGE_PROBES),
                                ("cli", "sdk-guest-cli-controller", "sdk-guest-cli")):
         row = evidence.report(producers[folder], kind, None if name == "pages64k" else ("build",))
         locked = consume_scoped_identity(row, {}, False)
@@ -286,18 +297,37 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str, *, plan=None, p
             require(page["producer"] == producers[folder], "Changed pages64k producer")
             busybox = unique(page["files"], "guest_path")["/payload/busybox"]
             files.append(dict(identity(busybox["path"]), guest_path=busybox["guest_path"]))
-        elif name == "m2-stdio":
+        elif name.startswith("m2-"):
             require(row["source"]["git_commit"] == source and same(probe_arm_loader(row, 65536), components[loader.name]),
                     "Page probe SDK source or loader mismatch")
-            checked_identity(ROOT / "tests/native/m2_stdio.c", row["source"]["files"][0])
+            checked_identity(ROOT / "tests/native" / (name.replace("-", "_") + ".c"), row["source"]["files"][0])
         else:
             require(row["build"]["flags"] == ["-Os", "-D_GNU_SOURCE"] and row["build"]["public_sdk_archive"] == "not linked"
                     and same(row["source"]["original"], row["source"]["retained"]), "Unexpected CLI controller inputs")
             checked_identity(ROOT / "tests/native/sdk_guest_cli.c", row["source"]["retained"])
     fixture = ROOT / "tests/fixtures/sdk/m2-guest-capture.sh"
     files.append(dict(identity(fixture), guest_path="/payload/" + fixture.name))
+    # Startup and native I/O have independent producer reports. Keep every
+    # image-specific measurement even when the rest of the suite runs natively.
+    for folder, kind, names in (("core", "ape-build", ("hello", "quickjs-eval")),
+                                ("io", "native-io", ("native-io",))):
+        producers[folder] = identity(supply / folder / "build-info.json")
+        row = evidence.report(producers[folder], kind)
+        require(row["ci"] == ci and same(row["portable_helpers"]["loader"], components[loader.name]),
+                "Startup image CI or loader differs")
+        artifacts = unique(row["artifacts"], "name")
+        require(set(artifacts) == set(names), "Incomplete startup image set")
+        for name in names:
+            path = supply / folder / "artifacts" / (name + ".com")
+            artifact = artifacts[name]
+            require(artifact["audit"]["status"] == "pass", "Unaudited page image")
+            files.append(dict(checked_identity(path, artifact), guest_path="/payload/" + path.name))
     if binding:
         selected = {Path(row["resolved_path"]).relative_to(supply).as_posix(): row for row in evidence.index.values()}
+        for item in files:
+            path = Path(item["path"])
+            if path.is_relative_to(supply):
+                selected[path.relative_to(supply).as_posix()] = item
         portable.verify_inputs([dict(row, path=name) for name, row in selected.items()])
     return {"schema_version": 1, "page_size": 65536, "sdk_development_plan_id": digest,
             "producers": producers, "source": source, "files": files, "commands": delta_commands(), **binding}

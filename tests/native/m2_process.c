@@ -526,7 +526,7 @@ static void windows_native(const char *program, const char *cwd) {
 }
 int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_IGN);
-  if (argc >= 2 && strcmp(argv[1], "--suite")) {
+  if (argc >= 2 && strcmp(argv[1], "--suite") && strcmp(argv[1], "--facts")) {
     /* Cosmopolitan creates a trace stderr duplicate at startup, after the
        parent's close actions. The controlled child explicitly releases this
        startup-owned duplicate before declaring its stdio endpoints closed. */
@@ -563,6 +563,7 @@ int main(int argc, char **argv) {
   const char *arch = "x86_64";
 #endif
   printf("{\"case_id\":\"facts\",\"status\":\"pass\",\"actual\":{\"probe\":\"m2-process\",\"os\":\"%s\",\"arch\":\"%s\",\"page_size\":%ld}}\n", host.sysname, arch, sysconf(_SC_PAGESIZE));
+  if (argc == 2 && !strcmp(argv[1], "--facts")) return 0;
   fflush(stdout);
   char temporary[8192], cwd[4096], original[4096], self[8192], nativecopy[8192];
   const char *launcher = 0, *native_child = 0, *fixture_root = 0;
