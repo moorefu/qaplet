@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from verification_catalog import find_contract, load_contracts, load_policies, load_targets
-from verification_lineage import ProducerManifest, _sha256
+from verification_lineage import ProducerManifest
 from workflow_support import parse_evidence_json
 from verification_plan import selected_target, matrix
 from verification_model import SCHEMA_VERSION, receipt_from_dict
@@ -69,6 +69,13 @@ def _scope(contract, target, policies, targets, current):
     return "core" if current == "core" else "qualification"
 
 
+def _bound_report(path, expected, mismatch):
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError(mismatch)
+    return parse_evidence_json(raw)
+
+
 def _problem(plan, contract, target, receipt, manifest, directory):
     if receipt.get("source_commit") != plan["source"]["commit"]:
         return "receipt source commit differs from plan"
@@ -103,14 +110,11 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                     or lineage["plan_id"] != plan["plan_id"]):
                 return "receipt does not bind this producer"
             raw_path = directory / "_executions" / (contract.id.replace(".", "_") + ".json")
-            raw_bytes = raw_path.read_bytes()
-            if hashlib.sha256(raw_bytes).hexdigest() != lineage["raw_report"]["sha256"]:
-                return "raw executor report changed"
+            raw = _bound_report(raw_path, lineage["raw_report"]["sha256"], "raw executor report changed")
             inputs = {row["path"]: row["sha256"] for row in lineage["consumed_inputs"]}
             digest = input_digest_for(contract.id, target, contract.compatibility, lineage["consumed_inputs"])
             if receipt["input_digest"] != digest:
                 return "input digest differs from consumed inputs"
-            raw = parse_evidence_json(raw_bytes)
             status, _, cases = report_status(raw, 0, contract.id)
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"
@@ -119,15 +123,16 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             if contract.id in ("runtime.lifecycle", "runtime.mixed") and "guest_payload" in plan.get("artifacts", ()):
                 verified = raw_path.with_suffix("") / "verified.json"
                 run = verified.parent / "run/report.json"
-                check = json.loads(verified.read_bytes())
+                mismatch = "continuous workload or replay identity differs"
+                check = _bound_report(verified, raw["result"]["sha256"], mismatch)
+                observed = _bound_report(run, check["run"]["sha256"], mismatch)
                 mode = contract.id.split(".")[1]
                 count = {"mixed": 100, "lifecycle": 1000}[mode]
                 if (len(raw["invocations"]) != 2 or any(row["exit_code"] for row in raw["invocations"])
-                        or raw["result"]["sha256"] != _sha256(verified) or check["run"]["sha256"] != _sha256(run)
-                        or json.loads(run.read_bytes())["requested"] != count
+                        or observed["requested"] != count
                         or (check["source"], check["scope"], check["count"], check["mode"], check["status"]) !=
                            (plan["source"]["commit"], "platform", count, mode, "pass")):
-                    return "continuous workload or replay identity differs"
+                    return mismatch
             if "sdk_replay" in contract.capabilities:
                 from verification_public_c import replay_cases
                 selection = next(item for item in plan["contracts"] if item["id"] == contract.id)
@@ -177,10 +182,8 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                     return "public C command differs from selected contract"
                 spec = recipe(CLIENTS[contract.id])
                 images = {name: inputs[f"{spec.scope}/artifacts/{name}.com"] for name in spec.hosts}
-                build_bytes = raw_path.with_suffix(".build.json").read_bytes()
-                if hashlib.sha256(build_bytes).hexdigest() != inputs[spec.receipt]:
-                    return "public consumer build report differs from producer"
-                build = json.loads(build_bytes)
+                build = _bound_report(raw_path.with_suffix(".build.json"), inputs[spec.receipt],
+                                      "public consumer build report differs from producer")
                 for name, link in build.get("reused", {}).items():
                     owner, host = link["scope"], link["host"]
                     if (link["build"]["sha256"] != inputs[f"{owner}/build.json"]
@@ -386,9 +389,8 @@ def main() -> int:
         if args.operation == "gate":
             if not args.plan or not args.results:
                 raise ValueError("gate requires --plan and --results")
-            with args.plan.open(encoding="utf-8") as stream:
-                plan = json.load(stream)
-            jobs = json.loads(os.environ["CI_JOB_RESULTS"]) if args.workflow else None
+            plan = parse_evidence_json(args.plan.read_bytes())
+            jobs = parse_evidence_json(os.environ["CI_JOB_RESULTS"]) if args.workflow else None
             if args.workflow and os.environ.get("PLAN_RECOMPUTED") != "success":
                 jobs["plan"]["result"] = "inconsistent"
             result = evaluate(plan, args.results, args.producer_manifest, jobs)
@@ -399,16 +401,14 @@ def main() -> int:
                          if (converted := read_legacy_receipt(value)) is not None]
             result = {"schema_version": SCHEMA_VERSION, "legacy_files_read": len(converted),
                       "legacy_receipts": converted, "status": "pass", "mode": "read_only"}
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        print(json.dumps({"status": result.get("status"), "failures": len(result.get("failures", []))}))
-        return 0 if result.get("status") == "pass" else 1
-    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+        summary = {"status": result["status"], "failures": len(result.get("failures", []))}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         result = {"schema_version": SCHEMA_VERSION, "status": "fail", "reason": str(error)}
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-        print(json.dumps(result))
-        return 1
+        summary = result
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps(summary))
+    return 0 if result["status"] == "pass" else 1
 
 
 if __name__ == "__main__":
