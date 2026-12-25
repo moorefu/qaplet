@@ -174,28 +174,13 @@ def _input_summary(output_dir: Path, plan: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _digest_entries(entries: list[dict[str, Any]], selected_class: str, output_dir: Path) -> str:
-    values = []
-    for item in entries:
-        if artifact_class(str(item["name"])) != selected_class:
-            continue
-        name = re.sub(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "<uuid>", item["name"])
-        if selected_class == "host_derived":
-            path = output_dir / item["name"]
-            metadata = _inspection(path, item)
-            values.append({"name": name, "semantic_digest": _semantic_digest(path, metadata)})
-        else:
-            values.append({"name": name, "sha256": item["sha256"], "size_bytes": item["size_bytes"]})
-    return _json_digest(values)
-
-
-def _digest_layers(input_summary: dict[str, Any], entries: list[dict[str, Any]], output_dir: Path) -> dict[str, str]:
+def _digest_layers(input_summary: dict[str, Any], layers: dict[str, list]) -> dict[str, str]:
     canonical_fields = {key: value for key, value in input_summary.items()
                         if key not in {"normalized_environment", "normalized_path_digest", "normalized_environment_digest"}}
     return {"canonical_input_digest": _json_digest(canonical_fields),
-            "portable_artifact_digest": _digest_entries(entries, "portable_canonical", output_dir),
-            "host_derived_semantic_digest": _digest_entries(entries, "host_derived", output_dir),
-            "diagnostic_lineage_digest": _digest_entries(entries, "diagnostic_only", output_dir)}
+            "portable_artifact_digest": _json_digest(layers["portable_canonical"]),
+            "host_derived_semantic_digest": _json_digest(layers["host_derived"]),
+            "diagnostic_lineage_digest": _json_digest(layers["diagnostic_only"])}
 
 
 def build(plan: dict[str, Any], output_dir: Path, files: list[Path] | None = None, scan: bool = False) -> dict[str, Any]:
@@ -203,6 +188,7 @@ def build(plan: dict[str, Any], output_dir: Path, files: list[Path] | None = Non
         raise ValueError("portable producer requires semantic plan schema version 2")
     output_dir.mkdir(parents=True, exist_ok=True)
     entries = []
+    layers = {"portable_canonical": [], "host_derived": [], "diagnostic_only": []}
     selected_files = files or []
     if scan:
         # The external SDK fixture consumes its own nested manifest.
@@ -212,11 +198,21 @@ def build(plan: dict[str, Any], output_dir: Path, files: list[Path] | None = Non
     for path in selected_files:
         if not path.is_file():
             raise ValueError("producer input is not a file: " + str(path))
-        sha256, size = _sha256(path)
         try:
             name = path.resolve().relative_to(output_dir.resolve()).as_posix()
         except ValueError:
             name = path.name
+        kind = artifact_class(name)
+        logical = re.sub(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", "<uuid>", name)
+        if kind == "host_derived":
+            metadata = _inspection(path)
+            sha256, size = metadata["sha256"], metadata["size_bytes"]
+            if not sha256:
+                raise ValueError("missing loader input: " + name)
+            layers[kind].append({"name": logical, "semantic_digest": _semantic_digest(metadata)})
+        else:
+            sha256, size = _sha256(path)
+            layers[kind].append({"name": logical, "sha256": sha256, "size_bytes": size})
         entries.append({"name": name, "sha256": sha256, "size_bytes": size})
     manifest_body = {"schema_version": 1, "artifact_kind": "portable_supply",
                      "source_commit": plan.get("source", {}).get("commit", os.environ.get("GITHUB_SHA", "")),
@@ -228,7 +224,7 @@ def build(plan: dict[str, Any], output_dir: Path, files: list[Path] | None = Non
                      "workloads": list(plan.get("workloads", [])),
                      "delivery_intent": plan.get("delivery_intent"), "verification_level": plan.get("verification_level")}
     manifest_body["input_summary"] = _input_summary(output_dir, plan)
-    manifest_body["digest_layers"] = _digest_layers(manifest_body["input_summary"], entries, output_dir)
+    manifest_body["digest_layers"] = _digest_layers(manifest_body["input_summary"], layers)
     manifest_body["manifest_sha256"] = hashlib.sha256(json.dumps(manifest_body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     path = output_dir / "manifest.json"
     path.write_text(json.dumps(manifest_body, indent=2, sort_keys=True) + "\n", encoding="utf-8")

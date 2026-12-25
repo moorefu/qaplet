@@ -1,4 +1,5 @@
 import json
+import zipfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,11 +10,14 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from verification_artifact_inventory import artifact_class, build_report
 from verification_results_layout import normalize
+from verification_producer import build
 
 
 class ArtifactInventory(unittest.TestCase):
     def test_artifact_classes_keep_product_host_and_diagnostics_separate(self):
         self.assertEqual(artifact_class("core/artifacts/hello.com"), "portable_canonical")
+        for name in ("qaplet-host.aarch64.elf", "qaplet-host.com", "qaplet-sdk.zip"):
+            self.assertEqual(artifact_class("sdk/artifacts/" + name), "portable_canonical")
         self.assertEqual(artifact_class("loaders/ape-x86_64.elf"), "host_derived")
         self.assertEqual(artifact_class("core/artifacts/hello.build-commands.log"), "diagnostic_only")
 
@@ -35,6 +39,21 @@ class ArtifactInventory(unittest.TestCase):
             self.assertEqual(report["differing_common_files"], 1)
             self.assertEqual(report["status"], "fail")
             self.assertEqual(report["blocking_files"], ["core/artifacts/hello.com"])
+
+    def test_sdk_zip_metadata_alone_changes_the_portable_digest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            manifests = []
+            for comment in (b"one", b"two"):
+                root = Path(temp) / comment.decode()
+                root.mkdir()
+                with zipfile.ZipFile(root / "qaplet-sdk.zip", "w") as archive:
+                    archive.writestr(zipfile.ZipInfo("sdk/include/qaplet.h"), b"header")
+                    archive.comment = comment
+                manifests.append(build({"schema_version": 2}, root, scan=True)["digest_layers"])
+            self.assertNotEqual(*(m["portable_artifact_digest"] for m in manifests))
+            left, right = Path(temp) / "one", Path(temp) / "two"
+            result = build_report(left / "manifest.json", right / "manifest.json", left, right)
+            self.assertEqual(result["blocking_files"], ["qaplet-sdk.zip"])
 
     def test_layout_copies_only_known_target_directories(self):
         with tempfile.TemporaryDirectory() as temp:
