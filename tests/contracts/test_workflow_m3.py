@@ -55,68 +55,17 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertIn('Controlled probe evidence', json.loads(report.read_bytes())['error'])
 
 
-    def test_package_file_cache_runs_with_same_target_signed_node(self):
-        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
-        native = jobs['native']['steps']
-        run, = [step for step in native if '--lane package-cache-files ' in step.get('run', '')]
-        oracle = next(step for step in native if step.get('id') == 'download-oracle')
-        self.assertLess(native.index(oracle), native.index(run))
-        self.assertNotIn('continue-on-error', run)
-        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' "
-                                    "&& steps.download-oracle.outcome == 'success' }}")
-        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane package-cache-files '
-                                    '--supply out/m3-ci/supply --commit ${{ github.sha }} --target ${{ matrix.target }} '
-                                    '--runner ${{ matrix.runner }} --output out/m3-ci/results/package-cache-files '
-                                    '--oracle-cache .cache/node-oracle/v24.21.0 '
-                                    '--oracle-receipt out/m3-ci/oracle/acquisition.json')
-        case = m3_ci.catalog()['cases']['13-cache-files']
-        self.assertEqual(case['native_route'], {'lane': 'package_cache_files', 'targets': list(m3_ci.TARGETS)})
-
-    def test_package_alias_and_permission_contract_has_the_same_signed_native_lane(self):
-        case = m3_ci.catalog()['cases']['13-os-packages']
-        self.assertIsNone(case['route'])
-        self.assertEqual(case['native_route'], {'lane': 'package_cache_files', 'targets': list(m3_ci.TARGETS)})
-
-    def test_tty_c_consumes_signed_oracle_and_audited_ubuntu_supply_on_all_native_targets(self):
-        jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
-        supply = jobs['supply']
-        build, = [step for step in supply['steps'] if 'build-tty-c ' in step.get('run', '')]
-        seal = next(step for step in supply['steps'] if step.get('id') == 'seal')
-        upload = next(step for step in supply['steps'] if step.get('id') == 'upload-supply')
-        self.assertEqual(supply['runs-on'], 'ubuntu-24.04')
-        self.assertLess(supply['steps'].index(seal), supply['steps'].index(build))
-        self.assertLess(supply['steps'].index(build), supply['steps'].index(upload))
-        self.assertEqual(build['if'], self.build_condition(build))
-        self.assertEqual(build['run'], 'python scripts/m3_ci.py build-tty-c --supply out/m3-ci/supply '
-                                      '--commit ${{ github.sha }}')
-        native = jobs['native']
-        self.assertEqual({row['runner'] for row in native['strategy']['matrix']['include']},
-                         {row['runner'] for row in NATIVE})
-        run, = [step for step in native['steps'] if '--lane tty-c ' in step.get('run', '')]
-        oracle = next(step for step in native['steps'] if step.get('id') == 'download-oracle')
-        self.assertLess(native['steps'].index(oracle), native['steps'].index(run))
-        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' "
-                                    "&& steps.download-oracle.outcome == 'success' }}")
-        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane tty-c --supply out/m3-ci/supply '
-                                    '--commit ${{ github.sha }} --target ${{ matrix.target }} '
-                                    '--runner ${{ matrix.runner }} --output out/m3-ci/results/tty-c '
-                                    '--oracle-cache .cache/node-oracle/v24.21.0 '
-                                    '--oracle-receipt out/m3-ci/oracle/acquisition.json')
-        self.assertNotIn('continue-on-error', run)
-        for case_id in m3_ci.m3_tty.CASES:
-            case = m3_ci.catalog()['cases'][case_id]
-            self.assertEqual(case['applicable'], list(m3_ci.TARGETS))
-            self.assertEqual(case['native_route'], {'lane': 'tty_c', 'targets': list(m3_ci.TARGETS)})
-
-    def test_readline_terminal_runs_on_all_native_targets(self):
-        native = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']['native']
-        run, = [step for step in native['steps'] if '--lane readline-terminal ' in step.get('run', '')]
-        oracle = next(step for step in native['steps'] if step.get('id') == 'download-oracle')
-        self.assertLess(native['steps'].index(oracle), native['steps'].index(run))
-        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' "
-                                    "&& steps.download-oracle.outcome == 'success' }}")
-        self.assertIn('--target ${{ matrix.target }}', run['run'])
-        self.assertNotIn('continue-on-error', run)
+    def test_signed_native_routes(self):
+        cases = m3_ci.catalog()['cases']
+        for name in ('13-cache-files', '13-os-packages'):
+            with self.subTest(case=name):
+                self.assertEqual(cases[name]['native_route'],
+                                 {'lane': 'package_cache_files', 'targets': list(m3_ci.TARGETS)})
+        self.assertIsNone(cases['13-os-packages']['route'])
+        for name in m3_ci.m3_tty.CASES:
+            with self.subTest(case=name):
+                self.assertEqual(cases[name]['applicable'], list(m3_ci.TARGETS))
+                self.assertEqual(cases[name]['native_route'], {'lane': 'tty_c', 'targets': list(m3_ci.TARGETS)})
 
     def test_native_terminal_steps_leave_time_to_upload_raw_evidence(self):
         native = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']['native']
@@ -145,21 +94,6 @@ class M3WorkflowContract(unittest.TestCase):
                 self.assertEqual(set(cases[case_id]['applicable']), targets)
                 self.assertEqual(cases[case_id]['c_route']['lane'], 'path_url_engine_c')
 
-    def test_path_url_intrinsics_are_archived_as_a_product_only_native_lane(self):
-        workflow = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())
-        native = workflow['jobs']['native']['steps']
-        run, = [step for step in native if '--lane path-url-intrinsics ' in step.get('run', '')]
-        results, = (step for step in native
-                    if step.get('with', {}).get('name') == 'm3-native' + NATIVE_ARTIFACT_SUFFIX)
-        self.assertLess(native.index(run), native.index(results))
-        self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
-        self.assertEqual(run['run'], 'python scripts/m3_ci.py run --lane path-url-intrinsics '
-                                     '--supply out/m3-ci/supply --commit ${{ github.sha }} '
-                                     '--target ${{ matrix.target }} --runner ${{ matrix.runner }} '
-                                     '--output out/m3-ci/results/path-url-intrinsics')
-        self.assertNotIn('continue-on-error', run)
-        self.assertIn('out/m3-ci/results/', results['with']['path'].splitlines())
-
     def test_public_c_lanes_are_supplied_and_run_on_all_native_targets(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
         supply = jobs['supply']
@@ -177,7 +111,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual(results['if'], '${{ always() }}')
         self.assertIn('out/m3-ci/results/', results['with']['path'].splitlines())
         self.assertIs(results['with']['include-hidden-files'], True)
-        for lane in ('checkpoint-c', 'path-url-c', 'path-url-engine-c', 'stream-c', 'stream-budget-c',
+        for lane in ('tty-c', 'checkpoint-c', 'path-url-c', 'path-url-engine-c', 'stream-c', 'stream-budget-c',
                      'child-sdk-c', 'json-c', 'format-c', 'sync-files-c', 'execution-c',
                      'builtin-capabilities', 'signals-c', 'relocated', 'stdio-c',
                      'event-listeners-c', 'event-warning-retirement', 'cjs-interop-c', 'cjs-controlled-c',
@@ -191,14 +125,26 @@ class M3WorkflowContract(unittest.TestCase):
                 self.assertEqual(build['run'],
                                  f'python scripts/m3_ci.py build-{lane} --supply out/m3-ci/supply '
                                  '--commit ${{ github.sha }}')
-                run, = [step for step in native['steps'] if f'--lane {lane} ' in step.get('run', '')]
-                self.assertEqual(run['if'], "${{ !cancelled() && steps.download-supply.outcome == 'success' }}")
-                self.assertLess(native['steps'].index(run), native['steps'].index(results))
-                self.assertNotIn('continue-on-error', run)
-                self.assertEqual(run['run'],
-                                 f'python scripts/m3_ci.py run --lane {lane} --supply out/m3-ci/supply '
-                                 '--commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} '
-                                 f'--output out/m3-ci/results/{lane}')
+                self.check_native_run(native['steps'], lane, results, signed=lane == 'tty-c')
+        for lane in ('package-cache-files', 'readline-terminal', 'path-url-intrinsics'):
+            with self.subTest(lane=lane):
+                self.check_native_run(native['steps'], lane, results, signed=lane != 'path-url-intrinsics')
+
+    def check_native_run(self, steps, lane, results, *, signed):
+        run, = [step for step in steps if f'--lane {lane} ' in step.get('run', '')]
+        condition = "!cancelled() && steps.download-supply.outcome == 'success'"
+        command = (f'python scripts/m3_ci.py run --lane {lane} --supply out/m3-ci/supply '
+                   '--commit ${{ github.sha }} --target ${{ matrix.target }} --runner ${{ matrix.runner }} '
+                   f'--output out/m3-ci/results/{lane}')
+        if signed:
+            oracle, = [step for step in steps if step.get('id') == 'download-oracle']
+            self.assertLess(steps.index(oracle), steps.index(run))
+            condition += " && steps.download-oracle.outcome == 'success'"
+            command += ' --oracle-cache .cache/node-oracle/v24.21.0 --oracle-receipt out/m3-ci/oracle/acquisition.json'
+        self.assertEqual(run['if'], '${{ ' + condition + ' }}')
+        self.assertLess(steps.index(run), steps.index(results))
+        self.assertNotIn('continue-on-error', run)
+        self.assertEqual(run['run'], command)
 
     def test_system_signals_run_only_with_the_declared_native_backends_and_signed_oracle(self):
         jobs = json.loads((ROOT / '.github/workflows/m3-acceptance.yml').read_bytes())['jobs']
@@ -1168,21 +1114,16 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertEqual(argv[argv.index('--loader') + 1], '/supplied/ape-aarch64.elf')
             self.assertNotIn('--loader-manifest', argv)
 
-    def test_current_ci_selects_stream_on_all_native_targets(self):
+    def test_stream_and_sync_files_on_all_native_targets(self):
         import m3_stream_oracle
+        import m3_sync_files
 
         inventory = m3_ci.catalog()
         for target in m3_ci.TARGETS:
             with self.subTest(target=target):
-                self.assertIn(m3_stream_oracle.SUITE, m3_ci.current_ci_suites(target, inventory))
-
-    def test_current_ci_requires_sync_files_on_all_native_targets(self):
-        from m3_sync_files import SUITE
-
-        inventory = m3_ci.catalog()
-        for target in m3_ci.TARGETS:
-            with self.subTest(target=target):
-                self.assertIn(SUITE, m3_ci.current_ci_suites(target, inventory))
+                suites = m3_ci.current_ci_suites(target, inventory)
+                self.assertIn(m3_stream_oracle.SUITE, suites)
+                self.assertIn(m3_sync_files.SUITE, suites)
                 self.assertIn(target, inventory['cases']['26-numeric-flags']['applicable'])
 
     def test_incomplete_oracle_replay_must_cover_all_selected_cases(self):
