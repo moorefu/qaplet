@@ -55,6 +55,17 @@ class ArtifactInventory(unittest.TestCase):
             result = build_report(left / "manifest.json", right / "manifest.json", left, right)
             self.assertEqual(result["blocking_files"], ["qaplet-sdk.zip"])
 
+    def test_malformed_and_one_sided_inventories_fail(self):
+        entry = dict(name="sdk.bin", sha256="0" * 64, size_bytes=7)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            left, right = root / "left", root / "right"
+            left.write_text(json.dumps(dict(producer=[entry])))
+            for rows in ([], [{}], [entry, entry], [dict(entry, name="other")], [dict(entry, name="../file")]):
+                right.write_text(json.dumps(dict(producer=rows)))
+                with self.subTest(rows=rows), self.assertRaises((ValueError, KeyError)):
+                    build_report(left, right, root, root)
+
     def test_double_sdk_build_scope(self):
         from verification_plan import needs_sdk_comparison
         for path, expected in (("scripts/sdk.py", True), ("scripts/sdk_link.py", True),
@@ -88,6 +99,41 @@ class ArtifactInventory(unittest.TestCase):
             supply = ProducerManifest(root / "manifest.json", commit, plan["plan_id"])
             with self.assertRaises(FileNotFoundError):
                 supply.verify_plan(plan)
+
+            from unittest.mock import patch
+            pair = root / "sdk-repeat"
+            for name in ("first", "second"):
+                folder = pair / name
+                (folder / "artifacts").mkdir(parents=True)
+                (folder / "artifacts/qaplet-sdk.zip").write_bytes(b"zip")
+                item = dict(scope="build", status="pass", report_id=name, build_directory=name,
+                            sdk_recipe=dict(working_tree_dirty=False, git_commit=commit),
+                            input_lock=dict(sha256=plan["source"]["inputs"]),
+                            ci=dict(commit=commit, run_id="21", run_attempt="1"),
+                            package=dict(members=["file"], sha256=proof["sha256"]),
+                            distribution=[dict(file="qaplet-sdk.zip", sha256=proof["sha256"], size_bytes=3)])
+                (folder / "build.json").write_text(json.dumps(item))
+            from verification_artifact_inventory import compare_sdk
+            with patch("sdk.check_package"):
+                first, second = pair / "first", pair / "second"
+                proof = compare_sdk(first / "build.json", second / "build.json", first / "artifacts",
+                                    second / "artifacts", origin=item["ci"])
+                import shutil
+                hosted = root / "hosted"
+                shutil.copytree(first, hosted / "sdk")
+                (hosted / "sdk-comparison.json").write_bytes((json.dumps(proof, indent=2, sort_keys=True) + "\n").encode())
+                build(plan, hosted, scan=True)
+                supply = ProducerManifest(hosted / "manifest.json", commit, plan["plan_id"])
+                supply.verify_plan(plan)
+                for key in ("sdk-comparison.json", "sdk/artifacts/qaplet-sdk.zip"):
+                    original = supply.files.pop(key)
+                    with self.assertRaises(ValueError):
+                        supply.verify_plan(plan)
+                    supply.files[key] = original
+                item["input_lock"]["sha256"] = "0" * 64
+                (second / "build.json").write_text(json.dumps(item))
+                with self.assertRaisesRegex(ValueError, "input lock"):
+                    supply.verify_plan(plan)
 
     def test_layout_copies_only_known_target_directories(self):
         with tempfile.TemporaryDirectory() as temp:

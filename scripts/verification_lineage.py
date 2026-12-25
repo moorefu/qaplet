@@ -64,14 +64,17 @@ class ProducerManifest:
             import zipfile
             root = self.path.parent.parent / "sdk-repeat"
             first, second = root / "first", root / "second"
-            ci = dict(commit=source["commit"], run_id=source["run_id"], run_attempt=source["attempt"])
+            ci = dict(commit=source["commit"], run_id=source["run_id"], run_attempt=source["attempt"],
+                      inputs=source["inputs"])
             try:
                 proof = compare_sdk(first / "build.json", second / "build.json", first / "artifacts",
-                                    second / "artifacts", origin=ci)
+                                    second / "artifacts", origin=ci, supply=self.files)
             except (BuildError, zipfile.BadZipFile) as exc:
                 raise ValueError("Invalid SDK comparison originals") from exc
+            raw = (json.dumps(proof, indent=2, sort_keys=True) + "\n").encode()
             if (proof != data["sdk_comparison"] or proof["builds"][0] != self.files["sdk/build.json"]["sha256"]
-                    or proof["sha256"] != self.files["sdk/artifacts/qaplet-sdk.zip"]["sha256"]):
+                    or self.files.get("sdk-comparison.json") != dict(name="sdk-comparison.json",
+                        sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw))):
                 raise ValueError("Inconsistent SDK comparison")
 
     def verify_inputs(self, consumed):

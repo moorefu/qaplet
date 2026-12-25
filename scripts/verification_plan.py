@@ -334,8 +334,6 @@ def feedback_owner(legacy, plan):
         if not set(legacy["changed_paths"]) <= set(candidate["changed_paths"]):
             return False
         other = build_semantic_plan(candidate)
-        if "sdk_comparison" in plan["artifacts"] and "sdk_comparison" not in other["artifacts"]:
-            return False
         pairs = {(row["target"], cid) for row in matrix(other)["include"] for cid in row["contracts"]}
         return (plan["workloads"] == other["workloads"] or "guest_payload" in other["artifacts"]) and selected <= pairs
 

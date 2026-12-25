@@ -201,13 +201,26 @@ def _semantic_digest(metadata: Mapping[str, Any]) -> str:
 
 
 def _load(path: Path) -> dict[str, Mapping[str, Any]]:
-    value = json.loads(path.read_text(encoding="utf-8"))
-    return {str(item["name"]): item for item in value.get("producer", []) if isinstance(item, Mapping) and item.get("name")}
+    from workflow_support import parse_evidence_json
+    entries = parse_evidence_json(path.read_bytes())["producer"]
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("Empty producer inventory")
+    files = {}
+    for item in entries:
+        name = item["name"]
+        if (not isinstance(name, str) or Path(name).as_posix() != name or Path(name).is_absolute()
+                or name in ("", ".") or ".." in Path(name).parts or ":" in name or "\\" in name
+                or name in files or not re.fullmatch("[0-9a-f]{64}", item["sha256"])):
+            raise ValueError("Invalid or duplicate producer file")
+        files[name] = item
+    return files
 
 
 def build_report(left_manifest: Path, right_manifest: Path, left_root: Path, right_root: Path) -> dict[str, Any]:
     left, right = _load(left_manifest), _load(right_manifest)
-    common = sorted(set(left) & set(right))
+    if left.keys() != right.keys():
+        raise ValueError("Producer inventories differ")
+    common = sorted(left)
     differing = [name for name in common if left[name].get("sha256") != right[name].get("sha256")]
     records = []
     for name in differing:
@@ -244,7 +257,7 @@ def build_report(left_manifest: Path, right_manifest: Path, left_root: Path, rig
             "status": "fail" if unknown or blocking else "pass"}
 
 
-def compare_sdk(left_manifest, right_manifest, left_root, right_root, *, origin=None):
+def compare_sdk(left_manifest, right_manifest, left_root, right_root, *, origin=None, supply=None):
     """Recheck both original distributions before comparing the complete ZIP."""
     import sdk
     from workflow_support import parse_evidence_json
@@ -259,6 +272,14 @@ def compare_sdk(left_manifest, right_manifest, left_root, right_root, *, origin=
                 or (ci and (recipe["git_commit"] != ci["commit"] or any(
                     build["ci"][key] != ci[key] for key in ("commit", "run_id", "run_attempt"))))):
             raise ValueError("SDK build origin differs")
+        if supply is not None:
+            if build["input_lock"]["sha256"] != origin["inputs"]:
+                raise ValueError("SDK input lock differs from plan")
+            if root == left_root:
+                produced = {name.removeprefix("sdk/artifacts/"): (item["sha256"], item["size_bytes"])
+                            for name, item in supply.items() if name.startswith("sdk/artifacts/")}
+                if produced != {item["file"]: (item["sha256"], item["size_bytes"]) for item in build["distribution"]}:
+                    raise ValueError("SDK supply differs from distribution")
         files = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
         if files != {item["file"] for item in build["distribution"]}:
             raise ValueError("Unexpected SDK distribution inventory")

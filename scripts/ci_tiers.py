@@ -864,10 +864,11 @@ def check_tier_transport(workflow):
             set(gate.get("needs", [])) == (required - {"build"}) | {"m3"} | set(SUPPORT_JOBS) and gate.get("name") == "Historical replay gate" and
             any(step.get("uses", "").startswith("actions/checkout@") and step.get("with", {}).get("fetch-depth") == 0
                 for step in gate["steps"]) and
-            len(checks) == 2 and "if" not in checks[1] and
+            len(checks) == 2 and checks[1].get("if") == "${{ always() }}" and
             checks[1]["run"] == "python scripts/ci_tiers.py gate --report out/required-gate/result.json" and
-            checks[1]["env"] == {"CI_JOB_RESULTS": "${{ toJSON(needs) }}"} and
-            checks[0].get("if") == rc and checks[0]["run"] == (
+            checks[1]["env"] == {"CI_JOB_RESULTS": "${{ toJSON(needs) }}",
+                                 "SDK_COMPARISON": "${{ steps.comparison.outcome }}"} and
+            checks[0].get("id") == "comparison" and checks[0].get("if") == rc and checks[0]["run"] == (
                 "python scripts/verification_artifact_inventory.py --sdk --left-manifest out/first-sdk/build.json "
                 "--left-root out/first-sdk/artifacts --right-manifest out/second-sdk/build.json "
                 "--right-root out/second-sdk/artifacts --report out/required-gate/sdk-comparison.json"),
@@ -1188,6 +1189,8 @@ def required_gate(args):
         require(results[job].get("result") == state, f"Job {job} must report {state}")
     if selection["m3_mode"] != "none":
         selected.append("m3")
+    if args.event_name == "push" and args.ref.startswith("refs/tags/"):
+        require(os.environ.get("SDK_COMPARISON") == "success", "RC SDK comparison must succeed")
     return {"status": "pass", "scope": "ci-required-gate", "selected_jobs": selected, "support_jobs": support,
             "validation_profile": selection["validation_profile"], "policy_version": selection["policy_version"],
             "qualification": selection["qualification"], "validation_level": selection["validation_level"],
