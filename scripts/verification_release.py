@@ -17,7 +17,7 @@ from release_version import check_source
 from verification_lineage import ProducerManifest, _digest, build_lineage
 from verification_model import SCHEMA_VERSION
 from verification_plan import build_semantic_plan, matrix
-from verification_qualification import SUPPLEMENTS, check_core
+from verification_qualification import supplements, check_core
 from workflow_support import parse_evidence_json, git_read, identity, workspace
 
 
@@ -35,10 +35,11 @@ def check_qualification(plan, evidence, commit, run_id, attempt):
            "execution_mode", "gate_scope", "contracts", "targets", "workloads", "artifacts")):
         raise ValueError("complete qualification plan required")
     expected = {(cid, row["target"]) for row in matrix(plan)["include"] for cid in row["contracts"]}
-    expected.update((cid, target) for cid, target, _, _ in SUPPLEMENTS)
+    extra = supplements()
+    expected.update((cid, target) for cid, target, _, _ in extra)
     decisions = evidence["decisions"]
     mandatory = {item["id"] for item in plan["contracts"] if item["required"]}
-    mandatory.update(cid for cid, *_ in SUPPLEMENTS)
+    mandatory.update(cid for cid, *_ in extra)
     if (evidence["status"] != "pass" or evidence["gate_scope"] != "qualification"
             or evidence["conclusion"] != "verification_gate" or evidence["release_ready"] is not False
             or evidence["verification_level"] != plan["verification_level"] or evidence["classification_counts"] != {}
@@ -83,11 +84,30 @@ def acquire(args, run):
 
 
 def check_originals(plan, gate, root, supply):
+    from verification_catalog import load_contracts
+    from verification_evidence import _problem, _read_json_files
     from verification_failure_inventory import build_inventory
+    from verification_model import receipt_from_dict
 
     def read(name):
         return parse_evidence_json((root / name).read_bytes())
 
+    contracts = load_contracts()
+    pending = {(row["target"], cid) for row in matrix(plan)["include"] for cid in row["contracts"]}
+    for path, receipt in _read_json_files(root / "results"):
+        if not receipt.get("contract_id") and not path.name.startswith(path.parent.name + "-"):
+            continue
+        receipt_from_dict(receipt)
+        target, cid = receipt["target"], receipt["contract_id"]
+        if ((target, cid) not in pending or receipt["status"] != "pass"
+                or path != root / "results" / target / (target + "-" + cid.replace(".", "_") + ".json")):
+            raise ValueError("unexpected qualification receipt")
+        problem = _problem(plan, contracts[cid], target, receipt, supply, path.parent)
+        if problem:
+            raise ValueError(f"{target} {cid}: {problem}")
+        pending.remove((target, cid))
+    if pending:
+        raise ValueError("missing qualification receipts: " + str(sorted(pending)))
     if read("failure-inventory.json") != build_inventory(gate, plan, root):
         raise ValueError("failure inventory differs from qualification")
     negative = read("hosted/negative/summary.json")
@@ -135,15 +155,8 @@ def assemble(plan, gate, args, run, selected):
     supply = ProducerManifest(args.plan.parent / "hosted/manifest.json", args.commit, plan["plan_id"])
     supply.verify_plan(plan)
     lineage = parse_evidence_json((args.plan.parent / "lineage.json").read_bytes())
-    replay = build_lineage(args.plan, args.plan.parent / "results/linux-x64",
-                           args.plan.parent / "hosted/manifest.json")
-    # Verifiers can add checks. Each run must pass its entire set and bind the same receipts.
-    for result in (lineage, replay):
-        for receipt in result["receipts"]:
-            checks = receipt.pop("checks")
-            if not isinstance(checks, list) or not checks or any(value is not True for value in checks):
-                raise ValueError("incomplete producer lineage")
-    if lineage["required_checks_pass"] is not True or lineage["all_checks_pass"] is not True or lineage != replay:
+    replay = build_lineage(plan, args.plan.parent / "results/linux-x64", supply)
+    if lineage != replay or replay["all_checks_pass"] is not True or replay["required_checks_pass"] is not True:
         raise ValueError("independent producer lineage differs")
     check_originals(plan, gate, args.plan.parent, supply)
     raw = (args.sdk / "build.json").read_bytes()

@@ -135,16 +135,19 @@ def check_core(plan, root, jobs):
                 tuple(plan["source"][key] for key in ("run_id", "attempt", "commit")), "Wrong Core origin")
 
 
-SUPPLEMENTS = (
-    ("qualification.offline_rebuild", "linux-x64", ("offline-rebuild",), check_core),
-    ("qualification.page_coverage", "linux-arm64", ("arm-startup", "page-gaps"), check_pages),
-    ("qualification.guest", "linux-arm64", ("guest", "guest-readback"), check_guest),
-    ("qualification.windows_trial", "win-x64", ("windows-trial",), check_windows),
-)
+def supplements():
+    from verification_catalog import load_policies
+    policies = load_policies()
+    rows = policies["qualification_readbacks"]
+    readers = {fn.__name__: fn for fn in (check_core, check_pages, check_guest, check_windows)}
+    require(len(rows) == len(readers) and {item["reader"] for item in rows.values()} == set(readers)
+            and all(item["jobs"] and item["target"] in policies["qualification_targets"] for item in rows.values()),
+            "Incomplete qualification readback catalog")
+    return [(cid, item["target"], item["jobs"], readers[item["reader"]]) for cid, item in rows.items()]
 
 
 def readback(plan, root, jobs):
-    for cid, target, prerequisites, verify in SUPPLEMENTS:
+    for cid, target, prerequisites, verify in supplements():
         try:
             for job in prerequisites:
                 require(jobs[job]["result"] == "success", job + " did not pass")

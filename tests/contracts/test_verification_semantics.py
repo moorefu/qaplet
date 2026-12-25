@@ -111,13 +111,13 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertEqual(result["conclusion"], "no_product_execution_selected")
 
     def test_rehearsal_requires_the_complete_single_attempt(self):
-        from verification_qualification import SUPPLEMENTS
+        from verification_qualification import supplements
         from verification_release import check_qualification
         plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification",
                                    run_context=dict(GITHUB_REPOSITORY="moorefu/qaplet", GITHUB_RUN_ID="42",
                                                     GITHUB_RUN_ATTEMPT="2", tree="b"*40), commit="a"*40))
         pairs = [(cid, row["target"]) for row in matrix(plan)["include"] for cid in row["contracts"]]
-        pairs.extend((cid, target) for cid, target, *_ in SUPPLEMENTS)
+        pairs.extend((cid, target) for cid, target, *_ in supplements())
         decisions = [dict(contract_id=cid, target=t, status="pass", required=not cid.startswith("application."))
                      for cid, t in pairs]
         required = [r for r in decisions if r["required"]]

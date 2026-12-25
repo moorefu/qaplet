@@ -72,15 +72,13 @@ class ProducerManifest:
                 raise ValueError("input differs from producer: " + name)
 
 
-def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[str, Any]:
-    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+def build_lineage(plan, results: Path, manifest: ProducerManifest) -> dict[str, Any]:
     from verification_catalog import load_contracts
     from verification_plan import selected_target
     catalog = load_contracts()
     expected = {str(item["id"]) for item in plan.get("contracts", [])
                 if selected_target(plan, catalog[item["id"]], "linux-x64")}
     source_commit = str(plan.get("source", {}).get("commit", ""))
-    manifest = ProducerManifest(manifest_path, source_commit, plan["plan_id"])
     if (manifest.data["origin"] != plan["source"] or manifest.data["source_tree"] != plan["source"]["tree"]):
         raise ValueError("manifest origin or tree differs from plan")
     rows: list[dict[str, Any]] = []
@@ -96,8 +94,9 @@ def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[s
         reason = ""
         try:
             manifest.verify_inputs(consumed)
-            if manifest.signature != lineage["manifest_sha256"] or lineage["plan_id"] != plan["plan_id"]:
-                raise ValueError("lineage manifest digest or plan differs")
+            if (manifest.signature != lineage["manifest_sha256"] or lineage["plan_id"] != plan["plan_id"]
+                    or lineage.get("origin") != plan["source"]):
+                raise ValueError("lineage manifest digest, plan or origin differs")
         except (OSError, KeyError, ValueError, TypeError) as error:
             reason = str(error)
         checks = [
@@ -108,7 +107,6 @@ def build_lineage(plan_path: Path, results: Path, manifest_path: Path) -> dict[s
             value.get("schema_version") == SCHEMA_VERSION,
             contract_id in expected,
             value.get("status") == "pass",
-            lineage.get("origin") == plan["source"],
             bool(value.get("input_digest")),
             bool(value.get("workload_id")),
             value.get("source_commit") == source_commit,
@@ -144,7 +142,9 @@ def main() -> int:
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     try:
-        result = build_lineage(args.plan, args.results, args.producer_manifest)
+        plan = parse_evidence_json(args.plan.read_bytes())
+        manifest = ProducerManifest(args.producer_manifest, plan["source"]["commit"], plan["plan_id"])
+        result = build_lineage(plan, args.results, manifest)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         result = dict(schema_version=1, all_checks_pass=False, required_checks_pass=False,
                       failures=[str(error)], receipts=[])
