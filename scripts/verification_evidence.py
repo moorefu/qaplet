@@ -250,12 +250,8 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
             if not docs:
                 if producer is None:
                     raise ValueError("missing or invalid producer manifest")
-                data = producer.data
-                if (data["origin"] != source or data["source_tree"] != source["tree"]
-                        or data["selected_targets"] != plan["targets"]
-                        or data["selected_contracts"] != [item["id"] for item in plan["contracts"]]
-                        or data["workloads"] != plan["workloads"] or data["input_summary"]["toolchain_lock_digest"] != source["inputs"]
-                        or producer.file_sha != jobs["producer"]["outputs"]["manifest"]):
+                producer.verify_plan(plan)
+                if producer.file_sha != jobs["producer"]["outputs"]["manifest"]:
                     raise ValueError("producer origin or selected inputs differ")
     except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
         record("origin", "workflow", "fail", "core", True, "workflow_orchestration_failure", str(error))

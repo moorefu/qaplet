@@ -17,7 +17,7 @@ from verification_lineage import ProducerManifest, _digest
 from verification_model import SCHEMA_VERSION
 from verification_plan import build_semantic_plan, matrix
 from verification_qualification import SUPPLEMENTS
-from workflow_support import parse_evidence_json
+from workflow_support import parse_evidence_json, git_read
 
 
 def check_qualification(plan, evidence, commit, run_id, attempt):
@@ -35,11 +35,11 @@ def check_qualification(plan, evidence, commit, run_id, attempt):
         raise ValueError("complete qualification plan required")
     expected = {(cid, row["target"]) for row in matrix(plan)["include"] for cid in row["contracts"]}
     expected.update((cid, target) for cid, target, _, _ in SUPPLEMENTS)
-    decisions = [row for row in evidence["decisions"] if row["contract_id"] != "packaging.release_manifest"]
+    decisions = evidence["decisions"]
     mandatory = {item["id"] for item in plan["contracts"] if item["required"]}
     mandatory.update(cid for cid, *_ in SUPPLEMENTS)
     if (evidence["status"] != "pass" or evidence["gate_scope"] != "qualification"
-            or evidence["required_failures"] or evidence["release_failures"]
+            or evidence["failures"] or evidence["required_failures"] or evidence["release_failures"]
             or len(decisions) != len(expected) or any(row["status"] != "pass" for row in decisions)
             or {(row["contract_id"], row["target"]) for row in decisions} != expected
             or any(row["required"] is not (row["contract_id"] in mandatory) for row in decisions)
@@ -50,21 +50,28 @@ def check_qualification(plan, evidence, commit, run_id, attempt):
 
 def assemble(plan, gate, args):
     check_qualification(plan, gate, args.commit, args.run_id, args.attempt)
-    approvals = [row for row in gate["decisions"] if row["contract_id"] == "packaging.release_manifest"]
-    if not args.rehearse and not approvals:
-        raise ValueError("release manifest evidence is required")
-    if approvals and (len(approvals) != 1 or approvals[0]["status"] != "pass"
-                      or approvals[0]["required"] is not True or approvals[0]["gate_scope"] != "release"):
-        raise ValueError("release manifest did not pass")
+    if not args.rehearse:
+        raise ValueError("independent release manifest evidence is required")
+    source = plan["source"]
+    repo = Path(__file__).resolve().parents[1]
+    if (git_read(repo, "rev-parse", "HEAD").decode().strip() != args.commit or
+            git_read(repo, "rev-parse", "HEAD^{tree}").decode().strip() != source["tree"]):
+        raise ValueError("checkout differs from qualified source")
+    run = parse_evidence_json(args.run.read_bytes())
+    if (run["repository"]["full_name"] != source["repository"] or run["path"] != ".github/workflows/ci.yml"
+            or str(run["id"]) != args.run_id or str(run["run_attempt"]) != args.attempt
+            or run["event"] != source["event"] or run["head_sha"] != source["head"]
+            or run["status"] != "completed" or run["conclusion"] != "success"):
+        raise ValueError("successful qualification attempt required")
     facts = check_source()
     if facts["version"] != args.version:
         raise ValueError("version differs from checkout")
     supply = ProducerManifest(args.plan.parent / "hosted/manifest.json", args.commit, plan["plan_id"])
-    if (supply.data["origin"] != plan["source"] or supply.data["source_tree"] != plan["source"]["tree"]
-            or supply.data["selected_contracts"] != [c["id"] for c in plan["contracts"]]
-            or supply.data["selected_targets"] != plan["targets"] or supply.data["workloads"] != plan["workloads"]
-            or supply.data["input_summary"]["toolchain_lock_digest"] != plan["source"]["inputs"]):
-        raise ValueError("supply origin differs")
+    supply.verify_plan(plan)
+    lineage = parse_evidence_json((args.plan.parent / "lineage.json").read_bytes())
+    if (lineage["required_checks_pass"] is not True or lineage["source_commit"] != args.commit
+            or lineage["manifest_file_sha256"] != supply.file_sha or lineage["manifest_sha256"] != supply.signature):
+        raise ValueError("independent producer lineage differs")
     raw = (args.sdk / "build.json").read_bytes()
     build = parse_evidence_json(raw)
     ci = build["ci"]
@@ -75,7 +82,7 @@ def assemble(plan, gate, args):
     supply.verify_inputs([dict(path="sdk/build.json", sha256=hashlib.sha256(raw).hexdigest(),
                                size_bytes=len(raw)),
                           *(dict(path="sdk/artifacts/" + name, **facts[role]) for role, name in ORIGINALS)])
-    manifest = dict(schema_version=SCHEMA_VERSION, artifact_kind="rehearsal" if args.rehearse else "release_candidate",
+    manifest = dict(schema_version=SCHEMA_VERSION, artifact_kind="rehearsal",
                     version=args.version, source=plan["source"], plan_id=plan["plan_id"], gate_sha256=_digest(gate),
                     supply_sha256=supply.file_sha, files={name: facts[role] for role, name in ORIGINALS},
                     sdk_abi=facts["sdk_abi"], release_ready=False)
@@ -92,6 +99,7 @@ def main() -> int:
     parser.add_argument("operation", choices=("assemble",))
     parser.add_argument("--rehearse", action="store_true", help="Check the supplied SDK without release admission")
     parser.add_argument("--version", required=True)
+    parser.add_argument("--run", type=Path, required=True)
     parser.add_argument("--sdk", type=Path, required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--run-id", required=True)

@@ -48,6 +48,15 @@ class ProducerManifest:
         self.lineage.update(manifest_path=str(path), manifest_sha256=self.signature,
                             manifest_file=dict(path=str(path), **self.files["manifest.json"]))
 
+    def verify_plan(self, plan):
+        data, source = self.data, plan["source"]
+        if (data["origin"] != source or data["source_tree"] != source["tree"]
+                or data["selected_targets"] != plan["targets"]
+                or data["selected_contracts"] != [item["id"] for item in plan["contracts"]]
+                or data["workloads"] != plan["workloads"]
+                or data["input_summary"]["toolchain_lock_digest"] != source["inputs"]):
+            raise ValueError("producer origin or selected inputs differ")
+
     def verify_inputs(self, consumed):
         files = self.files
         if not consumed or len({item["path"] for item in consumed}) != len(consumed):

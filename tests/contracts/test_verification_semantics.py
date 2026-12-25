@@ -122,9 +122,14 @@ class VerificationSemanticsContract(unittest.TestCase):
                      for cid, t in pairs]
         required = [r for r in decisions if r["required"]]
         gate = dict(status="pass", gate_scope="qualification", plan_id=plan["plan_id"], source=plan["source"],
-                    required=required, required_pass=len(required), decisions=decisions,
+                    required=required, required_pass=len(required), decisions=decisions, failures=[],
                     required_failures=[], release_failures=[])
         check_qualification(plan, gate, "a"*40, "42", "2")
+        with self.assertRaises(ValueError):
+            check_qualification(plan, dict(gate, failures=[{"blocking": True}]), "a"*40, "42", "2")
+        with self.assertRaises(ValueError):
+            extra = dict(contract_id="packaging.release_manifest", required=True, status="pass")
+            check_qualification(plan, dict(gate, decisions=decisions + [extra]), "a"*40, "42", "2")
         for attempt, rows in (("1", decisions), ("2", decisions[:-1]), ("2", decisions[:-1] + decisions[:1])):
             with self.subTest(attempt=attempt, last=rows[-1]), self.assertRaises(ValueError):
                 check_qualification(plan, dict(gate, decisions=rows), "a"*40, "42", attempt)
