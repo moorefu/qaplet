@@ -192,6 +192,11 @@ application, source modules, licenses, manifest and audited Host/CLI/application
 APEs. Preserve the hidden archive when copying. `sdk/manifest.json` identifies
 both target components, ABI 1, capability names/bits, all effective finite
 defaults, engine/toolchain/recipe/source and each supplied executable.
+The ZIP uses the compiler's logical source roots `quickjs` and `sdk`. It
+includes the executable sidecars (`.com.dbg` and `.aarch64.elf`) for inspection.
+The Ubuntu producer keeps raw link maps and compiler logs beside the ZIP,
+with their original temporary paths and command order. Its `distribution`
+inventory binds those audit records separately from the ZIP members.
 
 `sdk.py run --build-report FILE --artifact .../qaplet-host.com` verifies the
 entire delivered ZIP, manifest, SDK and APE bytes before and after supplied
