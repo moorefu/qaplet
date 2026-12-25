@@ -1,7 +1,7 @@
 {
   "name": "Maintenance / cosmocc Nightly",
   "on": {
-    "workflow_dispatch": {"inputs": {"operation": {"description": "Select maintenance task", "type": "choice", "required": true, "default": "nightly", "options": ["nightly", "warm", "measure"]}}}, "push": {"branches": ["main"], "paths": ["toolchains/cosmocc.lock.json", "toolchains/startup-loaders.lock.json", "toolchains/installer-deps.lock.json", "toolchains/node-oracle.lock.json", "toolchains/npm-m3.lock.json", "third_party/mbedtls/source.lock.json", "guests/arm64.lock.json", "guests/ci-inputs.json", "scripts/m3_typed_capabilities.py", ".github/workflows/acquire-nightly.yml"]}
+    "workflow_dispatch": {"inputs": {"operation": {"description": "Select maintenance task", "type": "choice", "required": true, "default": "nightly", "options": ["nightly", "warm", "measure"]}}}, "push": {"branches": ["main"], "paths": ["toolchains/cosmocc.lock.json", "toolchains/startup-loaders.lock.json", "toolchains/installer-deps.lock.json", "toolchains/node-oracle.lock.json", "toolchains/npm-m3.lock.json", "toolchains/m4-tls-candidate.lock.json", "guests/arm64.lock.json", "guests/ci-inputs.json", "scripts/m3_typed_capabilities.py", ".github/workflows/acquire-nightly.yml"]}
   },
   "permissions": {"contents": "read"},
   "jobs": {
