@@ -7,18 +7,19 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
 import zipfile
 from pathlib import Path
 
 from build_ape import BuildError
 from release_alpha import check_distribution
-from release_checksums import ORIGINALS, verify_rehearsal
+from release_checksums import ORIGINALS, LIBRARIES, NOTICES, DOCUMENTS, verify_rehearsal
 from release_version import check_source
 from verification_lineage import ProducerManifest, _digest, build_lineage
 from verification_model import SCHEMA_VERSION
 from verification_plan import build_semantic_plan, matrix
-from verification_qualification import supplements, check_core
-from workflow_support import parse_evidence_json, git_read, identity, workspace
+from verification_qualification import supplements, check_core, check_guest_records, check_windows_diagnostics
+from workflow_support import parse_evidence_json, git_read, identity, workspace, write_json
 
 
 def check_qualification(plan, evidence, commit, run_id, attempt):
@@ -83,7 +84,7 @@ def acquire(args, run):
     return selected
 
 
-def check_originals(plan, gate, root, supply):
+def check_originals(plan, gate, root, supply, selected):
     from ci_network import check_trial_records
     from input_lock import exact_hash
     from verification_catalog import load_contracts
@@ -119,13 +120,14 @@ def check_originals(plan, gate, root, supply):
             or any(item["passed"] is not True or item["expected_status"] != item["status"]
                    for item in negative["cases"])):
         raise ValueError("hosted negative replay differs")
-    check_core(plan, root, None)
+    core = check_core(plan, root, None)
     source = plan["source"]
     guest = read("guest.json")
-    if (guest["origin"] != source or guest["plan_id"] != plan["plan_id"] or guest["status"] != "pass"
-            or guest["producer_manifest"] != supply.file_sha or guest["page_size"] != 65536
-            or guest["workloads"] != plan["workloads"]):
-        raise ValueError("Guest evidence differs")
+    check_guest_records(plan, guest, supply.file_sha)
+    sdk, = (item for item in selected if not item["name"].startswith("evidence-bundle-"))
+    if dict(name=sdk["name"], id=sdk["id"], sha256=sdk["archive"]["sha256"],
+            size_bytes=sdk["archive"]["size_bytes"]) not in guest["supplies"]:
+        raise ValueError("Guest used a different SDK archive")
     native = read("results/linux-arm64/_executions/runtime_startup.json")["host"]
     if native["page_size"] != 65536:
         page = read("pages/sdk/import.json")
@@ -141,6 +143,75 @@ def check_originals(plan, gate, root, supply):
             or trial["manifest"] != receipt["manifest"] or trial["manifest"] != read("hosted/receipt.json")["manifest"]):
         raise ValueError("Windows trial differs")
     check_trial_records(trial["trials"], receipt["profiles"]["combined"]["version"]["images"]["combined/qaplet-one.com"])
+    check_windows_diagnostics(root)
+    return core["dependencies"]
+
+
+def candidate_documents(directory, artifacts, manifest, build, dependencies, facts):
+    """Use the qualified distribution and its own locks, including the limits of libc attribution."""
+    from release_version import ROOT
+    source = manifest["source"]
+    version = manifest["version"]
+    lock = (ROOT / "toolchains/qaplet.lock.json").read_bytes()
+    selection = parse_evidence_json(lock)["selection"]
+    engine, compiler = selection["quickjs"], selection["cosmocc"]
+    if (hashlib.sha256(lock).hexdigest() != source["inputs"] or build["input_lock"]["sha256"] != source["inputs"]
+            or build["sdk_recipe"]["working_tree_dirty"] is not False
+            or build["source"]["commit"] != engine["commit"] or dependencies["quickjs"]["commit"] != engine["commit"]
+            or build["toolchain"]["archive"] != compiler["archive"] or dependencies["runtime_libc"]["archive"] != compiler["archive"]
+            or build["portable_helpers"]["source"]["commit"] != selection["ape_helpers"]["commit"]):
+        raise ValueError("Candidate inputs differ from qualification")
+    recipe = {item["path"]: item for item in build["build"]["recipe_files"]}
+    inputs = {}
+    for name in ("node-url", "node-path", "cjs-module-lexer"):
+        path = f"third_party/{name}/source.lock.json"
+        raw = (ROOT / path).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != recipe[path]["sha256"]:
+            raise ValueError("Source attribution differs from SDK recipe: " + name)
+        inputs[name] = parse_evidence_json(raw)
+    sources = dict(version=version, sdk_abi=facts["sdk_abi"], source=source, selection=selection,
+                   files={"compat/matrix.json": {"sha256": facts["matrix_sha256"]}},
+                   inputs=inputs, libc=dependencies["runtime_libc"], patches=dependencies["quickjs"]["patches"])
+    write_json(directory / "SOURCES.json", sources)
+    write_json(directory / "provenance.json", dict(
+        source=source, builder=build["ci"], recipe_sha256=build["sdk_recipe"]["sha256"],
+        input_id=build["input_lock"]["input_id"], plan_id=manifest["plan_id"], gate_sha256=manifest["gate_sha256"],
+        supply_sha256=manifest["supply_sha256"], qualification=manifest["originals"],
+        subject=manifest["files"], signed=False, publish_authorized=False))
+    notices = [f"Qaplet {version}\n", dependencies["runtime_libc"]["licensing"] + "\n"]
+    licenses = {}
+    for component, path in NOTICES.items():
+        raw = (artifacts / path).read_bytes()
+        notices.extend((f"\n## {component}\n\n", raw.decode("utf-8"), "\n"))
+        licenses[component] = dict(file=path, sha256=hashlib.sha256(raw).hexdigest())
+    (directory / "THIRD-PARTY-NOTICES.txt").write_bytes("".join(notices).encode())
+    write_json(directory / "LICENSES.json", dict(notices=licenses, libc=dependencies["runtime_libc"]["licensing"]))
+
+    def component(ref, name, digest, kind="library", revision=version, **properties):
+        return {"bom-ref": ref, "type": kind, "name": name, "version": revision,
+                "hashes": [{"alg": "SHA-256", "content": digest}],
+                "properties": [{"name": "qaplet:" + key, "value": str(value)} for key, value in properties.items()]}
+
+    abi = facts["sdk_abi"]
+    product = component("qaplet", "Qaplet", manifest["files"]["qaplet.com"]["sha256"], "application", sdk_abi=abi,
+                        source_commit=source["commit"], tree=source["tree"],
+                        matrix_sha256=facts["matrix_sha256"], sources_sha256=identity(directory / "SOURCES.json")["sha256"])
+    rows = [component("sdk" if role == "sdk_archive" else role, name, manifest["files"][name]["sha256"],
+                      "file", **({"sdk_abi": abi} if role == "sdk_archive" else {})) for role, name in ORIGINALS]
+    rows.extend(component(ref, path, identity(artifacts / path)["sha256"]) for ref, path in LIBRARIES.items())
+    rows.append(component("quickjs", "QuickJS", engine["source_sha256"], revision=engine["commit"]))
+    for lib in dependencies["runtime_libc"]["archives"]:
+        rows.append(component(lib["path"], "libcosmo", lib["sha256"], revision=compiler["release"]["tag"]))
+    rows.append(component("node-path", "node-path", inputs["node-path"]["files"]["path.js"]["sha256"],
+                          revision=inputs["node-path"]["version"]))
+    lexer = inputs["cjs-module-lexer"]
+    rows.append(component(lexer["name"], lexer["name"], lexer["archive"]["sha256"], revision=lexer["version"]))
+    for key, package in inputs["node-url"]["packages"].items():
+        if package["manifest"]["name"] in ("whatwg-url", "tr46", "punycode"):
+            rows.append(component(key, package["manifest"]["name"], package["archive_sha256"],
+                                  revision=package["manifest"]["version"]))
+    write_json(directory / "SBOM.json", dict(bomFormat="CycloneDX", specVersion="1.5", version=1,
+                                           metadata=dict(component=product), components=rows))
 
 
 def assemble(plan, gate, args, run, selected):
@@ -163,7 +234,7 @@ def assemble(plan, gate, args, run, selected):
     replay = build_lineage(plan, args.plan.parent / "results/linux-x64", supply)
     if lineage != replay or replay["all_checks_pass"] is not True or replay["required_checks_pass"] is not True:
         raise ValueError("independent producer lineage differs")
-    check_originals(plan, gate, args.plan.parent, supply)
+    dependencies = check_originals(plan, gate, args.plan.parent, supply, selected)
     raw = (args.sdk / "build.json").read_bytes()
     build = parse_evidence_json(raw)
     ci = build["ci"]
@@ -176,14 +247,20 @@ def assemble(plan, gate, args, run, selected):
     supply.verify_inputs([dict(path="sdk/build.json", sha256=hashlib.sha256(raw).hexdigest(),
                                size_bytes=len(raw)),
                           *(dict(path="sdk/artifacts/" + name, **facts[role]) for role, name in ORIGINALS)])
-    manifest = dict(schema_version=SCHEMA_VERSION, artifact_kind="rehearsal",
+    manifest = dict(schema_version=SCHEMA_VERSION, artifact_kind="rehearsal", profile="embed-sdk",
                     version=args.version, source=plan["source"], plan_id=plan["plan_id"], gate_sha256=_digest(gate),
                     supply_sha256=supply.file_sha, files={name: facts[role] for role, name in ORIGINALS},
-                    sdk_abi=facts["sdk_abi"], originals=selected, release_ready=False)
+                    sdk_abi=facts["sdk_abi"], originals=selected, release_ready=False, publish_authorized=False)
+    for _, name in ORIGINALS:
+        shutil.copyfile(args.sdk / "artifacts" / name, args.output / name)
+    candidate_documents(args.output, args.sdk / "artifacts", manifest, build, dependencies, facts)
+    manifest["documents"] = {name: {k: v for k, v in identity(args.output / name).items() if k != "path"}
+                             for name in DOCUMENTS}
     manifest["manifest_sha256"] = _digest(manifest)
+    write_json(args.output / "manifest.json", manifest)
+    members = {**manifest["files"], **manifest["documents"], "manifest.json": identity(args.output / "manifest.json")}
     (args.output / "SHA256SUMS").write_bytes("".join(
-        f"{item['sha256']}  {name}\n" for name, item in manifest["files"].items()).encode("ascii"))
-    (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        f"{item['sha256']}  {name}\n" for name, item in members.items()).encode("ascii"))
     verify_rehearsal(args.output, args.sdk, gate, selected, supply.file_sha)
     return manifest
 

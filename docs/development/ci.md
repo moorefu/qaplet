@@ -1,10 +1,12 @@
 # CI 编排与证据收集
 
-## 候选清单演练
+## Embed SDK 候选装配演练
 
-手动运行 `release.yml` 时选择已包含本版装配器的完整 Qualification，指定受测提交、run ID、成功 attempt 和源码版本，保持 `rehearse` 启用。按提供方目录和运行身份选取供件与证据，按 ID 下载，重算两份 ZIP 的字节数和 SHA-256 后再解包。演练用同轮的 SDK build、原始目录和 ZIP 校验版本、ABI、分发成员、源码和 loader，并给三份原件生成校验清单。独立校验器重新读取清单、ABI、发布标记和三份原件。也可在 SDK 的 `artifacts/` 下用 `sha256sum -c /path/to/SHA256SUMS` 独立复核。
+`profile=embed-sdk` 的三份原件为默认 CLI、SDK ZIP 和 ARM64 ELF loader。README 的 Installer 预览使用另一个内嵌应用宿主的 CLI，仍需 `portable-preview.yml` 核对其冻结清单。
 
-演练仅归档清单，`artifact_kind=rehearsal`，`release_ready=false`。它不签发发布合同，也不能替代完整 SBOM、许可证、冻结候选 Windows 离线试用或发布授权。普通 Qualification 缺少独立发布清单时，关闭演练应失败。旧 RC 调度保留至全部独有职责已实测交接。
+手动运行 `release.yml` 时选择已包含本版装配器的完整 Qualification，指定受测提交、run ID、成功 attempt 和源码版本，保持 `rehearse` 启用。PR 使用受测合并提交。工作流按 ID 下载同轮证据和 SDK，重算两份 ZIP 的字节数和 SHA-256 后再解包。装配器复核五端收据、应用、Guest 供件和九个执行身份、Windows 试用、离线重建、ABI 和分发成员。
+
+成功时归档三份原件、`manifest.json`、CycloneDX SBOM、来源、许可清单、第三方声明和未签名构建记录。在解包目录执行 `sha256sum --strict -c SHA256SUMS` 复核这九份文件。`assembly.json` 单独记录执行结果。独立校验器还对照原供件、公开版本、ABI 和资格身份。libc 按锁定归档归属，完整源码映射仍为 unproven。演练保持 `release_ready=false`、`publish_authorized=false`，不能替代冻结候选 Windows 离线试用、许可审查或发布授权。关闭演练应失败。旧 RC 调度保留至全部独有职责已实测交接。
 
 
 ## 开发准入

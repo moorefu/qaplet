@@ -37,7 +37,7 @@ def check_source():
                 cli_version_contract=line, matrix_sha256=hashlib.sha256(raw).hexdigest())
 
 
-def check_documents(directory, facts):
+def check_sbom(directory, facts, refs):
     version, abi = facts["version"], facts["sdk_abi"]
     sbom = parse_evidence_json((directory / "SBOM.json").read_bytes())
     component = sbom["metadata"]["component"]
@@ -52,13 +52,19 @@ def check_documents(directory, facts):
     if (sources["version"] != version or type(sources["sdk_abi"]) is not int or sources["sdk_abi"] != abi
             or sources["files"]["compat/matrix.json"]["sha256"] != facts["matrix_sha256"]):
         raise ValueError("Source inventory differs from the capability matrix")
-    for ref in ("cli", "sdk", "lib-x86_64", "lib-aarch64", "examples"):
+    for ref in refs:
         selected = [c for c in sbom["components"] if c["bom-ref"] == ref]
         if len(selected) != 1 or selected[0]["version"] != version:
             raise ValueError("Missing, duplicate or inconsistent SBOM component: " + ref)
         if ref == "sdk" and [p["value"] for p in selected[0]["properties"]
                              if p["name"] == "qaplet:sdk_abi"] != [str(abi)]:
             raise ValueError("SBOM SDK component ABI differs from the public header")
+    return sbom, sources
+
+
+def check_documents(directory, facts):
+    check_sbom(directory, facts, ("cli", "sdk", "lib-x86_64", "lib-aarch64", "examples"))
+    version, abi = facts["version"], facts["sdk_abi"]
     notes = (directory / "RELEASE-NOTES.md").read_text(encoding="utf-8")
     if (not notes.startswith(f"# Qaplet v{version} · Runtime Preview\n")
             or f"`{facts['cli_version_contract'].rstrip()}`" not in notes
