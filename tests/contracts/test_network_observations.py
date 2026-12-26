@@ -270,7 +270,7 @@ function Get-FixtureUDPEndpoint {}
         lines = [ownership, FIXTURE + 'clone-event.mjs 0 0.2 request and event ok']
         client = FIXTURE + 'client.mjs -- '
         dns = 'dns [{"address":"127.0.0.1","family":4}]'
-        refused = ' 1 0.3 ' + dns + ' qaplet: code=7 TLS handshake or certificate verification failed'
+        refused = ' 1 0.3 ' + dns + ' qaplet: code=7 fetch failed: TLS handshake or certificate verification failed'
         for url in ('http://127.0.0.1:1234', 'https://localhost:1235', 'https://localhost:1236'):
             lines.append('Transport ' + {'1234': 'plain', '1235': 'TLSv1_2', '1236': 'TLSv1_3'}[url[-4:]])
             ca = ' issuer.pem' if url.startswith('https:') else ''
@@ -288,6 +288,9 @@ function Get-FixtureUDPEndpoint {}
         check_suite('m4_client_test', '\n'.join(lines).replace(':1236', ':1235'), None, 'network')
         self.check_mutations('m4_client_test', '\n'.join(lines), [
             ('Transport TLSv1_3', 'Transport TLSv1_2'),
+            ('code=7 fetch failed: ', 'code=7 '),
+            ('code=7 fetch failed: ', 'code=6 fetch failed: '),
+            ('TLS handshake or certificate verification failed', 'TLS handshake failed'),
             (ownership + '\n', ''), (ownership, ownership + '\n' + ownership), ('untrusted.pem 1', 'untrusted.pem 0'),
             ('1235/hello', '1236/hello'), ('1234 0', '1234 10'), ('hello, Qaplet\n', 'hello, Qaplet\nfailure\n'),
             ('/trickle HTTP timeout', '/trickle success'), ('expired.pem', 'issuer.pem'), ('HTTP 200', 'HTTP 500'),

@@ -9,12 +9,12 @@
     e.code = code;
     throw e;
   }
-  // Query the widest supported SHA-2 digest without creating a token.
+  // Only the Network provider offers additional digests and Base64 output.
   const wide = start(null) === 'sha512';
   class Hash {
     #token;
     constructor(width) {
-      this.#token = wide && (width === '384' || width === '512') ? start(width) : start();
+      this.#token = wide && (width === '160' || width === '384' || width === '512') ? start(width) : start();
     }
     #check() {
       if (this.#token === null) fail('ERR_CRYPTO_HASH_FINALIZED', 'Digest already called');
@@ -37,12 +37,13 @@
     }
     digest(encoding) {
       this.#check();
-      if (encoding !== undefined && encoding !== 'hex')
-        fail('ERR_QAPLET_UNSUPPORTED', 'Use hex or omit the encoding');
+      if (encoding !== undefined && encoding !== 'hex' && !(wide && encoding === 'base64'))
+        fail('ERR_QAPLET_UNSUPPORTED', wide ? 'Use hex, base64 or omit the encoding'
+                                            : 'Use hex or omit the encoding');
       const token = this.#token;
       this.#token = null;
       const bytes = from(finish(token));
-      return encoding === 'hex' ? encode(bytes, 'hex') : bytes;
+      return encoding === undefined ? bytes : encode(bytes, encoding);
     }
   }
   function createHash(algorithm, options) {
@@ -50,11 +51,12 @@
     const name = lower(algorithm);
     if (options === undefined) {
       if (name === 'sha256' || name === 'sha-256') return new Hash();
+      if (wide && (name === 'sha1' || name === 'sha-1')) return new Hash('160');
       if (wide && (name === 'sha384' || name === 'sha-384')) return new Hash('384');
       if (wide && (name === 'sha512' || name === 'sha-512')) return new Hash('512');
     }
     fail('ERR_QAPLET_UNSUPPORTED', wide
-      ? 'Only SHA-256, SHA-384 and SHA-512 without options are supported'
+      ? 'Only SHA-1, SHA-256, SHA-384 and SHA-512 without options are supported'
       : 'Only SHA-256 without options is supported');
   }
   return {createHash};

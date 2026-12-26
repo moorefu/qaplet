@@ -68,7 +68,11 @@ JSValue qaplet_node_util_value(qaplet_runtime *r) {
 
 static const char *const names[] = {
   "styleText", "stripVTControlCharacters", "format", "inspect", "inherits",
-  "promisify", "callbackify", NULL
+  "promisify", "callbackify",
+#ifdef QAPLET_M4_TLS
+  "deprecate",
+#endif
+  NULL
 };
 
 static int initialize(JSContext *context, JSModuleDef *module) {

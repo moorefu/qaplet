@@ -16,7 +16,21 @@ for (const [path, overrides] of [
   try { await (await fetch(url+path, {...options,...overrides})).text(); }
   catch (e) {
     if (['/slow','/trickle'].includes(path) && e.code !== 'ETIMEDOUT') throw e;
-    console.log('rejected', path, e.message); continue; }
+    if (path !== '/trickle' && !overrides.signal) {
+      // The Fetch rejection wraps transport failures before a response exists.
+      // Preserve the transport diagnostic in the cross-host receipt.
+      const code = path === '/slow' ? 'ETIMEDOUT' :
+        path === '/invalid' ? 'ERR_HTTP_INVALID_RESPONSE' : undefined;
+      const Cause = path === '/hello' ? RangeError : Error;
+      if (!(e instanceof TypeError) || !(e.cause instanceof Cause) ||
+          e.code !== code || e.cause.code !== code ||
+          e.message !== 'fetch failed: ' + e.cause.message) throw e;
+      console.log('rejected', path, e.cause.message);
+    } else {
+      console.log('rejected', path, e.message);
+    }
+    continue;
+  }
   throw new Error('Unexpected success ' + path);
 }
 import {connect} from 'node:net';

@@ -3399,6 +3399,53 @@ function load(id){if(cache[id])return cache[id].exports;const module=create(null
     const encoded=encodePath(resolved,windows);
     return new URL('file://'+(encoded[0]==='/'?'':'/')+encoded);
   }
+  function legacyParse(input,parseQueryString=false,slashesDenoteHost=false){
+    const text=usv(input);bounded(text);const result=_qObject({protocol:null,slashes:null,auth:null,host:null,port:null,hostname:null,hash:null,search:null,query:null,pathname:null,path:null,href:text});
+    const hashAt=apply(indexOf,text,['#']),withoutHash=hashAt===-1?text:apply(stringSlice,text,[0,hashAt]);
+    const queryAt=apply(indexOf,withoutHash,['?']),withoutQuery=queryAt===-1?withoutHash:apply(stringSlice,withoutHash,[0,queryAt]);
+    const hasHash=hashAt!==-1,hasQuery=queryAt!==-1;
+    // Colons in a path segment or authority do not introduce a scheme.
+    const scheme=apply(regexpDescriptors.exec.value,/^[A-Za-z][A-Za-z0-9+.-]*:/,[withoutQuery]);
+    const protocolEnd=scheme ? scheme[0].length-1 : -1;
+    let parsed;
+    if(scheme)try{parsed=new URL(text);}catch{}
+    if(parsed && protocolEnd!==-1 && !apply(startsWith,text,[apply(stringSlice,text,[0,protocolEnd+1])+'//']) && parsed.hostname==='')parsed=undefined;
+    if(apply(startsWith,text,['//'])){
+      if(!slashesDenoteHost){parsed=undefined;}
+      else{try{parsed=new URL('http:'+text);}catch{}}
+    }
+    if(parsed){
+      const protocol=parsed.protocol,host=parsed.host,search=parsed.search,hash=parsed.hash,pathname=parsed.pathname;
+      result.protocol=protocol||null;
+      result.slashes=apply(startsWith, text, ['//']) || protocolEnd!==-1 && apply(startsWith,text,[apply(stringSlice,text,[0,protocolEnd+1])+'//']) ? true : null;
+      if(apply(startsWith,text,['//']))result.slashes=true;
+      const authorityStart=apply(startsWith,text,['//'])?2:(protocolEnd!==-1?protocolEnd+1:-1);
+      const authorityEnd=authorityStart<0?-1:(()=>{const slash=apply(indexOf,text,['/',authorityStart]),q=apply(indexOf,text,['?',authorityStart]),h=apply(indexOf,text,['#',authorityStart]);let end=text.length;if(slash!==-1&&slash<end)end=slash;if(q!==-1&&q<end)end=q;if(h!==-1&&h<end)end=h;return end;})();
+      const authority=authorityStart<0||authorityEnd<0?'':apply(stringSlice,text,[authorityStart,authorityEnd]);
+      const at=apply(indexOf,authority,['@']);
+      if(at!==-1){const rawAuth=apply(stringSlice,authority,[0,at]);result.auth=decode(rawAuth);}
+      else if(parsed.username||parsed.password!=='')result.auth=decode(parsed.username)+(parsed.password!==''?':'+decode(parsed.password):'');
+      result.host=host||null;result.hostname=parsed.hostname||null;result.port=parsed.port||null;
+      result.hash=hasHash?(hash||apply(stringSlice,text,[hashAt])):null;
+      result.search=hasQuery?(search||'?'):null;result.query=hasQuery?(search?apply(stringSlice,search,[1]):''):null;
+      result.pathname=pathname||null;result.path=(pathname||'')+(result.search||'')||null;
+      result.href=apply(startsWith,text,['//'])?text:parsed.href;
+      if(apply(startsWith,text,['//'])){result.protocol=null;result.href=text;}
+      return result;
+    }
+    if(protocolEnd>0){
+      result.protocol=apply(stringSlice,text,[0,protocolEnd+1]);
+      const opaque=apply(stringSlice,withoutQuery,[protocolEnd+1]),at=apply(indexOf,opaque,['@']);
+      if(at!==-1){result.auth=decode(apply(stringSlice,opaque,[0,at]));const host=apply(stringSlice,opaque,[at+1]);result.host=host||null;result.hostname=host||null;}
+      else if(opaque && opaque[0]!=='/'){result.host=opaque;result.hostname=opaque;}
+      else result.pathname=opaque||null;
+      result.hash=hasHash?apply(stringSlice,text,[hashAt]):null;result.search=hasQuery?'?'+apply(stringSlice,withoutHash,[queryAt+1]):null;result.query=hasQuery?apply(stringSlice,withoutHash,[queryAt+1]):null;
+      result.path=result.pathname||null;return result;
+    }
+    const pathname=queryAt===-1?withoutHash:apply(stringSlice,withoutHash,[0,queryAt]),query=queryAt===-1?null:apply(stringSlice,withoutHash,[queryAt+1]);
+    result.hash=hashAt===-1?null:apply(stringSlice,text,[hashAt]);result.search=queryAt===-1?null:'?'+query;result.query=query;
+    result.pathname=pathname||null;result.path=(pathname||'')+(result.search||'')||null;return result;
+  }
   setModuleService(input=>URLImpl.canParse(usv(input)));
-  return {URL,URLSearchParams,fileURLToPath,pathToFileURL};
+  return {URL,URLSearchParams,fileURLToPath,pathToFileURL,parse:legacyParse};
 })

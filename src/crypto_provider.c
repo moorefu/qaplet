@@ -17,7 +17,7 @@ int qaplet_crypto_init(void) {
   return init_result;
 }
 
-psa_algorithm_t qaplet_crypto_hash_algorithm(qaplet_crypto_hash hash) {
+static psa_algorithm_t sha2_algorithm(qaplet_crypto_hash hash) {
   switch (hash) {
     case QAPLET_CRYPTO_SHA256:
       return PSA_ALG_SHA_256;
@@ -30,11 +30,20 @@ psa_algorithm_t qaplet_crypto_hash_algorithm(qaplet_crypto_hash hash) {
   }
 }
 
+/* Legacy protocol interop is confined to the Network streaming hash.
+ * Keep the one-shot digest and HMAC selectors SHA-2 only. */
+psa_algorithm_t qaplet_crypto_hash_algorithm(qaplet_crypto_hash hash) {
+#if defined(QAPLET_M4_TLS) && defined(QAPLET_NODE_CRYPTO) && defined(QAPLET_TCP_M2)
+  if (hash == QAPLET_CRYPTO_SHA1) return PSA_ALG_SHA_1;
+#endif
+  return sha2_algorithm(hash);
+}
+
 static const unsigned char empty = 0;
 
 int qaplet_crypto_digest(qaplet_crypto_hash hash, const void *data, size_t size,
                          unsigned char *out, size_t capacity) {
-  psa_algorithm_t alg = qaplet_crypto_hash_algorithm(hash);
+  psa_algorithm_t alg = sha2_algorithm(hash);
   size_t expected = PSA_HASH_LENGTH(alg);
   size_t length = 0;
   if (!alg || !out || (!data && size) || capacity < expected ||
@@ -47,7 +56,7 @@ int qaplet_crypto_digest(qaplet_crypto_hash hash, const void *data, size_t size,
 
 int qaplet_crypto_hmac(qaplet_crypto_hash hash, const void *key, size_t key_size,
                        const void *data, size_t size, unsigned char *out, size_t capacity) {
-  psa_algorithm_t alg = qaplet_crypto_hash_algorithm(hash);
+  psa_algorithm_t alg = sha2_algorithm(hash);
   size_t expected = PSA_HASH_LENGTH(alg);
   if (!alg || !out || (!data && size) || (!key && key_size) ||
       key_size > PSA_MAX_KEY_BITS / 8 || capacity < expected ||

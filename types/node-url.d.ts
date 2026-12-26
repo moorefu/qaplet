@@ -34,11 +34,13 @@ declare module "node:url" {
   }
   export interface URLConstructor { new(input: string | URL, base?: string | URL): URL; readonly prototype: URL; }
   export interface URLSearchParamsConstructor { new(init?: string | Record<string, string> | Iterable<readonly [string, string]> | URLSearchParams): URLSearchParams; readonly prototype: URLSearchParams; }
-  export interface URLModule { URL: URLConstructor; URLSearchParams: URLSearchParamsConstructor; fileURLToPath: typeof fileURLToPath; pathToFileURL: typeof pathToFileURL; }
+  export interface LegacyUrl { protocol: string | null; slashes: boolean | null; auth: string | null; host: string | null; port: string | null; hostname: string | null; hash: string | null; search: string | null; query: string | null; pathname: string | null; path: string | null; href: string; }
+  export interface URLModule { URL: URLConstructor; URLSearchParams: URLSearchParamsConstructor; fileURLToPath: typeof fileURLToPath; pathToFileURL: typeof pathToFileURL; parse: typeof parse; }
   export const URL: URLConstructor;
   export const URLSearchParams: URLSearchParamsConstructor;
   export const fileURLToPath: (url: string | URL, options?: { windows?: boolean }) => string;
   export const pathToFileURL: (path: string, options?: { windows?: boolean }) => URL;
+  export const parse: (url: string, parseQueryString?: boolean, slashesDenoteHost?: boolean) => LegacyUrl;
   const _default: URLModule;
   export default _default;
 }

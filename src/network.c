@@ -6,6 +6,9 @@
 #include <string.h>
 #include "installer.h"
 #include "node_files.h"
+#include "node_stream.h"
+#include "node_checkpoints.h"
+#include "node_crypto.h"
 
 typedef struct {
   const char *id;
@@ -61,7 +64,9 @@ JSModuleDef *network_load(qaplet_runtime *r, const char *id) {
 }
 
 void network_release(qaplet_runtime *r) {
-  for (int i = 4; i; --i) builtin_release(r->context, &r->network_slots[i-1]);
+  /* Slots follow factory acquisition order, including partial startup. */
+  for (size_t i = sizeof r->network_slots / sizeof *r->network_slots; i; --i)
+    builtin_release(r->context, &r->network_slots[i - 1]);
 }
 
 static int put(JSContext *c, JSValueConst imports, const char *name, JSValue v) {
@@ -79,7 +84,7 @@ static int install_bindings(JSContext *c, JSValueConst imports, int (*init)(JSCo
 }
 
 /* Private RFC 6455 inputs only: a fresh nonce/mask or the fixed-size
- * handshake proof. Never expose SHA-1 as an application hash algorithm. */
+ * handshake proof. This primitive does not accept arbitrary messages. */
 static JSValue ws_primitive(JSContext *c, JSValueConst self, int argc, JSValueConst *a) {
   (void)self;
   unsigned char bytes[20];
@@ -103,6 +108,20 @@ static JSValue ws_primitive(JSContext *c, JSValueConst self, int argc, JSValueCo
     if (qaplet_crypto_random(bytes, n)) return JS_ThrowInternalError(c, "websocket random unavailable");
   }
   return JS_NewArrayBufferCopy(c, bytes, n);
+}
+
+/* One synchronous provider call. The owner publishes the fresh backing
+ * store only on success. No caller-owned data outlives this frame. */
+static JSValue entropy(JSContext *c, JSValueConst self, int argc, JSValueConst *args) {
+  (void)self;
+  size_t size;
+  if (argc != 1) return JS_ThrowTypeError(c, "Expected a buffer");
+  uint8_t *data = JS_GetArrayBuffer(c, &size, args[0]);
+  if (!data && JS_HasException(c)) return JS_EXCEPTION;
+  if (size > 4096) return JS_ThrowRangeError(c, "Random byte limit");
+  if (size && qaplet_crypto_random(data, size))
+    return JS_ThrowInternalError(c, "Random provider unavailable");
+  return JS_UNDEFINED;
 }
 
 qaplet_code network_init(qaplet_runtime *r) {
@@ -135,13 +154,22 @@ qaplet_code network_init(qaplet_runtime *r) {
       put(c, imports, "URL", JS_GetPropertyStr(c, r->node_url_value, "URL")) ||
       put(c, imports, "net", network_value(r, "node:net")) ||
       put(c, imports, "tls", network_value(r, "node:tls"))) goto fail;
-  v = builtin_acquire(c, r->network_slots + 2, &http_spec, imports);
+  if (put(c, imports, "entropy", JS_NewCFunction(c, entropy, "entropy", 1)) ||
+      put(c, imports, "defer", qaplet_node_internal_defer(c)) ||
+      put(c, imports, "crypto", qaplet_node_crypto_value(r)) ||
+      put(c, imports, "stream", qaplet_node_stream_value(r, "node:stream")) ||
+      put(c, imports, "util", JS_DupValue(c, r->node_util_value)) ||
+      put(c, imports, "process", JS_DupValue(c, r->node_process_value))) goto fail;
+  v = builtin_acquire(c, r->network_slots + 2, &compat_spec, imports);
+  if (JS_IsException(v)) goto fail;
+  JS_FreeValue(c, v);
+  v = builtin_acquire(c, r->network_slots + 3, &http_spec, imports);
   if (JS_IsException(v)) goto fail;
   if (put(c, imports, "wsPrimitive", JS_NewCFunction(c, ws_primitive, "wsPrimitive", 1))) {
     JS_FreeValue(c, v);
     goto fail;
   }
-  JSValue ws = builtin_acquire(c, r->network_slots + 3, &ws_spec, imports);
+  JSValue ws = builtin_acquire(c, r->network_slots + 4, &ws_spec, imports);
   if (JS_IsException(ws)) {
     JS_FreeValue(c, v);
     goto fail;

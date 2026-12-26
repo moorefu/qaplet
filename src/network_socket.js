@@ -100,6 +100,87 @@
     #id;
     #retire;
     #closed = false;
+    #unread = null;
+    #awaitingData = false;
+    #headScheduled = false;
+    #explicitFlow = false;
+    #readEnd = false;
+    #corks = 0;
+    #retryFlush = false;
+    #queued = 0;
+    get readable() { return !this.#closed && !this.#readEnd; }
+    get writable() { return this.#started && !this.#closed && !this.#ended; }
+    get writableLength() { return this.#bytes + this.#queued; }
+    get _writableState() { return {length:this.writableLength, needDrain:this.#blocked}; }
+    get _readableState() { return {endEmitted:this.#readEnd}; }
+    isPaused() { return this.#paused; }
+    read() {
+      const data = this.#unread;
+      this.#unread = null;
+      if (data && !this.#paused) this.#flow(false);
+      return data;
+    }
+    unshift(data) {
+      if (!this.readable) throw new Error('Socket not readable');
+      const part = from(data);
+      if (!part.length) return;
+      if (part.length + (this.#unread?.length ?? 0) > limit) throw new RangeError('Read queue limit');
+      // Hold native reads (including EOF) behind the head until it is consumed.
+      const previous = this.#unread;
+      this.#unread = previous ? Buffer.concat([part, previous]) : from(part);
+      if (!previous) {
+        this.#flow(this.#paused);
+        this.#scheduleHead();
+      }
+    }
+    #attached(event) {
+      if (event === 'data') {
+        if (this.#awaitingData) {
+          this.#awaitingData = false;
+          if (!this.#paused && !this.#unread) this.#flow(false);
+        }
+        if (this.#unread) this.#scheduleHead();
+      }
+      return this;
+    }
+    on(event, fn) { super.on(event, fn); return this.#attached(event); }
+    addListener(event, fn) { return this.on(event, fn); }
+    once(event, fn) { super.once(event, fn); return this.#attached(event); }
+    prependListener(event, fn) { super.prependListener(event, fn); return this.#attached(event); }
+    prependOnceListener(event, fn) { super.prependOnceListener(event, fn); return this.#attached(event); }
+    #scheduleHead() {
+      if (this.#headScheduled || this.#paused || !(this.#explicitFlow || this.listenerCount('data'))) return;
+      this.#headScheduled = true;
+      defer(() => {
+        this.#headScheduled = false;
+        if (!this.#paused && this.readable && this.#unread && (this.#explicitFlow || this.listenerCount('data')))
+          this.emit('data', this.read());
+      });
+    }
+    cork() { this.#corks++; }
+    uncork() {
+      if (!this.#corks) return;
+      // Keep the final cork on admission failure so later writes cannot pass it.
+      if (this.#corks === 1 && !this.connecting && !this.#closed) this.#flush();
+      this.#corks--;
+    }
+    #flush() {
+      if (this.#bytes) {
+        let ok;
+        try { ok = bindings.write(this.#id, Buffer.concat(this.#pending).buffer, true); }
+        catch (err) {
+          // A native drain must wake the writer even while this batch is retained.
+          this.#retryFlush = this.#blocked && this.#queued > 0;
+          throw err;
+        }
+        this.#retryFlush = false;
+        this.#blocked ||= !ok;
+        this.#queued += this.#bytes;
+      } else if (this.#callbacks.length > this.#submitted) bindings.write(this.#id, null, true);
+      this.#submitted = this.#callbacks.length;
+      this.#pending = [];
+      this.#bytes = 0;
+    }
     get destroyed() { return this.#closed; }
     #unlisten;
     #cancel;
@@ -107,6 +188,8 @@
     #ended = false;
     #pending = [];
     #callbacks = [];
+    // Only this prefix is covered by the next native flush receipt.
+    #submitted = 0;
     #bytes = 0;
     #blocked = false;
     #started = false;
@@ -177,27 +260,31 @@
       } else if (event === 'connect') {
         this.connecting = false;
         try {
-          if (this.#bytes) bindings.write(this.#id, Buffer.concat(this.#pending).buffer, !!this.#callbacks.length);
-          else if (this.#callbacks.length) bindings.write(this.#id, null, true);
-          this.#pending = [];
-          this.#bytes = 0;
+          if (!this.#corks) this.#flush();
           if (this.#ended) bindings.end(this.#id);
-          if (this.#paused) bindings.pause(this.#id, true);
+          if (this.#paused || this.#unread) bindings.pause(this.#id, true);
         } catch (err) { this.destroy(err); return; }
         this.emit(type);
       } else if (event === 'data') {
-        this.emit('data', from(data));
+        if (this.#awaitingData) {
+          // After local FIN, a peer may send either EOF or a final payload.
+          // Preserve one native block and pause before the next read or EOF.
+          this.#unread = from(data);
+          this.#flow(this.#paused);
+        } else this.emit('data', from(data));
       } else if (event === 'close') {
         this.#id = undefined;
         this.destroy();
       } else if (event === 'end') {
+        this.#readEnd = true;
         this.emit('end');
         if (!this.#closed && !this.#ended && !allowHalfOpen) this.end();
       } else if (event === 'drain' || event === 'flushed') {
-        const pending = this.#callbacks;
-        this.#callbacks = [];
-        const drain = this.#blocked;
-        this.#blocked = false;
+        this.#queued = 0;
+        const pending = this.#callbacks.splice(0, this.#submitted);
+        this.#submitted = 0;
+        const drain = this.#blocked && (this.#retryFlush || (!this.#bytes && !this.#callbacks.length));
+        if (drain) this.#blocked = false;
         for (const cb of pending) cb();
         if (drain && !this.#blocked && !this.#closed) this.emit('drain');
       }
@@ -217,35 +304,55 @@
       if (callback !== undefined && typeof callback !== 'function') throw new TypeError('Invalid callback');
       if (callback && this.#callbacks.length >= receiptLimit) throw new RangeError('TCP callback queue full');
       if (this.#closed || this.#ended || !this.#started) throw new Error('Socket not writable');
-      if (this.connecting) {
-        // A preconnect write crosses turns. Retain a snapshot even for ArrayBuffer.
-        const bytes = from(data);
-        if (!bytes.length && !callback) return !this.#blocked;
-        if (bytes.length + this.#bytes > limit) throw new RangeError('TCP preconnect queue full');
-        if (bytes.length) this.#pending.push(from(bytes));
-        if (callback) this.#callbacks.push(callback);
-        this.#bytes += bytes.length;
-        this.#blocked ||= this.#bytes >= limit || this.#callbacks.length >= receiptWater;
-        return !this.#blocked;
-      }
-      // The binding synchronously copies exactly the visible range before returning.
       const bytes = apply(tag, data, []) === 'Uint8Array' ? data : from(data);
       const size = apply(lengthOf, bytes, []);
       if (!size && !callback) return !this.#blocked;
+      if (this.connecting || this.#corks) {
+        // A connected cork can spill in order. Large writes go straight to
+        // native admission without expanding the bounded staging buffer.
+        if (size + this.#bytes > limit) {
+          if (this.connecting) throw new RangeError('TCP preconnect queue full');
+          this.#flush();
+        }
+        if (size <= limit) {
+          // Snapshot the intrinsic range, including ArrayBuffer-backed views.
+          if (size) this.#pending.push(from(new U8(apply(storage, bytes, []), apply(offsetOf, bytes, []), size)));
+          if (callback) this.#callbacks.push(callback);
+          this.#bytes += size;
+          this.#blocked ||= this.#bytes + this.#queued >= limit || this.#callbacks.length >= receiptWater;
+          return !this.#blocked;
+        }
+      }
+      // The binding synchronously copies exactly the visible range before returning.
       const ok = bindings.write(this.#id, size ? apply(storage, bytes, []) : null,
-                                !!callback, apply(offsetOf, bytes, []), size);
-      if (callback) this.#callbacks.push(callback);
+                                true, apply(offsetOf, bytes, []), size);
+      this.#queued += size;
+      if (callback) {
+        this.#callbacks.push(callback);
+        this.#submitted++;
+      }
       this.#blocked ||= !ok || this.#callbacks.length >= receiptWater;
       return !this.#blocked;
     }
     end(data) {
       if (data !== undefined) this.write(data);
+      if (this.#corks) { this.#corks = 1; this.uncork(); }
       if (!this.#closed && !this.#ended && !this.connecting) bindings.end(this.#id);
       this.#ended = true;
+      // A rejected handshake can finish on EOF with no data listener.
+      if (this.#awaitingData) this.#flow(this.#paused);
       return this;
     }
     static {
       renewIdle = socket => !socket.#closed && bindings.renew(socket.#id);
+      // Pause native reads, including EOF, while Upgrade has no raw consumer.
+      renewIdle.handoff = socket => {
+        if (!socket.listenerCount('data') && !socket.#closed) {
+          socket.#explicitFlow = false;
+          socket.#awaitingData = true;
+          socket.#flow(socket.#paused);
+        }
+      };
       renewIdle.observeAbort = observeAbort;
       renewIdle.snapshotCA = snapshotCA;
       renewIdle.onRetire = (socket, fn) => {
@@ -253,16 +360,30 @@
         socket.#retire = () => { try { fn(); } finally { release(); } };
       };
     }
-    pause() { return this.#flow(true); }
-    resume() { return this.#flow(false); }
+    pause() {
+      this.#explicitFlow = false;
+      return this.#flow(true);
+    }
+    resume() {
+      // Resuming without a listener intentionally drains buffered input.
+      // Defer once so a reader attached in this same turn still sees it.
+      this.#explicitFlow = true;
+      this.#awaitingData = false;
+      this.#flow(false);
+      if (this.#unread) this.#scheduleHead();
+      return this;
+    }
     #flow(paused) {
       this.#paused = paused;
-      if (this.#id !== undefined && !this.connecting) bindings.pause(this.#id, paused);
+      if (this.#id !== undefined && !this.connecting)
+        bindings.pause(this.#id, paused || (this.#awaitingData && !this.#ended) || !!this.#unread);
       return this;
     }
     destroy(err) {
       if (this.#closed) return this;
       this.#closed = true;
+      this.#bytes = this.#queued = this.#corks = this.#submitted = 0;
+      this.#unread = null;
       this.connecting = false;
       this.#pending = [];
       const pending = this.#callbacks;

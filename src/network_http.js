@@ -84,6 +84,7 @@
     url.hash = '';
     return url;
   }
+  const serverMethods = ['DELETE', 'GET', 'HEAD', 'PATCH', 'POST', 'PUT'];
   function methodOf(value) {
     const method = String(value).toUpperCase();
     if (!token.test(method) || ['CONNECT', 'TRACE', 'TRACK'].includes(method))
@@ -100,6 +101,7 @@
       this.rawHeaders = [];
       this.trailers = Object.create(null);
       this.complete = false;
+      this.upgrade = false;
       this.aborted = false;
     }
     pause() {
@@ -119,7 +121,11 @@
       }
       return this;
     }
-    destroy(error) { this.req.destroy(error); return this; }
+    destroy(error) {
+      if (this.req) this.req.destroy(error);
+      else if (this.upgrade) this.socket.destroy(error);
+      return this;
+    }
   }
 
   function field(target, line, raw) {
@@ -135,8 +141,12 @@
     else target[key] = key in target ? target[key] + ', ' + value : value;
   }
 
+  function wantsUpgrade(connection, protocol) {
+    return !!protocol && /(?:^|,)[ \t]*upgrade[ \t]*(?:,|$)/i.test(connection || '');
+  }
+
   // Each line may span arbitrary socket reads. Never decode body bytes as text.
-  function parser(req, headerLimit, bodyLimit, complete, incoming = false) {
+  function parser(req, headerLimit, bodyLimit, complete, server) {
     let state = 'status', msg, line = '', cr = false, remaining = 0;
     let unread;
     let metadata = 0, total = 0, chunkLines = 0;
@@ -145,9 +155,13 @@
       const length = h['content-length'], coding = h['transfer-encoding'];
       check(length === undefined || /^\d+$/.test(length) && Number.isSafeInteger(+length));
       check(coding === undefined || length === undefined && /^chunked$/i.test(coding));
-      if (incoming) {
-        check(h.host && !h.expect && !h.upgrade, 'Expected HTTP/1.1 host without upgrade or expectation');
+      if (server) {
+        check(h.host && !h.expect, 'Expected HTTP/1.1 host without expectation');
         remaining = length === undefined ? 0 : limit(+length, bodyLimit, 'request length');
+        if (wantsUpgrade(h.connection, h.upgrade) && server.listenerCount('upgrade')) {
+          state = 'upgrade';
+          return;
+        }
         state = coding ? 'size' : remaining ? 'fixed' : 'done';
         msg.req = req;
         req.begin(msg);
@@ -155,7 +169,11 @@
       }
       if (status < 200 || status === 204) check(length === undefined && coding === undefined);
       if (status < 200) {
-        check(status !== 101, 'HTTP upgrade unsupported');
+        if (status === 101) {
+          check(wantsUpgrade(h.connection, h.upgrade), 'Invalid HTTP upgrade response');
+          state = 'upgrade';
+          return;
+        }
         state = 'status';
         if (status === 100) req.emit('continue');
         req.emit('information', msg);
@@ -174,9 +192,9 @@
     function acceptLine(s) {
       switch (state) {
         case 'status': {
-          if (incoming) {
-            const request = /^(GET|HEAD|POST|PUT|PATCH|DELETE) (\/[\x21-\x7e]*) HTTP\/1\.1$/.exec(s);
-            check(request && !request[2].includes('#'), 'Invalid request line');
+          if (server) {
+            const request = /^([A-Z]+) (\/[\x21-\x7e]*) HTTP\/1\.1$/.exec(s);
+            check(request && serverMethods.includes(request[1]) && !request[2].includes('#'), 'Invalid request line');
             msg = new IncomingMessage(req.socket);
             msg.method = request[1];
             msg.url = request[2];
@@ -239,6 +257,11 @@
             const s = line;
             line = '';
             acceptLine(s);
+            if (state === 'upgrade') {
+              // Hand off the rest of this owned read verbatim, even when empty.
+              msg.complete = msg.upgrade = true;
+              return {message: msg, head: data.subarray(i)};
+            }
           } else if (c === 13) cr = true;
           else {
             check(c !== 10, 'Expected CRLF');
@@ -358,6 +381,7 @@
     #key;
     #socket;
     #stopped = false;
+    #upgrading = false;
     #unlisten;
     get socket() { return this.#socket; }
     constructor(o, callback) {
@@ -434,7 +458,8 @@
         h.set('content-length', finalSize);
       this._length = size === null ? finalSize : +size;
       this.#pool = this._options.agent instanceof Agent ? this._options.agent : null;
-      h.set('connection', this.#pool ? 'keep-alive' : 'close');
+      this.#upgrading = wantsUpgrade(h.get('connection'), h.get('upgrade'));
+      if (!this.#upgrading) h.set('connection', this.#pool ? 'keep-alive' : 'close');
       let head = this.method + ' ' + this.path + ' HTTP/1.1\r\n';
       for (const [key, value] of h) head += key + ': ' + value + '\r\n';
       limit(head.length + 2, this._headerLimit, 'request headers');
@@ -450,7 +475,10 @@
       if (this.#stopped || this.#socket) return;
       const {host, port, secure, ca, servername} = this._options;
       this._arm();
-      const config = {host, port, timeout: this._timeout || 30000};
+      // The HTTP deadline is armed above. A short handshake timeout must
+      // not become the transport's idle limit after ownership changes.
+      const timeout = this.#upgrading ? Math.max(this._timeout, 30000) : this._timeout || 30000;
+      const config = {host, port, timeout};
       if (secure) Object.assign(config, {ca, servername: servername ?? host});
       this._reader = parser(this, this._headerLimit, this._responseLimit, () => this.#complete());
       if (this.#pool && secure && typeof ca !== 'string') throw new TypeError('Agent requires PEM string');
@@ -476,7 +504,15 @@
       });
       listen('data', data => {
         if (this.destroyed) return;
-        try { this._reader.push(data); } catch (e) { this._fail(e); }
+        let upgrade;
+        try {
+          upgrade = this._reader.push(data);
+          if (upgrade) {
+            check(this.#upgrading, 'Unsolicited HTTP upgrade');
+            check(this.writableFinished, 'Upgrade before request flushed');
+          }
+        } catch (e) { this._fail(e); return; }
+        if (upgrade) this.#upgrade(upgrade);
       });
       listen('end', () => {
         if (this.destroyed) return;
@@ -593,23 +629,49 @@
         defer(() => callback(error));
       }
     }
-    #stop(success, error) {
-      if (this.#stopped) return;
+    #retire() {
       this.#stopped = true;
       this.destroyed = true;
       this._reader = undefined;
-      if (!success || this._queue.length)
-        this._failWrites(error ?? failure('Request closed', 'ERR_STREAM_DESTROYED'));
+      this._deadline = undefined;
       if (this._timer != null) clearTimer(this._timer);
       this.#unlisten?.();
       this.#unlisten = undefined;
+    }
+    #detach() {
+      for (const [event, fn] of this._handlers) this.#socket.off(event, fn);
+      this._handlers = undefined;
+    }
+    #upgrade({message, head}) {
+      const socket = this.#socket;
+      this.res = message;
+      this.#retire();
+      try {
+        this.#detach();
+        if (!this.listenerCount('upgrade')) return socket.destroy();
+        renewIdle.handoff(socket);
+        socket.emit('agentRemove');
+        if (!this.emit('upgrade', message, socket, head)) socket.destroy();
+      } catch (error) {
+        socket.destroy();
+        throw error;
+      } finally {
+        this.closed = true;
+        this.emit('close');
+      }
+    }
+    #stop(success, error) {
+      if (this.#stopped) return;
+      this.#retire();
+      if (!success || this._queue.length)
+        this._failWrites(error ?? failure('Request closed', 'ERR_STREAM_DESTROYED'));
       if (!success) return this.#socket?.destroy();
       if (this.#pool && this.writableFinished && !this._blocked &&
           !this._eof && !this.res.headers.upgrade &&
           !/(?:^|,)\s*close\s*(?:,|$)/i.test(this.res.headers.connection || '')) {
         // A failed pool admission must not swallow an already complete response.
         try {
-          for (const [event, fn] of this._handlers) this.#socket.off(event, fn);
+          this.#detach();
           admit(this.#pool, this.#key, this.#socket);
         } catch { this.#socket.destroy(); }
       } else endSocket(this.#socket);
@@ -663,10 +725,35 @@
   }
   const http = client('http:'), https = client('https:');
 
+  // Reflect only the request methods accepted by the local server parser.
+  http.METHODS = serverMethods.slice();
+  // Public reason phrases are lookup data. Never interpolate a mutable export on the wire.
+  http.STATUS_CODES = {
+    100:'Continue', 101:'Switching Protocols', 102:'Processing', 103:'Early Hints',
+    200:'OK', 201:'Created', 202:'Accepted', 203:'Non-Authoritative Information',
+    204:'No Content', 205:'Reset Content', 206:'Partial Content', 207:'Multi-Status',
+    208:'Already Reported', 226:'IM Used',
+    300:'Multiple Choices', 301:'Moved Permanently', 302:'Found', 303:'See Other',
+    304:'Not Modified', 305:'Use Proxy', 307:'Temporary Redirect', 308:'Permanent Redirect',
+    400:'Bad Request', 401:'Unauthorized', 402:'Payment Required', 403:'Forbidden',
+    404:'Not Found', 405:'Method Not Allowed', 406:'Not Acceptable',
+    407:'Proxy Authentication Required', 408:'Request Timeout', 409:'Conflict', 410:'Gone',
+    411:'Length Required', 412:'Precondition Failed', 413:'Payload Too Large', 414:'URI Too Long',
+    415:'Unsupported Media Type', 416:'Range Not Satisfiable', 417:'Expectation Failed',
+    418:"I'm a Teapot", 421:'Misdirected Request', 422:'Unprocessable Entity', 423:'Locked',
+    424:'Failed Dependency', 425:'Too Early', 426:'Upgrade Required', 428:'Precondition Required',
+    429:'Too Many Requests', 431:'Request Header Fields Too Large', 451:'Unavailable For Legal Reasons',
+    500:'Internal Server Error', 501:'Not Implemented', 502:'Bad Gateway', 503:'Service Unavailable',
+    504:'Gateway Timeout', 505:'HTTP Version Not Supported', 506:'Variant Also Negotiates',
+    507:'Insufficient Storage', 508:'Loop Detected', 509:'Bandwidth Limit Exceeded',
+    510:'Not Extended', 511:'Network Authentication Required'
+  };
+
   // Local service subset. One in-flight request per socket, no pipelining.
   class ServerResponse extends EventEmitter {
     #headers = new Headers();
     #sent = 0;
+    #length;
     #done;
     #empty;
     constructor(request, done) {
@@ -678,9 +765,16 @@
       this.headersSent = this.writableEnded = false;
       this.close = /(?:^|,)\s*close\s*(?:,|$)/i.test(request.headers.connection || '');
     }
+    getHeader(name) { return this.#headers.get(name) ?? undefined; }
+    getHeaders() { return Object.assign(Object.create(null), Object.fromEntries(this.#headers)); }
+    hasHeader(name) { return this.#headers.has(name); }
+    removeHeader(name) {
+      if (this.headersSent) throw failure('Headers sent', 'ERR_HTTP_HEADERS_SENT');
+      this.#headers.delete(name);
+    }
     setHeader(name, value) {
       name = nameOf(name);
-      check(!this.headersSent && !['content-length','connection','transfer-encoding','upgrade'].includes(name),
+      check(!this.headersSent && !['connection','transfer-encoding','upgrade'].includes(name),
             'Framing managed by server');
       this.#headers.set(name, value);
       return this;
@@ -690,10 +784,15 @@
       const code = this.statusCode;
       check(Number.isInteger(code) && code >= 200 && code < 600, 'Invalid status');
       this.#empty ||= emptyStatus(code);
+      const length = this.getHeader('content-length');
+      if (length !== undefined) {
+        check(/^\d+$/.test(length) && code !== 204 && (code !== 205 || +length === 0));
+        this.#length = limit(+length, STREAM_LIMIT, 'response length');
+      }
       let text = 'HTTP/1.1 ' + code + (code === 200 ? ' OK' : ' ') + '\r\n';
       for (const [k,v] of this.#headers) text += k + ': ' + v + '\r\n';
-      if (!this.#empty) text += 'Transfer-Encoding: chunked\r\n';
-      else if (code === 205) text += 'Content-Length: 0\r\n';
+      if (!this.#empty && this.#length === undefined) text += 'Transfer-Encoding: chunked\r\n';
+      else if (code === 205 && this.#length === undefined) text += 'Content-Length: 0\r\n';
       text += 'Connection: ' + (this.close ? 'close' : 'keep-alive') + '\r\n\r\n';
       limit(text.length, HEADER_LIMIT, 'response header');
       this.socket.write(Buffer.from(text, 'latin1'));
@@ -705,19 +804,30 @@
       limit(chunk.length, 65536, 'server chunk');
       this.#start();
       if (this.#empty || !chunk.length) return true;
+      if (this.#length !== undefined) {
+        if (this.#sent + chunk.length > this.#length) this.#mismatch();
+        this.#sent += chunk.length;
+        return this.socket.write(chunk);
+      }
       this.#sent = limit(this.#sent + chunk.length, STREAM_LIMIT, 'server response');
       return this.socket.write(Buffer.concat([
         Buffer.from(chunk.length.toString(16) + '\r\n'), chunk, Buffer.from('\r\n')
       ]));
+    }
+    #mismatch() {
+      this.writableEnded = true;
+      this.socket.destroy();
+      throw failure('Response length mismatch', 'ERR_HTTP_CONTENT_LENGTH_MISMATCH');
     }
     end(data) {
       check(!this.writableEnded, 'Response ended');
       if (data != null) this.write(data);
       this.#start();
       this.writableEnded = true;
-      this.socket.write(this.#empty ? '' : '0\r\n\r\n', err => {
+      if (!this.#empty && this.#length !== undefined && this.#sent !== this.#length) this.#mismatch();
+      this.socket.write(this.#empty || this.#length !== undefined ? '' : '0\r\n\r\n', err => {
         try {
-          if (err === undefined) {
+          if (err == null) {
             this.writableFinished = true;
             this.#done();
             this.emit('finish');
@@ -731,6 +841,13 @@
       this.closed = true;
       this.emit('close');
     }
+  }
+
+  // The net server still tracks upgraded peers until transport close. Drop
+  // its reference to the HTTP lifecycle as soon as the peer changes owners.
+  function trackRetirement(socket, callback) {
+    renewIdle.onRetire(socket, () => callback?.());
+    return () => { callback = undefined; };
   }
 
   function serve(server, socket, connections) {
@@ -772,23 +889,43 @@
           }
         }
       };
-      pair._reader = parser(pair, HEADER_LIMIT, BODY_LIMIT, () => pair._complete(), true);
+      pair._reader = parser(pair, HEADER_LIMIT, BODY_LIMIT, () => pair._complete(), server);
     }
     reset();
-    socket.on('data', chunk => {
+    function onData(chunk) {
       if (current.destroyed) return;
       idle = false;
       const pair = current;
-      try { pair._reader.push(chunk); }
-      catch (err) { pair.destroy(err); }
-    });
-    socket.on('drain', () => current.response?.emit('drain'));
-    socket.on('error', err => server.emit('clientError', err, socket));
-    socket.on('end', () => {
+      let upgrade;
+      try { upgrade = pair._reader.push(chunk); }
+      catch (err) { pair.destroy(err); return; }
+      if (!upgrade) return;
+      pair.destroyed = true;
+      connections.delete(retire);
+      untrack();
+      try {
+        socket.off('data', onData);
+        socket.off('drain', onDrain);
+        socket.off('error', onError);
+        socket.off('end', onEnd);
+        renewIdle.handoff(socket);
+        if (!server.emit('upgrade', upgrade.message, socket, upgrade.head)) socket.destroy();
+      } catch (error) {
+        socket.destroy();
+        throw error;
+      }
+    }
+    function onDrain() { current.response?.emit('drain'); }
+    function onError(err) { server.emit('clientError', err, socket); }
+    function onEnd() {
       if (idle || !current.message?.complete) socket.destroy();
       else if (!current.destroyed) current.response.close = true;
-    });
-    renewIdle.onRetire(socket, () => {
+    }
+    socket.on('data', onData);
+    socket.on('drain', onDrain);
+    socket.on('error', onError);
+    socket.on('end', onEnd);
+    const untrack = trackRetirement(socket, () => {
       connections.delete(retire);
       current.destroyed = true;
       const message = current.closed ? null : current.message;
@@ -1084,7 +1221,7 @@
 
   async function requestBytes(request, deadline) {
     const {body, signal} = request;
-    const reason = () => abortReason(signal) ?? failure('Request aborted', 'ABORT_ERR');
+    const reason = () => abortReason(signal);
     if (!body || body.locked || body.used) {
       if (signal?.aborted) throw reason();
       return body ? request._consume() : null;
@@ -1129,7 +1266,7 @@
       headers.set('accept-encoding', compression?.createCodec ? 'gzip' : 'identity');
 
     for (let count = 0; ; count++) {
-      if (signal?.aborted) throw abortReason(signal) ?? failure('Request aborted', 'ABORT_ERR');
+      if (signal?.aborted) throw abortReason(signal);
       const response = await new Promise((resolve, reject) => {
         const transport = url.protocol === 'https:' ? https : http;
         const req = transport.request(url, {method, headers, signal, timeout, ca, maxBodySize, maxHeaderSize});
@@ -1163,7 +1300,12 @@
         };
         try {
           req._deadline = deadline;
-          req.on('error', reject);
+          req.on('error', error => {
+            if (signal?.aborted) { reject(abortReason(signal)); return; }
+            // Preserve transport diagnostics and the original cause on Fetch failures.
+            reject(Object.assign(new TypeError('fetch failed: ' + error.message),
+                                 {code:error.code, cause:error}));
+          });
           req.once('response', onResponse);
           req.end(data);
         } catch (error) { req.destroy(); reject(error); }
