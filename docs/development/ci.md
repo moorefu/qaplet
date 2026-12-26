@@ -1,5 +1,24 @@
 # CI 编排与证据收集
 
+## 从开发分支到候选
+
+先按[新功能接入](../development.md#新功能从这里开始)运行本地检查。Push 提供反馈，PR 的必需检查是 `build`。高风险改动仍服从计划选定的门禁。需要扩大范围时，在已推送且包含相应选项的分支上选择下面的一条命令。以下示例使用 Bash，把 BRANCH 换成实际分支。
+
+```sh
+gh workflow run ci.yml --ref BRANCH -f delivery_intent=integration
+gh workflow run ci.yml --ref BRANCH -f delivery_intent=development_full
+gh workflow run ci.yml --ref BRANCH -f delivery_intent=qualification
+```
+
+Integration 检查三个平台的目标行为。Development Full 用于合入前扩大开发覆盖。稳定候选再跑五平台 Qualification。资格成功后，将下面的 RUN、N、SHA、VERSION 分别替换为同一次成功资格的运行号、尝试号、完整受测提交和源码版本。演练只读，不创建标签或发布。
+
+```sh
+gh workflow run release.yml --ref BRANCH -f qualification_run_id=RUN -f attempt=N -f source_commit=SHA -f version=VERSION -f rehearse=true
+```
+
+失败时先用 `gh run view RUN --attempt N` 找到首个失败 Job，再用 `gh run view RUN --attempt N --log-failed` 查看原始步骤。若只有门禁失败，下载该次 evidence-bundle，按 `plan.json` 确认目标和合同，在 `gate.json` 定位具体失败，再对照对应回执、原始日志和 `hosted/manifest.json`。缺件先查 Producer 和上传步骤，排队单独看 Job 的创建与启动时间。修复后按受影响范围验证。不得拼接不同运行、提交或尝试的制品。
+
+
 ## Embed SDK 候选装配演练
 
 `profile=embed-sdk` 的三份原件为默认 CLI、SDK ZIP 和 ARM64 ELF loader。README 的 Installer 预览使用另一个内嵌应用宿主的 CLI，仍需 `portable-preview.yml` 核对其冻结清单。
