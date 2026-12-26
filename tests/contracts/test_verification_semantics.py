@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from verification_catalog import load_contracts, load_policies, load_targets, validate_catalog  # noqa: E402
-from verification_evidence import evaluate, read_legacy_receipt  # noqa: E402
+from verification_evidence import evaluate  # noqa: E402
 from verification_model import EvidenceReceipt  # noqa: E402
 from verification_plan import build_semantic_plan, matrix  # noqa: E402
 from verification_producer import build  # noqa: E402
@@ -263,13 +263,6 @@ class VerificationSemanticsContract(unittest.TestCase):
             result = evaluate(plan, results)
         self.assertEqual(result["status"], "fail")
         self.assertTrue(any("source commit" in item["reason"] for item in result["failures"]))
-
-    def test_historical_receipts_are_read_only_and_mapped_by_alias(self):
-        converted = read_legacy_receipt({"schema_version": 1, "report_kind": "qaplet-m3-ci-lane.v1",
-                                         "scope": "path-url-c", "target": "linux-x64", "status": "pass"})
-        self.assertTrue(converted["legacy"])
-        self.assertEqual(converted["contract_id"], "filesystem.path_url")
-        self.assertTrue(converted["read_only"])
 
     def test_gate_never_treats_not_selected_as_pass(self):
         for tier in ("fast", "full"):

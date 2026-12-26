@@ -1019,6 +1019,17 @@ class M3WorkflowContract(unittest.TestCase):
                 self.assertIn(m3_sync_files.SUITE, suites)
                 self.assertIn(target, inventory['cases']['26-numeric-flags']['applicable'])
 
+    def test_same_checkout_oracle_still_maps_the_signed_transport(self):
+        supply = m3_ci.ROOT / 'out/verification/portable_supply'
+        cache = m3_ci.ROOT / '.cache/node-oracle/linux-x64'
+        receipt = supply / 'oracle/acquisition.json'
+        lineage = {'workspace': m3_ci.ROOT.as_posix(), 'supplier': {'path': str(supply / 'sdk/build.json')}}
+        with patch.object(m3_ci.m3_signals_cli, 'map_signed_originals') as mapper:
+            m3_ci.oracle_evaluation(supply, supply, lineage, {'lock': {'path': '/producer/toolchains/lock'}},
+                                    receipt, cache, targeted=False)
+            mapper.assert_called_once()
+            self.assertEqual(mapper.call_args.args[1:], (receipt.resolve(), cache.resolve()))
+
     def test_incomplete_oracle_replay_must_cover_all_selected_cases(self):
         from m3_exit_finish import STRONG_SUITE, SUITE, UNSETTLED_CASE, UNSETTLED_DECLARATION
 

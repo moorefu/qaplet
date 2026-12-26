@@ -13,7 +13,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Mapping
 
-from verification_catalog import find_contract, load_contracts, load_policies, load_targets
+from verification_catalog import load_contracts, load_policies, load_targets
 from verification_lineage import ProducerManifest
 from workflow_support import parse_evidence_json
 from verification_plan import selected_target, matrix
@@ -30,24 +30,6 @@ def _read_json_files(results_dir: Path):
         except (OSError, ValueError):
             value = None
         yield path, value if isinstance(value, Mapping) else {}
-
-
-def read_legacy_receipt(value: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Read a historical report without allowing it to become new evidence."""
-    if value.get("schema_version") != 1 and not str(value.get("report_kind", "")).startswith("m3"):
-        return None
-    alias = str(value.get("contract_id") or value.get("scope") or value.get("lane") or value.get("report_kind", ""))
-    try:
-        contract = find_contract(alias)
-        contract_id = contract.id
-    except ValueError:
-        contract_id = "historical." + alias.replace("/", "_").replace(" ", "_")
-    host = value.get("host", {}) if isinstance(value.get("host", {}), Mapping) else {}
-    target = value.get("target") or value.get("target_id") or host.get("target") or "unknown"
-    return {"schema_version": SCHEMA_VERSION, "legacy": True, "legacy_alias": alias,
-            "contract_id": contract_id, "target": target, "status": value.get("status", "not_run"),
-            "source_commit": value.get("commit") or value.get("source_commit", ""),
-            "read_only": True}
 
 
 def _scope(contract, target, policies, targets, current):
@@ -641,7 +623,7 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("gate", "read-legacy", "variant"))
+    parser.add_argument("operation", choices=("gate", "variant"))
     parser.add_argument("--variant-contract")
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--results", type=Path)
@@ -655,7 +637,7 @@ def main() -> int:
             result = variant_receipt(plan, args.variant_contract, args.report.parent, os.environ["PRODUCER_MANIFEST"])
             if args.report.exists():
                 raise ValueError("Variant receipt already exists")
-        elif args.operation == "gate":
+        else:
             if not args.plan or not args.results:
                 raise ValueError("gate requires --plan and --results")
             plan = parse_evidence_json(args.plan.read_bytes())
@@ -663,13 +645,6 @@ def main() -> int:
             if args.workflow and os.environ.get("PLAN_RECOMPUTED") != "success":
                 jobs["plan"]["result"] = "inconsistent"
             result = evaluate(plan, args.results, args.producer_manifest, jobs)
-        else:
-            if not args.results:
-                raise ValueError("read-legacy requires --results")
-            converted = [converted for _, value in _read_json_files(args.results)
-                         if (converted := read_legacy_receipt(value)) is not None]
-            result = {"schema_version": SCHEMA_VERSION, "legacy_files_read": len(converted),
-                      "legacy_receipts": converted, "status": "pass", "mode": "read_only"}
         summary = {"status": result["status"], "failures": len(result.get("failures", []))}
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         result = {"schema_version": SCHEMA_VERSION, "status": "fail", "reason": str(error)}
