@@ -58,10 +58,18 @@ def exercise(proc, output):
     request(path + '__qaplet/heartbeat', 204, 'POST', local)
     request(path + 'shutdown', 403, 'POST')
     request(path + 'start', 403, 'POST', {'Origin': 'http://other.invalid'})
+    initial_config = request(path + 'config')
     request(path + 'config', 413, 'PUT', local, b'x' * 513)
+    request(path + 'config', 415, 'PUT', {'Origin': origin, 'Content-Type': 'text/plain'}, b'{}')
+    request(path + 'config', 400, 'PUT', local, b'{')
+    request(path + 'config', 400, 'PUT', local, b'{"name":"Local","interval":0}')
+    check(request(path + 'config') == initial_config, 'Rejected requests must preserve settings')
+    request(path + 'unknown-route', 404)
     settings = {'name': 'Local test', 'interval': 1}
     request(path + 'config', 200, 'PUT', local, json.dumps(settings))
     check(request(path + 'config') == settings, 'Settings round trip')
+    diagnostics = request(path + 'diagnostics')
+    check(diagnostics['settings'] == settings and not diagnostics['running'], 'Hono diagnostics')
     check(request(path + 'start', 200, 'POST', local)['running'], 'Start')
     with closing(HTTPConnection(start.hostname, start.port, timeout=5)) as client:
         client.request('GET', path + 'events')
@@ -82,7 +90,9 @@ def exercise(proc, output):
     with socket.socket() as probe:
         probe.settimeout(1)
         check(probe.connect_ex((start.hostname, start.port)) != 0, 'Listener still active')
-    return {'port': start.port, 'qaplet': state['versions']['qaplet'], 'closed': True}
+    return {'port': start.port, 'qaplet': state['versions']['qaplet'], 'closed': True,
+            'config_round_trip': True, 'invalid_config_preserved': True, 'task_progress': True,
+            'sse_closed': True, 'unknown_route': 404}
 
 
 def unique_fields(pairs):
@@ -122,7 +132,8 @@ def verify(trial, identity_sha256):
     check(isinstance(hashes, dict) and hashes.keys() == members.keys(), 'Unexpected trial inventory')
     required = {'qaplet.com', 'desktop.com', 'desktop.qjb', 'README.md', 'LICENSE',
                 'THIRD_PARTY_NOTICES.md', 'source/main.mjs', 'source/http.mjs', 'source/settings.mjs', 'source/package.json',
-                'source/console.js', 'source/index.html', 'source/console.css', 'source/node_modules/hono/package.json'}
+                'source/console.js', 'source/index.html', 'source/console.css',
+                'source/node_modules/hono/package.json', 'source/node_modules/hono/LICENSE'}
     check(required <= hashes.keys(), 'Incomplete trial')
     for digest in (identity['builder_sha256'], identity['npm_lock_sha256'], *hashes.values()):
         check(isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest), 'Invalid trial digest')

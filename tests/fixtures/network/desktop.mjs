@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import {createDesktop as launch} from 'qaplet:desktop';
+import desktop, {createDesktop as launch} from 'qaplet:desktop';
 import {get} from 'node:http';
 import {platform} from 'node:process';
 
@@ -46,6 +46,13 @@ function request(url, headers = {}, timeout = 3000) {
 }
 
 async function exercise() {
+  check(desktop.createDesktop === launch, 'default and named desktop factory');
+  for (const options of [{mode: 'cli', open: true}, {mode: 'headless', required: true},
+      {open: false, required: true}]) {
+    let failure;
+    try { await createDesktop(options); } catch (error) { failure = error; }
+    check(failure instanceof TypeError && failure.message === 'Inconsistent desktop mode', 'invalid window options');
+  }
   check(await createDesktop({mode: 'cli'}) === null, 'CLI must not open a server');
   await rejects({host: 'localhost'}, 'ERR_QAPLET_DESKTOP_HOST');
   await rejects({port: 42}, 'ERR_QAPLET_DESKTOP_PORT');
@@ -100,12 +107,20 @@ async function exercise() {
   check(refused?.message === 'ECONNREFUSED', 'listener released on callback error: ' + refused);
 
   const stalled = await createDesktop({mode: 'headless', handle(req, res) {
+    if (req.url === '/headers') {
+      check(!req.aborted && req.headers.host === stalled.address, 'request state');
+      check(req.on('data', () => {}).once('aborted', () => {}) === req, 'request chaining');
+      check(!res.headersSent && !res.writableEnded && !res.closed, 'fresh response');
+      check(res.setHeader('content-type', 'text/plain').once('finish', () => {}) === res, 'response chaining');
+      return res.end(res.getHeader('content-type'));
+    }
     res.write('incomplete');
     if (req.url === '/interrupt') setTimeout(() => res.socket.destroy(), 50);
   }});
   try {
     const {path} = await request(stalled.url);
     const page = 'http://' + stalled.address + path;
+    check((await request(page + 'headers')).body === 'text/plain', 'response headers');
     for (const [suffix, limit, message] of [['', 500, 'Desktop request timed out'],
         ['interrupt', 3000, 'Interrupted desktop response']]) {
       let caught;

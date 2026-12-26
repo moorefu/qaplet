@@ -52,13 +52,43 @@ or `bash ./qaplet.com run desktop.qjb -- --mode=desktop`.
 On Windows replace `bash ./qaplet.com` with `.\qaplet.com`. The bundled CLI
 and external QJB are for development. The installed browser is not bundled.
 
+## Rebuild the app offline on Ubuntu
+
+Obtain the ZIP digest separately from the builder. Check it before extraction.
+Use a **fresh** extraction for rebuilding. Leave the prepared `source/` tree
+unchanged. It includes Hono 4.10.8, its license, the shared HTTP adapter,
+the settings module and the page assets. No package manager is needed.
+
+Run these commands from the extraction root. The bundled CLI may be used to
+rebuild this application. Rebuilding the CLI itself needs the matching
+checkout and the project's locked build inputs.
+
+```sh
+set -eu
+chmod +x qaplet.com desktop.com
+bash ./qaplet.com run --compat=node source/main.mjs -- --mode=cli
+bash ./qaplet.com pack source -o rebuilt.qjb
+bash ./qaplet.com inspect rebuilt.qjb --json
+bash ./qaplet.com verify rebuilt.qjb --portable
+bash ./qaplet.com compile rebuilt.qjb -o rebuilt.com
+cmp desktop.qjb rebuilt.qjb
+cmp desktop.com rebuilt.com
+```
+
+Both comparisons must succeed. The CLI run creates a settings directory
+outside `source/`. Avoid using this working copy for the exact inventory
+check below. The portability check alone does not authenticate the package.
+
 ## Build from the integrated checkout
 
 Use the Ubuntu network CLI with `qaplet:desktop`, the M4.5 Web Console
 settings module and the pinned Hono archive. The packaging script creates
 the prepared source tree, verifies portability and compiles the APE.
+Start from a checkout with its locked build inputs and the verified
+`.cache/m43/npm/hono-4.10.8.tgz` archive. Use a new output directory.
 
 ```sh
+python3 scripts/qjb_preview.py build --m4-provider --installer --check-builtins -o out/network
 python3 scripts/desktop/build.py --tool out/network/qaplet-one.com \
   --cache .cache/m43/npm --out out/desktop
 ```
@@ -69,6 +99,7 @@ Verify before running the application in its own directory. The verifier
 checks every member and rejects changes or additional files.
 
 ```sh
+TRUSTED_IDENTITY_SHA256=$(cut -d ' ' -f 1 out/desktop/identity.sha256)
 python3 scripts/desktop/check.py out/desktop/trial out/http-test \
   --identity-sha256 "$TRUSTED_IDENTITY_SHA256"
 ```

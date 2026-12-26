@@ -5,27 +5,90 @@
 检查后才把 HTTP 请求交给应用。可直接处理请求，也可从
 `examples/desktop-shared/http.mjs` 复制适配器，接入 Web Request 处理函数。
 
+## 接入规则
+
+Desktop 是网络构建的可选模块。应用仅导入公开的 `qaplet:desktop`，
+不依赖内部工厂或安装器实现。入口使用 Node 兼容模式。
+`createDesktop` 返回 Promise，成功结果取决于实际启动方式。
+
+| 请求 | 成功结果 | 失败及回退 |
+| --- | --- | --- |
+| 默认或 `mode: 'desktop'` | 应用窗口 | 尝试普通窗口，最后返回 Headless |
+| `mode: 'browser'` | 普通窗口 | 最后返回 Headless |
+| `mode: 'headless'` 或窗口模式加 `open: false` | Headless 会话，无托管浏览器 | 只在可信终端向用户展示一次性 `url` |
+| `mode: 'cli'` | `null` | 不创建服务、窗口或关闭回调 |
+
+- Windows 自动查找 Edge 和 Chrome。Linux 查找 PATH 中的 Chrome 和
+  Chromium。也可传可信的绝对路径 `browserPath`。显式路径失败时不尝试
+  其他安装。需要指定窗口模式时设 `required: true`，启动失败拒绝并报告
+  `ERR_QAPLET_DESKTOP_BROWSER`。CLI 和 Headless 不允许 `open: true`。
+  设置 `open: false` 时不能要求必须启动。相互矛盾的配置抛出 TypeError。
+- 只允许 `host: '127.0.0.1'` 和 `port: 0`。每次启动使用独立的路径、
+  端口和浏览器目录。页面始终使用相对地址，例如 `fetch('diagnostics')`。
+  处理器收到已经移除会话前缀的 `/diagnostics`。POST 和 PUT 必须有同源
+  Origin。路由仅支持本地路径，不接受查询字符串、双斜线或双点。
+  不向日志、错误页或外部站点发送启动地址和重定向地址。
+- `session.mode` 为 `headless` 时 `browser` 是 `undefined`。其他会话的
+  `browser` 提供可执行文件路径、PID 和临时目录。窗口是否实际可见仍需
+  GUI 验收。多实例使用独立的工作目录保存业务数据。
+- 显式关闭时等待 `session.close()`，需要观察其他关闭原因时等待
+  `session.done`。两者指向同一 Promise。为每个窗口单独管理定时器、
+  下载和订阅，并在 `onClose` 内停止这些业务任务。应处理清理失败。
+  关闭回调的超时不会中止应用自己创建的异步任务。
+
+## TypeScript
+
+网络预览的声明在 [qaplet-desktop.d.ts](../../types/desktop/qaplet-desktop.d.ts)。
+将它和相对引用的 `types/node-abort.d.ts` 保持原目录结构。入口按
+[示例配置](../../tests/fixtures/desktop/tsconfig.json) 使用严格检查和 ES2022，
+通过三斜线引用或 `files` 加载声明。前端页面的 DOM 工程独立配置，
+不向 Runtime 入口混入浏览器全局类型。声明不为默认 SDK 或其他构建启用模块。
+
+```ts
+import {createDesktop} from 'qaplet:desktop';
+
+export async function serve(signal: AbortSignal, showOnce: (url: string) => void) {
+  const session = await createDesktop({signal, html: '<h1>Ready</h1>'});
+  try {
+    if (session.mode === 'headless') showOnce(session.url);
+    await session.done;
+  } finally {
+    await session.close();
+  }
+}
+```
+
+在开发机用项目固定的 TypeScript 6.0.3 运行
+`tsc --project tests/fixtures/desktop/tsconfig.json`。该测试包含有效调用和
+预期拒绝的类型组合。类型检查不能替代产品运行。
+
+## Hono 适配器
+
+以下最小示例使用预备源码中的 Hono 和适配器。将代码保存在已解压的
+Console 副本的 `source/hello.mjs`，在 Ubuntu 运行
+`bash ./qaplet.com run --compat=node source/hello.mjs` 并关闭托管窗口退出。
+必须用独立副本练习，增加文件会改变离线重建输入。
+
 ```js
 import {createDesktop} from 'qaplet:desktop';
 import {createDesktopHandler} from './http.mjs';
+import {Hono} from 'hono';
 
-const {handle, onClose, publish} = createDesktopHandler({
-  fetch: request => app.fetch(request),
-  snapshot: () => ({completed}),
-  interval: () => 2000,
-  onClose: reason => stopTasks(reason)
-});
-const session = await createDesktop({handle, onClose});
+const app = new Hono();
+app.get('/', c => c.html('<!doctype html><title>Greeting</title><a href="hello">Hello</a>'));
+app.get('/hello', c => c.json({message: 'Hello'}));
+const {handle, onClose} = createDesktopHandler({fetch: req => app.fetch(req)});
+const session = await createDesktop({handle, onClose, required: true});
 await session.done;
 ```
 
-这里的 `app` 可以是 Hono 路由。完整用法见
-[Desktop Console](../../examples/desktop-console/main.mjs)。打包脚本会在准备源码时
-复制适配器、设置模块和 Hono。每个会话创建独立的适配器。
+[Desktop Console](../../examples/desktop-console/main.mjs) 进一步实现了设置、
+任务、日志、SSE 和主动关闭。打包脚本准备适配器、设置模块以及锁定的
+Hono 4.10.8。Hono 只存在于示例源码和示例应用中。每个会话创建独立的适配器。
 
 - 适配器按字节限制请求体，默认 512 B，可设 `maxBodyBytes` 为 0 至 65536。
   GET 和 HEAD 不接受请求体。普通响应在网络模块上限内读完，只复制状态、
-  Content-Type 和正文。3xx 返回 502，不透传跳转、Cookie 或跨域授权。
+  Content-Type 和正文。适配器按单块输出普通响应，正文限制为 64 KiB。3xx 返回 502，不透传跳转、Cookie 或跨域授权。
 - 指定 `snapshot` 启用相对地址 `events` 的 SSE。快照应可序列化为有界 JSON。
   默认每 15 秒推送，`interval` 返回 100 至 60000 毫秒。状态变化可直接
   `publish()`。慢读端等待 drain 后取最新值。连接断开即取消定时器。
@@ -71,6 +134,25 @@ Runtime 保存路径、设备和目录编号，计入操作、数据和原生存
 单个订阅者关闭失败和其余事件送达。SSE 用例从创建会话起独立限时 7 秒。
 普通请求限时 3 秒，另测半途中断和持续无数据。
 Linux 在命令前加 `bash`。
+
+## 浏览器验收边界
+
+下表是开发预览已实际观察到窗口的组合。Windows 为 Windows 11 x64，
+Linux 为 Ubuntu 22.04 x64 的 WSL2 和 Xvfb 图形会话。
+版本号用于定位当次记录，不作为最低支持版本。
+
+| 浏览器 | 已验版本 | 已显示窗口的入口 |
+| --- | --- | --- |
+| Windows Edge | 147.0.3912.98 | 外部 QJB、独立 APE |
+| Windows Chrome | 134.0.6998.166 | 源码、独立 APE |
+| Linux Chrome | 159.0.8154.112 | 外部 QJB、独立 APE |
+| Linux Chromium | 162.0.8241.0 | 源码、独立 APE |
+
+每个系统的 HTTP 验收单独覆盖三种入口。表外组合、Windows 10、macOS 和
+ARM64 均未在这组 GUI 试验中验证。一次较早的 Edge 关窗观测超过 15 秒，
+尚未定位原因。重复验收时保留超时记录并继续核实进程、端口和目录。
+启动参数、进程命令行、窗口及实际应用行为分别留证。Guest 标题与
+`--disable-sync` 等参数均无法证明浏览器自身的同步或联网策略。
 
 ## 可选的真实浏览器测试
 

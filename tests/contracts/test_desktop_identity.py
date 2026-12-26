@@ -53,6 +53,13 @@ class DesktopIdentity(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Incomplete trial'):
             verify(self.trial, self.save())
 
+    def test_dependency_license_cannot_be_omitted_from_the_manifest(self):
+        license_file = 'source/node_modules/hono/LICENSE'
+        (self.trial / license_file).unlink()
+        del self.hashes[license_file]
+        with self.assertRaisesRegex(RuntimeError, 'Incomplete trial'):
+            verify(self.trial, self.save())
+
     def test_unlisted_dependency_file(self):
         del self.hashes['source/node_modules/hono/LICENSE']
         with self.assertRaisesRegex(RuntimeError, 'inventory'):
