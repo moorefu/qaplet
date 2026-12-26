@@ -63,20 +63,28 @@ def traced(report, directory, label, argv, timeout):
     trace = directory / (label + ".strace.log")
     record = execute(report, directory, label,
                      ["strace", "-f", "-qq", "-s", "512", "-e", "trace=execve,%network", "-o", trace, *argv], timeout)
-    evidence = network_trace(trace)
+    evidence = network_trace(trace, loopback=label == "rebuild-first" and "scripts/build_supply.sh" in argv)
     report.setdefault("trace_audits", []).append({"label": label, **evidence})
     if evidence["internet_attempts"]:
         raise BuildError("Implicit internet network attempt observed; see strace: " + label)
     return record, evidence
 
 
-def network_trace(trace):
+def internet_attempt(line, loopback=False):
+    if not (re.search(r"\b(?:connect|sendto|sendmsg|sendmmsg)\(", line) and re.search(r"AF_INET6?\b", line)):
+        return False
+    # Only the producer's local application tests need this exact IPv4 endpoint.
+    return not (loopback and re.match(
+        r'^\s*(?:\d+\s+)?connect\(\d+, \{sa_family=AF_INET, sin_port=htons\(\d+\), '
+        r'sin_addr=inet_addr\("127\.0\.0\.1"\)\}, 16\)', line))
+
+
+def network_trace(trace, *, loopback=False):
     lines = trace.read_text(errors="replace").splitlines()
     if not any("execve(" in line for line in lines):
         raise BuildError("Missing actual process invocation in strace evidence")
     return {"trace": identity(trace), "execve_count": sum("execve(" in line for line in lines),
-                "internet_attempts": [line for line in lines if re.search(r"\b(?:connect|sendto|sendmsg|sendmmsg)\(", line)
-                                      and re.search(r"AF_INET6?\b", line)],
+                "internet_attempts": [line for line in lines if internet_attempt(line, loopback)],
                 "network_syscalls": [line for line in lines if re.search(r"\b(?:socket|connect|sendto|sendmsg|sendmmsg|recvfrom|recvmsg|bind|listen|accept|getsockname|getpeername)\(", line)]}
 
 
@@ -222,6 +230,9 @@ def launch(args, report, directory):
             "--init-groups", sys.executable, str(Path(__file__).resolve()), "worker", "--parent-netns",
             os.readlink("/proc/self/ns/net"), "--cache-root", args.cache_root, "--phase", args.operation,
             "--report", child_path]
+    if args.operation == "produce":
+        # Only the private namespace gets loopback for native and packaged local-server tests.
+        argv[2:2] = ["sh", "-ec", 'ip link set dev lo up && exec "$@"', "loopback"]
     argv.extend(("--build-timeout", str(args.build_timeout)))
     if args.first_build:
         argv.extend(("--first-build", args.first_build.resolve()))

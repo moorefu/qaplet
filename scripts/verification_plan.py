@@ -343,7 +343,7 @@ def selected_target(plan, contract, target):
 
 
 def standalone(plan):
-    return (plan["source"].get("event") == "workflow_dispatch" and plan["delivery_intent"] == "integration"
+    return (plan.get("source", {}).get("event") == "workflow_dispatch" and plan["delivery_intent"] == "integration"
             and "native_consumer" not in plan["artifacts"] and "portable_supply" in plan["artifacts"])
 
 

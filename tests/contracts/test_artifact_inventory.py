@@ -158,10 +158,10 @@ class ArtifactInventory(unittest.TestCase):
                 build(plan, hosted, scan=True)
                 supply = ProducerManifest(hosted / "manifest.json", commit, plan["plan_id"])
                 supply.verify_plan(plan)
-                (pair / "sdk-comparison.json").write_text("{}")
+                (pair / "sdk-comparison.json").write_text("{}", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "Inconsistent SDK comparison"):
                     supply.verify_plan(plan)
-                (pair / "sdk-comparison.json").write_text(json.dumps(proof))
+                (pair / "sdk-comparison.json").write_text(json.dumps(proof), encoding="utf-8")
                 for key in ("sdk/build.json", "sdk/artifacts/qaplet-sdk.zip"):
                     original = supply.files.pop(key)
                     with self.assertRaises(ValueError):

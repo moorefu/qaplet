@@ -1016,7 +1016,10 @@ class Gate:
             lines = text.splitlines()
             count = sum("execve(" in line for line in lines)
             require(count == trace["execve_count"] and count > 0, "Missing actual process trace")
-            require(not trace["internet_attempts"] and not any(re.search(r"\b(?:connect|sendto|sendmsg|sendmmsg)\(", line) and re.search(r"AF_INET6?\b", line) for line in lines), "Disconnected build attempted Internet traffic")
+            from offline_integrity import internet_attempt
+            loopback = label == "rebuild-first" and "selected_producer" in item
+            require(not trace["internet_attempts"] and not any(internet_attempt(line, loopback) for line in lines),
+                    "Disconnected build attempted Internet traffic")
             if label in refusal_names:
                 require(count == 1, "Supplier executable observed in refusal trace")
         inventory = item["cache_inventory"]

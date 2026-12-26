@@ -42,6 +42,18 @@ class OfflineIntegrityContract(unittest.TestCase):
             self.assertEqual(report["network"]["blocked_connect"]["errno"], 101)
             self.assertNotEqual(report["network"]["parent_namespace"], report["network"]["child_namespace"])
 
+    def test_producer_local_fixture_does_not_allow_external_destinations(self):
+        sys.path.insert(0, str(CLI.parent))
+        try:
+            from offline_integrity import internet_attempt
+            line = '42 connect(4, {sa_family=AF_INET, sin_port=htons(80), sin_addr=inet_addr("127.0.0.1")}, 16) = 0'
+            self.assertTrue(internet_attempt(line))
+            self.assertFalse(internet_attempt(line, loopback=True))
+            self.assertTrue(internet_attempt(line.replace("127.0.0.1", "203.0.113.1"), loopback=True))
+            self.assertTrue(internet_attempt(line.replace("connect", "sendto"), loopback=True))
+        finally:
+            sys.path.pop(0)
+
     def test_network_audit_blocks_an_implicit_connect_even_when_kernel_denies_it(self):
         with tempfile.TemporaryDirectory(prefix="offline-network-") as temp:
             work = Path(temp)

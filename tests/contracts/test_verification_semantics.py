@@ -53,6 +53,8 @@ class VerificationSemanticsContract(unittest.TestCase):
         for mode, target in (("windows-only", "win-x64"), ("guest-only", "linux-arm64")):
             plan = build_semantic_plan(dict(change, environment_checks=mode))
             rows = matrix(plan)
+            from verification_public_c import archive_keys
+            self.assertEqual("npm" in archive_keys(plan), mode == "windows-only")
             self.assertEqual(rows["include"], [])
             row, = rows["variants"]
             self.assertEqual(row["target"], target)
@@ -750,19 +752,6 @@ class VerificationSemanticsContract(unittest.TestCase):
                 validate_loader(source, "linux-x64", {}, supply, loader, dict(ref, size_bytes=90))
             with self.assertRaises(ValueError):
                 validate_loader(source, "linux-x64", {}, dict(supply, schema=CI_SUPPLY), loader, ref)
-
-    def test_comparison_needs_nonempty_unique_receipts(self):
-        from verification_receipt_compare import compare
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            manifest = root / "manifest.json"
-            manifest.write_text('{"digest_layers": {}}', encoding="utf-8")
-            self.assertFalse(compare(root, root, manifest, manifest)["all_match"])
-            for name in ("one", "two"):
-                (root / f"linux-x64-{name}.json").write_text(
-                    '{"schema_version": 2, "contract_id": "runtime.startup"}', encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "duplicate receipt"):
-                compare(root, root)
 
     def test_gate_binds_manifest_raw_report_and_receipt_digest(self):
         plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))

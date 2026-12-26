@@ -196,7 +196,7 @@ def shared_builds(selected):
 def client_inputs(plan):
     from verification_plan import standalone
     if standalone(plan):
-        return {"network_profile"} if "windows_trial" in plan["artifacts"] else set()
+        return {"network_profile", "npm"} if "windows_trial" in plan["artifacts"] else set()
     catalog = load_contracts()
     return {requirement for item in plan["contracts"] for requirement in catalog[item["id"]].inputs}
 

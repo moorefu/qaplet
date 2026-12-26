@@ -44,10 +44,6 @@ def guard_report_target(args):
         from ci_observation import guard
         guard(args)
         return
-    if args.operation == "efficiency-actions":
-        if target.exists() or target.name in ("run.json", "jobs.json") or not args.output_dir.resolve().is_relative_to(ROOT / "out") or not target.is_relative_to(ROOT / "out"):
-            raise ValueError("Use a new efficiency report/output under checkout out/")
-        return
     if args.operation == "reuse" and target.exists():
         raise ValueError("Use a new reuse report; original evidence is immutable")
     if args.operation == "fetch-actions" and target.exists():
@@ -854,24 +850,6 @@ def actions_metadata(repository, endpoint, timeout=30):
     return data
 
 
-def efficiency_actions(args):
-    """Bounded, read-only current-run metadata; tokens never leave api.github.com."""
-    run_id = os.environ.get("GITHUB_RUN_ID", "")
-    repository = os.environ.get("GITHUB_REPOSITORY", "")
-    if not run_id.isdigit() or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
-        raise ValueError("Actual Actions run/repository environment required")
-    args.output_dir.mkdir(parents=True, exist_ok=False)
-    for name, suffix in (("run", ""), ("jobs", "/jobs?per_page=100")):
-        data = actions_metadata(repository, "runs/" + run_id + suffix)
-        (args.output_dir / (name + ".json")).write_bytes(data)
-    args.input_response, args.jobs_response = args.output_dir / "run.json", [args.output_dir / "jobs.json"]
-    if read_json(args.jobs_response[0]).get("total_count", 0) > 100:
-        raise ValueError("Jobs metadata exceeds bounded first page")
-    result = efficiency(args)
-    result.update(network_requests=2, observation="Current-run snapshot; reporting job/final conclusion may still be unfinished")
-    return result
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="operation", required=True)
@@ -910,11 +888,6 @@ def main():
     for name in ("supply", "directory", "report"):
         harness.add_argument("--" + name, type=Path, required=True)
     harness.add_argument("--loader", type=Path)
-    automatic = commands.add_parser("efficiency-actions", help="Capture bounded current-run API metadata using the existing Actions token")
-    automatic.add_argument("--output-dir", type=Path, required=True)
-    automatic.add_argument("--report", type=Path, required=True)
-    automatic.add_argument("--tier", choices=tiers, required=True)
-    automatic.set_defaults(failure_class="Unknown", failure_detail="")
     reusable = commands.add_parser("reuse", help="Verify an existing successful same-SHA/recipe/contract development result")
     reusable.add_argument("--input-report", type=Path, required=True)
     reusable.add_argument("--commit", required=True)
@@ -955,8 +928,6 @@ def main():
                     raise ValueError(str(error)) from error
             elif args.operation == "reuse":
                 result = reuse(args)
-            elif args.operation == "efficiency-actions":
-                result = efficiency_actions(args)
             else:
                 result = collect(args)
         except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
