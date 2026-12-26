@@ -2,7 +2,7 @@
   "name": "Semantic verification",
   "on": {
     "push": {"branches": ["**"], "tags": ["v*", "!v*rc*", "!v*RC*"]},
-    "pull_request": {"branches": ["**"], "types": ["opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft"]},
+    "pull_request": {"branches": ["**"], "types": ["opened", "synchronize", "reopened"]},
     "schedule": [{"cron": "17 3 * * *"}],
     "workflow_dispatch": {
       "inputs": {

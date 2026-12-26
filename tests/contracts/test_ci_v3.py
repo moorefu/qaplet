@@ -48,7 +48,8 @@ class Policy(unittest.TestCase):
                 self.assertIn("github.event_name == 'workflow_dispatch'", workflow["jobs"]["download"]["if"])
             if path.stem == "ci":
                 trigger = workflow["on"]["pull_request"]
-                self.assertTrue({"opened", "synchronize", "reopened", "ready_for_review"} <= set(trigger["types"]))
+                self.assertCountEqual(trigger["types"], ("opened", "synchronize", "reopened"))
+                self.assertIn("workflow_dispatch", workflow["on"])
                 self.assertNotIn("paths", trigger)
                 gate = workflow["jobs"]["build"]
                 self.assertEqual(set(gate["needs"]), set(workflow["jobs"]) - {"build"})
@@ -65,6 +66,22 @@ class Policy(unittest.TestCase):
                 del workflow["jobs"]["svc-scm"]
                 with self.assertRaises(ValueError):
                     tiers.check_tier_transport(workflow)
+
+    def test_draft_transitions_do_not_change_the_pr_selection(self):
+        from verification_plan import build_semantic_plan
+
+        self.args.event_name = "pull_request"
+        for path in ("README.md", "src/network_http.js", "src/runtime.c"):
+            self.args.changed_paths.write_text(json.dumps([path]), encoding="utf-8")
+            plans = []
+            for action, draft in (("opened", True), ("ready_for_review", False),
+                                  ("converted_to_draft", True), ("synchronize", False),
+                                  ("reopened", False)):
+                event = {"action": action, "pull_request": {"draft": draft}}
+                self.args.event_json.write_text(json.dumps(event), encoding="utf-8")
+                plans.append(build_semantic_plan(tiers.plan(self.args)))
+            for other in plans[1:]:
+                self.assertEqual(plans[0], other, path)
 
     def test_manifest_exit_requires_the_requested_profile_after_validation(self):
         args = ["ci_tiers.py", "manifest", "--collection-report", "collection.json",
