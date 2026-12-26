@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+import json
 import tempfile
 from pathlib import Path
 import subprocess
@@ -36,6 +37,7 @@ const url = factory(path, () => {}, false, () => {}, () => false);
 const cases = [
   [['http://x?'], {search: '?', query: '', pathname: '/', path: '/?'}],
   [['http://x#'], {hash: '#', pathname: '/', path: '/'}],
+  [['/a:b?q=1'], {protocol: null, host: null, pathname: '/a:b', query: 'q=1', path: '/a:b?q=1'}],
   [['//host/path', false, true], {protocol: null, slashes: true, host: 'host', pathname: '/path', href: '//host/path'}],
   [['mailto:user@example.com'], {protocol: 'mailto:', auth: 'user', host: 'example.com', hostname: 'example.com', pathname: null}],
   [['http://:pass@x/a'], {auth: ':pass', host: 'x', pathname: '/a'}],
@@ -68,9 +70,10 @@ for (const size of [0, 1, limit - 1, limit]) url.parse('x'.repeat(size));
 let caught;
 try { url.parse('x'.repeat(limit + 1)); } catch (error) { caught = error; }
 if (!caught || caught.code !== 'ERR_QAPLET_LIMIT') throw new Error('missing URL budget rejection');
-for (const part of ['?', '#', '@']) {
+const large = 'a'.repeat(limit);
+for (const input of ['x?' + large, 'x#' + large, 'https://' + large + '@host/']) {
   caught = undefined;
-  try { url.parse('x' + part + 'a'.repeat(limit)); } catch (error) { caught = error; }
+  try { url.parse(input); } catch (error) { caught = error; }
   if (!caught || caught.code !== 'ERR_QAPLET_LIMIT') throw new Error('missing component budget rejection');
 }
 '''
@@ -78,10 +81,43 @@ for (const part of ['?', '#', '@']) {
                                 capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_fixed_samples_reject_missing_or_duplicate_identity(self):
+        from m45.samples.check import read_samples
+        original = (ROOT / 'scripts/m45/samples/matrix.json').read_bytes()
+        self.assertEqual(sum(map(len, read_samples(original).values())), 28)
+        missing = json.loads(original)
+        del missing['express']['etag']
+        duplicate = original.replace(b'"etag":', b'"etag": [], "etag":')
+        for raw in (json.dumps(missing).encode(), duplicate, original.replace(b'"etag":', b'"new":')):
+            with self.assertRaises(ValueError):
+                read_samples(raw)
+
+    def test_network_crypto_declarations_cover_bounded_extensions_only_in_network(self):
+        from qjb_preview import crypto_headers
+        for network in (True, False):
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder)
+                crypto_headers(path, m4=network)
+                matrix = json.loads((path / 'matrix.json').read_bytes())
+                names = {e['path']: e for e in matrix['entries']
+                         if e['module'] == 'node:crypto' and e['dimension'] == 'export'}
+                types = (path / 'node-crypto.d.ts').read_text()
+                self.assertEqual('randomFillSync' in names, network)
+                self.assertEqual('randomFillSync' in types, network)
+                self.assertEqual('SHA-1' in names['createHash']['difference'], network)
+                self.assertEqual('base64' in types, network)
+                if network:
+                    self.assertIn('legacy-hash-limits', names['randomFillSync']['cases'])
+                    self.assertIn('8192', names['randomFillSync']['difference'])
+                    self.assertIn('1|256|384|512', names['createHash']['declaration'])
+
     def test_budget_fixture_is_matrix_registered(self):
         matrix = (ROOT / 'compat' / 'matrix.json').read_text(encoding='utf-8')
-        fixture = (ROOT / 'tests' / 'fixtures' / 'network' / 'm45-url-parse-budget.mjs').read_text(encoding='utf-8')
-        self.assertIn('m45-url-parse-budget', matrix)
+        fixture = (ROOT / 'tests' / 'fixtures' / 'node-path-url' / 'm45-url-parse-budget.mjs').read_text(encoding='utf-8')
+        cases = {case['id']: case['source'] for case in json.loads(matrix)['cases']}
+        for name in ('m45-url-parse-budget', 'm45-proxy-from-env-url-parse'):
+            self.assertEqual(cases[name], f'tests/fixtures/node-path-url/{name}.mjs')
+            self.assertTrue((ROOT / cases[name]).is_file())
         self.assertIn("'ERR_QAPLET_LIMIT'", fixture)
 
 

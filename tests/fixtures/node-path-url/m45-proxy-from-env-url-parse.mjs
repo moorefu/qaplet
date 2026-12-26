@@ -12,6 +12,14 @@ const relative = parse('/path?q=1');
 if (relative.pathname !== '/path' || relative.query !== 'q=1' ||
     relative.path !== '/path?q=1') throw new Error('legacy URL parse relative fields differ');
 
+for (const path of ['/a:b', 'dir/a:b', './a:b', '/a:b/c:d']) {
+  const parsed = parse(path + '?q=1');
+  if (parsed.protocol !== null || parsed.host !== null || parsed.pathname !== path ||
+      parsed.path !== path + '?q=1' || parsed.query !== 'q=1') {
+    throw new Error('relative path colon mistaken for scheme');
+  }
+}
+
 const emptyQuery = parse('http://x?');
 if (emptyQuery.search !== '?' || emptyQuery.query !== '' ||
     emptyQuery.pathname !== '/' || emptyQuery.path !== '/?') {

@@ -8,7 +8,7 @@ const direct = spec === 'axios/unsafe/adapters/fetch.js';
 const ca = readFileSync('issuer.pem', 'utf8');
 
 function errorInfo(e) {
-  return {error: String(e), code: e.code, stack: e.stack, cause: String(e.cause),
+  return {error: String(e), code: e.code, stack: e.stack, cause: String(e.cause), causeCode: e.cause?.code,
     isAxiosError: e.isAxiosError, status: e.response?.status, body: e.response?.data};
 }
 
@@ -67,8 +67,11 @@ async function run() {
         if (test === 'timeout') result.passed = e.code === 'ETIMEDOUT';
         if (test === 'abort') result.passed = e.code === 'ERR_CANCELED' && e.__CANCEL__ === true;
         if (test === 'disconnect') result.passed = e.code === 'ERR_NETWORK' && !e.response;
-        if (test === 'reject') result.passed = !e.response &&
-          /certificate verification failed|ERR_TLS_CERT_ALTNAME_INVALID/i.test(result.error + result.cause);
+        if (test === 'reject') result.passed = !e.response && e.code === 'ERR_NETWORK' &&
+          (runtime === 'node'
+            ? e.cause?.code === 'ERR_TLS_CERT_ALTNAME_INVALID'
+            : e.cause?.code === 'ERR_SOCKET' &&
+              e.cause.message === 'TLS handshake or certificate verification failed');
       }
     } finally {
       clearTimeout(timer);

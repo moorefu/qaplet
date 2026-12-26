@@ -194,8 +194,11 @@
     const hashAt=apply(indexOf,text,['#']),withoutHash=hashAt===-1?text:apply(stringSlice,text,[0,hashAt]);
     const queryAt=apply(indexOf,withoutHash,['?']),withoutQuery=queryAt===-1?withoutHash:apply(stringSlice,withoutHash,[0,queryAt]);
     const hasHash=hashAt!==-1,hasQuery=queryAt!==-1;
-    let parsed,protocolEnd=apply(indexOf,withoutQuery,[':']);
-    try{parsed=new URL(text);}catch{}
+    // Colons in a path segment or authority do not introduce a scheme.
+    const scheme=apply(regexpDescriptors.exec.value,/^[A-Za-z][A-Za-z0-9+.-]*:/,[withoutQuery]);
+    const protocolEnd=scheme ? scheme[0].length-1 : -1;
+    let parsed;
+    if(scheme)try{parsed=new URL(text);}catch{}
     if(parsed && protocolEnd!==-1 && !apply(startsWith,text,[apply(stringSlice,text,[0,protocolEnd+1])+'//']) && parsed.hostname==='')parsed=undefined;
     if(apply(startsWith,text,['//'])){
       if(!slashesDenoteHost){parsed=undefined;}
@@ -204,7 +207,6 @@
     if(parsed){
       const protocol=parsed.protocol,host=parsed.host,search=parsed.search,hash=parsed.hash,pathname=parsed.pathname;
       result.protocol=protocol||null;
-      protocolEnd=apply(indexOf,text,[':']);
       result.slashes=apply(startsWith, text, ['//']) || protocolEnd!==-1 && apply(startsWith,text,[apply(stringSlice,text,[0,protocolEnd+1])+'//']) ? true : null;
       if(apply(startsWith,text,['//']))result.slashes=true;
       const authorityStart=apply(startsWith,text,['//'])?2:(protocolEnd!==-1?protocolEnd+1:-1);
@@ -221,7 +223,6 @@
       if(apply(startsWith,text,['//'])){result.protocol=null;result.href=text;}
       return result;
     }
-    protocolEnd=apply(indexOf,withoutQuery,[':']);
     if(protocolEnd>0){
       result.protocol=apply(stringSlice,text,[0,protocolEnd+1]);
       const opaque=apply(stringSlice,withoutQuery,[protocolEnd+1]),at=apply(indexOf,opaque,['@']);

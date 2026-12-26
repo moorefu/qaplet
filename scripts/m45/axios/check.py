@@ -55,7 +55,8 @@ def trial(out, label, cwd, command, keys):
     # Keep raw stdout intact on disk. The original assessor expects exactly ten rows.
     lines = proc.stdout.splitlines()
     proc.stdout = b"\n".join(lines[:len(diagnose.CASES)])
-    result = diagnose.assess(proc, seen)
+    result = diagnose.assess(proc, http.seen[:-1] + tls.seen, runtime=runtime)
+    result['peer'] = seen
     request = dict(path="/json", method="POST", contentType="application/json",
                    body=json.dumps(DATA, ensure_ascii=False, separators=(",", ":")))
     reply = dict(test="json", status=201, contentType=JSON_TYPE, body={"received": DATA})
@@ -72,7 +73,7 @@ def trial(out, label, cwd, command, keys):
 
 def observable(result):
     # Stacks, native error text and the TLS rejection causes differ by runtime.
-    fields = ("test", "version", "status", "body", "header", "isAxiosError", "code")
+    fields = ("test", "version", "status", "body", "header", "isAxiosError", "code", "verifiedCause")
     records = [{k: row[k] for k in fields if k in row} for row in result["records"]]
     return json.dumps([records, result["json_response"], result["peer"]], sort_keys=True)
 

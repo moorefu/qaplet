@@ -13,4 +13,5 @@ function expectsLimit(input, label) {
 expectsLimit('x'.repeat(limit + 1), 'total');
 expectsLimit('x?' + 'a'.repeat(limit), 'query');
 expectsLimit('x#' + 'a'.repeat(limit), 'fragment');
-expectsLimit('user@' + 'a'.repeat(limit), 'auth');
+expectsLimit('https://' + 'a'.repeat(limit) + '@example.org/', 'auth');
+expectsLimit('\u00e9'.repeat(limit / 2) + 'x', 'UTF-8 length');
