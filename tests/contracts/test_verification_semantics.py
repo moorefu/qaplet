@@ -955,6 +955,14 @@ class VerificationSemanticsContract(unittest.TestCase):
             self.assertEqual(set(jobs[job]["needs"]), {"plan", "producer"})
             self.assertIn("needs.plan.outputs." + output, jobs[job]["strategy"]["matrix"]["include"])
             self.assertFalse(jobs[job]["strategy"]["fail-fast"])
+        # A single download is unpacked directly. Give it the same named root as multiple matches.
+        single, multiple = [s for s in jobs["build"]["steps"] if "out/verification/incoming" in s.get("with", {}).get("path", "")]
+        self.assertIn("outputs.targets)[1] == null", single["if"])
+        self.assertIn("outputs.targets)[1] != null", multiple["if"])
+        self.assertEqual(single["with"]["path"], multiple["with"]["path"] + "/" + single["with"]["name"])
+        self.assertEqual(single["with"]["name"], multiple["with"]["pattern"].replace(
+            "*", "$"+"{{ fromJSON(needs.plan.outputs.targets)[0] }}"))
+        self.assertFalse(multiple["with"]["merge-multiple"])
         pages = jobs["variant-consumers"]["steps"]
         self.assertEqual(sum("qualification_guest.py --page-delta" in step.get("run", "") for step in pages), 1)
         self.assertEqual(sum("verify-page-delta" in step.get("run", "") for step in pages), 1)

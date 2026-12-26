@@ -54,6 +54,11 @@ class M2WakerContract(unittest.TestCase):
             self.assertTrue(all(case["status"] == "pass" for case in cases.values()))
             self.assertEqual(cases["waker.blocked"]["actual"]["timeout_ms"], -1)
             self.assertEqual(cases["waker.blocked"]["actual"]["poll_calls"], 1)
+            coalesced = cases["waker.coalesced"]["actual"]
+            self.assertEqual([coalesced[key] for key in ("accepted", "observed", "poll", "poll_calls",
+                                                        "signal_bytes", "drained_bytes", "extra_poll")],
+                             [1000, 1000, 1, 1, 1, 1, 0])
+            self.assertTrue(coalesced["closed"] and coalesced["joined"])
             self.assertEqual(cases["waker.control-failure"]["actual"]["accepted"], 1)
             self.assertEqual(cases["waker.redundant"]["actual"]["observed"], 0)
             self.assertEqual(cases["waker.redundant"]["actual"]["poll"], 1)

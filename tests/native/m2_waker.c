@@ -188,10 +188,12 @@ static void wakers(void) {
     double elapsed = 0;
     struct rusage before = {0}, after = {0};
     int usage_before = 0, usage_after = 0;
-    if (mode == 1 || mode == 2 || mode == 4) {
+    /* Coalescing orders publication, but TCP may deliver the byte after the sender exits. */
+    int timeout_ms = mode == 3 ? 2000 : -1;
+    if (mode >= 1 && mode <= 4) {
       usage_before = getrusage(RUSAGE_SELF, &before);
       double start = monotonic_ms();
-      polled = wait_fd(w.fd[0], POLLIN, &events, -1);
+      polled = wait_fd(w.fd[0], POLLIN, &events, timeout_ms);
       elapsed = monotonic_ms() - start;
       usage_after = getrusage(RUSAGE_SELF, &after);
     }
@@ -207,10 +209,10 @@ static void wakers(void) {
     snprintf(json, sizeof(json), "{\"empty_check\":%d,\"accepted\":%d,\"observed\":%d,\"poll\":%d,"
         "\"raw_revents\":%d,\"signal_bytes\":%d,\"drained_bytes\":%d,\"extra_poll\":%d,\"joined\":%s,"
         "\"closed\":%s,\"cancel_seen\":%s,\"elapsed_ms\":%.3f,\"gate_deadline_ms\":100,\"poll_calls\":%d,"
-        "\"timeout_ms\":-1,\"helper_stack_bytes\":262144,\"control_errno\":%d,\"usage_measured\":%s,"
+        "\"timeout_ms\":%d,\"helper_stack_bytes\":262144,\"control_errno\":%d,\"usage_measured\":%s,"
         "\"process_cpu_us\":%ld,\"maxrss_raw\":%ld,\"usage_source\":\"getrusage(RUSAGE_SELF); maxrss units are OS-specific\"}",
         empty, w.accepted, observed, polled, wait_events, w.signal_bytes, drained, extra, boolean(!join_result),
-        boolean(released), boolean(w.cancelled), elapsed, polled != -2, w.control_error,
+        boolean(released), boolean(w.cancelled), elapsed, polled != -2, timeout_ms, w.control_error,
         boolean(!usage_before && !usage_after),
         (after.ru_utime.tv_sec - before.ru_utime.tv_sec + after.ru_stime.tv_sec - before.ru_stime.tv_sec) * 1000000L +
         after.ru_utime.tv_usec - before.ru_utime.tv_usec + after.ru_stime.tv_usec - before.ru_stime.tv_usec, after.ru_maxrss);
@@ -218,7 +220,7 @@ static void wakers(void) {
     int ok = !join_result && released && !w.control_error && w.accepted == wanted && observed == wanted;
     if (mode == 1 || mode == 2 || mode == 4) ok &= polled == 1;
     if (mode == 2) ok &= elapsed >= 80;
-    if (mode == 3) ok &= drained == 1 && w.signal_bytes == 1 && extra == 0;
+    if (mode == 3) ok &= polled == 1 && (wait_events & POLLIN) && drained == 1 && w.signal_bytes == 1 && extra == 0;
     if (mode == 4) ok &= w.cancelled;
     result(ids[mode], ok, json);
     pthread_cond_destroy(&w.condition);

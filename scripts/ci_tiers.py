@@ -1267,7 +1267,10 @@ def main():
                 result["job_results"] = None
     write_json(args.report, result)
     print(json.dumps({key: result.get(key) for key in ("status", "tier", "reason")}))
-    return 0 if result.get("status") == "pass" or result.get("profile") == "full" else 1
+    if args.operation == "manifest":
+        profile = "full" if args.page_variant_digest is None else "full-page-variant"
+        return 0 if result.get("profile") == profile and "status" not in result else 1
+    return 0 if result.get("status") == "pass" else 1
 
 
 if __name__ == "__main__":

@@ -66,6 +66,19 @@ class Policy(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     tiers.check_tier_transport(workflow)
 
+    def test_manifest_exit_requires_the_requested_profile_after_validation(self):
+        args = ["ci_tiers.py", "manifest", "--collection-report", "collection.json",
+                "--commit", self.args.commit, "--report", str(self.args.event_json)]
+        for digest in (None, "", "ab" * 32):
+            command = args if digest is None else [*args, "--page-variant-digest", digest]
+            expected = "full" if digest is None else "full-page-variant"
+            with patch.object(sys, "argv", command), patch("ci_full.manifest") as create:
+                for profile in ("full", "full-page-variant"):
+                    create.return_value = dict(profile=profile)
+                    self.assertEqual(tiers.main(), int(profile != expected))
+                create.side_effect = ValueError("missing original")
+                self.assertEqual(tiers.main(), 1)
+
     def test_probe_must_run_only_for_its_actual_scope(self):
         for paths, selected in ((["src/cli.c"], []), (["README.md"], []),
                                 (["apps/svc/probes/job_probe.c"], ["svc-job"]),
