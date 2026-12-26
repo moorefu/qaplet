@@ -284,8 +284,10 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         artifacts.extend(integration_environments(legacy, targets, chosen, risks))
     if intent in {"release_candidate", "publish"}:
         artifacts += ["release_candidate"]
-    if needs_sdk_comparison(legacy, level):
-        artifacts.append("sdk_comparison")
+    if "offline_rebuild" in artifacts or needs_sdk_comparison(legacy, level):
+        artifacts.extend(("reproducibility", "sdk_comparison"))
+        if "compiler_cache" not in artifacts:
+            artifacts.append("compiler_cache")
     pending = []
     if evidence_policy == "integration_gate" or event == "schedule" or (event == "push" and risks):
         pending.append("qualification_gate")

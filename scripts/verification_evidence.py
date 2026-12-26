@@ -470,7 +470,7 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
             source = plan["source"]
             if (source["event"] == "pull_request" and plan.get("qualification_reasons") and not full):
                 raise ValueError("risk requires qualification")
-            if full and (not {"page_variant", "offline_rebuild", "windows_trial"} <= set(plan["artifacts"]) or
+            if full and (not {"page_variant", "offline_rebuild", "windows_trial", "reproducibility", "sdk_comparison"} <= set(plan["artifacts"]) or
                          set(plan["targets"]) != set(policies["qualification_targets"]) or
                          plan["workloads"] != (["release_smoke"] if current == "release" else ["qualification_standard"])):
                 raise ValueError("incomplete qualification matrix or workload")
@@ -588,7 +588,7 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                        "qualification_failure" if reason else "", reason)
         selected_jobs = {"plan": True, "checks": True, "producer": not docs, "consumers": not docs,
                          "variant-consumers": bool(set(plan.get("artifacts", ())) & {"page_variant", "windows_trial"}),
-                         "offline-rebuild": "offline_rebuild" in plan.get("artifacts", ())}
+                         "offline-rebuild": "reproducibility" in plan.get("artifacts", ())}
         for name, selected in selected_jobs.items():
             expected = "success" if selected else "skipped"
             actual = jobs.get(name, {}).get("result")

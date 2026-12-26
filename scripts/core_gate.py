@@ -927,6 +927,10 @@ class Gate:
         child = self.evidence.report(item["child_report"], "offline-integrity")
         for field in ("network", "builds", "cases", "comparisons", "helper_comparisons", "cache_inventory", "recipe_inputs", "recipe_inputs_after", "trace_audits"):
             require(item[field] == child[field], "Offline parent/isolated child conflict: " + field)
+        net = self.isolation(item)
+        self.offline_pair(reference, item, net)
+
+    def isolation(self, item):
         net = item["network"]
         require(net["parent_namespace"] != net["child_namespace"] and all(re.fullmatch(r"net:\[\d+\]", net[key]) for key in ("parent_namespace", "child_namespace")) and
                 net["uid"] > 0 and net["gid"] > 0 and net["interfaces"] == ["lo"] and not net["ipv4_routes"].strip().splitlines()[1:] and
@@ -934,6 +938,9 @@ class Gate:
         namespace = item["namespace_command"]
         self.evidence.command(namespace, 0)
         require("unshare" in namespace["argv"] and "--net" in namespace["argv"] and "setpriv" in namespace["argv"], "Offline report did not execute isolated child")
+        return net
+
+    def offline_pair(self, reference, item, net):
         refusal_names = {"missing-source", "changed-source", "changed-patch", "unlocked-head", "missing-archive", "corrupt-archive", "missing-toolchain-files",
                          "placeholder-digest", "conflicting-provenance", "missing-zig", "missing-helper-source", "missing-helper-loader", "changed-helper-loader", "changed-helper-packer"}
         cases = unique(item["cases"])
@@ -955,7 +962,24 @@ class Gate:
             require(build["status"] == "pass", "Disconnected build failed")
             self.evidence.command(build["command"], 0)
             require(build["command"] == cases["offline.rebuild." + name]["commands"][0], "Rebuild command identity conflict")
-            producer = self.evidence.report(build["report"], "ape-build")
+            if name == "first" and "selected_producer" in item:
+                proof = self.evidence.report(item["selected_producer"], "offline-integrity")
+                child = self.evidence.report(proof["child_report"], "offline-integrity")
+                self.isolation(proof)
+                producer = self.producers["startup"]
+                require(self.evidence.json(build["report"]) == producer and
+                        proof["producer"] == build["report"] == child["producer"] and
+                        proof["network"] == child["network"] and
+                        proof["commands"][-1] == child["commands"][-1] == build["command"] and
+                        proof["trace_audits"] == child["trace_audits"] == [build["trace"]] and
+                        proof["recipe_inputs"] == proof["recipe_inputs_after"] == item["recipe_inputs"] and
+                        proof["ci"] == producer["ci"], "Build A must be the original disconnected producer")
+            else:
+                producer = self.evidence.report(build["report"], "ape-build")
+            if "selected_producer" in item:
+                check_ci_commit(self.producers["startup"], producer)
+                require(all(self.producers["startup"]["ci"][k] == producer["ci"][k]
+                            for k in ("run_id", "run_attempt")), "Offline attempt differs")
             self.toolchain(producer)
             require(producer["build_directory"] == build["build_directory"] and producer["source"] == item["source"] and
                     producer["source"]["sha256"] == self.producers["startup"]["source"]["sha256"] and
@@ -985,6 +1009,8 @@ class Gate:
             require(same(comparison["first"], producers[0]["portable_helpers"][name]) and same(comparison["second"], producers[1]["portable_helpers"][name]), "Helper comparison detached from actual producer")
         traces = unique(item["trace_audits"], "label")
         require(set(traces) == {"rebuild-first", "rebuild-second"} | refusal_names, "Missing actual rebuild/refusal trace")
+        for name, build in builds.items():
+            require(traces["rebuild-" + name] == build["trace"], "Trace detached from its build")
         for label, trace in traces.items():
             text = decode(self.evidence.read(trace["trace"]))
             lines = text.splitlines()
@@ -1012,6 +1038,7 @@ class Gate:
         recipe_scope = validate_recipe_comparison(recipe, previous=previous)
         self.output["offline"] = {"status": "pass", "report_id": item["report_id"], "report": reference,
             "source": item["source"], "toolchain": item["toolchain"], "host": item["host"], "ci": None,
+            "selected_producer": item.get("selected_producer"),
             "cases": item["cases"], "builds": item["builds"], "producer_reports": item["producer_reports"], "network": net, "binary_comparisons": item["comparisons"],
             "helper_comparisons": item["helper_comparisons"], "cache_inventory": inventory, "recipe_comparison": recipe,
             "scope": ("Actual pair rebuilt the current recipe and fixed inputs. " if recipe_scope == "identical" else

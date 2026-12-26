@@ -59,15 +59,8 @@ class ProducerManifest:
             raise ValueError("producer origin or selected inputs differ")
 
         if "sdk_comparison" in plan.get("artifacts", ()):
-            proof = data["sdk_comparison"]
-            raw = (json.dumps(proof, indent=2, sort_keys=True) + "\n").encode()
-            if (proof["status"] != "pass" or proof["commit"] != source["commit"]
-                    or len(proof["builds"]) != 2 or len(set(proof["builds"])) != 2
-                    or proof["builds"][0] != self.files["sdk/build.json"]["sha256"]
-                    or proof["sha256"] != self.files.get("sdk/artifacts/qaplet-sdk.zip", {}).get("sha256")
-                    or self.files.get("sdk-comparison.json") != dict(name="sdk-comparison.json",
-                        sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw))):
-                raise ValueError("Inconsistent SDK comparison")
+            if not {"sdk/build.json", "sdk/artifacts/qaplet-sdk.zip"} <= self.files.keys():
+                raise ValueError("Missing SDK Build A")
 
     def verify_plan(self, plan, *, sdk_repeat=None):
         self.verify_selection(plan)
@@ -85,7 +78,11 @@ class ProducerManifest:
                                     second / "artifacts", origin=ci, supply=self.files)
             except (BuildError, zipfile.BadZipFile) as exc:
                 raise ValueError("Invalid SDK comparison originals") from exc
-            if proof != self.data["sdk_comparison"]:
+            original = parse_evidence_json((root / "sdk-comparison.json").read_bytes())
+            if (proof != original or proof["status"] != "pass" or proof["commit"] != source["commit"]
+                    or len(set(proof["builds"])) != 2
+                    or proof["builds"][0] != self.files["sdk/build.json"]["sha256"]
+                    or proof["sha256"] != self.files["sdk/artifacts/qaplet-sdk.zip"]["sha256"]):
                 raise ValueError("Inconsistent SDK comparison")
 
     def verify_inputs(self, consumed):

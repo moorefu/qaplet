@@ -302,6 +302,14 @@ def compare_sdk(left_manifest, right_manifest, left_root, right_root, *, origin=
     if (left["sdk_recipe"] != right["sdk_recipe"] or left["input_lock"]["sha256"] != right["input_lock"]["sha256"]
             or left["package"] != right["package"]):
         raise ValueError("SDK recipe, input lock or archive bytes differ")
+    # Linker maps and command logs contain absolute build paths. Compare the
+    # delivered SDK, default CLI and ARM loader directly, including their names.
+    def products(build):
+        return {item["file"]: (item["sha256"], item["size_bytes"]) for item in build["distribution"]
+                if item["file"] in ("qaplet-sdk.zip", "qaplet.com", "ape-aarch64.elf")}
+
+    if len(products(left)) != 3 or products(left) != products(right):
+        raise ValueError("SDK distribution bytes differ")
     return dict(status="pass", commit=left["sdk_recipe"]["git_commit"], builds=[first_digest, second_digest],
                 members=len(left["package"]["members"]), sha256=left["package"]["sha256"])
 

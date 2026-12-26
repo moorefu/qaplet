@@ -611,6 +611,8 @@ def check_core(plan, root, jobs):
             and data["status"] == "pass" and len(data["coverage"]) == (5 if native == 4096 else 6)
             and data["offline"]["status"] == "pass" and len(data["offline"]["cases"]) == 16,
             "Missing full Core, page or disconnected rebuild evidence")
+    if "reproducibility" in plan["artifacts"]:
+        require(data["offline"].get("selected_producer"), "Missing disconnected Build A")
     for producer in data["producers"].values():
         ci = producer["ci"]
         require((ci["run_id"], ci["run_attempt"], ci["commit"]) ==

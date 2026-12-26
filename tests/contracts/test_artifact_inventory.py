@@ -122,13 +122,9 @@ class ArtifactInventory(unittest.TestCase):
             (root / "sdk/artifacts").mkdir(parents=True)
             (root / "sdk/artifacts/qaplet-sdk.zip").write_bytes(b"zip")
             (root / "sdk/build.json").write_bytes(b"first")
-            with self.assertRaises(FileNotFoundError):
-                build(plan, root, scan=True)
             commit = plan["source"]["commit"]
             plan["source"].update(run_id="21", attempt="1")
-            proof = dict(commit=commit, status="pass", members=1, sha256=hashlib.sha256(b"zip").hexdigest(),
-                         builds=[hashlib.sha256(value).hexdigest() for value in (b"first", b"second")])
-            (root / "sdk-comparison.json").write_bytes((json.dumps(proof, indent=2, sort_keys=True) + "\n").encode())
+            proof = dict(sha256=hashlib.sha256(b"zip").hexdigest())
             build(plan, root, scan=True)
             supply = ProducerManifest(root / "manifest.json", commit, plan["plan_id"])
             supply.verify_selection(plan)
@@ -140,13 +136,15 @@ class ArtifactInventory(unittest.TestCase):
             for name in ("first", "second"):
                 folder = pair / name
                 (folder / "artifacts").mkdir(parents=True)
-                (folder / "artifacts/qaplet-sdk.zip").write_bytes(b"zip")
+                names = ("qaplet-sdk.zip", "qaplet.com", "ape-aarch64.elf")
+                for product in names:
+                    (folder / "artifacts" / product).write_bytes(b"zip")
                 item = dict(scope="build", status="pass", report_id=name, build_directory=name,
                             sdk_recipe=dict(working_tree_dirty=False, git_commit=commit),
                             input_lock=dict(sha256=plan["source"]["inputs"]),
                             ci=dict(commit=commit, run_id="21", run_attempt="1"),
                             package=dict(members=["file"], sha256=proof["sha256"]),
-                            distribution=[dict(file="qaplet-sdk.zip", sha256=proof["sha256"], size_bytes=3)])
+                            distribution=[dict(file=product, sha256=proof["sha256"], size_bytes=3) for product in names])
                 (folder / "build.json").write_text(json.dumps(item), encoding="utf-8")
             from verification_artifact_inventory import compare_sdk
             with patch("sdk.check_package"):
@@ -156,11 +154,15 @@ class ArtifactInventory(unittest.TestCase):
                 import shutil
                 hosted = root / "hosted"
                 shutil.copytree(first, hosted / "sdk")
-                (hosted / "sdk-comparison.json").write_bytes((json.dumps(proof, indent=2, sort_keys=True) + "\n").encode())
+                (pair / "sdk-comparison.json").write_bytes((json.dumps(proof, indent=2, sort_keys=True) + "\n").encode())
                 build(plan, hosted, scan=True)
                 supply = ProducerManifest(hosted / "manifest.json", commit, plan["plan_id"])
                 supply.verify_plan(plan)
-                for key in ("sdk-comparison.json", "sdk/artifacts/qaplet-sdk.zip"):
+                (pair / "sdk-comparison.json").write_text("{}")
+                with self.assertRaisesRegex(ValueError, "Inconsistent SDK comparison"):
+                    supply.verify_plan(plan)
+                (pair / "sdk-comparison.json").write_text(json.dumps(proof))
+                for key in ("sdk/build.json", "sdk/artifacts/qaplet-sdk.zip"):
                     original = supply.files.pop(key)
                     with self.assertRaises(ValueError):
                         supply.verify_plan(plan)
