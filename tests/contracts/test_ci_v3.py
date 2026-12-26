@@ -50,8 +50,8 @@ class Policy(unittest.TestCase):
                 trigger = workflow["on"]["pull_request"]
                 self.assertTrue({"opened", "synchronize", "reopened", "ready_for_review"} <= set(trigger["types"]))
                 self.assertNotIn("paths", trigger)
-                gate = workflow["jobs"]["core-evidence-gate"]
-                self.assertEqual(set(gate["needs"]), set(workflow["jobs"]) - {"core-evidence-gate"})
+                gate = workflow["jobs"]["build"]
+                self.assertEqual(set(gate["needs"]), set(workflow["jobs"]) - {"build"})
                 self.assertIn("github.event_name == 'pull_request' && 'build'", gate["name"])
                 self.assertIn("always()", gate["if"])
                 self.assertTrue(any("verification_evidence.py gate --workflow" in step.get("run", "")

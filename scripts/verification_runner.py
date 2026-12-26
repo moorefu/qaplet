@@ -182,7 +182,11 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
         elif script == "scripts/sdk.py" or contract_id in {"process.child_lifecycle", "host.stdio_borrowing"}:
             command += ["--output-dir", str(output_dir)]
 
-    required = list(dict.fromkeys(p for p in (build_report, artifact, artifact_dir, loader_dir, *extra, manifest_path) if p))
+    if loader_dir:
+        extra.append(loader_dir / "helpers.json")
+        if expected_os != "Windows":
+            extra.append(loader_dir / ("ape-" + expected_arch + (".macho" if expected_os == "Darwin" else ".elf")))
+    required = list(dict.fromkeys(p for p in (build_report, artifact, artifact_dir, *extra, manifest_path) if p))
     lineage = context.get("lineage", {})
     inputs = [item for path in required
               if (item := lineage.get("manifest_file") if path == manifest_path else _file_identity(path))]
@@ -287,6 +291,23 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
     return status, reason, tuple(command), metadata["input_digest"], lineage, cases
 
 
+def arm_facts(raw):
+    host = raw["host"]
+    artifacts = {a["name"]: a["sha256"] for a in raw["artifacts"]}
+    facts = [case["actual"]["facts"] for case in raw["cases"] if case["case_id"].endswith(".facts")]
+    if ((host["os"], host["cpu"], host["execution_arch"], host["execution_mode"]) != ("Linux", "aarch64", "aarch64", "native")
+            or raw["qemu"] != {"status": "not_applicable"} or type(host["page_size"]) is not int
+            or host["page_size"] not in (4096, 65536) or raw["status"] != "pass"
+            or (raw["loader"]["os"], raw["loader"]["arch"]) != ("Linux", "aarch64")
+            or len(facts) != 2 or {fact["probe"] for fact in facts} != set(artifacts)
+            or any((fact["arch"], fact["page_size"]) != ("aarch64", host["page_size"]) for fact in facts)
+            or len(raw["artifacts"]) != 2 or set(artifacts) != {"hello", "quickjs-eval"}
+            or any(a["sha256"] != a["sha256_after"] for a in [*raw["artifacts"], raw["loader"]])):
+        raise ValueError("Invalid native ARM64 startup measurement")
+    return dict(execution_mode="native", page_size=host["page_size"], artifacts=artifacts,
+                loader_sha256=raw["loader"]["sha256"])
+
+
 def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_dir: Path,
         source_commit: str = "", producer_manifest: str = "", dry_run: bool = False,
         execute: bool = False, context: Mapping[str, Any] | None = None,
@@ -345,6 +366,8 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
             host.update({"expected_os": expected_os, "expected_arch": expected_arch})
         except ValueError:
             pass
+        if target == "linux-arm64" and contract_id == "runtime.startup" and status == "pass":
+            host.update(arm_facts(parse_evidence_json((results_dir / lineage["raw_report"]["path"]).read_bytes())))
         receipt = EvidenceReceipt(contract_id=contract_id, delivery_intent=intent, target=target,
                                   source_commit=source_commit or str(plan.get("source", {}).get("commit", "")),
                                   producer_manifest=producer_manifest, executor=contract.executor,

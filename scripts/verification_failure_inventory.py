@@ -41,8 +41,6 @@ ACTIONS = {
 
 
 def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_root: Path) -> dict[str, Any]:
-    from verification_catalog import load_policies
-    hosted_ids = [*load_policies()["hosted_contracts"], "sdk.cli_consumer"]
     records = []
     for index, failure in enumerate(gate.get("failures", []), start=1):
         contract_id = str(failure.get("contract_id", ""))
@@ -64,13 +62,12 @@ def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_r
         root_cause = failure.get("reason") or classification
         actual_receipt = str(raw_path) if raw else None
         expected_receipt = str(raw_path)
-        hosted = target == "linux-x64" and contract_id in hosted_ids
-        artifact_input = ("linux-core-" if hosted else f"verification-results-{target}-") + source_commit + ("-" + plan["source"]["attempt"] if "attempt" in plan["source"] else "")
+        artifact_input = f"verification-results-{target}-" + source_commit + ("-" + plan["source"]["attempt"] if "attempt" in plan["source"] else "")
         record_id = f"failure-{index:02d}-{target}-{contract_id.replace('.', '-') }"
         records.append({
             "failure_id": record_id,
             "workflow": "ci.yml",
-            "job": "core-evidence-gate",
+            "job": "build",
             "step": "Evaluate semantic evidence gate",
             "command": command,
             "contract_id": contract_id,

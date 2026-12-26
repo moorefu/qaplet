@@ -486,18 +486,34 @@ def run(args, supply):
     return int(raw["status"] != "pass")
 
 
-def transport_paths(plan, supply):
-    """Ship canonical-only inputs just to Linux under the same producer inventory."""
+def canonical_paths(plan):
+    if "evidence_bundle" in plan["artifacts"]:
+        return []
     names = {recipe(CLIENTS[cid]).scope for cid, targets in client_targets(plan).items()
              if targets == {"linux-x64"}}
-    names.update(name for name in ("oracle", "npm", "typescript", "npm-acquisition.json")
-                 if (supply / name).exists())
-    # A single directory upload loses its enclosing directory in Actions.
-    if len(names) == 1:
-        names.clear()
-    paths = [(supply / name).as_posix() for name in sorted(names)]
+    names.update(client_inputs(plan) & {"oracle", "npm", "typescript"})
+    if "npm" in names:
+        names.add("npm-acquisition.json")
+    # A single directory upload loses its enclosing directory.
+    return sorted(names) if len(names) > 1 else []
+
+
+def transport_paths(plan, supply):
+    """Keep a single producer inventory while transporting host-specific inputs separately."""
+    full = "evidence_bundle" in plan["artifacts"]
+    canonical = [(supply / name).as_posix() for name in canonical_paths(plan)]
+    darwin = []
+    targets = [t for t in plan["targets"] if t.startswith("darwin-")]
+    if targets:
+        # Include the Zig acquisition and its logs so Actions preserves the loaders/ directory.
+        darwin = [(supply / name).as_posix() for name in ("loaders/*.macho", "loader-evidence", "loaders-acquisition.json")]
+        if full and "oracle" in client_inputs(plan):
+            signed = read_json(ORACLE_LOCK)["targets"]
+            darwin.extend((supply / "oracle/cache" / signed[t]["archive"]).as_posix() for t in targets)
+    exclude = ["!" + path for path in darwin]
     shared = [supply.as_posix() + "/", "!" + (supply / "verification-cache.tar.zst").as_posix()]
-    return {"canonical": paths, "shared": [*shared, *("!" + path for path in paths)]}
+    return {"canonical": canonical, "darwin": darwin, "exclude_darwin": exclude,
+            "shared": [*shared, *("!" + path for path in canonical), *exclude]}
 
 
 def main():

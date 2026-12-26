@@ -8,8 +8,8 @@ The decision concerns verification scope and grants no release authorization.
 
 [ADR 0003](0003-m0-ci-qemu-validation.md) and [ADR 0004](0004-v15-platform-baseline.md)
 require us to measure native Linux ARM64 pages and boot a locked system kernel
-for a missing page configuration. Today a 4 KiB native host triggers separate
-Core, SDK and OS probe boots for 64 KiB. Nine more boots run the independent
+for a missing page configuration. Historically a 4 KiB native host triggered separate
+Core, SDK and OS probe boots for 64 KiB. Nine more boots ran the independent
 qualification workloads. An additional page configuration duplicates most
 of the ordinary platform work.
 
@@ -33,9 +33,28 @@ Keep the full guest implementation available for explicit deep regression
 and every unresolved historical or release obligation. Do not concatenate
 short runs or migrate a host-specific assertion to a different OS.
 
-The native ARM64 startup receipt decides the missing page. A measured native
-64 KiB machine still needs a 4 KiB supplement. Unknown measurements block.
-There is no emulated replacement for a missing native platform.
+### Scheduling
+
+Use a fixed parallel 64 KiB consumer by default. Start native and environment
+matrices directly from the same producer. Keep one native ARM64 startup at
+the front of its row. Record the OS, CPU, loader, both artifact hashes and
+measured page size in that receipt. Compare the host measurement with both
+programs. No second startup or matrix job output supplies these facts.
+
+The Ubuntu 22.04 x64 QEMU runner boots an ARM64 system. The isolated Windows
+row has its own clean runner. Keeping these two rows together in a separate
+parallel matrix isolates their system setup, downloads and output paths from
+native product execution. Running QEMU on the native ARM64 worker would
+require a different locked tool and serialize the boot. Generating a second
+matrix from native results would wait for the slowest host or require a
+separate ARM64 job. Parallel execution avoids both dependencies.
+
+The gate and release reader require a native ARM64 receipt and exactly the
+measured pair {4096, 65536}. Unknown or repeated sizes block. If the native
+runner changes to 64 KiB, run its deep probe and dispatch a fresh complete
+run with `page_size=4096`. Never combine attempts. The PR check still needs
+the complementary selection on its own merge tree. Change the default if the
+runner fleet changes. Emulation cannot replace a missing native platform.
 
 ## Regressions to preserve
 
@@ -128,8 +147,7 @@ with their original output and the 4 KiB kernel's startup and I/O evidence.
 Both page sizes use the producer's portable ARM loader in the guest.
 The explicit legacy path remains available for historical deep regression.
 
-Each selected page run uses the native startup measurement to select only
-the other kernel. The shared Guest Base has its own locked, reproducible
+Each selected page run must prove the other kernel. The shared Guest Base has its own locked, reproducible
 archive and kernel identities. The dynamic overlay carries the supervisor,
 current executable bytes and commands. No compiled product or prior result
 belongs in the base. Retain raw serial, journal, initramfs and the independent

@@ -237,7 +237,7 @@ def replay_transport(evidence, item, selected):
 def replay_page_delta(paths, report, plan, manifest):
     """Read the transported originals again, independently of the worker and its checkout."""
     from core_gate import Evidence, same, unique
-    from qualification_guest import PAGE_PROBES, delta_commands
+    from qualification_guest import page_images, page_reports, delta_commands
 
     source = plan["source"]
     original = Path(report["guest_report"]["path"]).parent
@@ -259,10 +259,10 @@ def replay_page_delta(paths, report, plan, manifest):
             and selected["scripts"] == {name: identity(ROOT / "scripts" / name)["sha256"] for name in
                 ("qualification_guest.py", "arm64_guest.py", "verification_qualification.py")}, "Wrong 64 KiB page origin")
     files = unique(item["files"], "guest_path")
-    expected = {"sdk/artifacts/" + name for name in ("ape-aarch64.elf", "qaplet.com", "qaplet-host.com")}
-    expected.update({"core/artifacts/hello.com", "core/artifacts/quickjs-eval.com", "io/artifacts/native-io.com",
-                     "pages64k/artifacts/pages64k.com", "cli/artifacts/sdk-guest-cli.com"})
-    expected.update(f"m2-probes/{name}/artifacts/m2-{name}.com" for name in PAGE_PROBES)
+    reports = page_reports(65536)
+    require(selected["producers"].keys() == reports.keys(), "Incomplete page producers")
+    manifest.verify_inputs([dict(selected["producers"][key], path=name) for key, name in reports.items()])
+    expected = page_images(65536)
     manifest.verify_inputs([dict(files["/payload/" + Path(name).name], path=name) for name in expected])
     require(len(files) == len(expected) + 2 and same(files["/payload/m2-guest-capture.sh"],
             identity(ROOT / "tests/fixtures/sdk/m2-guest-capture.sh")) and same(files["/payload/busybox"],
@@ -328,11 +328,12 @@ def check_windows_offline(plan, root, jobs):
     import ci_network
 
     producer = jobs["producer"]["outputs"]
-    offline = jobs["windows-offline-trial"]
+    offline = jobs["variant-consumers"]
     require("windows_trial" in plan["artifacts"] and "win-x64" in plan["targets"]
             and offline["result"] == "success", "Missing Windows offline execution")
-    path = root / "windows/offline.json"
-    require(identity(path)["sha256"] == offline["outputs"]["digest"], "Windows offline digest differs")
+    path = root / "isolated/offline.json"
+    require(identity(path)["sha256"] == read_json(path.parent / "variant.json")["report_sha256"],
+            "Windows offline digest differs")
     supplied = ci_network.check_offline_supply(producer["offline"])
     require(supplied["profile"] == ("combined" if "evidence_bundle" in plan["artifacts"] else "network"),
             "Windows offline profile differs")
@@ -604,7 +605,8 @@ def check_core(plan, root, jobs):
     data["sdk_archive"] = sdk_archive(plan["source"], read_json(root / "provider-catalog.json")["artifacts"])
     if jobs is not None:
         require(str(data["sdk_archive"]["id"]) == jobs["producer"]["outputs"]["sdk_id"], "Wrong SDK upload")
-        require(digest == jobs["page-gaps"]["outputs"].get("digest", ""), "Core page digest differs")
+        require(digest == (read_json(root / "pages/variant.json")["report_sha256"]
+                           if plan["page_size"] == 65536 else ""), "Core page digest differs")
     require(native in (4096, 65536) and (bool(digest) if native == 4096 else digest == "")
             and data["status"] == "pass" and len(data["coverage"]) == (5 if native == 4096 else 6)
             and data["offline"]["status"] == "pass" and len(data["offline"]["cases"]) == 16,

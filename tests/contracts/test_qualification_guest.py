@@ -144,26 +144,67 @@ class GuestContracts(unittest.TestCase):
         plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="integration",
                                         commit=SOURCE, run_context={"GITHUB_RUN_ID": "101", "GITHUB_RUN_ATTEMPT": "3"}))
         plan["artifacts"] = ["portable_supply", "page_variant"]
+        plan["page_size"] = 65536
+        page = self.root / "page"
+        for name in (*guest.page_images(65536), *guest.page_reports(65536).values(),
+                     *("pages64k/evidence/" + "a" * 36 + "/pages64k-native-wrong-environment." + stream + ".log"
+                       for stream in ("stdout", "stderr"))):
+            original(page / name, name)
         self.assertIn("linux-arm64", plan["targets"])
         selected = self.stage / "plan.json"
         write_json(selected, plan)
-        build(plan, self.supply, scan=True)
-        digest = identity(self.supply / "manifest.json")["sha256"]
+        build(plan, page, scan=True)
+        digest = identity(page / "manifest.json")["sha256"]
 
         def rebuild(argv, **unused):
             write_json(argv[-1], plan)
 
         environment = dict(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_EVENT_PATH="event.json", GITHUB_REF="main")
         with patch.dict(guest.os.environ, environment), patch.object(guest.subprocess, "run", side_effect=rebuild):
-            _, manifest = guest.hosted_delta(self.supply, selected, digest)
+            _, manifest = guest.hosted_delta(page, selected, digest)
             self.assertEqual(manifest.file_sha, digest)
             with self.assertRaisesRegex(ValueError, "portable supply manifest"):
-                guest.hosted_delta(self.supply, selected, "ef" * 32)
+                guest.hosted_delta(page, selected, "ef" * 32)
             for change in (dict(workloads=[]), dict(source=dict(plan["source"], attempt="4")),
                            dict(execution_mode="assemble"), dict(artifacts=["guest_payload"])):
                 write_json(selected, dict(plan, **change))
                 with self.assertRaisesRegex(ValueError, "page variant event plan"):
-                    guest.hosted_delta(self.supply, selected, digest)
+                    guest.hosted_delta(page, selected, digest)
+
+            write_json(selected, plan)
+            with self.assertRaisesRegex(ValueError, "page variant event plan"):
+                guest.hosted_delta(page, selected, digest, 4096)
+            (page / "sdk/artifacts/qaplet.com").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "input differs"):
+                guest.hosted_delta(page, selected, digest)
+            (page / "sdk/artifacts/qaplet-sdk.zip").write_bytes(b"unexpected")
+            with self.assertRaisesRegex(ValueError, "unexpected files"):
+                guest.hosted_delta(page, selected, digest)
+
+    def test_4k_selection_uses_only_startup_io_and_portable_loader(self):
+        from verification_plan import build_semantic_plan
+        from verification_producer import build
+        from verification_lineage import ProducerManifest
+
+        plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="integration", commit=SOURCE))
+        plan.update(artifacts=["portable_supply", "page_variant"], page_size=4096)
+        names = guest.page_files(4096, None)
+        for name in names - {"manifest.json"}:
+            original(self.supply / name, name)
+        original(self.supply / "npm/extra.tgz", "extra")
+        build(plan, self.supply, scan=True)
+        digest = identity(self.supply / "manifest.json")["sha256"]
+        for size, sha in ((65536, digest), (4096, "ab" * 32)):
+            with self.assertRaises(ValueError):
+                guest.stage_page_supply(self.supply, self.output, plan, size, sha)
+        guest.stage_page_supply(self.supply, self.output, plan, 4096, digest)
+        self.assertEqual(identity(self.output / "manifest.json")["sha256"], digest)
+        manifest = ProducerManifest(self.output / "manifest.json", SOURCE, plan["plan_id"])
+        self.assertEqual(len(names), 12)
+        self.assertFalse(any(name.startswith(("sdk/", "npm/", "oracle/", "pages64k/")) for name in names))
+        (self.output / "loaders/ape-aarch64.elf").unlink()
+        with self.assertRaisesRegex(ValueError, "missing"):
+            guest.verify_page_supply(self.output, 4096, manifest)
 
     def test_offline_guest_commands_and_selections(self):
         actual, cases = self.execute()

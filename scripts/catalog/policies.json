@@ -15,9 +15,9 @@
   "native_contracts": ["host.native_io", "host.terminal_io"],
   "qualification_readbacks": {
     "qualification.offline_rebuild": {"target": "linux-x64", "jobs": ["offline-rebuild"], "reader": "check_core"},
-    "qualification.page_coverage": {"target": "linux-arm64", "jobs": ["arm-startup", "page-gaps"], "reader": "check_pages"},
+    "qualification.page_coverage": {"target": "linux-arm64", "jobs": ["consumers", "variant-consumers"], "reader": "check_pages"},
     "qualification.linux_fixtures": {"target": "linux-x64", "jobs": ["consumers"], "reader": "check_fixtures"},
-    "qualification.windows_trial": {"target": "win-x64", "jobs": ["windows-offline-trial", "consumers", "linux-core"], "reader": "check_windows"}
+    "qualification.windows_trial": {"target": "win-x64", "jobs": ["consumers", "variant-consumers"], "reader": "check_windows"}
   },
   "not_implemented_contracts": [],
   "release_required_contracts": [],

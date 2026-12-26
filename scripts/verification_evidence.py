@@ -135,6 +135,14 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             status, _, cases = report_status(raw, 0, contract.id, full_native="evidence_bundle" in plan["artifacts"])
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"
+            if contract.id == "runtime.startup" and target == "linux-arm64" and plan["source"].get("run_id"):
+                from verification_runner import arm_facts
+                facts = arm_facts(raw)
+                if (any(receipt["host"].get(k) != v for k, v in facts.items())
+                        or inputs["loaders/ape-aarch64.elf"] != facts["loader_sha256"]
+                        or any(manifest.files["core/artifacts/" + name + ".com"]["sha256"] != sha
+                               for name, sha in facts["artifacts"].items())):
+                    return "ARM64 startup observations differ from receipt or producer"
             if contract.id == "planner.plan_generation" and plan["source"].get("run_id") and raw != matrix(plan):
                 return "executed matrix differs from selection"
             if contract.id in ("runtime.lifecycle", "runtime.mixed") and "evidence_bundle" in plan.get("artifacts", ()):
@@ -318,15 +326,55 @@ def _read_guest_4k(paths, guest, supplied):
             "4 KiB I/O mismatch")
 
 
+def check_negatives(root):
+    folder = root / "hosted/negative"
+    negative = parse_evidence_json((folder / "summary.json").read_bytes())
+    expected = {"missing": "blocked", "raw-failure": "fail", "not-selected": "not_selected"}
+    if (negative["all_negative_checks_pass"] is not True or len(negative["cases"]) != len(expected)
+            or {item["case"]: item["status"] for item in negative["cases"]} != expected
+            or any(item["passed"] is not True or item["expected_status"] != item["status"]
+                   for item in negative["cases"])):
+        raise ValueError("hosted negative replay differs")
+    for case, status in expected.items():
+        receipt, = (folder / case).glob("linux-x64-*.json")
+        if parse_evidence_json(receipt.read_bytes())["status"] != status:
+            raise ValueError("Negative receipt differs from summary")
+
+
+def variant_receipt(plan, cid, root, producer_digest):
+    from input_lock import exact_hash
+    exact_hash(producer_digest)
+    row, = (item for item in matrix(plan)["variants"] if item["contracts"] == [cid])
+    size = row.get("page_size")
+    name = "offline.json" if size is None else "readback.json" if size == 65536 else "guest.json"
+    raw = (root / name).read_bytes()
+    doc = parse_evidence_json(raw)
+    if doc["status"] != "pass":
+        raise ValueError("Nonpassing variant report")
+    return dict(row, contract_id=cid, source=plan["source"], plan_id=plan["plan_id"], workload_id=plan["workloads"][0],
+                input_digest=producer_digest if size else doc["consumed_artifact_digest"],
+                producer_manifest=producer_digest, report_sha256=hashlib.sha256(raw).hexdigest(), status="pass")
+
+
+def check_variants(plan, root, producer_digest):
+    from ci_full import require
+    rows = matrix(plan)["variants"]
+    expected = {}
+    for row in rows:
+        folder = root / ("pages" if "page_size" in row else "isolated")
+        expected[folder / "variant.json"] = variant_receipt(plan, row["contracts"][0], folder, producer_digest)
+    found = {path for folder in ("pages", "isolated") for path in (root / folder).rglob("variant.json")}
+    require(found == set(expected) and len(found) == len(rows), "Missing, unexpected or duplicate variant receipt")
+    for path, receipt in expected.items():
+        require(parse_evidence_json(path.read_bytes()) == receipt, "Wrong environment, workload or execution identity")
+
+
 def _check_page_variant(plan, root, jobs):
     from ci_full import require
-    for job in ("arm-startup", "page-gaps"):
-        require(jobs[job]["result"] == "success", f"Missing {job}")
+    require(jobs["variant-consumers"]["result"] == "success", "Missing variant consumers")
     manifest = ProducerManifest(root / "hosted/manifest.json", plan["source"]["commit"], plan["plan_id"])
     require(manifest.file_sha == jobs["producer"]["outputs"]["manifest"], "Wrong ARM64 producer")
-    matrix = json.loads(jobs["arm-startup"]["outputs"]["matrix"])
-    digest = jobs["page-gaps"]["outputs"].get("digest", "")
-    require(matrix == {"include": [{"page_size": 65536 if digest else 4096}]}, "Missing complementary page size")
+    digest = parse_evidence_json((root / "pages/variant.json").read_bytes())["report_sha256"] if plan["page_size"] == 65536 else ""
     replay_pages(plan, root, manifest, digest)
 
 
@@ -338,6 +386,8 @@ def replay_pages(plan, root, manifest, digest):
     host = parse_evidence_json((root / "results/linux-arm64/_executions/runtime_startup.json").read_bytes())["host"]
     require((host["os"], host["execution_arch"], host["execution_mode"]) == ("Linux", "aarch64", "native"),
             "Wrong ARM64 measurement")
+    require(type(host["page_size"]) is int and {plan.get("page_size"), host["page_size"]} == {4096, 65536},
+            "Missing complementary page size")
     if host["page_size"] == 65536:
         require(digest == "", "Unexpected emulated 64 KiB result")
         return _read_native_64k(plan, root, manifest)
@@ -380,7 +430,7 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                                  classification_reason=reason))
 
     full = "evidence_bundle" in plan.get("artifacts", ())
-    if full and jobs is None and plan.get("partition") != "linux-core":
+    if full and jobs is None:
         record("qualification", "workflow", "not_run", "qualification", True, "qualification_failure",
                "missing independent qualification jobs and originals")
     producer = None
@@ -401,6 +451,8 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                 if producer is None:
                     raise ValueError("missing or invalid producer manifest")
                 producer.verify_plan(plan)
+                check_variants(plan, results_dir.parent, producer.file_sha)
+                check_negatives(results_dir.parent)
                 if producer.file_sha != jobs["producer"]["outputs"]["manifest"]:
                     raise ValueError("producer origin or selected inputs differ")
     except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
@@ -482,7 +534,7 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                 kind = "workflow_orchestration_failure"
             record(cid, target, status, scope, required, kind, reason or "receipt did not pass")
 
-    if not full and plan.get("partition") != "linux-core":
+    if not full:
         for artifact, cid, target in (("page_variant", "pagesize.compatibility", "linux-arm64"),
                                        ("windows_trial", "qualification.windows_trial", "win-x64")):
             if artifact not in plan.get("artifacts", ()):
@@ -491,8 +543,6 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                 if jobs is None:
                     raise ValueError("Missing environment jobs")
                 if artifact == "windows_trial":
-                    if jobs["windows-offline-trial"]["result"] != "success":
-                        raise ValueError("Windows offline trial did not pass")
                     from verification_qualification import check_windows_offline
                     check_windows_offline(plan, results_dir.parent, jobs)
                 else:
@@ -507,8 +557,11 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
             for cid, target, reason in readback(plan, results_dir.parent, jobs):
                 record(cid, target, "fail" if reason else "pass", "qualification", True,
                        "qualification_failure" if reason else "", reason)
-        for name in ("plan", "contracts", "producer", "consumers", "linux-core"):
-            expected = "skipped" if docs and name not in ("plan", "contracts") else "success"
+        selected_jobs = {"plan": True, "checks": True, "producer": not docs, "consumers": not docs,
+                         "variant-consumers": bool(set(plan.get("artifacts", ())) & {"page_variant", "windows_trial"}),
+                         "offline-rebuild": "offline_rebuild" in plan.get("artifacts", ())}
+        for name, selected in selected_jobs.items():
+            expected = "success" if selected else "skipped"
             actual = jobs.get(name, {}).get("result")
             if actual != expected:
                 # A hosted runner can be abandoned before allocation. Keep this
@@ -544,7 +597,8 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("gate", "read-legacy"))
+    parser.add_argument("operation", choices=("gate", "read-legacy", "variant"))
+    parser.add_argument("--variant-contract")
     parser.add_argument("--plan", type=Path)
     parser.add_argument("--results", type=Path)
     parser.add_argument("--producer-manifest", type=Path)
@@ -552,7 +606,12 @@ def main() -> int:
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     try:
-        if args.operation == "gate":
+        if args.operation == "variant":
+            plan = parse_evidence_json(args.plan.read_bytes())
+            result = variant_receipt(plan, args.variant_contract, args.report.parent, os.environ["PRODUCER_MANIFEST"])
+            if args.report.exists():
+                raise ValueError("Variant receipt already exists")
+        elif args.operation == "gate":
             if not args.plan or not args.results:
                 raise ValueError("gate requires --plan and --results")
             plan = parse_evidence_json(args.plan.read_bytes())

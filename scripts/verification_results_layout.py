@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Normalize merged Actions artifacts into the gate's explicit results root."""
+"""Validate separate Actions artifacts into the gate's explicit results root."""
 
 from __future__ import annotations
 
@@ -10,24 +10,22 @@ import shutil
 from pathlib import Path
 
 
-TARGET_NAMES = {"linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win-x64"}
-
-
 def normalize(root: Path, results: Path) -> dict[str, object]:
+    from workflow_support import parse_evidence_json
+    plan = parse_evidence_json((root / "plan.json").read_bytes())
+    source = plan["source"]
+    expected = {f"verification-results-{target}-{source['commit']}-{source['attempt']}": target
+                for target in plan["targets"]}
     results.mkdir(parents=True, exist_ok=True)
-    copied: list[str] = []
-    for source_root in (root, root / "arm", root / "hosted" / "results"):
-        for target in sorted(TARGET_NAMES):
-            source = source_root / target
-            if not source.is_dir():
-                continue
-            destination = results / target
-            for path in source.rglob("*"):
-                if path.is_file() and (destination / path.relative_to(source)).exists():
-                    raise ValueError("duplicate evidence path: " + str(path.relative_to(source)))
-            shutil.copytree(source, destination, dirs_exist_ok=True)
-            if target not in copied:
-                copied.append(target)
+    copied = []
+    for archive in sorted((root / "incoming").iterdir()):
+        target = expected.get(archive.name)
+        if not target or not archive.is_dir() or list(archive.iterdir()) != [archive / target]:
+            raise ValueError("Unexpected matrix artifact or target: " + archive.name)
+        if (results / target).exists() or target in copied:
+            raise ValueError("duplicate evidence path: " + target)
+        shutil.move(str(archive / target), str(results / target))
+        copied.append(target)
     report = {"schema_version": 1, "root": str(root), "results": str(results), "targets": copied,
               "status": "pass" if copied else "fail"}
     (root / "results-layout.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")

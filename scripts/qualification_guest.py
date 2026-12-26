@@ -185,7 +185,91 @@ def delta_commands():
     return commands
 
 
-def hosted_delta(supply, plan_path, expected):
+def page_images(page_size):
+    images = {"core/artifacts/hello.com", "core/artifacts/quickjs-eval.com", "io/artifacts/native-io.com"}
+    if page_size == 4096:
+        return images | {"loaders/ape-aarch64.elf"}
+    require(page_size == 65536, "Unsupported page size")
+    return images | {"sdk/artifacts/" + name for name in ("ape-aarch64.elf", "qaplet.com", "qaplet-host.com")} | {
+        "pages64k/artifacts/pages64k.com", "cli/artifacts/sdk-guest-cli.com",
+        *(f"m2-probes/{name}/artifacts/m2-{name}.com" for name in PAGE_PROBES)}
+
+
+def page_reports(page_size):
+    groups = ["core", "io"]
+    if page_size == 65536:
+        groups.extend(("sdk", "pages64k", "cli", *("m2-probes/" + key for key in PAGE_PROBES)))
+    return {name: name + ("/build.json" if name == "sdk" else "/build-info.json") for name in groups}
+
+
+def page_files(page_size, manifest):
+    paths = page_images(page_size) | set(page_reports(page_size).values()) | {"manifest.json"}
+    if page_size == 4096:
+        return paths | {"loaders/helpers.json", *(f"core/artifacts/{name}.{suffix}" for name in
+                        ("hello", "quickjs-eval") for suffix in ("com.dbg", "aarch64.elf"))}
+    logs = {name for name in manifest.files if re.fullmatch(
+        r"pages64k/evidence/[0-9a-f-]{36}/pages64k-native-wrong-environment\.std(out|err)\.log", name)}
+    require(len(logs) == 2, "Missing or ambiguous native refusal logs")
+    return paths | logs
+
+
+def page_evidence(supply, plan):
+    from core_gate import Evidence
+    original = PurePosixPath(read_json(supply / "pages64k/build-info.json")["artifacts"][0]["path"])
+    base = "out/m3-ci/supply" if "evidence_bundle" in plan["artifacts"] else "out/verification/portable_supply"
+    require(original.is_absolute() and ".." not in original.parts and
+            original.parts[-6:] == PurePosixPath(base, "pages64k/artifacts/pages64k.com").parts,
+            "Unexpected original page probe location")
+    return Evidence(dict(path_mappings=[dict(source=str(original.parents[2]), root=str(supply))]), supply)
+
+
+def audit_probe(evidence, row):
+    from m2_guest_cli_matrix import verify_artifact
+
+    artifact, = row["artifacts"]
+    verify_artifact(evidence, artifact)
+    negative = row["negative_cases"][0]["command"] if row["report_kind"] == "pages64k-build" else None
+    for command in row["commands"]:
+        evidence.command(command, 1 if command == negative else 0)
+
+
+def verify_page_supply(supply, page_size, manifest):
+    expected = page_files(page_size, manifest)
+    actual = {path.relative_to(supply).as_posix() for path in supply.rglob("*") if path.is_file()}
+    require(actual == expected, "Page supply has missing or unexpected files")
+    manifest.verify_inputs([dict(identity(supply / name), path=name) for name in expected])
+
+
+def stage_page_supply(supply, output, plan, page_size, expected):
+    """Check full producer originals before copying only the boot and replay inputs."""
+    import sdk_guest
+    from foundation import ROOT
+    from verification_lineage import ProducerManifest
+
+    supply, output = supply.resolve(), output.resolve()
+    require(not output.is_relative_to(supply) and plan["page_size"] == page_size
+            and "page_variant" in plan["artifacts"], "Wrong page selection or output")
+    manifest = ProducerManifest(supply / "manifest.json", plan["source"]["commit"], plan["plan_id"])
+    require(manifest.file_sha == expected, "Wrong portable supply manifest")
+    manifest.verify_plan(plan, sdk_repeat=ROOT / "out/sdk-repeat")
+    if page_size == 65536:
+        evidence = page_evidence(supply, plan)
+        sdk_guest.producer(evidence, identity(supply / "sdk/build.json"), supply / "sdk/artifacts", {},
+                           expected_commit=plan["source"]["commit"])
+        for key, path in page_reports(page_size).items():
+            if key not in ("sdk", "core", "io"):
+                audit_probe(evidence, evidence.json(identity(supply / path)))
+        manifest.verify_inputs([dict(row, path=Path(row["resolved_path"]).relative_to(supply).as_posix())
+                                for row in evidence.index.values()])
+    output.mkdir(parents=True)
+    for name in page_files(page_size, manifest):
+        target = output / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(supply / name, target)
+    verify_page_supply(output, page_size, manifest)
+
+
+def hosted_delta(supply, plan_path, expected, page_size=65536):
     """Bind the portable supply to the event, not just the uploaded plan."""
     import tempfile
     from foundation import ROOT
@@ -202,14 +286,15 @@ def hosted_delta(supply, plan_path, expected):
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         profile = (plan["delivery_intent"], plan["verification_level"], plan["execution_mode"])
         require(plan == read_json(rebuilt) and "linux-arm64" in plan["targets"]
-                and "page_variant" in plan["artifacts"] and (
+                and "page_variant" in plan["artifacts"] and plan.get("page_size") == page_size and (
                     profile == ("integration", "targeted", "consume") or
                     profile in (("qualification", "qualification", "consume"), ("release_candidate", "release", "assemble"))
                     and {"evidence_bundle", "offline_rebuild", "windows_trial"} <= set(plan["artifacts"])),
                 "Wrong page variant event plan")
     manifest = ProducerManifest(supply / "manifest.json", plan["source"]["commit"], plan["plan_id"])
     require(manifest.file_sha == expected, "Wrong portable supply manifest")
-    manifest.verify_plan(plan)
+    manifest.verify_selection(plan)
+    verify_page_supply(supply, page_size, manifest)
     return plan, manifest
 
 
@@ -224,9 +309,7 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str, *, plan=None, p
 
     supply, cache = supply.resolve(), cache.resolve()
     from verification_plan import build_semantic_plan
-    from m2_guest_cli_matrix import verify_artifact
-
-    binding, mappings = {}, []
+    binding = {}
     if plan is None:
         require(producer_manifest is None, "A portable manifest requires an event plan")
         exact_hash(digest)
@@ -236,21 +319,21 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str, *, plan=None, p
         require(digest is None and producer_manifest, "Use the event plan and its producer manifest together")
         plan, portable = hosted_delta(supply, plan, producer_manifest)
         digest = plan["plan_id"]
-        original = PurePosixPath(read_json(supply / "pages64k/build-info.json")["artifacts"][0]["path"])
-        base = "out/m3-ci/supply" if "evidence_bundle" in plan["artifacts"] else "out/verification/portable_supply"
-        require(original.is_absolute() and ".." not in original.parts and
-                original.parts[-6:] == PurePosixPath(base, "pages64k/artifacts/pages64k.com").parts,
-                "Unexpected original page probe location")
-        mappings.append(dict(source=str(original.parents[2]), root=str(supply)))
         binding = dict(origin=plan["source"], producer_manifest=portable.file_sha, workloads=plan["workloads"],
                        target="linux-arm64", execution_mode="emulated-system",
                        scripts={name: identity(ROOT / "scripts" / name)["sha256"] for name in
                                 ("qualification_guest.py", "arm64_guest.py", "verification_qualification.py")})
-    evidence = Evidence({"path_mappings": mappings}, supply)
-    producers = {name: identity(supply / name / ("build.json" if name == "sdk" else "build-info.json"))
-                 for name in ("sdk", "pages64k", "cli", *("m2-probes/" + key for key in PAGE_PROBES))}
+    evidence = page_evidence(supply, plan) if binding else Evidence({}, supply)
+    producers = {name: identity(supply / path) for name, path in page_reports(65536).items()}
     distribution = supply / "sdk/artifacts"
-    product = sdk_guest.producer(evidence, producers["sdk"], distribution, {})
+    if binding:
+        # The producer audited the full distribution. Rebind the entire member inventory
+        # and all transported bytes to that same manifest before booting the selected images.
+        product = evidence.report(producers["sdk"], "qaplet-sdk", ("build",))
+        check_portable_helper(product["portable_helpers"], consume_scoped_identity(product, {}, False))
+        portable.verify_inputs([dict(row, path="sdk/artifacts/" + row["file"]) for row in product["distribution"]])
+    else:
+        product = sdk_guest.producer(evidence, producers["sdk"], distribution, {})
     source = product["sdk_recipe"]["git_commit"]
     exact_hash(source, 40)
     require(product["sdk_recipe"]["working_tree_dirty"] is False and source == plan["source"]["commit"]
@@ -277,8 +360,8 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str, *, plan=None, p
         artifact, = row["artifacts"]
         require(artifact["name"] == name and artifact["audit"]["status"] == "pass",
                 "Expected one audited page probe: " + name)
-        verify_artifact(evidence, artifact)
-        negative = None
+        if not binding:
+            audit_probe(evidence, row)
         if name == "pages64k":
             from workflow_support import parse_evidence_json
             refused, = row["negative_cases"]
@@ -287,8 +370,7 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str, *, plan=None, p
                     and refused["actual"]["case_id"] == "pages64k.environment" and refused["actual"]["status"] == "fail"
                     and parse_evidence_json(evidence.read(negative["stdout_log"])) == refused["actual"],
                     "Missing actual native wrong-environment rejection")
-        for command in row["commands"]:
-            evidence.command(command, 1 if command == negative else 0)
+            evidence.command(negative, 1)
         path = supply / folder / "artifacts" / (name + ".com")
         files.append(dict(checked_identity(path, artifact), guest_path="/payload/" + path.name))
         if name == "pages64k":
@@ -313,7 +395,6 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str, *, plan=None, p
     # image-specific measurement even when the rest of the suite runs natively.
     for folder, kind, names in (("core", "ape-build", ("hello", "quickjs-eval")),
                                 ("io", "native-io", ("native-io",))):
-        producers[folder] = identity(supply / folder / "build-info.json")
         row = evidence.report(producers[folder], kind)
         require(row["ci"] == ci and same(row["portable_helpers"]["loader"], components[loader.name]),
                 "Startup image CI or loader differs")
@@ -456,15 +537,30 @@ def execute(root, staged, cache, support, output, *, timings=None, parallel=Fals
 
 def main():
     parser = argparse.ArgumentParser(description="Run offline ARM64 64 KiB guests on Ubuntu")
-    parser.add_argument("--page-delta", action="store_true", help="Run the single-boot page-size check")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--page-delta", action="store_true", help="Run the single-boot page-size check")
+    mode.add_argument("--page-supply", action="store_true", help="Stage only the selected page inputs")
+    mode.add_argument("--verify-page-supply", action="store_true")
+    parser.add_argument("--page-size", type=int, choices=(4096, 65536))
     for name in ("root", "staged", "cache", "support", "output", "supply"):
-        parser.add_argument("--" + name, required=name in ("cache", "output"), type=Path)
+        parser.add_argument("--" + name, type=Path)
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument("--plan-id")
     choice.add_argument("--plan", type=Path)
     parser.add_argument("--producer-manifest")
     args = parser.parse_args()
     deep = (args.root, args.staged, args.support)
+    if args.page_supply or args.verify_page_supply:
+        if (not all((args.supply, args.plan, args.producer_manifest, args.page_size))
+                or bool(args.output) != args.page_supply or any((*deep, args.cache, args.plan_id))):
+            parser.error("Page supply needs --supply, --plan, --producer-manifest, --page-size and staging --output")
+        if args.page_supply:
+            stage_page_supply(args.supply, args.output, read_json(args.plan), args.page_size, args.producer_manifest)
+        else:
+            hosted_delta(args.supply, args.plan, args.producer_manifest, args.page_size)
+        return
+    if not args.output or not args.cache or args.page_size:
+        parser.error("Guest execution requires --output and --cache and uses its fixed page size")
     if args.page_delta:
         if any(deep) or not args.supply or not (args.plan or args.plan_id) or bool(args.plan) != bool(args.producer_manifest):
             parser.error("--page-delta requires --supply and either --plan-id or --plan with --producer-manifest")

@@ -21,6 +21,29 @@ class ArtifactInventory(unittest.TestCase):
         self.assertEqual(artifact_class("loaders/ape-x86_64.elf"), "host_derived")
         self.assertEqual(artifact_class("core/artifacts/hello.build-commands.log"), "diagnostic_only")
 
+    def test_darwin_transport_keeps_other_hosts_and_signed_inputs_in_place(self):
+        from verification_public_c import ORACLE_LOCK, transport_paths
+        from verification_plan import build_semantic_plan
+
+        plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification"))
+        root = Path("supply")
+        paths = transport_paths(plan, root)
+        lock = json.loads(ORACLE_LOCK.read_bytes())
+        expected = {"supply/loader-evidence", "supply/loaders-acquisition.json", "supply/loaders/*.macho"}
+        expected.update("supply/oracle/cache/" + row["archive"] for target, row in lock["targets"].items()
+                        if target.startswith("darwin-"))
+        self.assertEqual(set(paths["darwin"]), expected)
+        self.assertEqual(set(paths["exclude_darwin"]), {"!" + path for path in expected})
+        self.assertEqual(paths["shared"][2:], paths["exclude_darwin"])
+        self.assertFalse(paths["canonical"])
+        # An ordinary supply acquires only the Linux Oracle, even when macOS starts the SDK.
+        ordinary = dict(plan, artifacts=["portable_supply"])
+        darwin = transport_paths(ordinary, root)["darwin"]
+        self.assertTrue(darwin and all("/oracle/" not in path for path in darwin))
+        linux = transport_paths(dict(ordinary, targets=["linux-x64", "linux-arm64", "win-x64"]), root)
+        self.assertEqual((linux["darwin"], linux["exclude_darwin"]), ([], []))
+        self.assertFalse(any("/loaders/" in path for path in linux["shared"]))
+
     def test_inventory_reports_unknown_zero_and_blocks_portable_byte_difference(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -99,9 +122,10 @@ class ArtifactInventory(unittest.TestCase):
             plan["source"].update(run_id="21", attempt="1")
             proof = dict(commit=commit, status="pass", members=1, sha256=hashlib.sha256(b"zip").hexdigest(),
                          builds=[hashlib.sha256(value).hexdigest() for value in (b"first", b"second")])
-            (root / "sdk-comparison.json").write_text(json.dumps(proof), encoding="utf-8")
+            (root / "sdk-comparison.json").write_bytes((json.dumps(proof, indent=2, sort_keys=True) + "\n").encode())
             build(plan, root, scan=True)
             supply = ProducerManifest(root / "manifest.json", commit, plan["plan_id"])
+            supply.verify_selection(plan)
             with self.assertRaises(FileNotFoundError):
                 supply.verify_plan(plan)
 
@@ -143,9 +167,20 @@ class ArtifactInventory(unittest.TestCase):
     def test_layout_copies_only_known_target_directories(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            (root / "linux-x64").mkdir()
-            (root / "linux-x64/receipt.json").write_text("{}", encoding="utf-8")
+            from verification_plan import build_semantic_plan
+            commit = "a" * 40
+            plan = build_semantic_plan(dict(event="push", changed_paths=["src/events.c"], commit=commit,
+                                            run_context={"GITHUB_RUN_ATTEMPT": "2"}))
+            (root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+            incoming = root / "incoming" / f"verification-results-linux-x64-{commit}-2"
+            (incoming / "linux-x64").mkdir(parents=True)
+            (incoming / "linux-x64/receipt.json").write_text("{}", encoding="utf-8")
             (root / "unrelated").mkdir()
+            for other in (incoming / "win-x64", root / "incoming" / f"verification-results-linux-x64-{commit}-1"):
+                other.mkdir()
+                with self.subTest(unexpected=other.name), self.assertRaises(ValueError):
+                    normalize(root, root / "results")
+                other.rmdir()
             report = normalize(root, root / "results")
             self.assertEqual(report["targets"], ["linux-x64"])
             self.assertTrue((root / "results/linux-x64/receipt.json").is_file())

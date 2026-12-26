@@ -15,6 +15,38 @@ import verification_qualification as reader
 
 
 class PageDeltaReadback(unittest.TestCase):
+    def test_variant_receipts_are_distinct_and_bound_to_complete_attempt(self):
+        from verification_evidence import variant_receipt, check_variants
+        from verification_plan import build_semantic_plan
+        plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification"))
+        digest = "ab" * 32
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for folder, report, contract in (("pages", "readback", "qualification.page_coverage"),
+                                              ("isolated", "offline", "qualification.windows_trial")):
+                directory = root / folder
+                directory.mkdir()
+                (directory / (report + ".json")).write_text(json.dumps(
+                    dict(status="pass", consumed_artifact_digest="cd" * 32)))
+                receipt = variant_receipt(plan, contract, directory, digest)
+                (directory / "variant.json").write_text(json.dumps(receipt))
+            check_variants(plan, root, digest)
+            page = root / "pages/variant.json"
+            original = json.loads(page.read_bytes())
+            page.unlink()
+            with self.assertRaises(ValueError):
+                check_variants(plan, root, digest)
+            for change in [receipt, dict(execution_mode="native"), dict(page_size=4096), dict(input_digest=digest[::-1]),
+                           dict(source=dict(plan["source"], attempt="other")), dict(workload_id="feedback_short")]:
+                page.write_text(json.dumps(dict(original, **change)))
+                with self.assertRaises(ValueError):
+                    check_variants(plan, root, digest)
+            page.write_text(json.dumps(original))
+            (root / "pages/copy").mkdir()
+            (root / "pages/copy/variant.json").write_bytes(page.read_bytes())
+            with self.assertRaises(ValueError):
+                check_variants(plan, root, digest)
+
     def test_qemu_warm_rejects_corrupt_package_before_extraction(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
@@ -82,11 +114,15 @@ class PageDeltaReadback(unittest.TestCase):
             startup.parent.mkdir(parents=True)
             startup.write_text(json.dumps(dict(host=dict(os="Linux", execution_arch="aarch64",
                                                          execution_mode="native", page_size=65536))), encoding="utf-8")
-            jobs = {"arm-startup": dict(result="success", outputs=dict(matrix='{"include":[{"page_size":4096}]}')),
-                    "page-gaps": dict(result="success", outputs={})}
+            jobs = {"variant-consumers": dict(result="success")}
             with patch("verification_evidence.ProducerManifest") as manifest:
                 jobs["producer"] = dict(outputs=dict(manifest=manifest.return_value.file_sha))
-                plan = dict(source=dict(commit="abc"), plan_id="plan")
+                plan = dict(source=dict(commit="abc"), plan_id="plan", page_size=4096)
+                for result in ("failure", "cancelled", "skipped"):
+                    with self.subTest(result=result), self.assertRaises(ValueError):
+                        _check_page_variant(plan, root, {**jobs, "variant-consumers": dict(result=result)})
+                with self.assertRaises(ValueError):
+                    _check_page_variant(plan, root, {**jobs, "producer": dict(outputs=dict(manifest="other"))})
                 for operation in (_check_page_variant, reader.check_pages):
                     with self.assertRaisesRegex(FileNotFoundError, "pages64k.json"):
                         operation(plan, root, jobs)
@@ -149,11 +185,17 @@ class PageDeltaReadback(unittest.TestCase):
             startup.parent.mkdir(parents=True)
             startup.write_text(json.dumps(dict(host=dict(os="Linux", execution_arch="aarch64",
                                                          execution_mode="native", page_size=4096))), encoding="utf-8")
+            plan = dict(page_size=65536)
             with self.assertRaisesRegex(ValueError, "complementary page"):
-                replay_pages({}, root, None, "")
+                replay_pages(plan, root, None, "")
             with self.assertRaisesRegex(FileNotFoundError, "readback.json"):
-                replay_pages({}, root, None, "a" * 64)
+                replay_pages(plan, root, None, "a" * 64)
             (root / "pages").mkdir()
             (root / "pages/readback.json").write_bytes(b"{}")
             with self.assertRaisesRegex(ValueError, "Changed page-size"):
-                replay_pages({}, root, None, hashlib.sha256(b"changed").hexdigest())
+                replay_pages(plan, root, None, hashlib.sha256(b"changed").hexdigest())
+            for size in (4096, 65536):
+                host = dict(os="Linux", execution_arch="aarch64", execution_mode="native", page_size=size)
+                startup.write_text(json.dumps(dict(host=host)), encoding="utf-8")
+                with self.subTest(native=size), self.assertRaisesRegex(ValueError, "complementary page"):
+                    replay_pages(dict(page_size=size), root, None, "a" * 64 if size == 4096 else "")

@@ -302,12 +302,19 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
             "workloads": [workload], "artifacts": artifacts, "pending_requirements": pending,
             "execution_status": "planned", "release_ready": False, "gate_scope": gate_scope,
             "qualification_reasons": risks}
+    if "page_variant" in artifacts:
+        requested = str(legacy.get("page_size", "65536"))
+        if requested not in {"4096", "65536"}:
+            raise ValueError("Unknown page variant")
+        body["page_size"] = int(requested)
     plan_id = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     result = VerificationPlan(SCHEMA_VERSION, plan_id, source, scopes, intent, level, execution_mode,
                               contracts, targets, (workload,), tuple(artifacts), tuple(pending), "planned", False,
                               {"legacy_tier": tier, "evidence_policy": evidence_policy}).to_dict()
     result["gate_scope"] = gate_scope
     result["qualification_reasons"] = risks
+    if "page_size" in body:
+        result["page_size"] = body["page_size"]
     return result
 
 
@@ -320,38 +327,57 @@ def selected_target(plan, contract, target):
 def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
     targets = load_targets()
     contracts = load_contracts()
-    rows = []
-    for target_id in plan.get("targets", []):
-        if target_id not in targets:
-            raise ValueError("unknown target in plan: " + target_id)
-        applicable = []
-        for selection in plan.get("contracts", []):
-            contract = contracts.get(selection["id"] if isinstance(selection, Mapping) else selection.id)
-            if contract and selected_target(plan, contract, target_id):
-                applicable.append(contract.id)
-        rows.append({"target": target_id, "runner": RUNNERS[target_id], "contracts": applicable,
-                     "workloads": list(plan.get("workloads", []))})
-    return {"schema_version": SCHEMA_VERSION, "plan_id": plan.get("plan_id"), "include": rows}
-
-
-def partition(plan):
-    """Reserve the hosted contracts once. The rest of the matrix owns all other pairs."""
-    rows = matrix(plan)["include"]
-    hosted_ids = (["runtime.startup", "sdk.public_abi"] if "host_probes" not in plan["artifacts"]
-                  else load_policies()["hosted_contracts"])
-    if any(item["id"] == "sdk.cli_consumer" for item in plan["contracts"]):
-        hosted_ids = [*hosted_ids, "sdk.cli_consumer"]
-    hosted = [item for item in plan["contracts"] if item["id"] in hosted_ids]
-    if plan["change_scope"] == ["docs"] and plan["verification_level"] == "smoke":
-        return [], None
-    canonical, = [row for row in rows if row["target"] == "linux-x64"]
-    if len(hosted) != len(hosted_ids) or not set(hosted_ids) <= set(canonical["contracts"]):
-        raise ValueError("incomplete hosted contract selection")
-    canonical["contracts"] = [cid for cid in canonical["contracts"] if cid not in hosted_ids]
-    if "page_variant" in plan["artifacts"]:
-        arm, = [row for row in rows if row["target"] == "linux-arm64"]
-        arm["contracts"].remove("runtime.startup")  # Independent native page measurement.
-    return [row for row in rows if row["contracts"]], dict(plan, contracts=hosted, targets=["linux-x64"], partition="linux-core")
+    rows, variants = [], []
+    artifacts = plan.get("artifacts", [])
+    full = "evidence_bundle" in artifacts
+    selected = [item["id"] if isinstance(item, Mapping) else item.id for item in plan["contracts"]]
+    target_ids = plan["targets"]
+    if len(set(target_ids)) != len(target_ids) or len(set(selected)) != len(selected):
+        raise ValueError("duplicate target or contract")
+    docs = plan.get("change_scope") == ["docs"] and plan.get("verification_level") == "smoke"
+    for target in (() if docs else target_ids):
+        if target not in targets:
+            raise ValueError("unknown target in plan: " + target)
+        applicable = [cid for cid in selected if cid in contracts and selected_target(plan, contracts[cid], target)]
+        required = ["verification-plan"]
+        if full:
+            required += ["m3-ubuntu-supply", "m3-ubuntu-sdk", "m3-ubuntu-c-supply"]
+            if target in ("win-x64", "linux-x64"):
+                required.append("offline-trial")
+        else:
+            required.append("portable-supply")
+            if target == "linux-x64":
+                from verification_public_c import canonical_paths
+                if canonical_paths(plan):
+                    required.append("canonical-clients")
+        if target.startswith("darwin-"):
+            required.append("darwin-loaders")
+        if target == "linux-x64":
+            core = (load_policies()["hosted_contracts"] if "host_probes" in artifacts else
+                    ["runtime.startup", "sdk.public_abi"])
+            if not set(core) <= set(applicable):
+                raise ValueError("incomplete hosted contract selection")
+            if "compiler_cache" in artifacts:
+                required.append("compiler-cache")
+        applicable.sort(key=lambda cid: cid != "runtime.startup")
+        rows.append(dict(consumer_id=target, target=target, runner=RUNNERS[target], execution_mode="native",
+                         contracts=applicable, workloads=plan["workloads"], required_artifacts=required))
+    if "page_variant" in artifacts:
+        size = plan["page_size"]
+        if type(size) is not int or size not in (4096, 65536) or not any(
+                row["target"] == "linux-arm64" and "runtime.startup" in row["contracts"] for row in rows):
+            raise ValueError("A page variant requires a supported size and native ARM64 startup")
+        variants.append(dict(consumer_id=f"linux-arm64-{size // 1024}k", target="linux-arm64", runner="ubuntu-22.04",
+                             execution_mode="emulated-system", page_size=size, workloads=plan["workloads"],
+                             contracts=["qualification.page_coverage" if full else "pagesize.compatibility"],
+                             required_artifacts=["verification-plan", "page-supply"]))
+    if "windows_trial" in artifacts:
+        if not any(row["target"] == "win-x64" for row in rows):
+            raise ValueError("Windows trial requires native Windows")
+        variants.append(dict(consumer_id="windows-x64-offline", target="win-x64", runner=RUNNERS["win-x64"],
+                             execution_mode="network-isolated", contracts=["qualification.windows_trial"],
+                             workloads=plan["workloads"], required_artifacts=["verification-plan", "windows-offline-payload"]))
+    return dict(schema_version=SCHEMA_VERSION, plan_id=plan.get("plan_id"), include=rows, variants=variants)
 
 
 def _legacy_args(args: argparse.Namespace) -> argparse.Namespace:
@@ -397,6 +423,7 @@ def main() -> int:
                 inputs = json.loads(args.event_json.read_text())["inputs"]
                 legacy["delivery_intent"] = inputs.get("delivery_intent")
                 legacy["environment_checks"] = inputs.get("environment_checks")
+                legacy["page_size"] = inputs.get("page_size", "65536")
             elif args.event_name == "push":
                 payload = json.loads(args.event_json.read_bytes())
                 message = (payload.get("head_commit") or {}).get("message", "")
@@ -425,13 +452,10 @@ def main() -> int:
                 plan = json.load(stream)
                 result = matrix(plan)
             if args.github_output:
-                rows, hosted = partition(plan)
-                if hosted:
-                    args.report.with_name("hosted-plan.json").write_text(json.dumps(hosted, indent=2), encoding="utf-8")
-                result["consumers"] = rows
-                result["hosted"] = [item["id"] for item in hosted["contracts"]] if hosted else []
                 with args.github_output.open("a", encoding="utf-8") as stream:
-                    stream.write("matrix=" + json.dumps(rows, separators=(",", ":")) + "\n")
+                    for key, rows in (("matrix", result["include"]), ("variants", result["variants"])):
+                        stream.write(key + "=" + json.dumps(rows, separators=(",", ":")) + "\n")
+                    stream.write("page_size=" + str(plan.get("page_size", "")) + "\n")
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(json.dumps({"status": "pass", "plan_id": result.get("plan_id")}))

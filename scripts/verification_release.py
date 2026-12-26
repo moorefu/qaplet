@@ -31,13 +31,13 @@ def check_qualification(plan, evidence, commit, run_id, attempt):
     body = {key: value for key, value in plan.items() if key not in ("plan_id", "compatibility")}
     if plan["plan_id"] != _digest(body) or evidence["plan_id"] != plan["plan_id"]:
         raise ValueError("mismatched plan")
-    full = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification"))
+    full = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification", page_size=plan["page_size"]))
     # A recipe-changing PR can have a stricter producer than a manual qualification.
     # ProducerManifest.verify_plan also requires that comparison on readback.
     if "sdk_comparison" in plan["artifacts"]:
         full["artifacts"].append("sdk_comparison")
     if any(plan[key] != full[key] for key in ("schema_version", "delivery_intent", "verification_level",
-           "execution_mode", "gate_scope", "contracts", "targets", "workloads", "artifacts")):
+           "execution_mode", "gate_scope", "contracts", "targets", "workloads", "artifacts", "page_size")):
         raise ValueError("complete qualification plan required")
     receipts = {(row["target"], cid) for row in matrix(plan)["include"] for cid in row["contracts"]}
     extra = supplements()
@@ -97,13 +97,13 @@ def check_windows_originals(plan, root, producer_digest):
         return parse_evidence_json((root / name).read_bytes())
 
     source = plan["source"]
-    trial, receipt = read("windows/offline.json"), read("windows/receipt.json")
+    trial, receipt = read("isolated/offline.json"), read("windows/receipt.json")
     exact_hash(receipt["manifest"])
     if (receipt["trial"] is not None or receipt["host"] != "win-x64"
             or (receipt["commit"], receipt["run"], receipt["attempt"]) != (source["commit"], source["run_id"], source["attempt"])
             or receipt["manifest"] != read("hosted/receipt.json")["manifest"]):
         raise ValueError("Windows trial differs")
-    replay = replay_offline(root / "windows", source, plan["plan_id"], producer_digest,
+    replay = replay_offline(root / "isolated", source, plan["plan_id"], producer_digest,
                             trial["consumed_artifact_digest"])
     combined = receipt["profiles"]["combined"]
     if (trial != replay or replay["candidate_identity"]["profile"] != "combined"
@@ -113,7 +113,7 @@ def check_windows_originals(plan, root, producer_digest):
 
 def check_originals(plan, gate, root, supply, selected, pending):
     from verification_catalog import load_contracts
-    from verification_evidence import _problem, _read_json_files, replay_pages
+    from verification_evidence import _problem, _read_json_files, check_negatives, check_variants, replay_pages
     from verification_failure_inventory import build_inventory
     from verification_model import receipt_from_dict
 
@@ -137,16 +137,11 @@ def check_originals(plan, gate, root, supply, selected, pending):
         raise ValueError("missing qualification receipts: " + str(sorted(pending)))
     if read("failure-inventory.json") != build_inventory(gate, plan, root):
         raise ValueError("failure inventory differs from qualification")
-    negative = read("hosted/negative/summary.json")
-    expected = {"missing": "blocked", "raw-failure": "fail", "not-selected": "not_selected"}
-    if (negative["all_negative_checks_pass"] is not True or len(negative["cases"]) != len(expected)
-            or {item["case"]: item["status"] for item in negative["cases"]} != expected
-            or any(item["passed"] is not True or item["expected_status"] != item["status"]
-                   for item in negative["cases"])):
-        raise ValueError("hosted negative replay differs")
+    check_negatives(root)
     from verification_qualification import verify_fixtures
     verify_fixtures(read("results/linux-x64/_executions/linux-fixtures.json"), plan, supply)
     core = check_core(plan, root, None)
+    check_variants(plan, root, supply.file_sha)
     replay_pages(plan, root, supply, core["page_variant_sha256"])
     sdk, = (item for item in selected if not item["name"].startswith("evidence-bundle-"))
     if core["sdk_archive"] != dict(name=sdk["name"], id=sdk["id"], sha256=sdk["archive"]["sha256"],
