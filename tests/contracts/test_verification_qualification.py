@@ -15,28 +15,40 @@ import verification_qualification as reader
 
 
 class PageDeltaReadback(unittest.TestCase):
-    def test_negative_replay_binds_missing_supplier_to_attempt_even_without_manifest(self):
-        from verification_evidence import check_negatives
+    def test_negative_replay_requires_complete_receipts_from_this_attempt(self):
+        from verification_evidence import ProducerManifest, check_negatives
+        from verification_negative import execute
         from verification_plan import build_semantic_plan
-        from verification_runner import run
+        from verification_producer import build
+
         plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="integration"))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             folder = root / "hosted/negative"
-            missing = folder / "missing"
-            row, = run(plan, "linux-x64", ["runtime.startup"], missing, execute=True,
-                       producer_manifest=(missing / "manifest.json").as_posix())
-            cases = [dict(case=case, status=s, expected_status=s, passed=True) for case, s in
-                     (("missing", "blocked"), ("raw-failure", "fail"), ("not-selected", "not_selected"))]
-            (folder / "summary.json").write_text(json.dumps(dict(all_negative_checks_pass=True, cases=cases)),
-                                                  encoding="utf-8")
-            self.assertEqual(row["status"], "blocked")
-            lineage = row["artifact_lineage"]
-            for bad in (dict(status="blocked"), dict(row, artifact_lineage=dict(
-                    lineage, origin=dict(plan["source"], attempt="other"))), dict(row, conclusion="unavailable")):
-                (missing / "linux-x64-runtime_startup.json").write_text(json.dumps(bad), encoding="utf-8")
-                with self.assertRaises(ValueError):
-                    check_negatives(root, plan, None)
+            supply = root / "portable_supply"
+            for name in ("loaders/helpers.json", "loaders/ape-x86_64.elf", "sdk/build.json",
+                         "sdk/artifacts/qaplet-host.com"):
+                path = supply / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"{}")
+            build(plan, supply, scan=True)
+            manifest = ProducerManifest(supply / "manifest.json", plan["source"]["commit"], plan["plan_id"])
+            (root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+            summary = execute(root / "plan.json", manifest.path, folder)
+            (folder / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+            check_negatives(root, plan, manifest)
+            for case in summary["cases"]:
+                path = Path(case["receipt"])
+                original = path.read_bytes()
+                row = json.loads(original)
+                other = dict(row["artifact_lineage"], origin=dict(plan["source"], attempt="other"))
+                for bad, reason in ((dict(status=row["status"]), "schema version"),
+                                    (dict(row, artifact_lineage=other), "identity differs"),
+                                    (dict(row, conclusion="wrong"), "Expected")):
+                    path.write_text(json.dumps(bad), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, reason):
+                        check_negatives(root, plan, manifest)
+                path.write_bytes(original)
 
     def test_variant_receipts_are_distinct_and_bound_to_complete_attempt(self):
         from verification_evidence import variant_receipt, check_variants

@@ -351,7 +351,7 @@ def check_negatives(root, plan, supply):
             raise ValueError("Negative receipt identity differs")
         if case == "missing":
             if (not receipt.conclusion.startswith("required producer input is missing: ")
-                    or not receipt.producer_manifest.endswith("/missing/manifest.json")
+                    or not Path(receipt.producer_manifest).as_posix().endswith("/missing/manifest.json")
                     or receipt.producer_manifest not in receipt.conclusion or "manifest_file" in lineage):
                 raise ValueError("Expected missing supplier refusal")
             continue
