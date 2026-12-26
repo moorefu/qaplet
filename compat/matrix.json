@@ -1176,6 +1176,16 @@
       "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
     },
     {
+      "id": "m45-proxy-from-env-url-parse",
+      "source": "tests/fixtures/network/m45-proxy-from-env-url-parse.mjs",
+      "seam": "public node:url legacy parse fields exercised by the fixed proxy-from-env compatibility sample"
+    },
+    {
+      "id": "m45-url-parse-budget",
+      "source": "tests/fixtures/network/m45-url-parse-budget.mjs",
+      "seam": "M4.5 legacy URL compatibility and resource boundary fixture; product execution remains separate from Node bundle checks"
+    },
+    {
       "id": "08-c-limits",
       "source": "tests/native/sdk_node_path_url.c",
       "seam": "sealed package-only public header/archive; actual configured public ownership and close/quiescence"
@@ -8558,7 +8568,7 @@
         "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8585,7 +8595,7 @@
         "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8612,7 +8622,7 @@
         "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8639,7 +8649,7 @@
         "08-file-errors",
         "08-file-getters"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8666,7 +8676,33 @@
         "08-file-errors",
         "08-file-getters"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "evidence": []
+    },
+    {
+      "id": "08-node-url-parse",
+      "module": "node:url",
+      "dimension": "export",
+      "path": "parse",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(url: string, parseQueryString?: boolean, slashesDenoteHost?: boolean) => LegacyUrl",
+      "cases": [
+        "m45-proxy-from-env-url-parse",
+        "m45-url-parse-budget"
+      ],
+      "difference": "Common legacy decomposition fields are provided for absolute and relative URLs, including protocol-relative, opaque-scheme, authentication, empty-query and empty-fragment cases. The current runtime path_bytes input bound is a single total input budget for the complete legacy URL text, without independent component caps. Query-string object conversion and the broader deprecated url module surface remain unsupported.",
       "evidence": []
     },
     {
@@ -8693,7 +8729,7 @@
         "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8720,7 +8756,7 @@
         "08-identity-cjs",
         "08-url-construction"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8746,7 +8782,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8772,7 +8808,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8798,7 +8834,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8824,7 +8860,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8850,7 +8886,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8876,7 +8912,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8902,7 +8938,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8928,7 +8964,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8954,7 +8990,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -8980,7 +9016,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9006,7 +9042,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9032,7 +9068,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9058,7 +9094,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9084,7 +9120,7 @@
         "08-url-mutators",
         "08-url-representative"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9110,7 +9146,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9136,7 +9172,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9162,7 +9198,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9188,7 +9224,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9214,7 +9250,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9240,7 +9276,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9266,7 +9302,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9292,7 +9328,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9318,7 +9354,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9344,7 +9380,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9370,7 +9406,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9396,7 +9432,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9422,7 +9458,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9448,7 +9484,7 @@
         "08-params",
         "08-url-errors"
       ],
-      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No legacy/Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
+      "difference": "Private UTF-8 graph: whatwg-url 17.1.2, tr46 6.0.0 Unicode17, punycode 2.3.1; own Node facade with 17.3 query-sync fix. URL/params: USVString; malformed form decoding: replacement. No Blob registry/validation extras. Platform evidence case-specific; unrun targets not_run.",
       "evidence": []
     },
     {
@@ -9507,7 +9543,7 @@
         "08-c-gc",
         "08-controlled-intrinsics"
       ],
-      "difference": "No path-derived 32KiB query cap. Parser, params, codecs and temporary data remain under actual engine/backing/native budgets. Associated graphs use private JS fields and ordinary cycle-collectible links, no host instance roots; controlled GC is separate from ordinary close/quiescence and negative retained-owner evidence.",
+      "difference": "Parser, params, codecs and temporary data remain under actual engine/backing/native budgets. Legacy url.parse uses path_bytes as one total input budget, with component accounting documented in ADR 0022. Associated graphs use private JS fields and ordinary cycle-collectible links, no host instance roots; controlled GC is separate from ordinary close/quiescence and negative retained-owner evidence.",
       "evidence": []
     },
     {

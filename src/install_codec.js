@@ -22,8 +22,10 @@
   // Synchronous. Borrow the input through the last callback. Each emitted
   // Buffer belongs to the caller. Only finish confirms the complete trailer.
   function createCodec(mode, options = {}) {
-    const kind = mode === 'gzip' ? 0 : mode === 'gunzip' ? 1 : mode === 'xz' ? 2 : -1;
-    if (kind < 0) throw new TypeError('Expected gzip, gunzip or xz');
+    const kind = mode === 'gzip' ? 0 : mode === 'gunzip' ? 1 : mode === 'xz' ? 2 :
+      mode === 'deflate' ? 3 : mode === 'inflate' ? 4 :
+      mode === 'deflateRaw' ? 5 : mode === 'inflateRaw' ? 6 : -1;
+    if (kind < 0) throw new TypeError('Expected gzip, gunzip, xz, deflate, inflate, deflateRaw or inflateRaw');
     if (!options || typeof options !== 'object') throw new TypeError('Expected codec options');
     const {maxOutputBytes = maximum, signal} = options;
     if (!isSafeInteger(maxOutputBytes) || maxOutputBytes < 0 || maxOutputBytes > maximum)
@@ -40,37 +42,51 @@
       checkSignal(signal);
       if (token === null) throw new Error('Codec closed');
     }
-    function run(input, emit, finish) {
+    function* steps(input, action) {
       if (busy) throw new Error('Codec busy');
       if (token === null) throw new Error('Codec closed');
       busy = true;
       try {
-        if (typeof emit !== 'function') throw new TypeError('Expected output callback');
+        if (action !== 'write' && action !== 'flush' && action !== 'finish')
+          throw new TypeError('Invalid codec action');
         // Fix the span before invoking user code, even for resizable buffers.
         const length = size(input);
         const view = new Uint8Array(backing(input), start(input), length);
         let offset = 0;
         do {
           check();
-          const {read, data, done} = process(token, view, offset, finish);
+          const {read, data, done} = process(token, view, offset,
+            action === 'flush' ? null : action === 'finish');
           offset += read;
-          if (data !== null) {
-            emit(from(data));
-            check();
-          }
+          yield data === null ? null : from(data);
+          check();
           if (done) break;
-        } while (finish || offset < length);
+        } while (action !== 'write' || offset < length);
       } catch (error) {
         dispose();
         throw error;
       } finally {
         busy = false;
-        if (finish) dispose();
+        if (action === 'finish') dispose();
+      }
+    }
+    function run(input, emit, action) {
+      if (typeof emit !== 'function') {
+        if (!busy) dispose();
+        throw new TypeError('Expected output callback');
+      }
+      try {
+        for (const data of steps(input, action)) if (data !== null) emit(data);
+      } catch (error) {
+        if (!busy) dispose();
+        throw error;
       }
     }
     return {
-      process(chunk, emit) { run(chunk, emit, false); },
-      finish(emit) { run(empty, emit, true); },
+      steps,
+      process(chunk, emit) { run(chunk, emit, 'write'); },
+      flush(emit) { run(empty, emit, 'flush'); },
+      finish(emit) { run(empty, emit, 'finish'); },
       close: dispose
     };
   }

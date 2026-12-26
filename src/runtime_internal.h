@@ -160,7 +160,7 @@ struct qaplet_runtime {
 #ifdef QAPLET_NODE_CRYPTO
   builtin_slot node_crypto;
 #ifdef QAPLET_M4_TLS
-  builtin_slot network_slots[4];
+  builtin_slot network_slots[5];
 #endif
 #ifdef QAPLET_INSTALLER
   builtin_slot installer[3];
