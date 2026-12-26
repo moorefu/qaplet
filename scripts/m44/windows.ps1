@@ -205,7 +205,7 @@ foreach ($mode in $plans.Keys) {
     $trial = @{ cli_sha256 = Get-PreviewDigest $cli $true; rules = @{}; examples = @{} }
     $trial.rules.cli = Protect-PreviewImage $cli $ranges $names["$mode-cli"]
     $trial.version = Invoke-PreviewImage $cli @('--version')
-    if ($trial.version -cne 'qaplet 0.3.0-alpha.1 (Embed SDK ABI 1)') { throw 'Wrong ABI' }
+    if ($trial.version -cne 'qaplet 0.3.0-alpha.2 (Embed SDK ABI 1)') { throw 'Wrong ABI' }
     foreach ($app in $plans[$mode]) {
         $result = New-PreviewPackage $app
         $image = Join-Path $work "$app.com"

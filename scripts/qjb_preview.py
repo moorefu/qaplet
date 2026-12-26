@@ -125,7 +125,7 @@ def add_installer_capabilities(matrix):
 
 def add_network_capabilities(matrix):
     import capabilities
-    matrix["identity"]["version"] = "0.3.0-alpha.1"
+    matrix["identity"]["version"] = "0.3.0-alpha.2"
     case = "network-client"
     matrix["cases"].append(dict(id=case, source="tests/fixtures/network/client.mjs",
                                 seam="Opt-in local client, explicit PEM trust, bounded HTTP/1.1"))

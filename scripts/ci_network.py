@@ -221,7 +221,7 @@ def check_supply(expected=None):
     return digest
 
 
-VERSION = 'qaplet 0.3.0-alpha.1 (Embed SDK ABI 1)'
+VERSION = 'qaplet 0.3.0-alpha.2 (Embed SDK ABI 1)'
 PROBES = ('crypto_provider', 'dns_lookup', 'tcp_client', 'tcp_transport')
 SSE = 'SSE line, event, UTF-8, CRLF and callback close passed'
 

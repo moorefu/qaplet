@@ -12,6 +12,18 @@ from m45.samples.check import project_slug, verify_packaged_artifacts
 
 
 class PackagedIdentity(unittest.TestCase):
+    def test_network_preview_version_and_offline_trial_agree(self):
+        import ci_network
+        import qjb_preview
+
+        matrix = json.loads((ROOT / "compat/matrix.json").read_bytes())
+        qjb_preview.add_network_capabilities(matrix)
+        version = matrix["identity"]["version"]
+        self.assertEqual(version, "0.3.0-alpha.2")
+        self.assertEqual(ci_network.VERSION, f"qaplet {version} (Embed SDK ABI 1)")
+        windows = (ROOT / ci_network.WINDOWS_TRIAL).read_text(encoding="utf-8")
+        self.assertIn(f"$trial.version -cne '{ci_network.VERSION}'", windows)
+
     def test_project_slug_preserves_scoped_package_identity(self):
         self.assertEqual(project_slug("@clack/prompts"), "_at_clack__prompts")
         self.assertEqual(project_slug("axios"), "axios")
