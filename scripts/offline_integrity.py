@@ -337,7 +337,7 @@ def recipe_inputs():
         "toolchains/cosmocc.lock.json", "toolchains/cosmocc.acquisition.json",
         "third_party/ape-helpers/source.lock.json", "third_party/ape-helpers/patches.json",
         "third_party/ape-helpers/LICENSE", "toolchains/startup-loaders.lock.json",
-        "scripts/offline_integrity.py")]
+        "scripts/offline_integrity.py", "scripts/build_supply.sh")]
     for parent in ("third_party/quickjs", "third_party/ape-helpers"):
         recipe_paths.extend(ROOT / parent / entry["path"] for entry in read_json(ROOT / parent / "patches.json")["patches"])
     return [identity(path) for path in recipe_paths]
@@ -361,12 +361,17 @@ def produce(args, report, directory):
         argv = [sys.executable, "scripts/sdk.py", "build", "--output-dir", "out/sdk-repeat/second/artifacts",
                 "--report", "out/sdk-repeat/second/build.json"]
         label = "sdk-repeat"
+    audit_core = args.phase == "produce" and "offline_rebuild" in plan["artifacts"]
+    if audit_core:
+        begin_cache_inventory(args, report, directory)
     if "reproducibility" in plan["artifacts"]:
         record, _ = traced(report, directory, label, argv, args.build_timeout)
     else:
         record = execute(report, directory, label, argv, args.build_timeout)
     if record["exit_code"] != 0 or record["timed_out"]:
         raise BuildError("Disconnected supply failed, see " + record["stderr_log"])
+    if audit_core:
+        finish_cache_inventory(args, report, directory)
     report["recipe_inputs_after"] = recipe_inputs()
     if report["recipe_inputs_after"] != report["recipe_inputs"]:
         raise BuildError("Build recipe changed during production")
@@ -408,7 +413,7 @@ def selected_producer(target, report):
     return target
 
 
-def rebuild(args, report, directory):
+def begin_cache_inventory(args, report, directory):
     locked = attach(report, consumption_purpose("build", args.controlled_probe))
     root = args.cache_root.absolute()
     source_lock = locked.component("quickjs")
@@ -421,13 +426,29 @@ def rebuild(args, report, directory):
                 root / "sources/ape-loader" / helpers["commit"],
                 root / "tools/zig/0.15.2" / startup["zig"]["archive"],
                 root / "tools/zig/0.15.2" / startup["zig"]["tree"], *args.input]
-    report["recipe_inputs"] = recipe_inputs()
-    report["startup_helper_scope"] = "Pinned Zig archive/tree inventoried and missing Zig refused; standalone macOS ARM64 helper is not rebuilt or claimed reproducible by this Core APE comparison"
     before = inventory(root, selected)
     before_path = directory / "cache-before.json"
     write_json(before_path, before)
     report["cache_inventory"] = {"before": identity(before_path), "selected": before["selected"],
                                  "sha256": before["sha256"], "file_count": before["file_count"], "size_bytes": before["size_bytes"]}
+
+
+def finish_cache_inventory(args, report, directory):
+    recorded = report["cache_inventory"]
+    after = inventory(args.cache_root, [Path(path) for path in recorded["selected"]])
+    after_path = directory / "cache-after.json"
+    write_json(after_path, after)
+    recorded["after"] = identity(after_path)
+    recorded["unchanged"] = recorded["sha256"] == after["sha256"]
+    if not recorded["unchanged"]:
+        raise BuildError("Accepted cached inputs changed during disconnected validation")
+
+
+def rebuild(args, report, directory):
+    root = args.cache_root.absolute()
+    report["recipe_inputs"] = recipe_inputs()
+    report["startup_helper_scope"] = "Pinned Zig archive/tree inventoried and missing Zig refused; standalone macOS ARM64 helper is not rebuilt or claimed reproducible by this Core APE comparison"
+    begin_cache_inventory(args, report, directory)
     paths = [selected_producer(args.first_build, report)] if args.first_build else []
     for name in (("second",) if paths else ("first", "second")):
         output = directory / name
@@ -477,13 +498,7 @@ def rebuild(args, report, directory):
     refusal_cases(args, report, directory)
     report["engineering"] = {"build_supply": [case["case_id"] for case in report["cases"]
                                               if case["case_id"].startswith("offline.refuse.")]}
-    after = inventory(root, selected)
-    after_path = directory / "cache-after.json"
-    write_json(after_path, after)
-    report["cache_inventory"]["after"] = identity(after_path)
-    report["cache_inventory"]["unchanged"] = before["entries"] == after["entries"]
-    if not report["cache_inventory"]["unchanged"]:
-        raise BuildError("Accepted cached inputs changed during disconnected validation")
+    finish_cache_inventory(args, report, directory)
     report["recipe_inputs_after"] = recipe_inputs()
     if report["recipe_inputs"] != report["recipe_inputs_after"]:
         raise BuildError("Producer recipe or locked metadata changed during disconnected validation")

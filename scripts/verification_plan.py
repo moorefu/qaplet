@@ -125,6 +125,7 @@ def _selected_contracts(paths: list[str], level: str, *, narrow=False) -> tuple[
 def needs_sdk_comparison(change, level):
     # Product sources are packaged too. Select build machinery changes separately.
     return level == "release" or bool(set(change.get("changed_paths", ())) & {
+        "scripts/build_supply.sh", "scripts/offline_integrity.py",
         "scripts/sdk.py", "scripts/sdk_link.py", "scripts/m2_process_pe.py", "scripts/build_ape.py", "scripts/ape_helpers.py",
         "scripts/native_toolchain.py", "scripts/nightly_toolchain.py", "scripts/quickjs_source.py",
         "scripts/input_lock.py", "scripts/fetch_locked_toolchain.py", "toolchains/qaplet.lock.json",

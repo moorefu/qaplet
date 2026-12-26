@@ -42,6 +42,26 @@ class OfflineIntegrityContract(unittest.TestCase):
             self.assertEqual(report["network"]["blocked_connect"]["errno"], 101)
             self.assertNotEqual(report["network"]["parent_namespace"], report["network"]["child_namespace"])
 
+    def test_changed_worker_cache_fails_before_publication(self):
+        from types import SimpleNamespace
+        sys.path.insert(0, str(CLI.parent))
+        try:
+            from offline_integrity import BuildError, finish_cache_inventory, inventory
+            with tempfile.TemporaryDirectory() as temp:
+                directory = Path(temp).resolve()
+                cache = directory / "cache"
+                cache.mkdir()
+                source = cache / "input"
+                source.write_bytes(b"locked")
+                before = inventory(cache, [source])
+                report = {"cache_inventory": {"sha256": before["sha256"], "selected": before["selected"]}}
+                source.write_bytes(b"edited")
+                with self.assertRaisesRegex(BuildError, "cached inputs changed"):
+                    finish_cache_inventory(SimpleNamespace(cache_root=cache), report, directory)
+                self.assertFalse(report["cache_inventory"]["unchanged"])
+        finally:
+            sys.path.pop(0)
+
     def test_producer_local_fixture_does_not_allow_external_destinations(self):
         sys.path.insert(0, str(CLI.parent))
         try:

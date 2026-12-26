@@ -26,7 +26,20 @@ def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def verify_worker(plan, directory, product, label):
+def verify_sdk_consumer(plan, contract, command, inputs, product):
+    reuse = contract.id == "sdk.cli_consumer" and "evidence_bundle" in plan["artifacts"]
+    operation = contract.executor.split(":")[1]
+    if len(command) < 3 or command[2] != operation or ("--from-build" in command) != reuse:
+        raise ValueError("SDK command differs from the selected consumer")
+    if reuse:
+        if (not {"cli-contract/build.json", "cli-contract/artifacts"} <= inputs.keys()
+                or command[-2] != "--from-build" or not command[-1].endswith("/cli-contract/build.json")):
+            raise ValueError("CLI consumer does not bind the selected build")
+    else:
+        verify_worker(plan, product.with_suffix("") / "isolation", product, "external-sdk", command[2:])
+
+
+def verify_worker(plan, directory, product, label, consumer=None):
     """Read the worker, output and original trace from this attempt's transported directory."""
     from offline_integrity import network_trace
 
@@ -42,7 +55,14 @@ def verify_worker(plan, directory, product, label):
         raise ValueError("Disconnected SDK build origin, isolation or output differs")
     child_path = directory / "evidence" / proof["report_id"] / "isolated.json"
     child = parse_evidence_json(child_path.read_bytes())
-    if (proof["child_report"]["sha256"] != _sha256(child_path) or proof["commands"][1:] != child["commands"]
+    namespace, worker = proof["commands"]
+    argv = namespace["argv"]
+    phase = argv.index("--phase") if "--phase" in argv else len(argv)
+    expected = ["scripts/sdk.py", *(consumer or ["build", "--output-dir", "out/sdk-repeat/second/artifacts",
+                                                "--report", "out/sdk-repeat/second/build.json"])]
+    if (namespace != proof["namespace_command"] or argv[:2] != ["unshare", "--net"] or "setpriv" not in argv
+            or argv[phase + 1:phase + 2] != [label] or worker["argv"][-len(expected):] != expected
+            or proof["child_report"]["sha256"] != _sha256(child_path) or [worker] != child["commands"]
             or any(child.get(k) != proof.get(k) for k in ("status", "plan_id", "ci", "network", "producer", "trace_audits"))
             or any(c["exit_code"] or c["timed_out"] for c in proof["commands"])):
         raise ValueError("Disconnected SDK worker evidence conflicts")

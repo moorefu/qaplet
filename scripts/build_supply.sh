@@ -3,7 +3,6 @@
 # Only the disconnected and unprivileged worker invokes this recipe.
 set -euo pipefail
 test "$(id -u)" != 0
-python scripts/build_ape.py prepare-toolchain --report $SUPPLY/inputs/native-toolchain.json
 if [ "$WINDOWS_ONLY" = true ]; then
     python scripts/verification_public_c.py --supply "$SUPPLY" build --plan out/verification/plan.json
     exit

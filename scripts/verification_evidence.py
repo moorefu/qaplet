@@ -118,10 +118,9 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"
             if (target == "linux-x64" and plan["source"].get("run_id")
-                    and contract.id in {"packaging.sdk_external", "runtime.resource_failure", "sdk.cli_consumer"}
-                    and "--from-build" not in receipt["command"]):
-                from verification_lineage import verify_worker
-                verify_worker(plan, raw_path.with_suffix("") / "isolation", raw_path, "external-sdk")
+                    and contract.id in {"packaging.sdk_external", "runtime.resource_failure", "sdk.cli_consumer"}):
+                from verification_lineage import verify_sdk_consumer
+                verify_sdk_consumer(plan, contract, receipt["command"], inputs, raw_path)
             if contract.id == "runtime.startup" and target == "linux-arm64" and plan["source"].get("run_id"):
                 from verification_runner import arm_facts
                 facts = arm_facts(raw)
@@ -534,6 +533,8 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
         if scope == "release" and current == "release":
             required = True
         found = receipts.get((cid, target), [])
+        if plan["verification_level"] in {"qualification", "release"} and any(r["status"] == "not_selected" for r in found):
+            required = True  # Invalid or duplicate previews cannot replace a selected execution.
         if len(found) != 1:
             record(cid, target, "fail" if found else "not_run", scope, required, "workflow_orchestration_failure",
                    "duplicate receipts" if found else ("required receipt missing" if required else "optional receipt missing"))
@@ -558,8 +559,6 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                     "qualification": "qualification_failure", "platform_optional": "optional_platform_failure"}[scope]
             if status in {"not_selected", "not_run", "not_applicable"}:
                 kind = "workflow_orchestration_failure"
-            if status == "not_selected" and plan["verification_level"] in {"qualification", "release"}:
-                required = True  # A preview cannot stand in for any selected execution.
             record(cid, target, status, scope, required, kind, reason or "receipt did not pass")
 
     if not full:

@@ -62,7 +62,7 @@ ADR 明确要求对判定器、共享资源所有权、未知影响、ABI 和锁
 
 ### 断网生产与独立重建
 
-Producer 先准备并检查计划选中的固定归档。正式构建由非 root 子进程在独立网络命名空间中完成。仅启用本地回环供内置模块和应用测试使用，外部地址探针必须得到 ENETUNREACH。Runner 在外层保持通信、封存并上传。检查供件中的 `core/isolation/producer.json`。包外 SDK 现编消费的原件在各自的 `_executions` 目录内。缺少输入须修复获取阶段，禁止在构建脚本中补下载。
+Producer 先准备并检查计划选中的固定归档。正式构建由非 root 子进程在独立网络命名空间中完成。仅启用本地回环供内置模块和应用测试使用，外部地址探针必须得到 ENETUNREACH。Runner 在外层保持通信、封存并上传。普通构建检查供件中的 `core/isolation/producer.json`。完整资格从 `m0-build-*` 原件读取 `isolation/producer.json`。两台构建机分别保存和回读 Core 构建前后的锁定缓存清单。包外 SDK 现编消费的原件在各自的 `_executions` 目录内。缺少输入须修复获取阶段，禁止在构建脚本中补下载。
 
 `reproducibility` 由计划明确选择。消费者和独立重建都在 Producer 后启动。正式供件是 A，另一台 Ubuntu Runner 从原始缓存输入重新编译 B。资格运行比较六个 Core 文件、两个辅助程序、三个 SDK 交付文件及全部包成员，回读网络和进程跟踪。缺件、损坏和冲突仍要经过实际构建入口的 14 个拒绝检查。配方变化仍须执行 SDK 比较。
 
@@ -530,7 +530,7 @@ CI Fast 在任何输入获取之前执行同一 CLI 的 `--reuse-only --reuse-ac
 
 独立 `ci_evidence.py reuse --input-report FILE --commit SHA --profile engine --expected-os Linux --expected-arch x86_64 --report out/reuse.json` 仍可作只读复验；生产入口已经调用同一验证函数。远端实际调度尚未运行，本地 loopback/API 合同与实际 Linux/Windows 原件复用分别记录。
 
-M0 不再单独调度耗时采集。分析历史运行时，保留同一 run 和 attempt 的 Actions run 与 jobs 原始 JSON，在本地执行 `python scripts/ci_evidence.py efficiency --input-response RUN_JSON --jobs-response JOBS_JSON --tier full --report out/efficiency.json`。按实测档位选择 `--tier`，分页时可重复指定 `--jobs-response`。仍可在 Actions 内按需用 `efficiency-actions` 读取当前 run 的快照，采集时未结束的作业和最终结论会保持未完成状态。未分配 runner 或步骤为空的等待不计入产品执行，之前 attempt 继承的作业不计新增 runner 成本。缓存、平台或归因缺失时保留 null 或 Unknown。按步骤名汇总的构建阶段含验证，不能直接从关键路径减去阶段合计。失败分类和样本限制见[审计](../reviews/qaplet-development-efficiency-review.md)。
+M0 不再单独调度耗时采集。分析历史运行时，保留同一 run 和 attempt 的 Actions run 与 jobs 原始 JSON，在本地执行 `python scripts/ci_evidence.py efficiency --input-response RUN_JSON --jobs-response JOBS_JSON --tier full --report out/efficiency.json`。按实测档位选择 `--tier`，分页时可重复指定 `--jobs-response`。未分配 runner 或步骤为空的等待不计入产品执行，之前 attempt 继承的作业不计新增 runner 成本。缓存、平台或归因缺失时保留 null 或 Unknown。按步骤名汇总的构建阶段含验证，不能直接从关键路径减去阶段合计。失败分类和样本限制见[审计](../reviews/qaplet-development-efficiency-review.md)。
 
 ## 封存 SDK 声明与公开能力
 

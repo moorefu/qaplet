@@ -940,6 +940,16 @@ class Gate:
         require("unshare" in namespace["argv"] and "--net" in namespace["argv"] and "setpriv" in namespace["argv"], "Offline report did not execute isolated child")
         return net
 
+    def cache_inventory(self, item):
+        inventory = item["cache_inventory"]
+        before, after = [self.evidence.json(inventory[field]) for field in ("before", "after")]
+        require(inventory["unchanged"] is True and before == after and before["selected"] == inventory["selected"], "Accepted input caches changed during offline execution")
+        entries = before["entries"]
+        require(digest(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()) == inventory["sha256"] == before["sha256"] and
+                sum(entry["kind"] == "file" for entry in entries) == inventory["file_count"] and
+                sum(entry.get("size_bytes", 0) for entry in entries) == inventory["size_bytes"], "Offline cache inventory fingerprint/count mismatch")
+        require(len(unique(entries, "path")) == len(entries) and len(before["selected"]) >= 6, "Offline inventory omitted required input closure")
+
     def offline_pair(self, reference, item, net):
         refusal_names = {"missing-source", "changed-source", "changed-patch", "unlocked-head", "missing-archive", "corrupt-archive", "missing-toolchain-files",
                          "placeholder-digest", "conflicting-provenance", "missing-zig", "missing-helper-source", "missing-helper-loader", "changed-helper-loader", "changed-helper-packer"}
@@ -966,6 +976,13 @@ class Gate:
                 proof = self.evidence.report(item["selected_producer"], "offline-integrity")
                 child = self.evidence.report(proof["child_report"], "offline-integrity")
                 self.isolation(proof)
+                self.cache_inventory(proof)
+                cache = proof["cache_inventory"]
+                parent = PurePosixPath(normalized(proof["child_report"]["path"])).parent
+                worker = parent / "evidence" / child["report_id"]
+                require(cache == child["cache_inventory"] and cache["selected"] == item["cache_inventory"]["selected"]
+                        and all(normalized(cache[k]["path"]) == str(worker / f"cache-{k}.json")
+                                for k in ("before", "after")), "Build A cache evidence differs from its worker")
                 producer = self.producers["startup"]
                 require(self.evidence.json(build["report"]) == producer and
                         proof["producer"] == build["report"] == child["producer"] and
@@ -1025,14 +1042,7 @@ class Gate:
                     "Disconnected build attempted Internet traffic")
             if label in refusal_names:
                 require(count == 1, "Supplier executable observed in refusal trace")
-        inventory = item["cache_inventory"]
-        before, after = [self.evidence.json(inventory[field]) for field in ("before", "after")]
-        require(inventory["unchanged"] is True and before == after and before["selected"] == inventory["selected"], "Accepted input caches changed during offline execution")
-        entries = before["entries"]
-        require(digest(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()) == inventory["sha256"] == before["sha256"] and
-                sum(entry["kind"] == "file" for entry in entries) == inventory["file_count"] and
-                sum(entry.get("size_bytes", 0) for entry in entries) == inventory["size_bytes"], "Offline cache inventory fingerprint/count mismatch")
-        require(len(unique(entries, "path")) == len(entries) and len(before["selected"]) >= 6, "Offline inventory omitted required input closure")
+        self.cache_inventory(item)
         require(item["recipe_inputs"] == item["recipe_inputs_after"], "Recipe changed during disconnected execution")
         recipe = self.evidence.json(self.manifest["offline_recipe_comparison"])
         require(recipe["status"] == "pass" and same(recipe["disconnected_report"], self.identity(reference)) and recipe["tested_recipe_inputs"] == item["recipe_inputs"], "Offline recipe receipt not bound to actual run")

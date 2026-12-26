@@ -69,6 +69,12 @@ class VerificationSemanticsContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_semantic_plan(dict(change, environment_checks="guest-only", page_size=4096))
 
+    def test_supply_recipe_changes_require_sdk_comparison(self):
+        for name in ("scripts/offline_integrity.py", "scripts/build_supply.sh"):
+            with self.subTest(path=name):
+                plan = build_semantic_plan(self.legacy("fast", [name]))
+                self.assertTrue({"reproducibility", "sdk_comparison"} <= set(plan["artifacts"]))
+
     def test_development_full_does_not_grant_qualification(self):
         manual = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="development_full"))
         scheduled = build_semantic_plan(dict(event="schedule"))
@@ -295,6 +301,36 @@ class VerificationSemanticsContract(unittest.TestCase):
             self.assertTrue(any(r["contract_id"] == cid and r["target"] == "win-x64"
                                 and r["status"] == "not_selected" and r["gate_scope"] == "application"
                                 for r in gate["required_failures"]))
+
+            other = replace(receipt, source_commit="f" * 40)
+            (root / "app.json").write_text(json.dumps(other.to_dict()), encoding="utf-8")
+            rejected = evaluate(plan, root)["required_failures"]
+            self.assertTrue(any(r["contract_id"] == cid and r["target"] == "win-x64"
+                                and r["status"] == "fail" and r["gate_scope"] == "application" for r in rejected))
+
+    def test_only_selected_prebuilt_cli_can_omit_the_sdk_worker(self):
+        from verification_lineage import verify_sdk_consumer
+        contracts = load_contracts()
+        full = {"artifacts": ["evidence_bundle"]}
+        inputs = {"cli-contract/build.json": "report", "cli-contract/artifacts": "binaries"}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "sdk.json"
+            for cid in ("packaging.sdk_external", "runtime.resource_failure", "sdk.cli_consumer"):
+                contract = contracts[cid]
+                command = ["python", "scripts/sdk.py", contract.executor.split(":")[1]]
+                reused = command + ["--from-build", "supply/cli-contract/build.json"]
+                with self.subTest(contract=cid):
+                    with self.assertRaises(FileNotFoundError):
+                        verify_sdk_consumer({"artifacts": []}, contract, command, inputs, path)
+                    with self.assertRaises(ValueError):
+                        verify_sdk_consumer({"artifacts": []}, contract, reused, inputs, path)
+                    if cid == "sdk.cli_consumer":
+                        verify_sdk_consumer(full, contract, reused, inputs, path)
+                        with self.assertRaises(ValueError):
+                            verify_sdk_consumer(full, contract, reused, {}, path)
+                    else:
+                        with self.assertRaises(ValueError):
+                            verify_sdk_consumer(full, contract, reused, inputs, path)
 
     def test_producer_manifest_uses_stage_free_artifact_kind(self):
         plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
