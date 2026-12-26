@@ -594,13 +594,13 @@ def decision(args, event, commit, retained_base=None):
         if WINDOWS_PATHS.intersection(paths) or "files" in groups:
             targets.append("win-x64")
     pending = []
-    if admission != "none" and (stage in ("development", "diagnostic") or mode != "extended" and admission == "full"):
+    if admission != "none" and ((name == "push" and not tag or manual and not candidate) or mode != "extended" and admission == "full"):
         pending.append("full-qualification" if admission == "full" else "development-full" if admission == "development-full" else "integration")
-    if stage == "release":
+    if tag:
         pending.append("independent-release-decision")
     if manual and workload:
         pending.append("m0-full")
-    if mode == "extended" and stage != "integration":
+    if mode == "extended" and name != "pull_request":
         pending.append("independent-strict-replay")
     default = event.get("repository", {}).get("default_branch")
     trusted = name in ("push", "schedule", "workflow_dispatch") and bool(default) and ref == "refs/heads/" + default
@@ -649,7 +649,7 @@ def decision(args, event, commit, retained_base=None):
                 {"product": reason, "endurance": reason} if docs else
                 ({"qualification": "Integration consumes the M3 supply on two x64 hosts. Full and replay deferred.",
                   "endurance": "Short samples only."} if tier == "integration" else
-                 {"m3": "Push runs Fast only. Use PR integration for native M3."} if stage == "development" else
+                 {"m3": "Push runs Fast only. Use PR integration for native M3."} if name == "push" and not tag else
                  {} if mode == "extended" else {"endurance": "Manual native-and-soak only. Stable qualification remains separate."}),
             "stage": stage, "admission_tier": admission, "pending_required": pending,
             "deleted_paths": deleted, "added_paths": added, "m3_mode": mode, "m3_groups": ",".join(sorted(groups)),
@@ -1114,7 +1114,7 @@ def push_feedback_owner(selection, *, workflow, covers, retry_empty=False):
     """A live same-repo PR may own feedback. Never use its result to grant admission."""
     default = selection["event_inputs"].get("repository", {}).get("default_branch")
     sha, ref = selection["commit"], selection["ref"]
-    if not (selection["event"] == "push" and selection["stage"] == "development"
+    if not (selection["event"] == "push"
             and default and ref.startswith("refs/heads/")
             and ref != "refs/heads/" + default and sha and sha == selection["event_inputs"].get("after")
             and os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_EVENT_NAME") == "push"

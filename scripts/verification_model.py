@@ -112,7 +112,6 @@ class ContractSpec:
     targets: Mapping[str, str]
     workloads: Mapping[str, str]
     evidence: Tuple[str, ...]
-    historical_aliases: Tuple[str, ...] = ()
     test_family: str = "runtime_contracts"
     compatibility: Mapping[str, Any] = field(default_factory=dict)
 
@@ -130,7 +129,7 @@ class ContractSpec:
         return cls(contract_id, str(value.get("kind", "product_behavior")),
                    _strings(value.get("capabilities"), "capabilities"), str(value.get("executor", "")),
                    _strings(value.get("inputs"), "inputs"), dict(targets), dict(workloads),
-                   _strings(value.get("evidence"), "evidence"), _strings(value.get("historical_aliases"), "historical_aliases"),
+                   _strings(value.get("evidence"), "evidence"),
                    str(value.get("test_family", "runtime_contracts")),
                    dict(value.get("compatibility", {})))
 
@@ -138,7 +137,7 @@ class ContractSpec:
         return {"id": self.id, "kind": self.kind, "capabilities": list(self.capabilities),
                 "executor": self.executor, "inputs": list(self.inputs), "targets": dict(self.targets),
                 "workloads": dict(self.workloads), "evidence": list(self.evidence),
-                "historical_aliases": list(self.historical_aliases), "test_family": self.test_family,
+                "test_family": self.test_family,
                 "compatibility": dict(self.compatibility)}
 
     def applicability(self, target_id: str) -> Optional[str]:

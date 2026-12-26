@@ -10,7 +10,6 @@
       "targets": {"linux-x64": "canonical"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["plan_receipt", "source_identity"],
-      "historical_aliases": ["ci-tier-plan", "fast", "cross", "full"],
       "test_family": "planner_contracts",
       "compatibility": {"script": "scripts/verification_plan.py", "operation": "matrix"}
     },
@@ -23,7 +22,6 @@
       "targets": {"linux-x64": "canonical"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["input_receipt", "artifact_identity"],
-      "historical_aliases": ["M0-inputs"],
       "test_family": "input_contracts",
       "compatibility": {"script": "scripts/input_lock.py", "operation": "audit"}
     },
@@ -36,7 +34,6 @@
       "targets": {"linux-x64": "canonical", "win-x64": "differential", "darwin-x64": "differential", "darwin-arm64": "differential", "linux-arm64": "smoke"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["case_receipt", "host_facts", "artifact_identity"],
-      "historical_aliases": ["startup-matrix", "M0-startup"],
       "test_family": "runtime_contracts",
       "compatibility": {"script": "scripts/startup.py", "operation": "run", "build_report": "core/build-info.json", "artifact_dir": "core/artifacts", "loader_dir": "loaders"}
     },
@@ -49,7 +46,6 @@
       "targets": {"linux-x64": "canonical", "win-x64": "differential", "darwin-x64": "differential", "darwin-arm64": "differential", "linux-arm64": "smoke"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["case_receipt", "host_facts", "artifact_identity"],
-      "historical_aliases": ["m2-process", "M3-child"],
       "test_family": "host_contracts",
       "compatibility": {"script": "scripts/m2_process.py", "operation": "run", "build_report": "m2-probes/process/build-info.json", "artifact": "m2-probes/process/artifacts/m2-process.com", "loader_dir": "loaders"}
     },
@@ -62,7 +58,6 @@
       "targets": {"linux-x64": "canonical", "win-x64": "differential", "darwin-x64": "differential", "darwin-arm64": "differential", "linux-arm64": "smoke"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["case_receipt", "artifact_identity"],
-      "historical_aliases": ["sdk.py matrix", "M1-sdk"],
       "test_family": "sdk_contracts",
       "compatibility": {"script": "scripts/sdk.py", "operation": "run", "build_report": "sdk/build.json", "artifact": "sdk/artifacts/qaplet-host.com", "loader_dir": "loaders"}
     },
@@ -75,7 +70,6 @@
       "targets": {"linux-x64": "canonical", "win-x64": "differential", "darwin-x64": "differential", "darwin-arm64": "differential", "linux-arm64": "smoke"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["case_receipt", "host_facts", "artifact_identity"],
-      "historical_aliases": ["native_io", "native-io"],
       "test_family": "host_contracts",
       "compatibility": {"script": "scripts/native_io.py", "operation": "run", "build_report": "io/build-info.json", "artifact": "io/artifacts/native-io.com", "loader_dir": "loaders"}
     },
@@ -88,7 +82,6 @@
       "targets": {"linux-x64": "canonical", "win-x64": "differential", "darwin-x64": "differential", "darwin-arm64": "differential", "linux-arm64": "smoke"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["case_receipt", "host_facts", "artifact_identity"],
-      "historical_aliases": ["m2_tty", "m2-tty"],
       "test_family": "host_contracts",
       "compatibility": {"script": "scripts/m2_tty.py", "operation": "run", "build_report": "m2-probes/tty/build-info.json", "artifact": "m2-probes/tty/artifacts/m2-tty.com", "loader_dir": "loaders"}
     },
@@ -101,7 +94,6 @@
       "targets": {"linux-x64": "canonical"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["case_receipt", "artifact_identity", "package_identity"],
-      "historical_aliases": ["sdk.py cli-consume", "sdk-cli"],
       "test_family": "sdk_contracts",
       "compatibility": {"script": "scripts/sdk.py", "operation": "cli-consume", "build_report": "sdk/build.json", "artifact": "sdk/artifacts/qaplet-host.com", "loader_dir": "loaders"}
     },
@@ -114,7 +106,6 @@
       "targets": {"linux-x64": "canonical"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["case_receipt", "artifact_identity", "package_identity"],
-      "historical_aliases": ["sdk.py package-consume", "M1-package"],
       "test_family": "packaging_contracts",
       "compatibility": {"script": "scripts/sdk.py", "operation": "package-consume", "build_report": "sdk/build.json", "artifact": "sdk/artifacts/qaplet-host.com", "loader_dir": "loaders"}
     },
@@ -127,7 +118,6 @@
       "targets": {"linux-x64": "canonical"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["case_receipt", "artifact_identity"],
-      "historical_aliases": ["sdk.py fault-consume", "M2-faults"],
       "test_family": "runtime_contracts",
       "compatibility": {"script": "scripts/sdk.py", "operation": "fault-consume", "build_report": "sdk/build.json", "artifact": "sdk/artifacts/qaplet-host.com", "loader_dir": "loaders"}
     },
@@ -140,7 +130,6 @@
       "targets": {"linux-x64": "canonical", "win-x64": "differential", "darwin-x64": "differential", "darwin-arm64": "differential", "linux-arm64": "smoke"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["case_receipt", "host_facts", "artifact_identity"],
-      "historical_aliases": ["m2_stdio", "M2-stdio"],
       "test_family": "host_contracts",
       "compatibility": {"script": "scripts/m2_stdio.py", "operation": "run", "build_report": "m2-probes/stdio/build-info.json", "artifact": "m2-probes/stdio/artifacts/m2-stdio.com", "loader_dir": "loaders"}
     },
@@ -153,7 +142,6 @@
       "targets": {"linux-x64": "canonical", "win-x64": "differential", "darwin-x64": "differential", "darwin-arm64": "differential", "linux-arm64": "smoke"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["case_receipt", "host_facts", "artifact_identity"],
-      "historical_aliases": ["m2_waker", "M2-waker"],
       "test_family": "host_contracts",
       "compatibility": {"script": "scripts/m2_waker.py", "operation": "run", "build_report": "m2-probes/waker/build-info.json", "artifact": "m2-probes/waker/artifacts/m2-waker.com", "loader_dir": "loaders"}
     },
@@ -166,7 +154,6 @@
       "targets": {"linux-x64": "canonical", "win-x64": "differential", "linux-arm64": "smoke"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke"},
       "evidence": ["case_receipt", "host_facts", "raw_report", "artifact_lineage"],
-      "historical_aliases": ["network-lane-inventory", "network.not_implemented", "network.protocol_support"],
       "test_family": "network_contracts",
       "compatibility": {"script": "scripts/ci_network.py", "operation": "run-profile"}
     },
@@ -179,7 +166,6 @@
       "targets": {"linux-x64": "canonical"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["gate_receipt", "raw_receipts"],
-      "historical_aliases": ["full-core", "m3-gate", "startup-matrix"],
       "test_family": "planner_contracts"
     },
     {
@@ -191,7 +177,6 @@
       "targets": {"linux-x64": "canonical", "win-x64": "differential"},
       "workloads": {"qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
       "evidence": ["manifest", "checksum", "sbom"],
-      "historical_aliases": ["release", "M0-artifact"],
       "test_family": "release_contracts"
     }
   ],

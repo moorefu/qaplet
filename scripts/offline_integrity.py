@@ -62,8 +62,8 @@ def traced(report, directory, label, argv, timeout):
         raise BuildError("strace is required to independently record actual build network/process calls", "blocked")
     trace = directory / (label + ".strace.log")
     record = execute(report, directory, label,
-                     ["strace", "-f", "-qq", "-s", "512", "-e", "trace=execve,%network", "-o", trace, *argv], timeout)
-    evidence = network_trace(trace, loopback=label == "rebuild-first" and "scripts/build_supply.sh" in argv)
+                     ["strace", "-f", "--seccomp-bpf", "-qq", "-s", "512", "-e", "trace=execve,%network", "-o", trace, *argv], timeout)
+    evidence = network_trace(trace, loopback=label == "external-sdk" or (label == "rebuild-first" and "scripts/build_supply.sh" in argv))
     report.setdefault("trace_audits", []).append({"label": label, **evidence})
     if evidence["internet_attempts"]:
         raise BuildError("Implicit internet network attempt observed; see strace: " + label)
@@ -230,7 +230,7 @@ def launch(args, report, directory):
             "--init-groups", sys.executable, str(Path(__file__).resolve()), "worker", "--parent-netns",
             os.readlink("/proc/self/ns/net"), "--cache-root", args.cache_root, "--phase", args.operation,
             "--report", child_path]
-    if args.operation == "produce":
+    if args.operation in ("produce", "external-sdk"):
         # Only the private namespace gets loopback for native and packaged local-server tests.
         argv[2:2] = ["sh", "-ec", 'ip link set dev lo up && exec "$@"', "loopback"]
     argv.extend(("--build-timeout", str(args.build_timeout)))
@@ -240,6 +240,8 @@ def launch(args, report, directory):
         argv.append("--controlled-probe")
     for path in args.input:
         argv.extend(("--input", str(path)))
+    if args.operation == "external-sdk":
+        argv.extend(("--consumer", *args.consumer))
     record = execute(report, directory, "namespace-child", argv, 2 * args.build_timeout + 900)
     if not child_path.is_file():
         raise BuildError("Isolated child did not produce evidence; see namespace logs", "blocked")
@@ -344,7 +346,12 @@ def produce(args, report, directory):
     from startup import ci_facts
     report.update(plan_id=plan["plan_id"], ci=ci_facts(), recipe_inputs=recipe_inputs())
     os.environ.update(CCACHE_DISABLE="1", PATH=str(Path(sys.executable).parent) + ":" + os.environ["PATH"])
-    if args.phase == "produce":
+    if args.phase == "external-sdk":
+        if not args.consumer or args.consumer[0] not in ("package-consume", "fault-consume", "cli-consume"):
+            raise BuildError("Expected an external SDK consumer")
+        argv = [sys.executable, "scripts/sdk.py", *args.consumer]
+        label = "external-sdk"
+    elif args.phase == "produce":
         argv = ["bash", "scripts/build_supply.sh"]
         label = "rebuild-first"
     else:
@@ -360,7 +367,11 @@ def produce(args, report, directory):
     report["recipe_inputs_after"] = recipe_inputs()
     if report["recipe_inputs_after"] != report["recipe_inputs"]:
         raise BuildError("Build recipe changed during production")
-    if args.phase == "produce" and os.environ["WINDOWS_ONLY"] != "true":
+    if args.phase == "sdk-repeat":
+        report["producer"] = identity(ROOT / "out/sdk-repeat/second/build.json")
+    elif args.phase == "external-sdk":
+        report["producer"] = identity(Path(args.consumer[args.consumer.index("--report") + 1]))
+    elif os.environ["WINDOWS_ONLY"] != "true":
         core = ROOT / os.environ["SUPPLY"] / "core"
         report["producer"] = identity(core / "build-info.json")
         if "offline_rebuild" in plan["artifacts"]:
@@ -492,7 +503,7 @@ def cache_environment(args, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("produce", "sdk-repeat", "run", "preflight", "worker", "compare", "inventory", "refusals", "audit-network"))
+    parser.add_argument("operation", choices=("produce", "external-sdk", "sdk-repeat", "run", "preflight", "worker", "compare", "inventory", "refusals", "audit-network"))
     parser.add_argument("--parent-netns", default="")
     parser.add_argument("--controlled-probe", action="store_true")
     parser.add_argument("--cache-root", type=Path, default=ROOT / ".cache")
@@ -504,7 +515,8 @@ def main():
     parser.add_argument("--uid", type=int, default=1000)
     parser.add_argument("--gid", type=int, default=1000)
     parser.add_argument("--build-timeout", type=int, default=1200)
-    parser.add_argument("--phase", choices=("produce", "sdk-repeat", "run", "preflight", "refusals"), default="run", help=argparse.SUPPRESS)
+    parser.add_argument("--phase", choices=("produce", "external-sdk", "sdk-repeat", "run", "preflight", "refusals"), default="run", help=argparse.SUPPRESS)
+    parser.add_argument("--consumer", nargs=argparse.REMAINDER, default=[])
     args = parser.parse_args()
     if not 1 <= args.build_timeout <= 3600:
         parser.error("build-timeout must be 1–3600 seconds")
@@ -543,7 +555,7 @@ def main():
                     report.update(status="pass", reason="Actual isolated unprivileged network preflight passed; no product rebuild claim")
                 else:
                     cache_environment(args, report)
-                    if args.phase in ("produce", "sdk-repeat"):
+                    if args.phase in ("produce", "external-sdk", "sdk-repeat"):
                         # The SDK external Host rejects any work tree under ROOT.
                         with tempfile.TemporaryDirectory(prefix="qaplet-build-", dir="/tmp") as tmp:
                             os.environ["TMPDIR"] = report["cache_environment"]["TMPDIR"] = tmp

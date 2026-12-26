@@ -903,7 +903,9 @@ def oracle_evaluation(output, supply, lineage, acquired, receipt, cache, *, targ
     acquired_root = PurePosixPath(acquired['lock']['path']).parent.parent
     roots = {lineage['workspace'], str(acquired_root)}
     maps = [arg for source in sorted(roots) for arg in ('--path-map', source + '=' + ROOT.as_posix())]
-    if targeted:
+    # A transported development supply may land at the exact producer path.
+    # The version-keyed acquisition cache still moved to a target-keyed cache.
+    if targeted or receipt.parent == supply / 'oracle':
         source_supply = recorded_path(lineage['supplier']['path']).parent.parent
         originals = Originals([f'{source_supply}={supply.as_posix()}'])
         m3_signals_cli.map_signed_originals(originals, receipt.resolve(), cache.resolve())
