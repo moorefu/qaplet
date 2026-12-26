@@ -58,8 +58,13 @@ def verify_worker(plan, directory, product, label, consumer=None):
     namespace, worker = proof["commands"]
     argv = namespace["argv"]
     phase = argv.index("--phase") if "--phase" in argv else len(argv)
-    expected = ["scripts/sdk.py", *(consumer or ["build", "--output-dir", "out/sdk-repeat/second/artifacts",
-                                                "--report", "out/sdk-repeat/second/build.json"])]
+    if consumer is not None:
+        if "--consumer" not in argv or argv[argv.index("--consumer") + 1:] != list(consumer):
+            raise ValueError("SDK namespace command differs from consumer")
+        expected = ["scripts/sdk.py", *consumer]
+    else:
+        expected = ["scripts/sdk.py", "build", "--output-dir", "out/sdk-repeat/second/artifacts",
+                    "--report", "out/sdk-repeat/second/build.json"]
     if (namespace != proof["namespace_command"] or argv[:2] != ["unshare", "--net"] or "setpriv" not in argv
             or argv[phase + 1:phase + 2] != [label] or worker["argv"][-len(expected):] != expected
             or proof["child_report"]["sha256"] != _sha256(child_path) or [worker] != child["commands"]

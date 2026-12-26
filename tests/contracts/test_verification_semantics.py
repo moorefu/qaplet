@@ -332,6 +332,27 @@ class VerificationSemanticsContract(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             verify_sdk_consumer(full, contract, reused, inputs, path)
 
+    def test_sdk_worker_must_match_the_namespace_consumer(self):
+        from verification_lineage import verify_worker
+        plan = {"source": {"commit": "a", "run_id": "1", "attempt": "1"}, "plan_id": "plan"}
+        parent = {"argv": ["unshare", "--net", "setpriv", "--phase", "external-sdk", "--consumer", "fault-consume"]}
+        worker = {"argv": ["python", "scripts/sdk.py", "package-consume"]}
+        proof = {"status": "pass", "plan_id": "plan", "report_id": "parent",
+                 "ci": {"commit": "a", "run_id": "1", "run_attempt": "1"},
+                 "network": {"parent_namespace": "net:[1]", "child_namespace": "net:[2]", "uid": 1, "gid": 1,
+                             "interfaces": ["lo"], "ipv4_routes": "", "blocked_connect": {
+                                 "address": "203.0.113.1", "port": 443, "errno": 101}},
+                 "producer": {"sha256": "product"}, "recipe_inputs": [], "recipe_inputs_after": [],
+                 "commands": [parent, worker], "namespace_command": parent}
+        with tempfile.TemporaryDirectory() as temp, patch("verification_lineage._sha256", return_value="product"):
+            root = Path(temp)
+            child = root / "evidence/parent/isolated.json"
+            child.parent.mkdir(parents=True)
+            child.write_text(json.dumps({"commands": [worker]}), encoding="utf-8")
+            (root / "producer.json").write_text(json.dumps(proof), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "namespace command differs"):
+                verify_worker(plan, root, root / "sdk.json", "external-sdk", ["package-consume"])
+
     def test_producer_manifest_uses_stage_free_artifact_kind(self):
         plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
         with tempfile.TemporaryDirectory() as temp:

@@ -948,7 +948,12 @@ class Gate:
         require(digest(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()) == inventory["sha256"] == before["sha256"] and
                 sum(entry["kind"] == "file" for entry in entries) == inventory["file_count"] and
                 sum(entry.get("size_bytes", 0) for entry in entries) == inventory["size_bytes"], "Offline cache inventory fingerprint/count mismatch")
-        require(len(unique(entries, "path")) == len(entries) and len(before["selected"]) >= 6, "Offline inventory omitted required input closure")
+        selected = {PurePosixPath(normalized(path)).relative_to(normalized(before["root"])).as_posix()
+                    for path in before["selected"]}
+        files = {row["path"] for row in entries if row["kind"] == "file"}
+        require(len(unique(entries, "path")) == len(entries) and len(selected) >= 6
+                and all(name in files or any(path.startswith(name + "/") for path in files) for name in selected),
+                "Offline inventory omitted required input closure")
 
     def offline_pair(self, reference, item, net):
         refusal_names = {"missing-source", "changed-source", "changed-patch", "unlocked-head", "missing-archive", "corrupt-archive", "missing-toolchain-files",
@@ -1056,7 +1061,7 @@ class Gate:
             "source": item["source"], "toolchain": item["toolchain"], "host": item["host"], "ci": None,
             "selected_producer": item.get("selected_producer"),
             "cases": item["cases"], "builds": item["builds"], "producer_reports": item["producer_reports"], "network": net, "binary_comparisons": item["comparisons"],
-            "helper_comparisons": item["helper_comparisons"], "cache_inventory": inventory, "recipe_comparison": recipe,
+            "helper_comparisons": item["helper_comparisons"], "cache_inventory": item["cache_inventory"], "recipe_comparison": recipe,
             "scope": ("Actual pair rebuilt the current recipe and fixed inputs. " if recipe_scope == "identical" else
                       "Actual pair rebuilt the selected Hello/eval and fixed inputs. Current raw recipe fingerprint was not rebuilt; only check_ci AST differs. ") +
                      "Independent CI helper identities remain distinct."}
