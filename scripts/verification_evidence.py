@@ -241,6 +241,85 @@ def _problem(plan, contract, target, receipt, manifest, directory):
     return ""
 
 
+def _read_native_64k(plan, root, jobs):
+    """Replay the native deep suite and the missing 4 KiB kernel independently."""
+    from ci_full import require
+    from core_gate import Evidence, same, unique
+    from verification_qualification import check_page_observations
+
+    source = plan["source"]
+    manifest = ProducerManifest(root / "hosted/manifest.json", source["commit"], plan["plan_id"])
+    require(manifest.file_sha == jobs["producer"]["outputs"]["manifest"], "Wrong ARM64 producer")
+    paths = root / "pages"
+    native = parse_evidence_json((paths / "native/pages64k.json").read_bytes())
+    guest = parse_evidence_json((paths / "guest.json").read_bytes())
+    for item in (native, guest):
+        ci = item["ci"]
+        require(item["status"] == "pass" and (ci["run_id"], ci["run_attempt"], ci["commit"]) ==
+                (source["run_id"], source["attempt"], source["commit"]), "Wrong ARM64 page origin")
+    host = native["host"]
+    require((host["os"], host["execution_arch"], host["execution_mode"], host["page_size"]) ==
+            ("Linux", "aarch64", "native", 65536) and native["report_kind"] == "pages64k-validation"
+            and same(native["artifact"], manifest.files["pages64k/artifacts/pages64k.com"])
+            and same(native["loader"], manifest.files["loaders/ape-aarch64.elf"]), "Wrong native deep probe")
+    executions = unique(native["executions"])
+    require(set(executions) == {"pages64k.facts", "pages64k.suite", "pages64k.shell-header"},
+            "Incomplete native deep probe")
+    for name, row in executions.items():
+        command = row["command"]
+        suite = name == "pages64k.suite"
+        loader = "/bin/sh" if name == "pages64k.shell-header" else native["loader"]["path"]
+        raw = paths / "native/evidence" / native["report_id"]
+        evidence = Evidence(dict(path_mappings=[dict(source=str(Path(command["stdout_log"]).parent),
+                                                       root=str(raw.resolve()))]), raw)
+        out, error = evidence.command(command, 0)
+        require(out == row["stdout"] and not error and command["argv"] == [
+                loader, native["artifact"]["path"], "--suite" if suite else "--facts"], "Wrong native command")
+        if suite:
+            check_page_observations(out.encode())
+        else:
+            require(json.loads(out) == dict(probe="pages64k", arch="aarch64", page_size=65536), "Wrong native facts")
+    _read_guest_4k(paths, guest, manifest.files)
+
+
+def _read_guest_4k(paths, guest, supplied):
+    from ci_full import require
+    from core_gate import Evidence, guest_requirements, same, unique, verify_guest_transport
+    from native_io import REQUIRED as IO_REQUIRED, matches_contract
+    from startup import CASES, evaluate_case
+    from sdk_guest import verify_64k_init
+
+    original = str(Path(guest["manifest"]["path"]).parent)
+    evidence = Evidence(dict(path_mappings=[dict(source=original, root=str(paths.resolve()))]), paths)
+    files, cases = verify_guest_transport(evidence, guest, {})
+    require(guest["guest"]["page_size"] == 4096 and set(cases) == set(guest_requirements(4096)["case_ids"])
+            and guest["report_kind"] == "arm64-guest", "Missing actual 4 KiB supplement")
+    qemu = guest["qemu"]
+    image = (paths / "initramfs.cpio.gz").read_bytes()
+    require(hashlib.sha256(image).hexdigest() == qemu["rootfs"]["sha256"], "Changed 4 KiB initramfs")
+    verify_64k_init(evidence.read(qemu["init"]), evidence.json(guest["manifest"]),
+                    "QAPLET_" + guest["report_id"].replace("-", ""), sdk_64k=False)
+    loader = "/payload/ape-aarch64.elf"
+    execution = dict(os="Linux", execution_arch="aarch64", page_size=4096)
+    require(same(files[loader], supplied["loaders/ape-aarch64.elf"]), "Wrong 4 KiB loader")
+    for case_id, name, arguments, kind in CASES:
+        row = cases[case_id]
+        binary = f"/payload/{name}.com"
+        require(same(files[binary], supplied[f"core/artifacts/{name}.com"])
+                and row["argv"] == [loader, binary, *arguments] and row["exit_code"] != 137
+                and evaluate_case(case_id, name, kind, execution, dict(row, timed_out=False),
+                                  row["actual"]["stdout"], row["actual"]["stderr"], files[binary])["status"] == "pass",
+                "4 KiB startup mismatch")
+    io = cases["native-io.suite"]
+    require(len(io["argv"]) == 5, "Invalid 4 KiB I/O command")
+    binary = io["argv"][1]
+    rows = unique([json.loads(line) for line in io["actual"]["stdout"].splitlines()])
+    require(io["argv"] == [loader, binary, "--suite", "--launcher", loader] and io["exit_code"] == 0
+            and not io["actual"]["stderr"] and same(files[binary], supplied["io/artifacts/native-io.com"])
+            and set(rows) == set(IO_REQUIRED) and all(matches_contract(row, execution) for row in rows.values()),
+            "4 KiB I/O mismatch")
+
+
 def _check_page_variant(plan, root, jobs):
     from qualification_guest import delta_commands
     from ci_full import require
@@ -254,8 +333,7 @@ def _check_page_variant(plan, root, jobs):
     require(page in (4096, 65536) and matrix == {"include": [{"page_size": 65536 if page == 4096 else 4096}]},
             "Missing complementary page size")
     if page == 65536:
-        # arm-startup already ran the native deep probe. The other job checks 4 KiB startup and I/O.
-        return
+        return _read_native_64k(plan, root, jobs)
     report = _bound_report(root / "pages/readback.json", jobs["page-gaps"]["outputs"]["digest"],
                            "Changed page-size readback")
     require(report["scope"] == "page_delta" and report["status"] == "pass"

@@ -24,6 +24,10 @@ Development Full cannot grant complete qualification. A missing selected result,
 [ADR 0020](0020-arm64-page-variant.md) proposes a narrower page-size contract.
 Integration may exercise that profile separately. Qualification still requires
 the full Guest, native page measurements, the missing kernel variant and all
-continuous workloads. A Windows offline receipt depends on its own selected
+continuous workloads. Integration measures every additional image on the
+missing 64 KiB kernel. When a native machine reports 64 KiB, independently
+read its deep probe and the 4 KiB startup and I/O originals. Qualification
+also compares the original Linux stream and DAC fixtures on the native
+Linux x64 consumer. A Windows offline receipt depends on its own selected
 supply and measured firewall state. The network, combined application and CLI
 checks remain required in the Qualification consumer and final readback.

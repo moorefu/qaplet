@@ -45,6 +45,10 @@ Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行�
 
 复核同一 run 和 attempt 的 `evidence-bundle-*`，核对 `plan.json` 的 head、commit、tree、inputs 和 plan_id，检查 `gate.json`、`lineage.json`、`failure-inventory.json` 与负向回放。资格还需 `core.json`、`guest.json`、SDK 页报告及 Windows 试运行。按提供方 ID、字节数与 SHA-256 重算各 ZIP。
 
+Integration 选择 `page-size` 时，原生 ARM64 启动实测决定缺页补测。缺少 64 KiB 时在一次系统启动内运行 17 条命令，含 8 个镜像的独立页观测。缺少 4 KiB 时核对原生 64 KiB 深探针和 4 KiB 系统内的启动、I/O、串口、journal 及 initramfs。两种配置均需门禁回读原件。
+
+完整 Qualification 的 Linux x64 consumer 另行核验原始 19 字节 Readline 输入、Writable 异步销毁、权限和元数据权限，使用 UID 65534 与锁定 Node 对照。保留 `results/linux-x64/_executions/linux-fixtures.json` 供最终门禁和无发布装配复核。ADR 0020 尚未采纳，完整 Guest 及独立读取仍为必需。
+
 默认工程检查使用 unittest 发现普通用例。依赖留存原件的 SDK 闭包和 Guest 用例可通过以下入口选择。显式选择时必须提供真实输入，缺件或严格回读跳过时不能通过。
 
 - SDK 闭包使用 `scripts/check_evidence.py` 的 `m1-evidence` 配置，按实测页大小选择 Guest 导入。

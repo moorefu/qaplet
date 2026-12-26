@@ -70,7 +70,7 @@ An emulator timeout by itself does not establish a page-size dependency.
 
 ## Evidence and adoption
 
-The proposed experiment uses five product and probe programs in nine
+The first experiment used five product and probe programs in nine
 commands. The explicit loader and shell facts supplement twelve observations
 in the deep suite. The stdio and Host cases exercise distinct pipe contracts.
 Both blocked CLI routes run with SIGINT and SIGTERM. This yields sixteen
@@ -100,15 +100,26 @@ selection and replay for the same candidate if a gap is discovered.
 
 The same-source comparison at 8cdd130a counted 450 checks across 12 boots.
 Ten assertions directly depend on page size. Fourteen check the environment,
-startup and recovery. The compact boot exercises ten of the first group and
-six of the second. Four additional blocked-pipe signal checks retain their
-own command observations. The other eight image-specific page observations
-still require a decision. Preserve the 17 architecture, 250 OS, 133 common,
-21 application and two continuous workload checks under their respective
-owners. Three fixture transfers remain open. The redirected Readline input
-differs by three bytes, Writable needs the asynchronous destroy fixture, and
-the permissions case needs the original unprivileged user. Counts alone
-cannot transfer these assertions.
+startup and recovery. The Integration boot retains all ten direct observations and
+all fourteen environment observations. Eight image facts supplement the
+original sixteen assertions. The Host, Hello, QuickJS, native I/O, waker,
+stdio, process and terminal probes must each report ARM64 and 65,536 bytes.
+The four blocked-pipe signal commands remain mandatory. With 17 commands
+and 12 observations in the deep suite the boot records 28 observations.
+
+Native ARM64 owns architecture and OS behavior. Keep the 17 architecture,
+250 OS, 133 common, 21 application and two continuous workload checks under
+their actual owners. In Qualification the native Linux x64 consumer compares
+the original 19-byte redirected Readline input and Writable asynchronous
+destroy trace against locked Node. Both permission fixtures run as UID 65534,
+including the metadata case. Read back the input digests, actual streams,
+exit codes and file bytes during qualification and release rehearsal.
+
+If native ARM64 measures 64 KiB, replay the three native deep probe commands
+with their original output and the 4 KiB kernel's startup and I/O evidence.
+Both page sizes use the producer's portable ARM loader in the guest.
+Adoption still needs approval and same-candidate hosted evidence. Retain
+the independent full Guest execution and release reader until then.
 
 Each Integration page run uses the native startup measurement to select only
 the other kernel. The shared Guest Base has its own locked, reproducible

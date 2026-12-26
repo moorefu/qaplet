@@ -73,6 +73,49 @@ class PageDeltaReadback(unittest.TestCase):
             with self.assertRaises((ValueError, BuildError)):
                 replay(**change)
 
+    def test_native_64k_cannot_pass_on_job_success_alone(self):
+        from verification_evidence import _check_page_variant
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            startup = root / "results/linux-arm64/_executions/runtime_startup.json"
+            startup.parent.mkdir(parents=True)
+            startup.write_text(json.dumps(dict(host=dict(os="Linux", execution_arch="aarch64",
+                                                         execution_mode="native", page_size=65536))))
+            jobs = {"arm-startup": dict(result="success", outputs=dict(matrix='{"include":[{"page_size":4096}]}')),
+                    "page-gaps": dict(result="success")}
+            with patch("verification_evidence.ProducerManifest") as manifest:
+                jobs["producer"] = dict(outputs=dict(manifest=manifest.return_value.file_sha))
+                plan = dict(source=dict(commit="abc"), plan_id="plan")
+                for operation in (_check_page_variant, reader.check_pages):
+                    with self.assertRaisesRegex(FileNotFoundError, "pages64k.json"):
+                        operation(plan, root, jobs)
+                (root / "pages/native").mkdir(parents=True)
+                (root / "pages/native/pages64k.json").write_text("{}")
+                with self.assertRaisesRegex(FileNotFoundError, "guest.json"):
+                    _check_page_variant(plan, root, jobs)
+
+    def test_native_fixtures_cannot_change_user_stdin_or_result(self):
+        from unittest.mock import Mock
+        from workflow_support import identity
+
+        supply = Mock(file_sha="manifest")
+        runs = [dict(fixture=name, sha256=identity(reader.ROOT / "tests/fixtures" / name)["sha256"], side=side,
+                     args=args, uid=65534, exit_code=0, stdin=stdin, stdout="", stderr="", sidecar=expected)
+                for name, (stdin, args, expected) in reader.linux_fixtures().items() for side in ("product", "oracle")]
+        self.assertEqual((len(runs), len(runs[0]["stdin"])), (8, 19))
+        self.assertEqual(runs[2]["args"], ["async-destroy", "result.json"])
+        plan = dict(plan_id="plan")
+        report = dict(plan, producer_manifest="manifest", inputs=[dict(path=p) for p in reader.fixture_inputs()],
+                      runs=runs)
+        reader.verify_fixtures(report, plan, supply)
+        for index, change in ((0, dict(stdin="one")), (2, dict(sidecar="[]")), (4, dict(uid=0)),
+                              (5, dict(exit_code=1)), (6, dict(uid=1000)), (7, dict(stderr="failure"))):
+            altered = runs.copy()
+            altered[index] = dict(runs[index], **change)
+            with self.assertRaisesRegex(ValueError, "unprivileged filesystem"):
+                reader.verify_fixtures(dict(report, runs=altered), plan, supply)
+
     def test_incomplete_or_expanded_catalog_and_qualification_relabel_rejected(self):
         commands = unique(delta_commands())
         for name in commands:

@@ -189,7 +189,8 @@ def check_pages(plan, root, jobs):
     page = host["page_size"]
     require(page in (4096, 65536), "Unknown native page size")
     if page == 65536:
-        return  # The full Core reader requires the native deep probe and the 4 KiB supplement.
+        from verification_evidence import _check_page_variant
+        return _check_page_variant(plan, root, jobs)
     report = read_json(root / "pages/sdk/import.json")
     expected = {case["case_id"] for case in catalog(65536)}
     require(report["status"] == "pass" and report["evidence_verified"] is True
