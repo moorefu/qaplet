@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
-import {createDesktop} from 'qaplet:desktop';
+import {createDesktop as launch} from 'qaplet:desktop';
 import {get} from 'node:http';
 import {platform} from 'node:process';
+
+const control = new AbortController();
+const controller = new AbortController();
+const requests = new Set();
+const createDesktop = options => launch({signal: control.signal, ...options});
 
 function check(ok, name) { if (!ok) throw new Error(name); }
 async function rejects(opts, code) {
@@ -33,78 +38,93 @@ function request(url, headers = {}, timeout = 3000) {
       req.destroy();
     }
     function interrupted() { fail(Error('Interrupted desktop response')); }
+    requests.add(req);
     req.on('error', fail);
-    req.on('close', interrupted);
+    req.on('close', () => { requests.delete(req); interrupted(); });
     const timer = setTimeout(() => fail(Error('Desktop request timed out')), timeout);
   });
 }
 
-check(await createDesktop({mode: 'cli'}) === null, 'CLI must not open a server');
-await rejects({host: 'localhost'}, 'ERR_QAPLET_DESKTOP_HOST');
-await rejects({port: 42}, 'ERR_QAPLET_DESKTOP_PORT');
-await rejects({page: '//elsewhere'}, 'ERR_QAPLET_DESKTOP_PATH');
-const missing = platform === 'win32' ? 'C:\\nonexistent-qaplet-browser.exe' : '/nonexistent-qaplet-browser';
-await rejects({browserPath: missing, required: true}, 'ERR_QAPLET_DESKTOP_BROWSER');
+async function exercise() {
+  check(await createDesktop({mode: 'cli'}) === null, 'CLI must not open a server');
+  await rejects({host: 'localhost'}, 'ERR_QAPLET_DESKTOP_HOST');
+  await rejects({port: 42}, 'ERR_QAPLET_DESKTOP_PORT');
+  await rejects({page: '//elsewhere'}, 'ERR_QAPLET_DESKTOP_PATH');
+  const missing = platform === 'win32' ? 'C:\\nonexistent-qaplet-browser.exe' : '/nonexistent-qaplet-browser';
+  await rejects({browserPath: missing, required: true}, 'ERR_QAPLET_DESKTOP_BROWSER');
 
-// A missing explicit browser must not silently open a different installation.
-await rejects({mode: 'browser', browserPath: missing, required: true}, 'ERR_QAPLET_DESKTOP_BROWSER');
-const fallback = await createDesktop({mode: 'browser', browserPath: missing});
-try {
-  check(fallback.mode === 'headless' && fallback.browser === undefined, 'manual window fallback');
-  check((await request(fallback.url, {'sec-fetch-site': 'cross-site'})).status === 403, 'cross-site launch');
-  check((await request(fallback.url)).status === 303, 'blocked caller must not consume launch');
-} finally { await fallback.close(); }
+  // A missing explicit browser must not silently open a different installation.
+  await rejects({mode: 'browser', browserPath: missing, required: true}, 'ERR_QAPLET_DESKTOP_BROWSER');
+  const fallback = await createDesktop({mode: 'browser', browserPath: missing});
+  try {
+    check(fallback.mode === 'headless' && fallback.browser === undefined, 'manual window fallback');
+    check((await request(fallback.url, {'sec-fetch-site': 'cross-site'})).status === 403, 'cross-site launch');
+    check((await request(fallback.url)).status === 303, 'blocked caller must not consume launch');
+  } finally { await fallback.close(); }
 
-const first = await createDesktop({browserPath: missing, html: 'Desktop'});
-const reasons = [];
-const second = await createDesktop({mode: 'headless', async onClose(reason) {
-  await new Promise(resolve => setTimeout(resolve, 10));
-  reasons.push(reason);
-}});
-try {
-  check(first.mode === 'headless' && first.address !== second.address, 'fallback, isolation');
-  check((await request(first.url, {origin: 'null'})).status === 403, 'origin');
-  const opened = await request(first.url);
-  check(opened.status === 303 && opened.path, 'launch');
-  check((await request(first.url)).status === 403, 'one use');
-  const page = 'http://' + first.address + opened.path;
-  check((await request(page)).body === 'Desktop', 'page');
-  check((await request(page)).body === 'Desktop', 'refresh');
-  check((await request(page, {origin: 'http://' + second.address})).status === 403, 'foreign port');
-  check((await request(page, {'sec-fetch-site': 'same-site'})).status === 403, 'same-site peer');
-  check((await request('http://' + second.address + opened.path)).status === 403, 'wrong session');
-} finally {
-  check(first.close() === first.close(), 'idempotent shutdown');
-  await Promise.all([first.done, second.close()]);
-}
-check(reasons.join() === 'close', 'done waits for the application');
-const controller = new AbortController();
-const third = await createDesktop({mode: 'headless', signal: controller.signal, onClose(reason) {
-  reasons.push(reason);
-  throw new Error('Cleanup failed');
-}});
-controller.abort();
-try {
-  await third.done;
-  throw new Error('Expected cleanup failure');
-} catch (error) { check(error.message === 'Cleanup failed', 'cleanup failure'); }
-check(reasons.join() === 'close,abort' && third.close() === third.done, 'one callback on abort');
-let refused;
-try { await request(third.url); } catch (error) { refused = error; }
-check(refused?.message === 'ECONNREFUSED', 'listener released on callback error: ' + refused);
-
-const stalled = await createDesktop({mode: 'headless', handle(req, res) {
-  res.write('incomplete');
-  if (req.url === '/interrupt') setTimeout(() => res.socket.destroy(), 50);
-}});
-try {
-  const {path} = await request(stalled.url);
-  const page = 'http://' + stalled.address + path;
-  for (const [suffix, limit, message] of [['', 500, 'Desktop request timed out'],
-      ['interrupt', 3000, 'Interrupted desktop response']]) {
-    let caught;
-    try { await request(page + suffix, {}, limit); } catch (error) { caught = error; }
-    check(caught?.message === message, 'Expected ' + message + ', received ' + caught);
+  const first = await createDesktop({browserPath: missing, html: 'Desktop'});
+  const reasons = [];
+  const second = await createDesktop({mode: 'headless', async onClose(reason) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    reasons.push(reason);
+  }});
+  try {
+    check(first.mode === 'headless' && first.address !== second.address, 'fallback, isolation');
+    check((await request(first.url, {origin: 'null'})).status === 403, 'origin');
+    const opened = await request(first.url);
+    check(opened.status === 303 && opened.path, 'launch');
+    check((await request(first.url)).status === 403, 'one use');
+    const page = 'http://' + first.address + opened.path;
+    check((await request(page)).body === 'Desktop', 'page');
+    check((await request(page)).body === 'Desktop', 'refresh');
+    check((await request(page, {origin: 'http://' + second.address})).status === 403, 'foreign port');
+    check((await request(page, {'sec-fetch-site': 'same-site'})).status === 403, 'same-site peer');
+    check((await request('http://' + second.address + opened.path)).status === 403, 'wrong session');
+  } finally {
+    check(first.close() === first.close(), 'idempotent shutdown');
+    await Promise.all([first.done, second.close()]);
   }
-} finally { await stalled.close(); }
-console.log('desktop ok');
+  check(reasons.join() === 'close', 'done waits for the application');
+  const third = await createDesktop({mode: 'headless', signal: controller.signal, onClose(reason) {
+    reasons.push(reason);
+    throw new Error('Cleanup failed');
+  }});
+  controller.abort();
+  try {
+    await third.done;
+    throw new Error('Expected cleanup failure');
+  } catch (error) { check(error.message === 'Cleanup failed', 'cleanup failure'); }
+  check(reasons.join() === 'close,abort' && third.close() === third.done, 'one callback on abort');
+  let refused;
+  try { await request(third.url); } catch (error) { refused = error; }
+  check(refused?.message === 'ECONNREFUSED', 'listener released on callback error: ' + refused);
+
+  const stalled = await createDesktop({mode: 'headless', handle(req, res) {
+    res.write('incomplete');
+    if (req.url === '/interrupt') setTimeout(() => res.socket.destroy(), 50);
+  }});
+  try {
+    const {path} = await request(stalled.url);
+    const page = 'http://' + stalled.address + path;
+    for (const [suffix, limit, message] of [['', 500, 'Desktop request timed out'],
+        ['interrupt', 3000, 'Interrupted desktop response']]) {
+      let caught;
+      try { await request(page + suffix, {}, limit); } catch (error) { caught = error; }
+      check(caught?.message === message, 'Expected ' + message + ', received ' + caught);
+    }
+  } finally { await stalled.close(); }
+  console.log('desktop ok');
+}
+
+let watchdog;
+try {
+  const deadline = new Promise((_, reject) => {
+    watchdog = setTimeout(() => reject(Error('Desktop fixture exceeded 12 seconds')), 12000);
+  });
+  await Promise.race([exercise(), deadline]);
+} finally {
+  clearTimeout(watchdog);
+  control.abort();
+  controller.abort();
+  for (const request of requests) request.destroy();
+}
