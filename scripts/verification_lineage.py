@@ -26,6 +26,61 @@ def _digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def verify_sdk_consumer(plan, contract, command, inputs, product):
+    reuse = contract.id == "sdk.cli_consumer" and "evidence_bundle" in plan["artifacts"]
+    operation = contract.executor.split(":")[1]
+    if len(command) < 3 or command[2] != operation or ("--from-build" in command) != reuse:
+        raise ValueError("SDK command differs from the selected consumer")
+    if reuse:
+        if (not {"cli-contract/build.json", "cli-contract/artifacts"} <= inputs.keys()
+                or command[-2] != "--from-build" or not command[-1].endswith("/cli-contract/build.json")):
+            raise ValueError("CLI consumer does not bind the selected build")
+    else:
+        verify_worker(plan, product.with_suffix("") / "isolation", product, "external-sdk", command[2:])
+
+
+def verify_worker(plan, directory, product, label, consumer=None):
+    """Read the worker, output and original trace from this attempt's transported directory."""
+    from offline_integrity import network_trace
+
+    proof = parse_evidence_json((directory / "producer.json").read_bytes())
+    source, net = plan["source"], proof["network"]
+    ci = proof["ci"]
+    if (proof["status"] != "pass" or proof["plan_id"] != plan["plan_id"]
+            or (ci["commit"], ci["run_id"], ci["run_attempt"]) != (source["commit"], source["run_id"], source["attempt"])
+            or net["parent_namespace"] == net["child_namespace"] or net["uid"] <= 0 or net["gid"] <= 0
+            or net["interfaces"] != ["lo"] or net["ipv4_routes"].strip().splitlines()[1:]
+            or net["blocked_connect"] != {"address": "203.0.113.1", "port": 443, "errno": 101}
+            or proof["producer"]["sha256"] != _sha256(product) or proof["recipe_inputs_after"] != proof["recipe_inputs"]):
+        raise ValueError("Disconnected SDK build origin, isolation or output differs")
+    child_path = directory / "evidence" / proof["report_id"] / "isolated.json"
+    child = parse_evidence_json(child_path.read_bytes())
+    namespace, worker = proof["commands"]
+    argv = namespace["argv"]
+    phase = argv.index("--phase") if "--phase" in argv else len(argv)
+    if consumer is not None:
+        if "--consumer" not in argv or argv[argv.index("--consumer") + 1:] != list(consumer):
+            raise ValueError("SDK namespace command differs from consumer")
+        expected = ["scripts/sdk.py", *consumer]
+    else:
+        expected = ["scripts/sdk.py", "build", "--output-dir", "out/sdk-repeat/second/artifacts",
+                    "--report", "out/sdk-repeat/second/build.json"]
+    if (namespace != proof["namespace_command"] or argv[:2] != ["unshare", "--net"] or "setpriv" not in argv
+            or argv[phase + 1:phase + 2] != [label] or worker["argv"][-len(expected):] != expected
+            or proof["child_report"]["sha256"] != _sha256(child_path) or [worker] != child["commands"]
+            or any(child.get(k) != proof.get(k) for k in ("status", "plan_id", "ci", "network", "producer", "trace_audits"))
+            or any(c["exit_code"] or c["timed_out"] for c in proof["commands"])):
+        raise ValueError("Disconnected SDK worker evidence conflicts")
+    if "reproducibility" in plan["artifacts"]:
+        trace, = proof["trace_audits"]
+        original = child_path.parent / "evidence" / child["report_id"] / (label + ".strace.log")
+        observed = network_trace(original, loopback=label == "external-sdk")
+        if (trace["label"] != label or observed["internet_attempts"] or trace["internet_attempts"]
+                or observed["trace"]["sha256"] != trace["trace"]["sha256"]
+                or observed["execve_count"] != trace["execve_count"]):
+            raise ValueError("Disconnected SDK trace differs")
+
+
 class ProducerManifest:
     """Bind one read of the supply to one plan, for this verification only."""
 
@@ -59,15 +114,8 @@ class ProducerManifest:
             raise ValueError("producer origin or selected inputs differ")
 
         if "sdk_comparison" in plan.get("artifacts", ()):
-            proof = data["sdk_comparison"]
-            raw = (json.dumps(proof, indent=2, sort_keys=True) + "\n").encode()
-            if (proof["status"] != "pass" or proof["commit"] != source["commit"]
-                    or len(proof["builds"]) != 2 or len(set(proof["builds"])) != 2
-                    or proof["builds"][0] != self.files["sdk/build.json"]["sha256"]
-                    or proof["sha256"] != self.files.get("sdk/artifacts/qaplet-sdk.zip", {}).get("sha256")
-                    or self.files.get("sdk-comparison.json") != dict(name="sdk-comparison.json",
-                        sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw))):
-                raise ValueError("Inconsistent SDK comparison")
+            if not {"sdk/build.json", "sdk/artifacts/qaplet-sdk.zip"} <= self.files.keys():
+                raise ValueError("Missing SDK Build A")
 
     def verify_plan(self, plan, *, sdk_repeat=None):
         self.verify_selection(plan)
@@ -85,8 +133,13 @@ class ProducerManifest:
                                     second / "artifacts", origin=ci, supply=self.files)
             except (BuildError, zipfile.BadZipFile) as exc:
                 raise ValueError("Invalid SDK comparison originals") from exc
-            if proof != self.data["sdk_comparison"]:
+            original = parse_evidence_json((root / "sdk-comparison.json").read_bytes())
+            if (proof != original or proof["status"] != "pass" or proof["commit"] != source["commit"]
+                    or len(set(proof["builds"])) != 2
+                    or proof["builds"][0] != self.files["sdk/build.json"]["sha256"]
+                    or proof["sha256"] != self.files["sdk/artifacts/qaplet-sdk.zip"]["sha256"]):
                 raise ValueError("Inconsistent SDK comparison")
+            verify_worker(plan, root / "isolation", second / "build.json", "sdk-repeat")
 
     def verify_inputs(self, consumed):
         files = self.files

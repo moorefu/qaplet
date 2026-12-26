@@ -927,6 +927,10 @@ class Gate:
         child = self.evidence.report(item["child_report"], "offline-integrity")
         for field in ("network", "builds", "cases", "comparisons", "helper_comparisons", "cache_inventory", "recipe_inputs", "recipe_inputs_after", "trace_audits"):
             require(item[field] == child[field], "Offline parent/isolated child conflict: " + field)
+        net = self.isolation(item)
+        self.offline_pair(reference, item, net)
+
+    def isolation(self, item):
         net = item["network"]
         require(net["parent_namespace"] != net["child_namespace"] and all(re.fullmatch(r"net:\[\d+\]", net[key]) for key in ("parent_namespace", "child_namespace")) and
                 net["uid"] > 0 and net["gid"] > 0 and net["interfaces"] == ["lo"] and not net["ipv4_routes"].strip().splitlines()[1:] and
@@ -934,6 +938,24 @@ class Gate:
         namespace = item["namespace_command"]
         self.evidence.command(namespace, 0)
         require("unshare" in namespace["argv"] and "--net" in namespace["argv"] and "setpriv" in namespace["argv"], "Offline report did not execute isolated child")
+        return net
+
+    def cache_inventory(self, item):
+        inventory = item["cache_inventory"]
+        before, after = [self.evidence.json(inventory[field]) for field in ("before", "after")]
+        require(inventory["unchanged"] is True and before == after and before["selected"] == inventory["selected"], "Accepted input caches changed during offline execution")
+        entries = before["entries"]
+        require(digest(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()) == inventory["sha256"] == before["sha256"] and
+                sum(entry["kind"] == "file" for entry in entries) == inventory["file_count"] and
+                sum(entry.get("size_bytes", 0) for entry in entries) == inventory["size_bytes"], "Offline cache inventory fingerprint/count mismatch")
+        selected = {PurePosixPath(normalized(path)).relative_to(normalized(before["root"])).as_posix()
+                    for path in before["selected"]}
+        files = {row["path"] for row in entries if row["kind"] == "file"}
+        require(len(unique(entries, "path")) == len(entries) and len(selected) >= 6
+                and all(name in files or any(path.startswith(name + "/") for path in files) for name in selected),
+                "Offline inventory omitted required input closure")
+
+    def offline_pair(self, reference, item, net):
         refusal_names = {"missing-source", "changed-source", "changed-patch", "unlocked-head", "missing-archive", "corrupt-archive", "missing-toolchain-files",
                          "placeholder-digest", "conflicting-provenance", "missing-zig", "missing-helper-source", "missing-helper-loader", "changed-helper-loader", "changed-helper-packer"}
         cases = unique(item["cases"])
@@ -955,7 +977,31 @@ class Gate:
             require(build["status"] == "pass", "Disconnected build failed")
             self.evidence.command(build["command"], 0)
             require(build["command"] == cases["offline.rebuild." + name]["commands"][0], "Rebuild command identity conflict")
-            producer = self.evidence.report(build["report"], "ape-build")
+            if name == "first" and "selected_producer" in item:
+                proof = self.evidence.report(item["selected_producer"], "offline-integrity")
+                child = self.evidence.report(proof["child_report"], "offline-integrity")
+                self.isolation(proof)
+                self.cache_inventory(proof)
+                cache = proof["cache_inventory"]
+                parent = PurePosixPath(normalized(proof["child_report"]["path"])).parent
+                worker = parent / "evidence" / child["report_id"]
+                require(cache == child["cache_inventory"] and cache["selected"] == item["cache_inventory"]["selected"]
+                        and all(normalized(cache[k]["path"]) == str(worker / f"cache-{k}.json")
+                                for k in ("before", "after")), "Build A cache evidence differs from its worker")
+                producer = self.producers["startup"]
+                require(self.evidence.json(build["report"]) == producer and
+                        proof["producer"] == build["report"] == child["producer"] and
+                        proof["network"] == child["network"] and
+                        proof["commands"][-1] == child["commands"][-1] == build["command"] and
+                        proof["trace_audits"] == child["trace_audits"] == [build["trace"]] and
+                        proof["recipe_inputs"] == proof["recipe_inputs_after"] == item["recipe_inputs"] and
+                        proof["ci"] == producer["ci"], "Build A must be the original disconnected producer")
+            else:
+                producer = self.evidence.report(build["report"], "ape-build")
+            if "selected_producer" in item:
+                check_ci_commit(self.producers["startup"], producer)
+                require(all(self.producers["startup"]["ci"][k] == producer["ci"][k]
+                            for k in ("run_id", "run_attempt")), "Offline attempt differs")
             self.toolchain(producer)
             require(producer["build_directory"] == build["build_directory"] and producer["source"] == item["source"] and
                     producer["source"]["sha256"] == self.producers["startup"]["source"]["sha256"] and
@@ -985,22 +1031,23 @@ class Gate:
             require(same(comparison["first"], producers[0]["portable_helpers"][name]) and same(comparison["second"], producers[1]["portable_helpers"][name]), "Helper comparison detached from actual producer")
         traces = unique(item["trace_audits"], "label")
         require(set(traces) == {"rebuild-first", "rebuild-second"} | refusal_names, "Missing actual rebuild/refusal trace")
+        for name, build in builds.items():
+            # The trace index adds a label to the raw rebuild record. Build A
+            # arrives through that index and already carries its original label.
+            label = "rebuild-" + name
+            require(traces[label] == {"label": label, **build["trace"]}, "Trace detached from its build")
         for label, trace in traces.items():
             text = decode(self.evidence.read(trace["trace"]))
             lines = text.splitlines()
             count = sum("execve(" in line for line in lines)
             require(count == trace["execve_count"] and count > 0, "Missing actual process trace")
-            require(not trace["internet_attempts"] and not any(re.search(r"\b(?:connect|sendto|sendmsg|sendmmsg)\(", line) and re.search(r"AF_INET6?\b", line) for line in lines), "Disconnected build attempted Internet traffic")
+            from offline_integrity import internet_attempt
+            loopback = label == "rebuild-first" and "selected_producer" in item
+            require(not trace["internet_attempts"] and not any(internet_attempt(line, loopback) for line in lines),
+                    "Disconnected build attempted Internet traffic")
             if label in refusal_names:
                 require(count == 1, "Supplier executable observed in refusal trace")
-        inventory = item["cache_inventory"]
-        before, after = [self.evidence.json(inventory[field]) for field in ("before", "after")]
-        require(inventory["unchanged"] is True and before == after and before["selected"] == inventory["selected"], "Accepted input caches changed during offline execution")
-        entries = before["entries"]
-        require(digest(json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()) == inventory["sha256"] == before["sha256"] and
-                sum(entry["kind"] == "file" for entry in entries) == inventory["file_count"] and
-                sum(entry.get("size_bytes", 0) for entry in entries) == inventory["size_bytes"], "Offline cache inventory fingerprint/count mismatch")
-        require(len(unique(entries, "path")) == len(entries) and len(before["selected"]) >= 6, "Offline inventory omitted required input closure")
+        self.cache_inventory(item)
         require(item["recipe_inputs"] == item["recipe_inputs_after"], "Recipe changed during disconnected execution")
         recipe = self.evidence.json(self.manifest["offline_recipe_comparison"])
         require(recipe["status"] == "pass" and same(recipe["disconnected_report"], self.identity(reference)) and recipe["tested_recipe_inputs"] == item["recipe_inputs"], "Offline recipe receipt not bound to actual run")
@@ -1012,8 +1059,9 @@ class Gate:
         recipe_scope = validate_recipe_comparison(recipe, previous=previous)
         self.output["offline"] = {"status": "pass", "report_id": item["report_id"], "report": reference,
             "source": item["source"], "toolchain": item["toolchain"], "host": item["host"], "ci": None,
+            "selected_producer": item.get("selected_producer"),
             "cases": item["cases"], "builds": item["builds"], "producer_reports": item["producer_reports"], "network": net, "binary_comparisons": item["comparisons"],
-            "helper_comparisons": item["helper_comparisons"], "cache_inventory": inventory, "recipe_comparison": recipe,
+            "helper_comparisons": item["helper_comparisons"], "cache_inventory": item["cache_inventory"], "recipe_comparison": recipe,
             "scope": ("Actual pair rebuilt the current recipe and fixed inputs. " if recipe_scope == "identical" else
                       "Actual pair rebuilt the selected Hello/eval and fixed inputs. Current raw recipe fingerprint was not rebuilt; only check_ci AST differs. ") +
                      "Independent CI helper identities remain distinct."}

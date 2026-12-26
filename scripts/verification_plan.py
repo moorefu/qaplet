@@ -125,6 +125,7 @@ def _selected_contracts(paths: list[str], level: str, *, narrow=False) -> tuple[
 def needs_sdk_comparison(change, level):
     # Product sources are packaged too. Select build machinery changes separately.
     return level == "release" or bool(set(change.get("changed_paths", ())) & {
+        "scripts/build_supply.sh", "scripts/offline_integrity.py",
         "scripts/sdk.py", "scripts/sdk_link.py", "scripts/m2_process_pe.py", "scripts/build_ape.py", "scripts/ape_helpers.py",
         "scripts/native_toolchain.py", "scripts/nightly_toolchain.py", "scripts/quickjs_source.py",
         "scripts/input_lock.py", "scripts/fetch_locked_toolchain.py", "toolchains/qaplet.lock.json",
@@ -211,7 +212,11 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     intent, level, execution_mode, evidence_policy = _intent_and_level(tier, event, ref)
     if event == "push" and ref.startswith("refs/heads/") and legacy.get("delivery_intent") == "integration":
         intent, level, execution_mode, evidence_policy = "integration", "targeted", "consume", "integration_gate"
-    if event == "workflow_dispatch" and legacy.get("delivery_intent"):
+    development_full = event == "schedule" or (event == "workflow_dispatch"
+                                                and legacy.get("delivery_intent") == "development_full")
+    if development_full:
+        intent, level, execution_mode, evidence_policy = "qualification", "qualification", "consume", "scheduled_observation"
+    elif event == "workflow_dispatch" and legacy.get("delivery_intent"):
         intent = "qualification" if legacy["delivery_intent"] == "extended_endurance" else legacy["delivery_intent"]
         level, execution_mode, evidence_policy = {
             "developer_feedback": ("smoke", "consume", "feedback"),
@@ -252,7 +257,7 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
                                for cid in ("application.commander", "application.interactive_cli"))
     # Scheduled qualification keeps its workload on the regular integration
     # hosts. Explicit qualification and release still select every declared host.
-    targets = tuple(load_policies()["integration_targets"]) if event == "schedule" else target_ids_for_level(level)
+    targets = tuple(load_policies()["integration_targets"]) if development_full else target_ids_for_level(level)
     if event == "pull_request" and level == "smoke":
         changed = [p.lower() for p in paths if _change_scopes([p]) != ("docs",)]
         for target, markers in (("win-x64", ("windows", "win32", "winchild", "_win.", "win_x64", "tcp_transport.c", "src/net_wait.h")),
@@ -278,22 +283,36 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         artifacts.append("host_probes")
     if any(item.id == "network.loopback" for item in contracts):
         artifacts.append("network_profile")
-    if level in {"qualification", "release"} and execution_mode != "endurance" and event != "schedule":
+    if level in {"qualification", "release"} and execution_mode != "endurance" and not development_full:
         artifacts += ["page_variant", "offline_rebuild", "windows_trial", "evidence_bundle"]
-    if level == "targeted" and intent == "integration":
+    request = legacy.get("environment_checks") if event == "workflow_dispatch" else None
+    if request in ("windows-only", "guest-only"):
+        if intent != "integration":
+            raise ValueError("Standalone environments cannot replace a qualification")
+        if request == "windows-only":
+            targets, cid = ("win-x64",), "qualification.windows_trial"
+            artifacts = ["portable_supply", "network_profile", "windows_trial"]
+        else:
+            if str(legacy.get("page_size", "65536")) != "65536":
+                raise ValueError("Standalone deep guest requires the 64 KiB kernel")
+            targets, cid = ("linux-arm64",), "pagesize.compatibility"
+            artifacts = ["portable_supply", "host_probes", "native_probes", "page_variant"]
+        contracts = (ContractSelection(cid, True, "standalone environment observation"),)
+        evidence_policy = "environment_observation"
+    elif level == "targeted" and intent == "integration":
         artifacts.extend(integration_environments(legacy, targets, chosen, risks))
     if intent in {"release_candidate", "publish"}:
         artifacts += ["release_candidate"]
-    if needs_sdk_comparison(legacy, level):
-        artifacts.append("sdk_comparison")
+    if "offline_rebuild" in artifacts or needs_sdk_comparison(legacy, level):
+        artifacts.extend(("reproducibility", "sdk_comparison"))
+        if "compiler_cache" not in artifacts:
+            artifacts.append("compiler_cache")
     pending = []
-    if evidence_policy == "integration_gate" or event == "schedule" or (event == "push" and risks):
+    if evidence_policy in ("integration_gate", "environment_observation") or development_full or (event == "push" and risks):
         pending.append("qualification_gate")
     if evidence_policy == "release_gate":
         pending.append("publish_gate")
     source = source_identity(legacy)
-    if event == "schedule":
-        evidence_policy = "scheduled_observation"
     gate_scope = "core" if intent in {"developer_feedback", "integration"} else (
         "release" if intent in {"release_candidate", "publish"} else "qualification")
     body = {"schema_version": SCHEMA_VERSION, "source": source, "change_scope": list(scopes),
@@ -324,6 +343,11 @@ def selected_target(plan, contract, target):
     return contract.applicability(target) is not None
 
 
+def standalone(plan):
+    return (plan.get("source", {}).get("event") == "workflow_dispatch" and plan["delivery_intent"] == "integration"
+            and "native_consumer" not in plan["artifacts"] and "portable_supply" in plan["artifacts"])
+
+
 def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
     targets = load_targets()
     contracts = load_contracts()
@@ -337,7 +361,8 @@ def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("duplicate target or contract")
     docs = plan.get("change_scope") == ["docs"] and plan.get("verification_level") == "smoke"
     tools = host_tools(plan) if not docs else {}
-    for target in (() if docs else target_ids):
+    single = standalone(plan)
+    for target in (() if docs or single else target_ids):
         if target not in targets:
             raise ValueError("unknown target in plan: " + target)
         applicable = [cid for cid in selected if cid in contracts and selected_target(plan, contracts[cid], target)]
@@ -364,7 +389,7 @@ def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
                          contracts=applicable, workloads=plan["workloads"], required_artifacts=required))
     if "page_variant" in artifacts:
         size = plan["page_size"]
-        if type(size) is not int or size not in (4096, 65536) or not any(
+        if type(size) is not int or size not in (4096, 65536) or not single and not any(
                 row["target"] == "linux-arm64" and "runtime.startup" in row["contracts"] for row in rows):
             raise ValueError("A page variant requires a supported size and native ARM64 startup")
         variants.append(dict(consumer_id=f"linux-arm64-{size // 1024}k", target="linux-arm64", runner="ubuntu-22.04",
@@ -372,11 +397,16 @@ def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
                              contracts=["qualification.page_coverage" if full else "pagesize.compatibility"],
                              required_artifacts=["verification-plan", "page-supply"]))
     if "windows_trial" in artifacts:
-        if not any(row["target"] == "win-x64" for row in rows):
+        if not single and not any(row["target"] == "win-x64" for row in rows):
             raise ValueError("Windows trial requires native Windows")
         variants.append(dict(consumer_id="windows-x64-offline", target="win-x64", runner=RUNNERS["win-x64"],
                              execution_mode="network-isolated", contracts=["qualification.windows_trial"],
                              workloads=plan["workloads"], required_artifacts=["verification-plan", "windows-offline-payload"]))
+    if single:
+        row, = variants
+        if (target_ids != [row["target"]] or selected != row["contracts"] or not plan["contracts"][0]["required"]
+                or full or ("page_size" in row and row["page_size"] != 65536)):
+            raise ValueError("Invalid standalone environment selection")
     return dict(schema_version=SCHEMA_VERSION, plan_id=plan.get("plan_id"), include=rows, variants=variants)
 
 

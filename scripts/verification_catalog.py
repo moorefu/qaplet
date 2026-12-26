@@ -53,7 +53,6 @@ def load_contracts() -> dict[str, ContractSpec]:
             workloads={"developer_feedback": "feedback_short", "integration": "integration_standard",
                        "qualification": "qualification_standard", "release_candidate": "release_smoke"},
             evidence=["case_receipt", "raw_report", "artifact_lineage"], test_family=item["family"],
-            historical_aliases=([driver, "M3-" + driver] + (["filesystem.path_resolution", "M3-files"] if name == "filesystem.path_url" else [])),
             compatibility=dict(script=script, operation="run", driver=driver, build_report=driver + "/build.json" if public else "sdk/build.json"))))
     for item in catalog["replays"]:
         name, driver = item["id"], item["driver"]
@@ -75,7 +74,7 @@ def load_contracts() -> dict[str, ContractSpec]:
                            if item["family"] == "runtime_contracts" else
                            {"developer_feedback": "feedback_short"} if "oracle" in item["inputs"] else {})}),
             evidence=["case_receipt", "raw_report", "artifact_lineage"], test_family=item["family"],
-            historical_aliases=[driver], compatibility=dict(script=script, operation="run", driver=driver,
+            compatibility=dict(script=script, operation="run", driver=driver,
                                                               build_report="sdk/build.json"))))
     contracts = {item.id: item for item in rows}
     if len(contracts) != len(rows):
@@ -122,16 +121,6 @@ def applicable_contracts(contract_ids: Iterable[str], target_id: str, required_o
         elif required_only:
             raise ValueError(contract_id + " is required but not applicable to " + target_id)
     return result
-
-
-def find_contract(contract_id_or_alias: str) -> ContractSpec:
-    contracts = load_contracts()
-    if contract_id_or_alias in contracts:
-        return contracts[contract_id_or_alias]
-    for contract in contracts.values():
-        if contract_id_or_alias in contract.historical_aliases:
-            return contract
-    raise ValueError("unknown contract or historical alias: " + contract_id_or_alias)
 
 
 def target_ids_for_level(level: str) -> tuple[str, ...]:

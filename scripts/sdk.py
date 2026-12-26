@@ -1047,6 +1047,14 @@ def check_package_version(manifest, members, producer):
             raise BuildError("SDK version input differs from the producer snapshot: " + name)
 
 
+def guard_supplied_sdk(outputs, reports, roots, files):
+    """The consumer opens the transported SDK, never the builder's absolute paths."""
+    directories = [root for root in roots if root is not None]
+    # Bind even hardlinks to nested delivered files, including package members.
+    delivered = [file for root in directories for file in root.rglob("*") if file.is_file()]
+    guard_evidence_outputs(outputs, [], roots=directories, files=[*reports, *files, *delivered])
+
+
 def check_package(producer, supplied, check_archive=True):
     closure = type_reference_closure(supplied / "sdk/types")
     if producer.get("type_reference_closure", closure) != closure:
@@ -1792,7 +1800,9 @@ def main():
     directory = args.report.resolve().parent / "evidence" / str(uuid.uuid4())
     if args.operation != "build":
         try:
-            guard_evidence_outputs([args.report, directory, *([args.output_dir] if not args.from_build and CONSUMERS.get(args.operation, (None, (), False))[2] else [])],
+            # Only run consumes explicit files. Matrix and guest selection retain nested manifests.
+            guard = guard_supplied_sdk if args.operation == "run" and args.artifact else guard_evidence_outputs
+            guard([args.report, directory, *([args.output_dir] if not args.from_build and CONSUMERS.get(args.operation, (None, (), False))[2] else [])],
                 [args.build_report, args.from_build, args.loader_manifest, args.target_plan, *args.input_report],
                 [*([args.from_build.resolve().parent / "artifacts"] if args.from_build else []),
                  *([args.artifact.resolve().parent] if args.artifact else []),

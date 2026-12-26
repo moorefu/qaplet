@@ -13,6 +13,7 @@ import shutil
 import stat
 import socket
 import sys
+import tempfile
 import uuid
 
 from build_ape import BuildError, identity
@@ -60,22 +61,33 @@ def traced(report, directory, label, argv, timeout):
     if not shutil.which("strace"):
         raise BuildError("strace is required to independently record actual build network/process calls", "blocked")
     trace = directory / (label + ".strace.log")
+    # The external SDK also runs process teardown tests. With seccomp
+    # acceleration their children can hang at exit under strace.
+    options = [] if label == "external-sdk" else ["--seccomp-bpf"]
     record = execute(report, directory, label,
-                     ["strace", "-f", "-qq", "-s", "512", "-e", "trace=execve,%network", "-o", trace, *argv], timeout)
-    evidence = network_trace(trace)
+                     ["strace", "-f", *options, "-qq", "-s", "512", "-e", "trace=execve,%network", "-o", trace, *argv], timeout)
+    evidence = network_trace(trace, loopback=label == "external-sdk" or (label == "rebuild-first" and "scripts/build_supply.sh" in argv))
     report.setdefault("trace_audits", []).append({"label": label, **evidence})
     if evidence["internet_attempts"]:
         raise BuildError("Implicit internet network attempt observed; see strace: " + label)
     return record, evidence
 
 
-def network_trace(trace):
+def internet_attempt(line, loopback=False):
+    if not (re.search(r"\b(?:connect|sendto|sendmsg|sendmmsg)\(", line) and re.search(r"AF_INET6?\b", line)):
+        return False
+    # Only the producer's local application tests need this exact IPv4 endpoint.
+    return not (loopback and re.match(
+        r'^\s*(?:\d+\s+)?connect\(\d+, \{sa_family=AF_INET, sin_port=htons\(\d+\), '
+        r'sin_addr=inet_addr\("127\.0\.0\.1"\)\}, 16\)', line))
+
+
+def network_trace(trace, *, loopback=False):
     lines = trace.read_text(errors="replace").splitlines()
     if not any("execve(" in line for line in lines):
         raise BuildError("Missing actual process invocation in strace evidence")
     return {"trace": identity(trace), "execve_count": sum("execve(" in line for line in lines),
-                "internet_attempts": [line for line in lines if re.search(r"\b(?:connect|sendto|sendmsg|sendmmsg)\(", line)
-                                      and re.search(r"AF_INET6?\b", line)],
+                "internet_attempts": [line for line in lines if internet_attempt(line, loopback)],
                 "network_syscalls": [line for line in lines if re.search(r"\b(?:socket|connect|sendto|sendmsg|sendmmsg|recvfrom|recvmsg|bind|listen|accept|getsockname|getpeername)\(", line)]}
 
 
@@ -221,11 +233,18 @@ def launch(args, report, directory):
             "--init-groups", sys.executable, str(Path(__file__).resolve()), "worker", "--parent-netns",
             os.readlink("/proc/self/ns/net"), "--cache-root", args.cache_root, "--phase", args.operation,
             "--report", child_path]
+    if args.operation in ("produce", "external-sdk"):
+        # Only the private namespace gets loopback for native and packaged local-server tests.
+        argv[2:2] = ["sh", "-ec", 'ip link set dev lo up && exec "$@"', "loopback"]
     argv.extend(("--build-timeout", str(args.build_timeout)))
+    if args.first_build:
+        argv.extend(("--first-build", args.first_build.resolve()))
     if args.controlled_probe:
         argv.append("--controlled-probe")
     for path in args.input:
         argv.extend(("--input", str(path)))
+    if args.operation == "external-sdk":
+        argv.extend(("--consumer", *args.consumer))
     record = execute(report, directory, "namespace-child", argv, 2 * args.build_timeout + 900)
     if not child_path.is_file():
         raise BuildError("Isolated child did not produce evidence; see namespace logs", "blocked")
@@ -311,7 +330,90 @@ def inventory(root, selected):
             "size_bytes": sum(e.get("size_bytes", 0) for e in files)}
 
 
-def rebuild(args, report, directory):
+def recipe_inputs():
+    recipe_paths = [ROOT / path for path in (
+        "toolchains/qaplet.lock.json", *RECIPE_PATHS,
+        "third_party/quickjs/source.lock.json", "third_party/quickjs/patches.json",
+        "toolchains/cosmocc.lock.json", "toolchains/cosmocc.acquisition.json",
+        "third_party/ape-helpers/source.lock.json", "third_party/ape-helpers/patches.json",
+        "third_party/ape-helpers/LICENSE", "toolchains/startup-loaders.lock.json",
+        "scripts/offline_integrity.py", "scripts/build_supply.sh")]
+    for parent in ("third_party/quickjs", "third_party/ape-helpers"):
+        recipe_paths.extend(ROOT / parent / entry["path"] for entry in read_json(ROOT / parent / "patches.json")["patches"])
+    return [identity(path) for path in recipe_paths]
+
+
+def produce(args, report, directory):
+    """Only the unprivileged worker reaches the compilers."""
+    plan = read_json(ROOT / "out/verification/plan.json")
+    from startup import ci_facts
+    report.update(plan_id=plan["plan_id"], ci=ci_facts(), recipe_inputs=recipe_inputs())
+    os.environ.update(CCACHE_DISABLE="1", PATH=str(Path(sys.executable).parent) + ":" + os.environ["PATH"])
+    if args.phase == "external-sdk":
+        if not args.consumer or args.consumer[0] not in ("package-consume", "fault-consume", "cli-consume"):
+            raise BuildError("Expected an external SDK consumer")
+        argv = [sys.executable, "scripts/sdk.py", *args.consumer]
+        label = "external-sdk"
+    elif args.phase == "produce":
+        argv = ["bash", "scripts/build_supply.sh"]
+        label = "rebuild-first"
+    else:
+        argv = [sys.executable, "scripts/sdk.py", "build", "--output-dir", "out/sdk-repeat/second/artifacts",
+                "--report", "out/sdk-repeat/second/build.json"]
+        label = "sdk-repeat"
+    audit_core = args.phase == "produce" and "offline_rebuild" in plan["artifacts"]
+    if audit_core:
+        begin_cache_inventory(args, report, directory)
+    if "reproducibility" in plan["artifacts"]:
+        record, _ = traced(report, directory, label, argv, args.build_timeout)
+    else:
+        record = execute(report, directory, label, argv, args.build_timeout)
+    if record["exit_code"] != 0 or record["timed_out"]:
+        raise BuildError("Disconnected supply failed, see " + record["stderr_log"])
+    if audit_core:
+        finish_cache_inventory(args, report, directory)
+    report["recipe_inputs_after"] = recipe_inputs()
+    if report["recipe_inputs_after"] != report["recipe_inputs"]:
+        raise BuildError("Build recipe changed during production")
+    if args.phase == "sdk-repeat":
+        report["producer"] = identity(ROOT / "out/sdk-repeat/second/build.json")
+    elif args.phase == "external-sdk":
+        report["producer"] = identity(Path(args.consumer[args.consumer.index("--report") + 1]))
+    elif os.environ["WINDOWS_ONLY"] != "true":
+        core = ROOT / os.environ["SUPPLY"] / "core"
+        report["producer"] = identity(core / "build-info.json")
+        if "offline_rebuild" in plan["artifacts"]:
+            for name in ("loader", "packer"):
+                helper = read_json(core / "build-info.json")["portable_helpers"][name]
+                shutil.copyfile(helper["path"], core / "isolation" / name)
+    report.update(status="pass", reason="Selected supply built in the disconnected worker")
+
+
+def selected_producer(target, report):
+    from startup import ci_facts
+    original = read_json(target)
+    proof = target.parent / "isolation/producer.json"
+    worker = read_json(proof)
+    if (worker["status"] != "pass" or worker["producer"] != identity(target)
+            or worker["plan_id"] != read_json(ROOT / "out/verification/plan.json")["plan_id"]
+            or not worker["ci"] or any(worker["ci"][key] != ci_facts()[key] for key in ("commit", "run_id", "run_attempt"))
+            or not worker["recipe_inputs"] == worker["recipe_inputs_after"] == report["recipe_inputs"]):
+        raise BuildError("Disconnected producer origin or recipe differs")
+    trace, = worker["trace_audits"]
+    command = worker["commands"][-1]
+    if trace["label"] != "rebuild-first" or command["exit_code"] != 0 or command["timed_out"]:
+        raise BuildError("Missing successful Build A trace")
+    report["selected_producer"] = identity(proof)
+    report["trace_audits"] = [trace]
+    report["builds"].append(dict(name="first", report=identity(target), trace=trace, status=original["status"],
+                                 build_directory=original["build_directory"], artifacts=original["artifacts"], command=command))
+    report["cases"].append(dict(case_id="offline.rebuild.first", status=original["status"], commands=[command],
+                                started_at=command["started_at"], finished_at=command["finished_at"],
+                                expected="Disconnected selected Core", actual=identity(target), timeout_seconds=command["timeout_seconds"]))
+    return target
+
+
+def begin_cache_inventory(args, report, directory):
     locked = attach(report, consumption_purpose("build", args.controlled_probe))
     root = args.cache_root.absolute()
     source_lock = locked.component("quickjs")
@@ -324,24 +426,31 @@ def rebuild(args, report, directory):
                 root / "sources/ape-loader" / helpers["commit"],
                 root / "tools/zig/0.15.2" / startup["zig"]["archive"],
                 root / "tools/zig/0.15.2" / startup["zig"]["tree"], *args.input]
-    recipe_paths = [ROOT / path for path in (
-        "toolchains/qaplet.lock.json", *RECIPE_PATHS,
-        "third_party/quickjs/source.lock.json", "third_party/quickjs/patches.json",
-        "toolchains/cosmocc.lock.json", "toolchains/cosmocc.acquisition.json",
-        "third_party/ape-helpers/source.lock.json", "third_party/ape-helpers/patches.json",
-        "third_party/ape-helpers/LICENSE", "toolchains/startup-loaders.lock.json",
-        "scripts/offline_integrity.py")]
-    for parent in ("third_party/quickjs", "third_party/ape-helpers"):
-        recipe_paths.extend(ROOT / parent / entry["path"] for entry in read_json(ROOT / parent / "patches.json")["patches"])
-    report["recipe_inputs"] = [identity(path) for path in recipe_paths]
-    report["startup_helper_scope"] = "Pinned Zig archive/tree inventoried and missing Zig refused; standalone macOS ARM64 helper is not rebuilt or claimed reproducible by this Core APE comparison"
     before = inventory(root, selected)
     before_path = directory / "cache-before.json"
     write_json(before_path, before)
     report["cache_inventory"] = {"before": identity(before_path), "selected": before["selected"],
                                  "sha256": before["sha256"], "file_count": before["file_count"], "size_bytes": before["size_bytes"]}
-    paths = []
-    for name in ("first", "second"):
+
+
+def finish_cache_inventory(args, report, directory):
+    recorded = report["cache_inventory"]
+    after = inventory(args.cache_root, [Path(path) for path in recorded["selected"]])
+    after_path = directory / "cache-after.json"
+    write_json(after_path, after)
+    recorded["after"] = identity(after_path)
+    recorded["unchanged"] = recorded["sha256"] == after["sha256"]
+    if not recorded["unchanged"]:
+        raise BuildError("Accepted cached inputs changed during disconnected validation")
+
+
+def rebuild(args, report, directory):
+    root = args.cache_root.absolute()
+    report["recipe_inputs"] = recipe_inputs()
+    report["startup_helper_scope"] = "Pinned Zig archive/tree inventoried and missing Zig refused; standalone macOS ARM64 helper is not rebuilt or claimed reproducible by this Core APE comparison"
+    begin_cache_inventory(args, report, directory)
+    paths = [selected_producer(args.first_build, report)] if args.first_build else []
+    for name in (("second",) if paths else ("first", "second")):
         output = directory / name
         output.mkdir()
         target = output / "build-info.json"
@@ -375,6 +484,10 @@ def rebuild(args, report, directory):
     report["helper_comparisons"] = []
     for name in ("loader", "packer"):
         inputs = [Path(producer["portable_helpers"][name]["path"]) for producer in (first, second)]
+        if args.first_build:
+            inputs[0] = args.first_build.parent / "isolation" / name
+            if identity(inputs[0])["sha256"] != first["portable_helpers"][name]["sha256"]:
+                raise BuildError("Selected producer helper differs")
         equal = inputs[0].read_bytes() == inputs[1].read_bytes()
         report["helper_comparisons"].append({"name": name, "first": identity(inputs[0]), "second": identity(inputs[1]),
                                              "status": "pass" if equal else "fail"})
@@ -383,14 +496,10 @@ def rebuild(args, report, directory):
     report.update(source=first["source"], toolchain=first["toolchain"], artifacts=first["artifacts"],
                   build={"producer_reports": [identity(path) for path in paths], "recipe_inputs": report["recipe_inputs"]})
     refusal_cases(args, report, directory)
-    after = inventory(root, selected)
-    after_path = directory / "cache-after.json"
-    write_json(after_path, after)
-    report["cache_inventory"]["after"] = identity(after_path)
-    report["cache_inventory"]["unchanged"] = before["entries"] == after["entries"]
-    if not report["cache_inventory"]["unchanged"]:
-        raise BuildError("Accepted cached inputs changed during disconnected validation")
-    report["recipe_inputs_after"] = [identity(path) for path in recipe_paths]
+    report["engineering"] = {"build_supply": [case["case_id"] for case in report["cases"]
+                                              if case["case_id"].startswith("offline.refuse.")]}
+    finish_cache_inventory(args, report, directory)
+    report["recipe_inputs_after"] = recipe_inputs()
     if report["recipe_inputs"] != report["recipe_inputs_after"]:
         raise BuildError("Producer recipe or locked metadata changed during disconnected validation")
     report.update(status="pass", reason="Two independent disconnected real builds have identical six binary files; all copied input corruptions refused before executable use; accepted caches unchanged")
@@ -412,7 +521,7 @@ def cache_environment(args, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("run", "preflight", "worker", "compare", "inventory", "refusals", "audit-network"))
+    parser.add_argument("operation", choices=("produce", "external-sdk", "sdk-repeat", "run", "preflight", "worker", "compare", "inventory", "refusals", "audit-network"))
     parser.add_argument("--parent-netns", default="")
     parser.add_argument("--controlled-probe", action="store_true")
     parser.add_argument("--cache-root", type=Path, default=ROOT / ".cache")
@@ -424,7 +533,8 @@ def main():
     parser.add_argument("--uid", type=int, default=1000)
     parser.add_argument("--gid", type=int, default=1000)
     parser.add_argument("--build-timeout", type=int, default=1200)
-    parser.add_argument("--phase", choices=("run", "preflight", "refusals"), default="run", help=argparse.SUPPRESS)
+    parser.add_argument("--phase", choices=("produce", "external-sdk", "sdk-repeat", "run", "preflight", "refusals"), default="run", help=argparse.SUPPRESS)
+    parser.add_argument("--consumer", nargs=argparse.REMAINDER, default=[])
     args = parser.parse_args()
     if not 1 <= args.build_timeout <= 3600:
         parser.error("build-timeout must be 1–3600 seconds")
@@ -463,7 +573,12 @@ def main():
                     report.update(status="pass", reason="Actual isolated unprivileged network preflight passed; no product rebuild claim")
                 else:
                     cache_environment(args, report)
-                    if args.phase == "refusals":
+                    if args.phase in ("produce", "external-sdk", "sdk-repeat"):
+                        # The SDK external Host rejects any work tree under ROOT.
+                        with tempfile.TemporaryDirectory(prefix="qaplet-build-", dir="/tmp") as tmp:
+                            os.environ["TMPDIR"] = report["cache_environment"]["TMPDIR"] = tmp
+                            produce(args, report, directory)
+                    elif args.phase == "refusals":
                         refusal_cases(args, report, directory)
                         report.update(status="pass", reason="Copy-only missing/corrupt input cases refused before any supplier executable; no product rebuild claim")
                     else:

@@ -17,6 +17,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import groupby
 from pathlib import Path
@@ -264,7 +265,19 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
         shutil.copyfile(required_paths[0], report.with_suffix(".build.json"))
     report.with_suffix(".command.json").write_text(json.dumps(command, indent=2) + "\n", encoding="utf-8")
     try:
-        completed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=False)
+        invocation = command
+        if (os.environ.get("GITHUB_ACTIONS") == "true" and target == "linux-x64"
+                and contract_id in {"packaging.sdk_external", "runtime.resource_failure", "sdk.cli_consumer"}
+                and "--from-build" not in command):
+            # These applications must unpack and compile outside the checkout on the consuming host.
+            proof = report.with_suffix("") / "isolation/producer.json"
+            proof.parent.mkdir(parents=True, exist_ok=True)
+            invocation = ["sudo", "--preserve-env=GITHUB_ACTIONS,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_WORKFLOW,"
+                          "GITHUB_SHA,RUNNER_OS,RUNNER_ARCH,RUNNER_NAME,ImageOS,ImageVersion,LANG,LC_ALL,TZ,"
+                          "SOURCE_DATE_EPOCH,QAPLET_VALIDATION_LOCK_SHA256,QAPLET_VALIDATION_REF",
+                          sys.executable, "scripts/offline_integrity.py", "external-sdk", "--uid", str(os.getuid()),
+                          "--gid", str(os.getgid()), "--report", str(proof), "--consumer", *command[2:]]
+        completed = subprocess.run(invocation, cwd=ROOT, text=True, capture_output=True, check=False)
     except OSError as error:
         return "blocked", "executor could not start: " + str(error), tuple(command), metadata["input_digest"], metadata["manifest"], {}
     lineage = dict(metadata["manifest"], consumed_inputs=metadata["canonical_inputs"])
@@ -342,6 +355,7 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
                                                                  "origin": plan["source"], "plan_id": plan["plan_id"]})
 
     def execute_one(contract_id):
+        started = time.monotonic()
         contract = contracts[contract_id]
         from verification_plan import selected_target
         command: tuple[str, ...] = ()
@@ -376,6 +390,7 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
                                   command=command, input_digest=input_digest,
                                   artifact_lineage=lineage, workload_id=workload_id,
                                   execution_mode=plan["execution_mode"]).to_dict()
+        print(f"{target} {contract_id} {status} elapsed={time.monotonic() - started:.3f}s", flush=True)
         path = results_dir / (target + "-" + contract_id.replace(".", "_") + ".json")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -385,14 +400,15 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
         spec = contracts[cid]
         # Each C executor owns its output tree and subprocesses. Keep the writable
         # Oracle cache, terminal probes and timed qualification runs serial.
-        return (target == "linux-x64" and execute and not dry_run
-                and intent in {"integration", "developer_feedback"}
-                and "public_c" in spec.capabilities and not {"oracle", "npm"}.intersection(spec.inputs))
+        return (execute and not dry_run and "public_c" in spec.capabilities
+                and not {"oracle", "npm"}.intersection(spec.inputs)
+                and not cid.startswith(("process.", "host."))
+                and cid not in {"runtime.execution_limits", "runtime.resource_termination"})
 
     results = []
     for parallel, group in groupby(contract_ids, independent):
         if parallel:
-            with ThreadPoolExecutor(max_workers=3) as workers:
+            with ThreadPoolExecutor(max_workers=3 if target == "linux-x64" else 2) as workers:
                 results.extend(workers.map(execute_one, group))
         else:
             results.extend(map(execute_one, group))

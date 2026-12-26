@@ -68,7 +68,7 @@ import m3_stream_c
 import m3_util_console_c
 import m3_tty
 from m2_native_matrix import validate_cycle
-from m3_native_matrix import (CURRENT_CI_SCOPE, Originals, TARGETS, catalog, current_ci_suites,
+from m3_native_matrix import (CURRENT_CI_SCOPE, PLATFORM_SCOPE, Originals, TARGETS, catalog, current_ci_suites,
                              recorded_path, same_actual_leaf, verify_profile_probe, verify_signed_acquisition)
 import node_clack
 import node_oracle
@@ -672,13 +672,14 @@ def run_supplied(args, report, output, supply, lineage, loader, *, group=None, h
                         '--cache', args.oracle_cache, '--acquisition', args.oracle_receipt,
                         '--output-dir', output / 'oracle']}
     if args.lane in child:
+        delta = getattr(args, "platform_delta", False)
         feedback_suites = None
         if args.lane == 'oracle':
             acquired = read_json(args.oracle_receipt)
             require(acquired['status'] == 'pass' and acquired['signature']['verification'] == 'verified' and
                     acquired['targets'][args.target]['status'] == 'verified', 'Signed Oracle input is required')
             if group is None:
-                child['oracle'].append('--current-ci')
+                child['oracle'].append('--platform-delta' if delta else '--current-ci')
             else:
                 groups = (group,) if isinstance(group, str) else group
                 feedback_suites = sorted({suite for name in groups for suite in m3_groups.oracle_suites(name, args.target)})
@@ -693,8 +694,8 @@ def run_supplied(args, report, output, supply, lineage, loader, *, group=None, h
             if args.lane == 'oracle':
                 report['oracle_suites'] = receipt['suite_statuses']
                 if feedback_suites is None:
-                    suites = set(current_ci_suites(args.target, catalog()))
-                    scope = CURRENT_CI_SCOPE
+                    suites = set(current_ci_suites(args.target, catalog(), delta=delta))
+                    scope = PLATFORM_SCOPE if delta else CURRENT_CI_SCOPE
                 else:
                     suites = set(feedback_suites)
                     scope = None
@@ -902,7 +903,9 @@ def oracle_evaluation(output, supply, lineage, acquired, receipt, cache, *, targ
     acquired_root = PurePosixPath(acquired['lock']['path']).parent.parent
     roots = {lineage['workspace'], str(acquired_root)}
     maps = [arg for source in sorted(roots) for arg in ('--path-map', source + '=' + ROOT.as_posix())]
-    if targeted:
+    # A transported development supply may land at the exact producer path.
+    # The version-keyed acquisition cache still moved to a target-keyed cache.
+    if targeted or receipt.parent == supply / 'oracle':
         source_supply = recorded_path(lineage['supplier']['path']).parent.parent
         originals = Originals([f'{source_supply}={supply.as_posix()}'])
         m3_signals_cli.map_signed_originals(originals, receipt.resolve(), cache.resolve())
@@ -927,7 +930,8 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report, *
             'Missing valid partial native matrix replay')
     row, = [row for row in result['native'] if row['target'] == args.target]
     inventory = catalog()
-    selected = set(feedback_suites) if feedback_suites is not None else set(current_ci_suites(args.target, inventory))
+    delta = getattr(args, "platform_delta", False)
+    selected = set(feedback_suites) if feedback_suites is not None else set(current_ci_suites(args.target, inventory, delta=delta))
     expected = {case_id for case_id, case in inventory['cases'].items()
                 if args.target in case['applicable'] and case['route'] and case['route']['suite'] in selected
                 and not case.get('c_route') and not case.get('native_route')}
@@ -938,7 +942,7 @@ def verify_oracle_lane(args, output, supply, lineage, acquired, index, report, *
     acceptance = m3_exit_finish.unsettled_acceptance(args.target, observed)
     differences = {unsettled: acceptance} if acceptance else {}
     policy = row['oracle'].get('unsettled_acceptance_policy')
-    scope = None if feedback_suites is not None else CURRENT_CI_SCOPE
+    scope = None if feedback_suites is not None else PLATFORM_SCOPE if delta else CURRENT_CI_SCOPE
     require(not row.get('oracle_error') and row['oracle'].get('scope') == scope and
             not row['oracle']['errors'] and not row['cases']['nonpassing'] and
             row['cases'].get('accepted_differences', {}) == differences and

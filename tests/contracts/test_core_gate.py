@@ -78,6 +78,9 @@ class CoreGateCLI(unittest.TestCase):
             self.assertEqual(result.returncode, 0, actual["core"].get("errors"))
             self.assertEqual(actual["core"]["status"], "pass")
             self.assertEqual(len(actual["core"]["coverage"]), 6)
+            offline = actual["core"]["offline"]
+            self.assertTrue(offline["cache_inventory"]["unchanged"])
+            self.assertGreater(offline["cache_inventory"]["file_count"], 0)
 
 
 @unittest.skipUnless(os.environ.get("QAPLET_GATE_MANIFEST"), "Explicit real full-matrix evidence required")

@@ -251,7 +251,8 @@ def stage_page_supply(supply, output, plan, page_size, expected):
             and "page_variant" in plan["artifacts"], "Wrong page selection or output")
     manifest = ProducerManifest(supply / "manifest.json", plan["source"]["commit"], plan["plan_id"])
     require(manifest.file_sha == expected, "Wrong portable supply manifest")
-    manifest.verify_plan(plan, sdk_repeat=ROOT / "out/sdk-repeat")
+    # Build B runs alongside the guest. Only the final gate and RC can join both.
+    manifest.verify_selection(plan)
     if page_size == 65536:
         evidence = page_evidence(supply, plan)
         sdk_guest.producer(evidence, identity(supply / "sdk/build.json"), supply / "sdk/artifacts", {},

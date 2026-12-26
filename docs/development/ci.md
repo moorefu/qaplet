@@ -1,5 +1,24 @@
 # CI 编排与证据收集
 
+## 从开发分支到候选
+
+先按[新功能接入](../development.md#新功能从这里开始)运行本地检查。Push 提供反馈，PR 的必需检查是 `build`。高风险改动仍服从计划选定的门禁。需要扩大范围时，在已推送且包含相应选项的分支上选择下面的一条命令。以下示例使用 Bash，把 BRANCH 换成实际分支。
+
+```sh
+gh workflow run ci.yml --ref BRANCH -f delivery_intent=integration
+gh workflow run ci.yml --ref BRANCH -f delivery_intent=development_full
+gh workflow run ci.yml --ref BRANCH -f delivery_intent=qualification
+```
+
+Integration 检查三个平台的目标行为。Development Full 用于合入前扩大开发覆盖。稳定候选再跑五平台 Qualification。资格成功后，将下面的 RUN、N、SHA、VERSION 分别替换为同一次成功资格的运行号、尝试号、完整受测提交和源码版本。演练只读，不创建标签或发布。
+
+```sh
+gh workflow run release.yml --ref BRANCH -f qualification_run_id=RUN -f attempt=N -f source_commit=SHA -f version=VERSION -f rehearse=true
+```
+
+失败时先用 `gh run view RUN --attempt N` 找到首个失败 Job，再用 `gh run view RUN --attempt N --log-failed` 查看原始步骤。若只有门禁失败，下载该次 evidence-bundle，按 `plan.json` 确认目标和合同，在 `gate.json` 定位具体失败，再对照对应回执、原始日志和 `hosted/manifest.json`。缺件先查 Producer 和上传步骤，排队单独看 Job 的创建与启动时间。修复后按受影响范围验证。不得拼接不同运行、提交或尝试的制品。
+
+
 ## Embed SDK 候选装配演练
 
 `profile=embed-sdk` 的三份原件为默认 CLI、SDK ZIP 和 ARM64 ELF loader。README 的 Installer 预览使用另一个内嵌应用宿主的 CLI，仍需 `portable-preview.yml` 核对其冻结清单。
@@ -41,6 +60,20 @@ Installer 预览的 Onedir 样例分别使用 [固定的原归档](../../example
 
 ADR 明确要求对判定器、共享资源所有权、未知影响、ABI 和锁变更升级。工程规则还覆盖 planner、目录、公共头、启动、加载器、QuickJS、Cosmopolitan、补丁及新增的产品输入。禁用 Git 重命名检测以同时查看移出和移入端。缺失差异保守升级，缺失提交、父提交或运行身份阻断。
 
+### 断网生产与独立重建
+
+Producer 先准备并检查计划选中的固定归档。正式构建由非 root 子进程在独立网络命名空间中完成。仅启用本地回环供内置模块和应用测试使用，外部地址探针必须得到 ENETUNREACH。Runner 在外层保持通信、封存并上传。普通构建检查供件中的 `core/isolation/producer.json`。完整资格从 `m0-build-*` 原件读取 `isolation/producer.json`。两台构建机分别保存和回读 Core 构建前后的锁定缓存清单。包外 SDK 现编消费的原件在各自的 `_executions` 目录内。缺少输入须修复获取阶段，禁止在构建脚本中补下载。
+
+`reproducibility` 由计划明确选择。消费者和独立重建都在 Producer 后启动。正式供件是 A，另一台 Ubuntu Runner 从原始缓存输入重新编译 B。资格运行比较六个 Core 文件、两个辅助程序、三个 SDK 交付文件及全部包成员，回读网络和进程跟踪。缺件、损坏和冲突仍要经过实际构建入口的 14 个拒绝检查。配方变化仍须执行 SDK 比较。
+
+```sh
+gh workflow run ci.yml --ref BRANCH -f delivery_intent=integration -f environment_checks=windows-only
+gh workflow run ci.yml --ref BRANCH -f delivery_intent=integration -f environment_checks=guest-only
+gh workflow run ci.yml --ref BRANCH -f delivery_intent=development_full
+```
+
+前两项各生成一个环境 Job 和零个原生矩阵 Job。只认对应的 Windows 隔离原件或 ARM64 64 KiB 系统记录，不授予跨页覆盖或资格判定。第三项复用三平台定时观察负载。普通 Integration 仍可追加环境验证。
+
 Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行的编译缓存摘要，再按锁复核 QuickJS、工具链和 APE helper 源码，单独准备 Zig，断网重建。缺失或污染的缓存直接拒绝。[ADR 0020](../adr/0020-arm64-page-variant.md) 将架构验证交给真实 Linux ARM64。Qualification 由五个平台承担原有产品合同，包括适用的 SDK、签名 Node 对照、公共 C 消费者、单进程 1000 次生命周期及 100 次混合负载。核对原生 ARM64 和系统模拟的实测页大小集合，缺少真实平台或无法确定页大小时阻断。旧版完整 Guest 仅供显式深度回归及历史 RC 职责使用。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
 
 复核同一 run 和 attempt 的 `evidence-bundle-*`，核对 `plan.json` 的 head、commit、tree、inputs 和 plan_id，检查 `gate.json`、`lineage.json`、`failure-inventory.json` 与负向回放。资格还需 `core.json`、`m0-page-gap-*` 页专项原件及 Windows 试运行。Core 仅在显式指定 `--page-variant-digest` 时采用新配置，按实测结果要求对应的原生深探针或独立回读摘要。按提供方 ID、字节数与 SHA-256 重算各 ZIP。
@@ -58,6 +91,47 @@ Qualification 及选择 `page-size` 或 `both` 的 Integration 默认并行启�
 - CLI 使用 [Guest 回放](m2-64k.md) 中的 `QAPLET_M2_GUEST_REPORT` 和 `evidence_cli_guest`。
 
 foundation、m3-acceptance、svc-job、svc-scm 仅支持复用或手动调用。portable-preview 仅供手动运行。acquire-nightly 的 nightly 仅供手动运行，main 上命中该工作流 paths 列表的变更还会自动预热固定输入。页专项优先核验 runner 的 QEMU 文件摘要和版本，缺失时复用与独立回读相同的 Jammy DEB，安装同版本的 common 和 data。其余系统依赖仍由签名 APT 索引解析。断网重建前核验 Noble 的 strace 6.8-0ubuntu2，缺少时才安装指定版本。下文供旧入口和历史证据回放，触发关系以上表为准。
+
+## 日常维护待办
+
+以下事项随相关产品或发行变更处理。新功能沿用[开发入口](../development.md#新功能从这里开始)，无需增加历史调度。
+
+| 优先级 | 事项 | 验证要求 |
+| --- | --- | --- |
+| P1 | SDK 终止回归 | 在 Ubuntu 包外消费中跟踪 `qaplet-process-host.m2-process-js-terminal`。保留 30 秒超时、完整网络跟踪及退出断言。区分打印完成消息、关闭管道、子进程回收和采集器退出。外部 SDK 跟踪保持关闭 strace 的 seccomp 加速。 |
+| P1 | Application 预览边界 | 资格和发行计划中选中的应用不能用 `not_selected` 预览回执代替执行。维持正常应用、实际断言失败、预览和独立负向回放四种对照，应用判定与 Core 分开。 |
+| P2 | Linux 日常用时 | 用真实产品改动观察 CommonJS、包外 SDK 编译、签名 Node 和生命周期测试。区分排队、冷缓存和热缓存。Push、PR、Integration、Development Full 的墙钟目标依次为 300、600、900、1800 秒。保留独立进程和资源回收检查。 |
+| P2 | RC 职责交接 | 逐项核对下列清单。每项保留相同候选、来源、尝试的原件和独立回读结论。沿用已有历史对照。 |
+| P2 | M0/M3 退役 | 仅维护现有专项、手工和 RC 调用。确认无剩余调用者且替代证据完整后再移除对应入口。 |
+| 发行前 | 来源归属与发行准备 | 按上文发行范围核对库与链接来源、许可及再分发条款、SBOM、冻结制品及恢复行为。无发布演练不能代替发行审批。 |
+
+<details>
+<summary>剩余 22 项 RC 职责</summary>
+
+- [ ] 锁定依赖与冻结供件的输入身份
+- [ ] 默认运行时和 Installer 专用 CLI
+- [ ] 各端 Loader、特殊启动控制
+- [ ] 独立 SDK 复现和冻结配置
+- [ ] 原生消费者特有平台断言
+- [ ] 64 KiB 旧 Guest 独有报告及传递
+- [ ] 旧环境中的断网重建与拒绝证明
+- [ ] Windows 冻结安装、断网与恢复
+- [ ] 应用集成、Onedir 与回滚
+- [ ] 旧 Node 差分例外
+- [ ] 持续执行、长周期和资源回收
+- [ ] 分发包和嵌套包
+- [ ] 链接来源、许可与再分发
+- [ ] ABI 和公开符号
+- [ ] SBOM 组件完整性
+- [ ] 原件装配
+- [ ] 候选和标签身份
+- [ ] 完整校验和
+- [ ] 旧准入的独有判定
+- [ ] Foundation 与系统服务
+- [ ] 特有启动与探针
+- [ ] 独立发行审批与发布授权
+
+</details>
 
 ## 历史 CI v3 验证范围与准入
 
@@ -456,7 +530,7 @@ CI Fast 在任何输入获取之前执行同一 CLI 的 `--reuse-only --reuse-ac
 
 独立 `ci_evidence.py reuse --input-report FILE --commit SHA --profile engine --expected-os Linux --expected-arch x86_64 --report out/reuse.json` 仍可作只读复验；生产入口已经调用同一验证函数。远端实际调度尚未运行，本地 loopback/API 合同与实际 Linux/Windows 原件复用分别记录。
 
-M0 不再单独调度耗时采集。分析历史运行时，保留同一 run 和 attempt 的 Actions run 与 jobs 原始 JSON，在本地执行 `python scripts/ci_evidence.py efficiency --input-response RUN_JSON --jobs-response JOBS_JSON --tier full --report out/efficiency.json`。按实测档位选择 `--tier`，分页时可重复指定 `--jobs-response`。仍可在 Actions 内按需用 `efficiency-actions` 读取当前 run 的快照，采集时未结束的作业和最终结论会保持未完成状态。未分配 runner 或步骤为空的等待不计入产品执行，之前 attempt 继承的作业不计新增 runner 成本。缓存、平台或归因缺失时保留 null 或 Unknown。按步骤名汇总的构建阶段含验证，不能直接从关键路径减去阶段合计。失败分类和样本限制见[审计](../reviews/qaplet-development-efficiency-review.md)。
+M0 不再单独调度耗时采集。分析历史运行时，保留同一 run 和 attempt 的 Actions run 与 jobs 原始 JSON，在本地执行 `python scripts/ci_evidence.py efficiency --input-response RUN_JSON --jobs-response JOBS_JSON --tier full --report out/efficiency.json`。按实测档位选择 `--tier`，分页时可重复指定 `--jobs-response`。未分配 runner 或步骤为空的等待不计入产品执行，之前 attempt 继承的作业不计新增 runner 成本。缓存、平台或归因缺失时保留 null 或 Unknown。按步骤名汇总的构建阶段含验证，不能直接从关键路径减去阶段合计。失败分类和样本限制见[审计](../reviews/qaplet-development-efficiency-review.md)。
 
 ## 封存 SDK 声明与公开能力
 

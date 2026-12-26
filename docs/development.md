@@ -12,6 +12,22 @@ M3.2 已完成[开发基线 C 的验收](reviews/qaplet-m32-full-validation.md)�
 
 `python3 scripts/dev.py context --report out/context.json` 记录实际checkout、Git主工作区、缓存和宿主身份。linked worktree 的 `check`、`build-ape`、`offline` 入口自动传入主工作区缓存参数；构建入口要求Ubuntu。`--plan` 只生成命令计划，不能作为执行成绩。一次性POSIX权限fixture使用适合该行为的临时文件系统，默认临时目录与可复用缓存分开。
 
+## 新功能从这里开始
+
+1. 在 Ubuntu 的仓库根目录执行 `python3 scripts/dev.py context --report out/context.json`，确认检出和缓存位置。用 `python3 scripts/dev.py build-ape` 构建 Hello/eval。需要 SDK 时按下表从固定提交构建。其他平台验证同一批制品。
+2. 先跑受影响的测试。例如引擎运行 `make test-engine`，子进程运行 `make test-process`，终端运行 `make test-tty`。改选择规则用 `make check-planner`，改打包或发行脚本用 `make check-package` 或 `make check-release`。工程测试可用 `python3 -m unittest discover -s tests/contracts -p 'test_verification_semantics.py'` 精确选择。提交前运行 `python3 scripts/dev.py check`。
+3. 按下表把行为放入已有测试族，增加夹具、预期输出或副作用和至少一个能区分错误实现的断言。已有合同沿用其执行器与回读。只有出现新的独立验证职责时，才在 [合同目录](../scripts/catalog/contracts.json) 定义输入、目标和执行器，按需更新 [选择策略](../scripts/catalog/policies.json)，并检查选中和未选中两种计划。普通功能无需改 workflow。
+
+| 新增行为 | 测试放在哪里 |
+| --- | --- |
+| 纯 JS 语义 | Linux x64 的 canonical 用例。复用已有语义测试族，避免把整套测试扩到所有平台 |
+| 系统调用、路径、信号或终端 | 共享夹具，在有差异的 OS 增加对应断言。进程启动、退出和清理仍须独立验证 |
+| 指令集、ABI 或页大小 | 选择受影响的原生架构。页大小另用 Guest，保留原生 ARM64，见 [ADR 0020](adr/0020-arm64-page-variant.md) |
+| 真实应用或 npm 集成 | Application，独立记录应用结果 |
+| 发行装配和冻结制品 | Release，验证来源、完整性和拒绝错误输入的行为 |
+
+日常入口是 `ci.yml`。不要给新功能增加 M0、M3、历史回放或一次性迁移入口。旧入口只处理已有的手工、专项或发行职责。
+
 ## 选择入口
 
 | 任务 | 入口与含义 |

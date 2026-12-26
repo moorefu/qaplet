@@ -38,6 +38,9 @@ def seal_offline(path):
         for side in ("first", "second"):
             supplied = item[side]
             require(identity(supplied["path"]) == supplied, "Disconnected helper bytes changed before transport")
+            if side == "first" and "selected_producer" in offline:
+                # Retained inside the original m0-build archive.
+                continue
             target = destination / (side + "-" + item["name"])
             shutil.copyfile(supplied["path"], target)
             mappings.append({"source": supplied["path"], "relative": target.relative_to(path.parent.parent).as_posix()})
@@ -127,7 +130,7 @@ def manifest(collection_path, commit, *, page_variant_digest=None):
         if artifact_name.startswith("m0-build-"):
             family = {("build-info.json", "ape-build"): "startup", ("io/build-info.json", "native-io"): "io",
                       ("pages64k/build-info.json", "pages64k-build"): "pages64k"}.get((member, kind))
-        # The two offline producers remain evidence of the pair, never the selected distributed producer.
+        # Only m0-build supplies the distributed producer.
         if family:
             producers[family].append(str(path.resolve()))
         consume = None
