@@ -586,11 +586,24 @@ def check_windows_cli_cases(directory, report, files, linux):
     validate_cli(dict(cases=ordinary, host=report["host"]), dict(cases=contracts), originals)
 
 
+def sdk_archive(source, artifacts):
+    import re
+    name = f"m3-ubuntu-sdk-{source['commit']}-{source['attempt']}"
+    row, = (item for item in artifacts if item["name"] == name)
+    require(row["expired"] is False and str(row["workflow_run"]["id"]) == source["run_id"]
+            and row["workflow_run"]["head_sha"] == source["head"] and re.fullmatch("sha256:[a-f0-9]{64}", row["digest"])
+            and type(row["id"]) is int and row["id"] > 0 and type(row["size_in_bytes"]) is int and row["size_in_bytes"] > 0,
+            "Invalid original SDK archive")
+    return dict(id=row["id"], name=name, size_bytes=row["size_in_bytes"], sha256=row["digest"][7:])
+
+
 def check_core(plan, root, jobs):
     data = read_json(root / "core.json")["core"]
     native = read_json(root / "results/linux-arm64/_executions/runtime_startup.json")["host"]["page_size"]
     digest = data["page_variant_sha256"]
+    data["sdk_archive"] = sdk_archive(plan["source"], read_json(root / "provider-catalog.json")["artifacts"])
     if jobs is not None:
+        require(str(data["sdk_archive"]["id"]) == jobs["producer"]["outputs"]["sdk_id"], "Wrong SDK upload")
         require(digest == jobs["page-gaps"]["outputs"].get("digest", ""), "Core page digest differs")
     require(native in (4096, 65536) and (bool(digest) if native == 4096 else digest == "")
             and data["status"] == "pass" and len(data["coverage"]) == (5 if native == 4096 else 6)

@@ -149,8 +149,8 @@ def check_originals(plan, gate, root, supply, selected, pending):
     core = check_core(plan, root, None)
     replay_pages(plan, root, supply, core["page_variant_sha256"])
     sdk, = (item for item in selected if not item["name"].startswith("evidence-bundle-"))
-    source = plan["source"]
-    if sdk["name"] != f"m3-ubuntu-sdk-{source['commit']}-{source['attempt']}":
+    if core["sdk_archive"] != dict(name=sdk["name"], id=sdk["id"], sha256=sdk["archive"]["sha256"],
+                                   size_bytes=sdk["archive"]["size_bytes"]):
         raise ValueError("SDK archive differs from qualification")
     check_windows_originals(plan, root, supply.file_sha)
     check_windows_diagnostics(plan, root)

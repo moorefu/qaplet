@@ -4,7 +4,7 @@
 
 `profile=embed-sdk` 的三份原件为默认 CLI、SDK ZIP 和 ARM64 ELF loader。README 的 Installer 预览使用另一个内嵌应用宿主的 CLI，仍需 `portable-preview.yml` 核对其冻结清单。
 
-手动运行 `release.yml` 时选择已包含本版装配器的完整 Qualification，指定受测提交、run ID、成功 attempt 和源码版本，保持 `rehearse` 启用。PR 使用受测合并提交。工作流按 ID 下载同轮证据和 SDK，重算两份 ZIP 的字节数和 SHA-256 后再解包。装配器复核五端收据、应用、Guest 供件和九个执行身份、Windows 试用、离线重建、ABI 和分发成员。
+手动运行 `release.yml` 时选择已包含本版装配器的完整 Qualification，指定受测提交、run ID、成功 attempt 和源码版本，保持 `rehearse` 启用。PR 使用受测合并提交。工作流按 ID 下载同轮证据和 SDK，重算两份 ZIP 的字节数和 SHA-256 后再解包。装配器复核五端收据、应用、实测页大小与对应原件、生产作业上传的 SDK 归档身份、Windows 试用、离线重建、ABI 和分发成员。
 
 成功时保留 30 天的演练件。三份原件、`manifest.json`、`SBOM.json`、`SOURCES.json`、`LICENSES.json`、`THIRD-PARTY-NOTICES.txt`、`provenance.json` 和 `RELEASE-NOTES.md` 共十份文件列入 `SHA256SUMS`。保留工作流日志中独立输出的 `checksums_sha256` 和两个提供方原 ZIP。先用 `sha256sum SHA256SUMS` 与该值比对，再执行 `sha256sum --strict -c SHA256SUMS`。装配器另行核验目录恰有这十一件、没有别名，并对照原供件、公开版本、ABI、来源锁、许可原文和资格身份。运行诊断 `inventory-assembly.json` 留在候选目录外。未通过时只选择诊断上传。
 

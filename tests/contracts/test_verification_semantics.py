@@ -897,7 +897,13 @@ class VerificationSemanticsContract(unittest.TestCase):
             self.assertTrue({"page_variant", "evidence_bundle", "offline_rebuild", "windows_trial"} <= set(plan["artifacts"]))
             self.assertEqual(len(plan["targets"]), 5)
             for row in matrix(plan)["include"]:
-                self.assertTrue({"runtime.lifecycle", "runtime.mixed", "sdk.public_abi"} <= set(row["contracts"]))
+                selected = set(row["contracts"])
+                self.assertTrue({"runtime.lifecycle", "runtime.mixed", "sdk.public_abi", "compatibility.node_api",
+                                 "process.signal_delivery", "process.child_host_isolation", "host.terminal",
+                                 "host.readline_terminal"} <= selected)
+                if row["target"] in ("linux-x64", "win-x64"):
+                    public = {cid for cid, contract in load_contracts().items() if "public_c" in contract.capabilities}
+                    self.assertTrue(public and public <= selected)
 
     def test_full_admission_needs_independent_originals(self):
         plan = build_semantic_plan(self.legacy("fast", ["scripts/verification_evidence.py"], event="pull_request"))

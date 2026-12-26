@@ -127,6 +127,18 @@ class PageDeltaReadback(unittest.TestCase):
             reader.check_delta_outputs(expanded, expanded, None)
 
 
+    def test_sdk_provider_identity_is_unique_and_attempt_scoped(self):
+        source = dict(commit="a" * 40, head="b" * 40, run_id="2", attempt="3")
+        row = dict(id=7, name="m3-ubuntu-sdk-" + source["commit"] + "-3", size_in_bytes=123,
+                   digest="sha256:" + "c" * 64, expired=False, workflow_run=dict(head_sha=source["head"], id=2))
+        self.assertEqual(reader.sdk_archive(source, [row]),
+                         dict(id=7, name=row["name"], size_bytes=123, sha256="c" * 64))
+        for rows in ([], [row, row], [dict(row, name=row["name"][:-1] + "2")],
+                     [dict(row, digest="")], [dict(row, size_in_bytes=0)], [dict(row, expired=True)],
+                     [dict(row, workflow_run=dict(head_sha=source["commit"], id=2))]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                reader.sdk_archive(source, rows)
+
     def test_release_needs_original_64k_files_for_the_actual_native_gap(self):
         from verification_evidence import replay_pages
         import hashlib
@@ -136,7 +148,7 @@ class PageDeltaReadback(unittest.TestCase):
             startup = root / "results/linux-arm64/_executions/runtime_startup.json"
             startup.parent.mkdir(parents=True)
             startup.write_text(json.dumps(dict(host=dict(os="Linux", execution_arch="aarch64",
-                                                         execution_mode="native", page_size=4096))))
+                                                         execution_mode="native", page_size=4096))), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "complementary page"):
                 replay_pages({}, root, None, "")
             with self.assertRaisesRegex(FileNotFoundError, "readback.json"):
