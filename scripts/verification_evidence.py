@@ -135,6 +135,11 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             status, _, cases = report_status(raw, 0, contract.id, full_native="evidence_bundle" in plan["artifacts"])
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"
+            if (target == "linux-x64" and plan["source"].get("run_id")
+                    and contract.id in {"packaging.sdk_external", "runtime.resource_failure", "sdk.cli_consumer"}
+                    and "--from-build" not in receipt["command"]):
+                from verification_lineage import verify_worker
+                verify_worker(plan, raw_path.with_suffix("") / "isolation", raw_path, "external-sdk")
             if contract.id == "runtime.startup" and target == "linux-arm64" and plan["source"].get("run_id"):
                 from verification_runner import arm_facts
                 facts = arm_facts(raw)

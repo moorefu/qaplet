@@ -265,7 +265,19 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
         shutil.copyfile(required_paths[0], report.with_suffix(".build.json"))
     report.with_suffix(".command.json").write_text(json.dumps(command, indent=2) + "\n", encoding="utf-8")
     try:
-        completed = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=False)
+        invocation = command
+        if (os.environ.get("GITHUB_ACTIONS") == "true" and target == "linux-x64"
+                and contract_id in {"packaging.sdk_external", "runtime.resource_failure", "sdk.cli_consumer"}
+                and "--from-build" not in command):
+            # These applications must unpack and compile outside the checkout on the consuming host.
+            proof = report.with_suffix("") / "isolation/producer.json"
+            proof.parent.mkdir(parents=True, exist_ok=True)
+            invocation = ["sudo", "--preserve-env=GITHUB_ACTIONS,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_WORKFLOW,"
+                          "GITHUB_SHA,RUNNER_OS,RUNNER_ARCH,RUNNER_NAME,ImageOS,ImageVersion,LANG,LC_ALL,TZ,"
+                          "SOURCE_DATE_EPOCH,QAPLET_VALIDATION_LOCK_SHA256,QAPLET_VALIDATION_REF",
+                          sys.executable, "scripts/offline_integrity.py", "external-sdk", "--uid", str(os.getuid()),
+                          "--gid", str(os.getgid()), "--report", str(proof), "--consumer", *command[2:]]
+        completed = subprocess.run(invocation, cwd=ROOT, text=True, capture_output=True, check=False)
     except OSError as error:
         return "blocked", "executor could not start: " + str(error), tuple(command), metadata["input_digest"], metadata["manifest"], {}
     lineage = dict(metadata["manifest"], consumed_inputs=metadata["canonical_inputs"])

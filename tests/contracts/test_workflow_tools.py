@@ -94,6 +94,24 @@ class StrictEvidenceCLI(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "selected Core loader"):
                 check_core_publications([dict(producer, portable_helpers={"loader": changed})], {"io": producer})
 
+    def test_transported_sdk_protects_local_aliases_without_resolving_foreign_paths(self):
+        from sdk import guard_supplied_sdk
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifact = root / "sdk/include/header.h"
+            artifact.parent.mkdir(parents=True)
+            artifact.write_bytes(b"immutable")
+            report = root / "build.json"
+            report.write_bytes(b'{"artifacts":[{"path":"/home/runner/foreign"}]}')
+            alias = root / "alias"
+            os.link(artifact, alias)
+            with patch("workflow_support.read_json", side_effect=AssertionError):
+                guard_supplied_sdk([root / "new"], [report], [root / "sdk"], [])
+                for output in (report, alias, artifact.parent / "new"):
+                    with self.assertRaises(ValueError):
+                        guard_supplied_sdk([output], [report], [root / "sdk"], [])
+
     def test_publication_artifact_and_hardlink_are_protected_before_preflight(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

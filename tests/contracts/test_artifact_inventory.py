@@ -157,7 +157,11 @@ class ArtifactInventory(unittest.TestCase):
                 (pair / "sdk-comparison.json").write_bytes((json.dumps(proof, indent=2, sort_keys=True) + "\n").encode())
                 build(plan, hosted, scan=True)
                 supply = ProducerManifest(hosted / "manifest.json", commit, plan["plan_id"])
-                supply.verify_plan(plan)
+                with self.assertRaises(FileNotFoundError):
+                    supply.verify_plan(plan)
+                with patch("verification_lineage.verify_worker") as verify:
+                    supply.verify_plan(plan)
+                    verify.assert_called_once_with(plan, pair / "isolation", second / "build.json", "sdk-repeat")
                 (pair / "sdk-comparison.json").write_text("{}", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "Inconsistent SDK comparison"):
                     supply.verify_plan(plan)

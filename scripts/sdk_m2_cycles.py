@@ -228,8 +228,13 @@ def main():
     if args.requested < 1:
         parser.error("requested must be positive")
     directory = args.report.resolve().parent / "evidence" / str(uuid.uuid4())
-    guard_evidence_outputs([args.report, directory, *([args.output_dir] if args.output_dir else [])],
-                           [args.producer, args.fixture_producer], [args.supplied])
+    outputs = [args.report, directory, args.output_dir]
+    if args.operation == "run":
+        from sdk import guard_supplied_sdk
+        guard_supplied_sdk(outputs, [args.producer, args.fixture_producer, args.loader_manifest],
+                           [args.supplied, args.loader_dir], [args.artifact])
+    else:
+        guard_evidence_outputs(outputs, [args.producer, args.fixture_producer], [args.supplied])
     directory.mkdir(parents=True)
     report = {"schema_version": 1, "report_kind": "qaplet-m2-cycles", "scope": args.operation, "report_id": directory.name,
               "status": "not_run", "started_at": now(), "host": host_facts(), "ci": None,
