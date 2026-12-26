@@ -47,6 +47,7 @@ CASE_FIXTURES = {'native-held': HELD_FIXTURES, 'native-held-unhandled': HELD_FIX
                  'entry-url': LIFETIME_FIXTURES, 'candidate-close': LIFETIME_FIXTURES,
                  **dict.fromkeys(('warning-throw', 'warning-drain', *POSIX_PIPE_MODES), WARNING_FIXTURES)}
 PIPE_FIXTURE = 'controlled-posix-pipe'
+POSIX_PIPE_REASON = 'The warning Host requires an owned POSIX nonblocking pipe'
 WARNING_DRAIN_DIGEST = '76f603fbf512ae6a827748cff4a3922afa03c686d2e62197dc03166d72e82eee'
 REVIEWED_HOST_SHA256 = '7514d1a64d96eabef0a3fce20df52c82ca4887627b96910065e9eda82ce8dd2d'
 # Sorted relative paths, sizes and SHA-256 values for the final files the C Host
@@ -187,7 +188,7 @@ def replay(originals, lane, handoff_ref, handoff, target):
         kind = CASE_KINDS.get(mode, public_c.ORDINARY)
         outcome = outcomes[name] = dict(kind=kind, status='not_run')
         if name not in applicable:
-            outcome['reason'] = 'The warning Host requires an owned POSIX nonblocking pipe'
+            outcome['reason'] = POSIX_PIPE_REASON
             continue
         if name not in cases:
             continue

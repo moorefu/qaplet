@@ -133,6 +133,13 @@ def replay_statuses(raw, client, *, full_native=True):
                 or mapped != outcomes[client.CASE]):
             return {}
         return {client.CASE: mapped["status"]}
+    if cid == "sdk.public_c_module_format" and target == "win-x64":
+        excluded = set(client.CASES) - expected
+        marker = dict(kind=client.PIPE_FIXTURE, status="not_run", reason=client.POSIX_PIPE_REASON)
+        if (set(cases) != expected or set(replay) != set(client.CASES)
+                or any(client.CASES[key] not in client.POSIX_PIPE_MODES or replay[key] != marker for key in excluded)):
+            return {}
+        return {key: replay[key]["status"] for key in expected}
     if cid == "runtime.buffer_backing":
         if set(cases) != {client.EXECUTION}:
             return {}

@@ -155,9 +155,11 @@ def compare_linux_fixtures(supply, plan):
                         cwd=case, stdin=inp, stdout=out, stderr=err, timeout=30)
                 sidecar = case / {"permissions.mjs": "mode.tmp", "metadata-permissions.mjs": "permission-readonly/file"}.get(
                     script.name, "result.json")
+                # mode.tmp is 0640 and owned by the fixture UID. Keep that identity for readback.
+                data = subprocess.check_output([*launch, "/bin/cat", "--", sidecar], timeout=5) if sidecar.exists() else None
                 runs.append(dict(fixture=fixture, sha256=identity(script)["sha256"], side=side, args=args,
                                  uid=int((case / "uid").read_text()), exit_code=result.returncode,
-                                 sidecar=sidecar.read_bytes().decode() if sidecar.exists() else None,
+                                 sidecar=data.decode() if data is not None else None,
                                  **{k: (case / k).read_bytes().decode() for k in ("stdin", "stdout", "stderr")}))
     report = dict(plan_id=plan["plan_id"], producer_manifest=producer.file_sha, inputs=inputs, runs=runs)
     verify_fixtures(report, plan, producer)

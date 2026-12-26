@@ -324,6 +324,25 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertEqual(len(long - short), 3)
         self.assertLess(short, long)
 
+    def test_windows_format_replay_requires_every_applicable_case_and_exact_posix_markers(self):
+        from verification_public_c import CLIENTS, replay_statuses
+        client = CLIENTS["sdk.public_c_module_format"]
+        applicable = client.applicable_cases("win-x64")
+        replay = {key: dict(status="pass") if key in applicable else
+                  dict(kind=client.PIPE_FIXTURE, status="not_run", reason=client.POSIX_PIPE_REASON) for key in client.CASES}
+        raw = dict(scope="format-c", target="win-x64", workload_id="qualification_standard",
+                   cases=dict.fromkeys(applicable), replay=replay)
+        self.assertEqual(len(applicable), 19)
+        self.assertEqual(len(replay), 22)
+        self.assertEqual(replay_statuses(raw, client), dict.fromkeys(applicable, "pass"))
+        for key in replay:
+            short = {k: v for k, v in replay.items() if k != key}
+            self.assertFalse(replay_statuses(dict(raw, replay=short), client))
+            other = dict(replay, **{key: dict(status="not_run")})
+            result = replay_statuses(dict(raw, replay=other), client)
+            self.assertTrue(not result or result[key] == "not_run")
+        self.assertFalse(replay_statuses(dict(raw, target="linux-x64"), client))
+
     def test_complete_native_supply_requires_the_package_external_cases(self):
         from verification_public_c import CLIENTS, planned_cases, replay_statuses
         child = "process.child_host_isolation"
@@ -446,16 +465,15 @@ class VerificationSemanticsContract(unittest.TestCase):
             owners = shared_builds(selected)
             by_scope = {recipe(CLIENTS[cid]).scope: targets for cid, targets in selected.items()}
             for cid, hosts in owners.items():
-                for owner, _ in hosts.values():
+                for name, (owner, original) in hosts.items():
                     self.assertLessEqual(selected[cid], by_scope[owner.scope], (intent, cid, owner.scope))
+                    self.assertNotEqual(owner.scope, recipe(CLIENTS[cid]).scope)
+                    self.assertEqual(owner.link_inputs(original), recipe(CLIENTS[cid]).link_inputs(name))
         self.assertEqual(sum(map(len, owners.values())), 8)
         self.assertNotIn("host.stdio_close", owners)
         self.assertNotIn("host.stdio_close", shared_builds({cid: selected[cid] for cid in ("runtime.util_console", "host.stdio_close")}))
-        for cid, hosts in owners.items():
+        for cid in owners:
             self.assertFalse(shared_builds({cid: selected[cid]}))
-            for name, (owner, original) in hosts.items():
-                self.assertNotEqual(owner.scope, recipe(CLIENTS[cid]).scope)
-                self.assertEqual(owner.link_inputs(original), recipe(CLIENTS[cid]).link_inputs(name))
         self.assertNotIn("runtime.package_resolution_failures", owners)
         self.assertNotIn("process.child_host_isolation", owners)
 
