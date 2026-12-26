@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-(function (http, childProcess, process, fs, os, path, Buffer, nonce, renewIdle) {
+(function (http, childProcess, process, fs, os, path, Buffer, nonce, renewIdle, temporaryDirectory) {
   'use strict';
 
   const host = '127.0.0.1';
@@ -53,7 +53,7 @@
   async function removeProfile(profile) {
     // A browser may release its last Windows file handles shortly after exit.
     for (let n = 0; ; n++) {
-      try { fs.rmSync(profile, {recursive: true, force: true}); return; }
+      try { temporaryDirectory(profile, false); return; }
       catch (error) {
         if (n === 8) throw error;
         try { await wait(125); } catch { /* Timer quota exhausted. Still retry removal. */ }
@@ -62,8 +62,8 @@
   }
 
   async function launch(file, mode, url, opened) {
-    const profile = path.join(os.tmpdir(), 'qaplet-desktop-' + random());
-    fs.mkdirSync(profile, {mode: 0o700});
+    const profile = path.resolve(os.tmpdir(), 'qaplet-desktop-' + random());
+    temporaryDirectory(profile, true);
     let child;
     try {
       const args = ['--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
@@ -74,14 +74,18 @@
       await removeProfile(profile);
       return;
     }
-    let closed = false, timer;
+    let closed = false, spawned = false, failedStart = false, exited = false, timer;
     const joined = new Promise(resolve => {
-      child.once('error', () => {}); // Failed spawn also delivers close.
+      child.once('spawn', () => { spawned = true; });
+      child.once('error', () => { failedStart = !spawned && child.pid === undefined; });
+      child.once('exit', () => { exited = true; });
       child.once('close', () => { closed = true; resolve(false); });
     });
     async function stop() {
-      if (!closed) child.kill('SIGKILL');
+      if (!exited && !failedStart) child.kill('SIGKILL');
       await joined;
+      if (!exited && !failedStart)
+        throw fail('ERR_QAPLET_DESKTOP_BROWSER_EXIT', 'Browser exit not confirmed');
       await removeProfile(profile);
     }
     // Transfer ownership only after the browser has loaded the local page.

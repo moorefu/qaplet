@@ -190,6 +190,7 @@ qaplet_code network_init(qaplet_runtime *r) {
       put(c, imports, "fs", qaplet_node_files_value(r, "node:fs")) ||
       put(c, imports, "os", JS_DupValue(c, r->node_os_value)) ||
       put(c, imports, "path", JS_DupValue(c, r->node_path_value)) ||
+      put(c, imports, "temporaryDirectory", JS_NewCFunction(c, qaplet_node_temporary_directory, "temporaryDirectory", 2)) ||
       put(c, imports, "nonce", JS_NewCFunction(c, nonce, "nonce", 0))) {
     JS_FreeValue(c, v);
     JS_FreeValue(c, ws);

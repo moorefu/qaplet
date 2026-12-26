@@ -10,14 +10,32 @@ async function rejects(opts, code) {
   throw new Error('Expected ' + code);
 }
 
-function request(url, headers = {}) {
+function request(url, headers = {}, timeout = 3000) {
   return new Promise((resolve, reject) => {
+    let settled = false;
     const req = get(url, {headers}, res => {
       let body = '';
+      res.on('error', fail);
+      res.on('aborted', interrupted);
+      res.on('close', interrupted);
       res.on('data', chunk => { body += chunk.toString(); });
-      res.on('end', () => resolve({status: res.statusCode, path: res.headers.location, body}));
+      res.on('end', () => {
+        settled = true;
+        clearTimeout(timer);
+        resolve({status: res.statusCode, path: res.headers.location, body});
+      });
     });
-    req.on('error', reject);
+    function fail(error) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+      req.destroy();
+    }
+    function interrupted() { fail(Error('Interrupted desktop response')); }
+    req.on('error', fail);
+    req.on('close', interrupted);
+    const timer = setTimeout(() => fail(Error('Desktop request timed out')), timeout);
   });
 }
 
@@ -71,7 +89,22 @@ try {
   throw new Error('Expected cleanup failure');
 } catch (error) { check(error.message === 'Cleanup failed', 'cleanup failure'); }
 check(reasons.join() === 'close,abort' && third.close() === third.done, 'one callback on abort');
-let reachable = false;
-try { await request(third.url); reachable = true; } catch {}
-check(!reachable, 'listener released on callback error');
+let refused;
+try { await request(third.url); } catch (error) { refused = error; }
+check(refused?.message === 'ECONNREFUSED', 'listener released on callback error: ' + refused);
+
+const stalled = await createDesktop({mode: 'headless', handle(req, res) {
+  res.write('incomplete');
+  if (req.url === '/interrupt') setTimeout(() => res.socket.destroy(), 50);
+}});
+try {
+  const {path} = await request(stalled.url);
+  const page = 'http://' + stalled.address + path;
+  for (const [suffix, limit, message] of [['', 500, 'Desktop request timed out'],
+      ['interrupt', 3000, 'Interrupted desktop response']]) {
+    let caught;
+    try { await request(page + suffix, {}, limit); } catch (error) { caught = error; }
+    check(caught?.message === message, 'Expected ' + message + ', received ' + caught);
+  }
+} finally { await stalled.close(); }
 console.log('desktop ok');

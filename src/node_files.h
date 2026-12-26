@@ -9,6 +9,10 @@ int qaplet_node_files_waiting_closes(qaplet_runtime *);
 void qaplet_node_files_release(qaplet_runtime *);
 JSValue qaplet_node_files_value(qaplet_runtime *,const char *);
 JSModuleDef *qaplet_node_files_load(qaplet_runtime *,const char *);
+#ifdef QAPLET_M4_TLS
+JSValue qaplet_node_temporary_directory(JSContext *, JSValueConst, int, JSValueConst *);
+qaplet_code qaplet_node_retire_directories(qaplet_runtime *);
+#endif
 static inline int temporary_file_reserve(qaplet_runtime *runtime) {
   pthread_mutex_lock(&runtime->mutex);
   int room = runtime->node_files_current < runtime->node_resource_limits.file_descriptors &&

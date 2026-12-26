@@ -797,6 +797,15 @@ qaplet_code qaplet_destroy(qaplet_runtime *runtime, qaplet_diagnostic *diagnosti
   }
   if (!code) {
     qaplet_driver_set(runtime, 1);
+#ifdef QAPLET_M4_TLS
+    /* Only a quiescent runtime can release paths used by child processes.
+     * No JS, timer or worker survives to perform this last cleanup. */
+    code = qaplet_node_retire_directories(runtime);
+    if (code) {
+      qaplet_driver_set(runtime, 0);
+      return qaplet_report(diagnostic, code);
+    }
+#endif
     qaplet_runtime_snapshot_dispose(runtime);
     qaplet_node_dispose(runtime);
     if (runtime->m2_enabled) pthread_cond_destroy(&runtime->native_condition);

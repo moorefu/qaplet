@@ -13,19 +13,8 @@ const adapter = createDesktopHandler({
 });
 
 let count = 0;
-const session = await createDesktop({
-  mode: 'headless', onClose: adapter.onClose,
-  handle(req, res) {
-    const id = ++count;
-    const end = res.end.bind(res);
-    res.end = data => {
-      events.push(id);
-      if (id === 1) throw Error('subscriber');
-      return end(data);
-    };
-    return adapter.handle(req, res);
-  }
-});
+let session;
+const control = new AbortController();
 
 // This adapter emits UTF-8 with LF framing. These fixture events are ASCII.
 // Never assume a network read ends at a frame or even a line boundary.
@@ -62,6 +51,19 @@ function connected(path, delivered) {
 }
 
 async function exercise() {
+  session = await createDesktop({
+    mode: 'headless', signal: control.signal, onClose: adapter.onClose,
+    handle(req, res) {
+      const id = ++count;
+      const end = res.end.bind(res);
+      res.end = data => {
+        events.push(id);
+        if (id === 1) throw Error('subscriber');
+        return end(data);
+      };
+      return adapter.handle(req, res);
+    }
+  });
   const frames = [];
   const feed = decoder(frame => frames.push(frame));
   feed('first\n');
@@ -71,6 +73,8 @@ async function exercise() {
 
   const path = await new Promise((resolve, reject) => {
     get(session.url, res => {
+      res.on('error', reject);
+      res.on('aborted', () => reject(Error('Launch interrupted')));
       res.on('data', () => {});
       res.on('end', () => resolve(res.headers.location));
     }).on('error', reject);
@@ -99,5 +103,6 @@ try {
   await Promise.race([exercise(), deadline]);
 } finally {
   clearTimeout(watchdog);
-  session.close().catch(() => {});
+  session?.close().catch(() => {});
+  control.abort();
 }

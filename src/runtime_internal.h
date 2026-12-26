@@ -161,6 +161,7 @@ struct qaplet_runtime {
   builtin_slot node_crypto;
 #ifdef QAPLET_M4_TLS
   builtin_slot network_slots[6];
+  struct temporary_directory *temporary_directories;
 #endif
 #ifdef QAPLET_INSTALLER
   builtin_slot installer[3];
