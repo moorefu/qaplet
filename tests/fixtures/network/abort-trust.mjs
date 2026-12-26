@@ -113,6 +113,13 @@ async function cancellation(throws) {
 }
 
 async function admission() {
+  for (const early of [true, false]) {
+    const controller = new AbortController();
+    if (early) controller.abort(null);
+    const task = fetch(base + '/trickle', {signal:controller.signal, timeout:3000});
+    if (!early) controller.abort(null);
+    check(await rejection(task) === null, 'explicit null abort reason');
+  }
   const failure = Error('listener admission');
   for (const kind of ['socket', 'http', 'body', 'get', 'fetch']) {
     const controller = new AbortController();

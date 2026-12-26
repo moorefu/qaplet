@@ -87,6 +87,8 @@
     #signal;
     #onAbort;
     #ending = false;
+    #ended = false;
+    #writableView;
     #finalizing = false;
     #prefinished = false;
     #finished = false;
@@ -169,6 +171,23 @@
         (this === Writable && typeof value === 'object' && value !== null && #token in value);
     }
 
+    // Expose live observations without handing out the shared lifecycle record.
+    // Raw needDrain survives end(), while writableNeedDrain masks it.
+    get _writableState() {
+      const stream = this;
+      return this.#writableView ??= {
+        get length() { return stream.#length; },
+        get needDrain() { return stream.#needDrain; },
+        get ending() { return stream.#ending; },
+        get ended() { return stream.#ended; },
+        get finished() { return stream.#finished; },
+        get errored() { return stream.#state.errored; },
+        get errorEmitted() { return stream.#state.errorEmitted; },
+        get destroyed() { return stream.#state.destroyed; },
+        get closed() { return stream.#state.closed; },
+      };
+    }
+
     get writable() { return !this.#ending && !this.#state.destroyed && !this.#state.errored; }
     get writableLength() { return this.#length; }
     get writableHighWaterMark() { return this.#highWaterMark; }
@@ -207,10 +226,7 @@
         defer(() => callback(this.#state.errored));
         return false;
       }
-      this.#accept(entry);
-      const ready = this.#length === 0 || this.#length < this.#highWaterMark;
-      if (!ready) this.#needDrain = true;
-      return ready && !this.#state.destroyed && !this.#state.errored;
+      return this.#accept(entry);
     }
 
     end(chunk, encoding, callback) {
@@ -227,6 +243,8 @@
       if (!error && !this.#ending && !this.#state.destroyed && !this.#state.errored) {
         this.#ending = true;
         this.#maybeFinish();
+        // Synchronous final and prefinish hooks see ending before ended.
+        this.#ended = true;
       } else if (!error && this.#finished) {
         error = failure('ERR_STREAM_ALREADY_FINISHED', 'Stream is already finished');
       }
@@ -306,6 +324,9 @@
       this.#pendingCallbacks++;
       apply(push, this.#queue, [entry]);
       this.#flush();
+      const ready = this.#length === 0 || this.#length < this.#highWaterMark;
+      if (!ready) this.#needDrain = true;
+      return ready && !this.#state.destroyed && !this.#state.errored;
     }
 
     #construct() {
@@ -408,8 +429,11 @@
         if (!synchronous) this.#finishCallbacks(this.#state.errored);
         this.#fail(this.#state.errored);
       }
-      if (this.#state.destroyed) this.#abandonQueued();
-      else this.#maybeFinish();
+      if (!this.#state.destroyed) this.#maybeFinish();
+      // A synchronous batch already owns callbacks ahead of the queued
+      // failures and end callback. Let its last delivery abandon the tail.
+      else if (this.#pendingCallbacks === this.#queue.length)
+        this.#abandonQueued();
     }
 
     #maybeFinish() {
@@ -426,8 +450,11 @@
             this.#finalizing = false;
             if (this.#state.destroyed) { this.#retireIfClosed(); return; }
             if (error) {
-              this.#finishCallbacks(error);
-              this.#fail(error, synchronous);
+              // An async completion can flush synchronous successors before
+              // their callbacks run. In that case the normal failure path
+              // settles end after their checkpoint, before error and close.
+              if (!this.#pendingCallbacks) this.#finishCallbacks(error);
+              this.#fail(error, synchronous || this.#pendingCallbacks > 0);
             } else this.#prefinish();
           };
           try { this._final(complete); }
@@ -587,6 +614,7 @@
     #refillScheduled = false;
     #resumeScheduled = false;
     #eof = false;
+    #readableView;
     #endScheduled = false;
     #ended = false;
     #retired = false;
@@ -653,6 +681,14 @@
         native(RETIRE, token);
         throw error;
       }
+    }
+
+    get _readableState() {
+      const stream = this;
+      return this.#readableView ??= {
+        get objectMode() { return stream.#objectMode; },
+        get endEmitted() { return stream.#ended; },
+      };
     }
 
     get readable() { return !this.#state.destroyed && !this.#state.errored && !this.#ended; }
@@ -1760,7 +1796,7 @@
   Duplex.prototype = DuplexStream.prototype;
   Duplex.prototype.constructor = Duplex;
   for (const name of ['write', 'end', 'destroy', 'setDefaultEncoding', '_write',
-    'writable', 'writableLength', 'writableHighWaterMark', 'writableObjectMode',
+    '_writableState', 'writable', 'writableLength', 'writableHighWaterMark', 'writableObjectMode',
     'writableNeedDrain', 'writableEnded', 'writableFinished']) {
     defineProperty(Duplex.prototype, name, getOwnPropertyDescriptor(Writable.prototype, name));
   }

@@ -125,7 +125,7 @@ def add_installer_capabilities(matrix):
 
 def add_network_capabilities(matrix):
     import capabilities
-    matrix["identity"]["version"] = "0.3.0-alpha.1"
+    matrix["identity"]["version"] = "0.3.0-alpha.2"
     case = "network-client"
     matrix["cases"].append(dict(id=case, source="tests/fixtures/network/client.mjs",
                                 seam="Opt-in local client, explicit PEM trust, bounded HTTP/1.1"))
@@ -149,15 +149,26 @@ def crypto_headers(work, *, installer=False, m4=False):
     crypto = next(b for b in matrix["builtins"] if b["id"] == "node:crypto")
     crypto.update(registered=True, provider="crypto")
     exports = capabilities.crypto_exports(m4)
+    cases = ['crypto-stream', 'crypto-vectors', 'crypto-subset']
+    if m4:
+        for case, extension in [('legacy-hash', 'mjs'), ('legacy-hash-limits', 'cjs')]:
+            matrix['cases'].append(dict(id=case, source=f'tests/fixtures/network/{case}.{extension}',
+                                        seam='Network legacy protocol digests and bounded random fills'))
+            cases.append(case)
+    limits = {
+        'randomBytes': 'Network synchronous random bytes only, 0 to 4096 bytes.',
+        'randomFillSync': 'Network Buffer or Uint8Array byte range only, 0 to 8192 bytes.',
+    }
+    hash_scope = ('Network SHA-1 for legacy protocols, SHA-256/384/512. Hex, base64 or Buffer output. '
+                  if m4 else 'Portable opt-in SHA-256. Hex or Buffer output. ')
     for name, (shape, declaration) in exports.items():
         matrix["entries"].append(dict(
             id="crypto-" + name, module="node:crypto", dimension="export", path=name,
             modes=["node"], profiles=["qaplet-node-initial"], platforms=["all"],
             status="partial", execution="not_run", shape=shape, callable=shape == "function",
-            declaration=declaration, cases=["crypto-stream", "crypto-vectors", "crypto-subset"], evidence=[],
-            difference=("Network build SHA-256/384/512. " if m4 else "Portable opt-in SHA-256. ") +
-                       "UTF-8 strings, Buffer or Uint8Array input, hex or Buffer output. "
-                       "Detached views rejected. After digest, TypeError instead of Node Error."))
+            declaration=declaration, cases=cases, evidence=[],
+            difference=limits.get(name, hash_scope + "UTF-8 strings, Buffer or Uint8Array input. "
+                                  "Detached views rejected. After digest, TypeError instead of Node Error.")))
     if installer:
         add_installer_capabilities(matrix)
     if m4:
@@ -174,13 +185,14 @@ def crypto_headers(work, *, installer=False, m4=False):
         "interface QapletSHA256 {",
         '  update(data: string | Uint8Array, encoding?: "utf8" | "utf-8"): this;',
         '  digest(): QapletBuffer;',
-        '  digest(encoding: "hex"): string;',
+        '  digest(encoding: "hex" | "base64"): string;' if m4 else '  digest(encoding: "hex"): string;',
         "}",
     ]
     for name in ("node:crypto", "crypto"):
         declarations.extend([
             'declare module "' + name + '" {',
-            '  export const createHash: ' + exports["createHash"][1] + ';',
+            *(f'  export const {key}: {declaration};' for key, (_, declaration) in exports.items()
+              if key != 'default'),
             '  const crypto: ' + exports["default"][1] + ';',
             '  export default crypto;',
             '}',

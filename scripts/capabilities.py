@@ -118,10 +118,14 @@ def crypto_exports(m4):
     if not m4:
         return CRYPTO_EXPORTS
     shape, signature = CRYPTO_EXPORTS['createHash']
-    return {**CRYPTO_EXPORTS, 'createHash': (shape, signature.replace('256`', '${256|384|512}`'))}
+    return {'randomBytes': ('function', '(size: number) => QapletBuffer'),
+            'randomFillSync': ('function', '<T extends Uint8Array>(buffer: T, offset?: number, size?: number) => T'),
+            'default': ('object', '{ createHash: typeof createHash; randomBytes: typeof randomBytes; '
+                                  'randomFillSync: typeof randomFillSync }'),
+            'createHash': (shape, signature.replace('256`', '${1|256|384|512}`'))}
 
 
-NETWORK_MODULES = {"node:" + name for name in ("dns", "dns/promises", "net", "tls", "http", "https")}
+NETWORK_MODULES = {"node:" + name for name in ("dns", "dns/promises", "net", "tls", "http", "https", "assert", "assert/strict", "zlib", "console", "querystring", "string_decoder")}
 
 
 def validate(matrix, root=ROOT, *, node_crypto=False, installer=False, m4=False):
