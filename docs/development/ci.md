@@ -54,7 +54,7 @@ Installer 预览的 Onedir 样例分别使用 [固定的原归档](../../example
 | 事件 | 执行责任 | 证据边界 |
 | --- | --- | --- |
 | 分支 Push | 文档仅检查工程契约，产品执行反馈。默认分支产品变更执行 Integration | 同头开放 PR 已覆盖变更和负载时仅记录所属运行。观察记录不能授予准入 |
-| PR 打开、同步、重开、转草稿、请求评审 | 包括草稿，按影响运行工程检查和合同，高风险直接执行 Qualification | `build` 重算事件计划、原生与环境矩阵，检查当前 PR 合并树的原件 |
+| PR 打开、同步、重开 | 包括草稿，按影响运行工程检查和合同，高风险直接执行 Qualification | `build` 重算事件计划、原生与环境矩阵，检查当前 PR 合并树的原件 |
 | Integration | 手动选择或推送提交尾段 `Verification-Intent: integration` | Linux x64、Windows x64、Linux ARM64，与同头 PR 资格分开计时 |
 | 每日定时 | 同三个目标执行标准负载观察 | 完整资格仍待验证 |
 | Qualification | 高风险 PR 或手动选择 | 上述三目标加 Darwin x64 和 ARM64，独立重建、Windows 离线试运行、实测页覆盖和 Guest 原件均必需 |
