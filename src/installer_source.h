@@ -173,7 +173,7 @@ static const builtin_factory install_fs_factory = {
   "qaplet:fs", "<qaplet:fs>", install_fs_source, sizeof install_fs_source - 1,
   install_fs_args, 9, install_fs_exports, 9
 };
-/* src/install_codec.js | 5360 bytes | 8d050c67bb0d7bed029269cf656f0596778870c8b99d09d7acd68925126de78d */
+/* src/install_codec.js | 5590 bytes | 66b9cb773812b6e54c49a4692fdc83c1b4d5eae878f3988c821d572f47a76f7a */
 static const char install_codec_source[] =
   "// SPDX-License-Identifier: MIT\012"
   "((create, process, close, fs, Buffer) => {\012"
@@ -204,11 +204,12 @@ static const char install_codec_source[] =
   "      mode === 'deflateRaw' \077 5 : mode === 'inflateRaw' \077 6 : -1;\012"
   "    if (kind < 0) throw new TypeError('Expected gzip, gunzip, xz, deflate, inflate, deflateRaw or inflateRaw');\012"
   "    if (!options || typeof options !== 'object') throw new TypeError('Expected codec options');\012"
-  "    const {maxOutputBytes = maximum, signal} = options;\012"
+  "    const {maxOutputBytes = maximum, signal, windowBits = 15} = options;\012"
   "    if (!isSafeInteger(maxOutputBytes) || maxOutputBytes < 0 || maxOutputBytes > maximum)\012"
   "      throw new RangeError('Invalid maxOutputBytes');\012"
+  "    if (!isSafeInteger(windowBits)) throw new RangeError('Invalid windowBits');\012"
   "    checkSignal(signal);\012"
-  "    let token = create(kind, maxOutputBytes);\012"
+  "    let token = create(kind, maxOutputBytes, windowBits);\012"
   "    let busy = false;\012"
   "\012"
   "    function dispose() {\012"
@@ -224,16 +225,17 @@ static const char install_codec_source[] =
   "      if (token === null) throw new Error('Codec closed');\012"
   "      busy = true;\012"
   "      try {\012"
-  "        if (action !== 'write' && action !== 'flush' && action !== 'finish')\012"
-  "          throw new TypeError('Invalid codec action');\012"
+  "        // Matches the private operation enum in install_codec.c.\012"
+  "        const operation = action === 'write' \077 0 : action === 'finish' \077 1 :\012"
+  "          action === 'flush' \077 2 : action === 'full' \077 3 : action === 'reset' \077 4 : -1;\012"
+  "        if (operation < 0) throw new TypeError('Invalid codec action');\012"
   "        // Fix the span before invoking user code, even for resizable buffers.\012"
   "        const length = size(input);\012"
   "        const view = new Uint8Array(backing(input), start(input), length);\012"
   "        let offset = 0;\012"
   "        do {\012"
   "          check();\012"
-  "          const {read, data, done} = process(token, view, offset,\012"
-  "            action === 'flush' \077 null : action === 'finish');\012"
+  "          const {read, data, done} = process(token, view, offset, operation);\012"
   "          offset += read;\012"
   "          yield data === null \077 null : from(data);\012"
   "          check();\012"
@@ -324,7 +326,7 @@ extern JSValue install_codec_create(JSContext *, JSValueConst, int, JSValueConst
 extern JSValue install_codec_process(JSContext *, JSValueConst, int, JSValueConst *);
 extern JSValue install_codec_close(JSContext *, JSValueConst, int, JSValueConst *);
 static const builtin_argument install_codec_args[] = {
-  {"create", install_codec_create, 2},
+  {"create", install_codec_create, 3},
   {"process", install_codec_process, 4},
   {"close", install_codec_close, 1},
   {"fs", NULL, -1},

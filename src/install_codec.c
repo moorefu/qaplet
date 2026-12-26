@@ -7,6 +7,9 @@
 
 enum { GZIP, GUNZIP, XZ, Z_WRAP, Z_UNWRAP, RAW_WRAP, RAW_UNWRAP };
 
+/* Keep WRITE and FINISH compatible with the archive reader's boolean. */
+enum { CODEC_WRITE, CODEC_FINISH, CODEC_SYNC, CODEC_FULL, CODEC_RESET };
+
 static int encoding(int mode) {
   return mode == GZIP || mode == Z_WRAP || mode == RAW_WRAP;
 }
@@ -53,7 +56,7 @@ void install_decoder_close(install_decoder *s) {
   js_free_rt(s->runtime->engine, s);
 }
 
-static install_decoder *codec_open(qaplet_runtime *r, int mode, size_t limit) {
+static install_decoder *codec_open(qaplet_runtime *r, int mode, size_t limit, int window) {
   JSRuntime *rt = r->engine;
   if (limit > MAX_BYTES || qaplet_execution_check(r)) return NULL;
   install_decoder *s = js_mallocz_rt(rt, sizeof(*s));
@@ -78,7 +81,7 @@ static install_decoder *codec_open(qaplet_runtime *r, int mode, size_t limit) {
     s->z.zalloc = z_allocate;
     s->z.zfree = deallocate;
     /* zlib selects the wire wrapper by the signed window size. */
-    int bits = mode >= RAW_WRAP ? -15 : mode >= Z_WRAP ? 15 : 15 + 16;
+    int bits = mode >= RAW_WRAP ? -window : mode >= Z_WRAP ? window : window + 16;
     int status = encoding(mode) ?
       deflateInit2(&s->z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, bits, 8, Z_DEFAULT_STRATEGY) :
       inflateInit2(&s->z, bits);
@@ -89,13 +92,13 @@ static install_decoder *codec_open(qaplet_runtime *r, int mode, size_t limit) {
 }
 
 install_decoder *install_decoder_open(qaplet_runtime *r, int xz, size_t max_output) {
-  return codec_open(r, xz ? XZ : GUNZIP, max_output);
+  return codec_open(r, xz ? XZ : GUNZIP, max_output, 15);
 }
 
 /* Owner thread only. Return a borrowed span until next step or close.
  * A non-NULL error retires the stream. The caller still owns close. */
 const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_t length,
-                                 int finish, size_t *consumed, const uint8_t **output,
+                                 int operation, size_t *consumed, const uint8_t **output,
                                  size_t *produced, int *done) {
   *consumed = *produced = 0;
   *output = NULL;
@@ -103,18 +106,26 @@ const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_
   if (s->failed) return "Codec already failed";
   s->failed = 1;
   if (qaplet_execution_check(s->runtime)) return "Codec cancelled";
-  if (length && (!bytes || finish)) return "Invalid codec input";
+  if (length && (!bytes || operation != CODEC_WRITE)) return "Invalid codec input";
+  if (operation >= CODEC_SYNC && s->mode == XZ) return "Invalid XZ operation";
+  if (operation == CODEC_RESET) {
+    /* Reset the dictionary, never the lifetime input/output budgets. */
+    int status = encoding(s->mode) ? deflateReset(&s->z) : inflateReset(&s->z);
+    if (status != Z_OK) return "Codec reset failed";
+    s->failed = s->ended = 0;
+    *done = 1;
+    return NULL;
+  }
   /* One probe byte lets a stream at the exact output limit consume its
    * trailer without publishing any excess output. */
   if (length > s->input_left) return "Codec input limit exceeded";
   size_t n = length < BLOCK ? length : BLOCK;
   size_t cap = s->output_left < BLOCK ? s->output_left + 1 : BLOCK;
   size_t read = 0, written = 0;
-  /* A sync flush drains pending deflate output without ending the stream.
-   * Completion here means only that this flush has drained. */
-  int flush = finish == 2;
-  if (flush && (!encoding(s->mode) || s->ended)) return "Invalid codec flush";
-  if (!s->ended && (n || finish)) {
+  /* A flush drains pending output without requiring the final trailer. */
+  int finish = operation == CODEC_FINISH;
+  int flush = operation == CODEC_SYNC || operation == CODEC_FULL;
+  if (!s->ended && (n || finish || flush)) {
 #ifndef QAPLET_GZIP_ONLY
     if (s->mode == XZ) {
       lzma_stream *x = &s->x;
@@ -139,7 +150,8 @@ const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_
       z->avail_in = n;
       z->next_out = s->output;
       z->avail_out = cap;
-      int action = flush ? Z_SYNC_FLUSH : finish ? Z_FINISH : Z_NO_FLUSH;
+      int action = operation == CODEC_SYNC ? Z_SYNC_FLUSH : operation == CODEC_FULL ?
+                   Z_FULL_FLUSH : finish ? Z_FINISH : Z_NO_FLUSH;
       int status = encoding(s->mode) ? deflate(z, action) : inflate(z, action);
       z->next_in = NULL;
       read = n - z->avail_in;
@@ -185,14 +197,17 @@ JSValue install_codec_close(JSContext *c, JSValueConst self, int argc, JSValueCo
 }
 
 JSValue install_codec_create(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
-  int64_t mode, limit;
-  if (argc != 2 || !JS_IsNumber(argv[0]) || !JS_IsNumber(argv[1]) ||
+  int64_t mode, limit, window;
+  if (argc != 3 || !JS_IsNumber(argv[0]) || !JS_IsNumber(argv[1]) || !JS_IsNumber(argv[2]) ||
       JS_ToInt64(c, &mode, argv[0]) || JS_ToInt64(c, &limit, argv[1]) ||
-      mode < GZIP || mode > RAW_UNWRAP || limit < 0 || limit > MAX_BYTES)
+      JS_ToInt64(c, &window, argv[2]) ||
+      mode < GZIP || mode > RAW_UNWRAP || limit < 0 || limit > MAX_BYTES ||
+      (window < 8 && !(window == 0 && (mode == GUNZIP || mode == Z_UNWRAP))) ||
+      window > 15 || (window == 8 && (mode == RAW_WRAP || mode == GZIP)))
     return JS_ThrowRangeError(c, "Invalid codec parameters");
   JSValue token = JS_NewObjectProtoClass(c, JS_NULL, codec_class);
   if (JS_IsException(token)) return token;
-  install_decoder *s = codec_open(JS_GetContextOpaque(c), mode, limit);
+  install_decoder *s = codec_open(JS_GetContextOpaque(c), mode, limit, window);
   if (!s) {
     JS_FreeValue(c, token);
     return JS_ThrowInternalError(c, "Codec initialization failed");
@@ -202,11 +217,11 @@ JSValue install_codec_create(JSContext *c, JSValueConst self, int argc, JSValueC
 }
 
 static JSValue step(JSContext *c, install_decoder *s, const uint8_t *bytes,
-                    size_t length, int finish) {
+                    size_t length, int operation) {
   const uint8_t *output;
   size_t read, written;
   int done;
-  const char *error = install_decoder_step(s, bytes, length, finish, &read,
+  const char *error = install_decoder_step(s, bytes, length, operation, &read,
                                            &output, &written, &done);
   if (error) return JS_ThrowInternalError(c, "%s", error);
   JSValue result = JS_NewObjectProto(c, JS_NULL);
@@ -224,9 +239,10 @@ fail:
 }
 
 JSValue install_codec_process(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
-  int64_t offset;
+  int64_t offset, operation;
   if (argc != 4 || !JS_IsNumber(argv[2]) || JS_ToInt64(c, &offset, argv[2]) ||
-      offset < 0 || (!JS_IsBool(argv[3]) && !JS_IsNull(argv[3])))
+      !JS_IsNumber(argv[3]) || JS_ToInt64(c, &operation, argv[3]) ||
+      offset < 0 || operation < CODEC_WRITE || operation > CODEC_RESET)
     return JS_ThrowTypeError(c, "Invalid codec step");
   install_decoder *s = JS_GetOpaque2(c, argv[0], codec_class);
   if (!s) return JS_EXCEPTION;
@@ -234,14 +250,13 @@ JSValue install_codec_process(JSContext *c, JSValueConst self, int argc, JSValue
   JSValue backing = JS_GetTypedArrayBuffer(c, argv[1], &start, &length, NULL);
   if (JS_IsException(backing)) return backing;
   uint8_t *base = JS_GetArrayBuffer(c, &capacity, backing);
-  int finish = JS_IsNull(argv[3]) ? 2 : JS_ToBool(c, argv[3]);
   JSValue result;
   if (!base && JS_HasException(c)) result = JS_EXCEPTION;
   else if (start > capacity || length > capacity - start || (!base && length) ||
-           (uint64_t)offset > length || (finish && length))
+           (uint64_t)offset > length || (operation && length))
     result = JS_ThrowRangeError(c, "Invalid codec input span");
   else
-    result = step(c, s, base ? base + start + offset : NULL, length - offset, finish);
+    result = step(c, s, base ? base + start + offset : NULL, length - offset, operation);
   JS_FreeValue(c, backing);
   if (JS_IsException(result)) release(JS_GetRuntime(c), argv[0]);
   return result;

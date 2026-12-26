@@ -27,11 +27,12 @@
       mode === 'deflateRaw' ? 5 : mode === 'inflateRaw' ? 6 : -1;
     if (kind < 0) throw new TypeError('Expected gzip, gunzip, xz, deflate, inflate, deflateRaw or inflateRaw');
     if (!options || typeof options !== 'object') throw new TypeError('Expected codec options');
-    const {maxOutputBytes = maximum, signal} = options;
+    const {maxOutputBytes = maximum, signal, windowBits = 15} = options;
     if (!isSafeInteger(maxOutputBytes) || maxOutputBytes < 0 || maxOutputBytes > maximum)
       throw new RangeError('Invalid maxOutputBytes');
+    if (!isSafeInteger(windowBits)) throw new RangeError('Invalid windowBits');
     checkSignal(signal);
-    let token = create(kind, maxOutputBytes);
+    let token = create(kind, maxOutputBytes, windowBits);
     let busy = false;
 
     function dispose() {
@@ -47,16 +48,17 @@
       if (token === null) throw new Error('Codec closed');
       busy = true;
       try {
-        if (action !== 'write' && action !== 'flush' && action !== 'finish')
-          throw new TypeError('Invalid codec action');
+        // Matches the private operation enum in install_codec.c.
+        const operation = action === 'write' ? 0 : action === 'finish' ? 1 :
+          action === 'flush' ? 2 : action === 'full' ? 3 : action === 'reset' ? 4 : -1;
+        if (operation < 0) throw new TypeError('Invalid codec action');
         // Fix the span before invoking user code, even for resizable buffers.
         const length = size(input);
         const view = new Uint8Array(backing(input), start(input), length);
         let offset = 0;
         do {
           check();
-          const {read, data, done} = process(token, view, offset,
-            action === 'flush' ? null : action === 'finish');
+          const {read, data, done} = process(token, view, offset, operation);
           offset += read;
           yield data === null ? null : from(data);
           check();
