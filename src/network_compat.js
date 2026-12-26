@@ -405,7 +405,10 @@
       return result;
     } catch (error) { codec.close(); throw error; }
   }
-  const zlib = {constants, ...constants};
+  const zlib = {};
+  Object.defineProperty(zlib, 'constants', {value:constants, enumerable:true});
+  for (const key of Object.keys(constants))
+    Object.defineProperty(zlib, key, {value:constants[key]});
   for (const mode of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw']) {
     zlib[mode + 'Sync'] = (bytes, options) => sync(mode, bytes, options);
     zlib['create' + mode[0].toUpperCase() + mode.slice(1)] = options => transform(mode, options);

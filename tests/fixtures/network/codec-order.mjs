@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Qaplet-specific delivery barrier. Node's asynchronous zlib can close
 // before callbacks. The portable differential checks ordering separately.
-import {createDeflateRaw} from 'node:zlib';
+import {createDeflateRaw, createInflateRaw} from 'node:zlib';
+import {Buffer} from 'node:buffer';
 import {strictEqual} from 'node:assert/strict';
 
 // A one-byte write yields a single native step and then iterator done.
@@ -65,3 +66,49 @@ for (const limit of [false, true]) {
   console.log(events.join(','));
   strictEqual(events.join(','), expected.join(','));
 }
+
+// A sync-flushed raw block containing "ok". Reset must discard the
+// dictionary without granting the stream another output allowance.
+const wire = Buffer.from('cacf06000000ffff', 'hex');
+for (const maxOutputLength of [3, 4]) {
+  const stream = createInflateRaw({maxOutputLength});
+  let text = '', failure;
+  stream.on('data', chunk => { text += chunk.toString(); });
+  const closed = new Promise(resolve => stream.once('close', resolve));
+  stream.on('error', error => { failure = error; });
+  for (let i = 0; i < 2; ++i) {
+    stream.write(wire);
+    const error = await new Promise(resolve => stream.flush(resolve));
+    if (!error) stream.reset();
+    else {
+      strictEqual(i, 1);
+      strictEqual(maxOutputLength, 3);
+      strictEqual(/output limit/.test(error.message), true);
+    }
+  }
+  if (maxOutputLength === 4) stream.close();
+  await closed;
+  strictEqual(text, maxOutputLength === 4 ? 'okok' : 'ok');
+  strictEqual(Boolean(failure), maxOutputLength === 3);
+}
+
+// With no reader, a parked write owns its offset until close/abort.
+// The queued flush and reset still have to retire in order.
+for (const abort of [false, true]) {
+  const controller = new AbortController();
+  const stream = createInflateRaw({signal:controller.signal, highWaterMark:1});
+  const events = [];
+  const closed = new Promise(resolve => stream.once('close', () => { events.push('close'); resolve(); }));
+  stream.on('error', error => events.push(error.name));
+  const record = name => error => events.push(name + (error ? '-' : '+'));
+  strictEqual(stream.write(wire, record('write')), false);
+  stream.flush(record('flush'));
+  stream.reset();
+  strictEqual(stream.readableLength, 2);
+  if (abort) controller.abort();
+  else stream.close();
+  await closed;
+  strictEqual(events.join(','), abort ? 'write-,flush-,AbortError,close' : 'write-,flush-,close');
+  strictEqual(stream.writableLength, 0);
+}
+console.log('codec budgets and teardown ok');
