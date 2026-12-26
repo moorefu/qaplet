@@ -101,7 +101,7 @@ for (const input of ['x?' + large, 'x#' + large, 'https://' + large + '@host/'])
                 matrix = json.loads((path / 'matrix.json').read_bytes())
                 names = {e['path']: e for e in matrix['entries']
                          if e['module'] == 'node:crypto' and e['dimension'] == 'export'}
-                types = (path / 'node-crypto.d.ts').read_text()
+                types = (path / 'node-crypto.d.ts').read_text(encoding='utf-8')
                 self.assertEqual('randomFillSync' in names, network)
                 self.assertEqual('randomFillSync' in types, network)
                 self.assertEqual('SHA-1' in names['createHash']['difference'], network)
