@@ -111,6 +111,34 @@ for (const input of ['x?' + large, 'x#' + large, 'https://' + large + '@host/'])
                     self.assertIn('8192', names['randomFillSync']['difference'])
                     self.assertIn('1|256|384|512', names['createHash']['declaration'])
 
+    def test_url_semantics_uses_node_and_rejects_unrelated_warnings(self):
+        from unittest.mock import patch
+        import node_path_url_acceptance as runner
+        semantics = 'm45-proxy-from-env-url-parse.mjs'
+        budget = 'm45-url-parse-budget.mjs'
+        success = dict(exit_code=0, timed_out=False, stdout=dict(size_bytes=0), stderr=dict(size_bytes=0))
+        for product_only, warning in [(False, False), (False, True), (True, False)]:
+            with self.subTest(product_only=product_only, warning=warning), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "report"
+                argv = ["test", "--artifact", __file__, "--oracle", __file__, "--output-dir", str(out),
+                        "--case", semantics, "--case", budget]
+                if product_only:
+                    argv.append("--product-only")
+                oracle = dict(success, stderr=dict(size_bytes=int(warning)))
+                responses = [success, success] if product_only else [success, oracle, success]
+                with (patch.object(sys, "argv", argv), patch.dict("os.environ"),
+                      patch.object(runner, "run", side_effect=responses) as run, patch("builtins.print")):
+                    self.assertEqual(runner.main(), int(warning))
+                self.assertEqual(run.call_count, len(responses))
+                cases = json.loads((out / "report.json").read_bytes())["cases"]
+                self.assertEqual(cases[1]["oracle"]["status"], "not_run")
+                if product_only:
+                    self.assertEqual(cases[0]["oracle"]["status"], "not_run")
+                else:
+                    self.assertEqual(run.call_args_list[1].args[0],
+                                     [Path(__file__), *runner.FLAGS, "--disable-warning=DEP0169",
+                                      ROOT / "tests/fixtures/node-path-url" / semantics])
+
     def test_budget_fixture_is_matrix_registered(self):
         matrix = (ROOT / 'compat' / 'matrix.json').read_text(encoding='utf-8')
         fixture = (ROOT / 'tests' / 'fixtures' / 'node-path-url' / 'm45-url-parse-budget.mjs').read_text(encoding='utf-8')

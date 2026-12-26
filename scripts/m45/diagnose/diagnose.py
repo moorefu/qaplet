@@ -94,6 +94,7 @@ def peer(keys=None):
 
 
 def valid_result(row, runtime, direct):
+    row.pop('verifiedCause', None)
     if row.get('passed') is not True:
         return False
     name = row['test']
@@ -121,7 +122,7 @@ def valid_result(row, runtime, direct):
             row['verifiedCause'] = 'peer-disconnect'
         return valid
     if name == 'reject':
-        # Node rejects a hostname mismatch, Qaplet rejects the unrelated issuer.
+        # Only Node distinguishes the hostname mismatch from other TLS failures.
         # Validate each original cause before comparing the portable failure category.
         if runtime == 'node':
             valid = (row.get('causeCode') == 'ERR_TLS_CERT_ALTNAME_INVALID' and
@@ -130,7 +131,7 @@ def valid_result(row, runtime, direct):
             valid = (row.get('causeCode') == 'ERR_SOCKET' and
                      row.get('cause') == 'Error: TLS handshake or certificate verification failed')
         if valid:
-            row['verifiedCause'] = 'certificate-rejection'
+            row['verifiedCause'] = 'tls-rejection'
         return valid
     return True
 
@@ -143,7 +144,10 @@ def assess(proc, seen, *, runtime='candidate', direct=False):
                      header='sent' if name == 'headers' else None) for name in CASES[1:-1]]
     passed &= seen == expected
     for row in records:
-        row['passed'] = valid_result(row, runtime, direct)
+        path = '/' + row['test']
+        observed = [item for item in seen if item.get('path') == path]
+        required = [item for item in expected if item['path'] == path]
+        row['passed'] = valid_result(row, runtime, direct) and observed == required
         passed &= row['passed']
     return dict(passed=passed, exit=proc.returncode, records=records, peer=seen,
                 unrun=[case for case in CASES if not any(r["test"] == case for r in records)])

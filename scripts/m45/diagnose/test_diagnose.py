@@ -68,9 +68,22 @@ class Diagnostics(unittest.TestCase):
         rows["disconnect"].update(causeCode="ERR_HTTP_INVALID_RESPONSE", cause="Error: Premature end of HTTP response")
         rows["reject"].update(causeCode="ERR_SOCKET", cause="Error: TLS handshake or certificate verification failed")
         proc = trial()
-        self.assertTrue(assess(proc, seen)["passed"])
+        positive = assess(proc, seen)
+        self.assertTrue(positive["passed"])
+        rejection = positive["records"][-1]
+        self.assertEqual(rejection["verifiedCause"], "tls-rejection")
+        for key in ("cause", "causeCode"):
+            self.assertEqual(rejection[key], rows["reject"][key])
+        for name, events in [("post", [item for item in seen if item["path"] != "/post"]),
+                             ("post", seen + [seen[1]]),
+                             ("get", [dict(seen[0], body="extra"), *seen[1:]]),
+                             ("reject", seen + [dict(path="/reject")])]:
+            with self.subTest(name=name):
+                result = assess(proc, events)
+                self.assertFalse(result["passed"])
+                self.assertFalse(next(r for r in result["records"] if r["test"] == name)["passed"])
+        self.assertFalse(assess(proc, seen[::-1])["passed"])
         self.assertFalse(assess(proc, seen, runtime="node")["passed"])
-        self.assertFalse(assess(proc, [dict(seen[0], body="extra"), *seen[1:]])["passed"])
         for name, field, bad in [("get", "body", "wrong"), ("abort", "code", "ERR_NETWORK"),
                                  ("reject", "cause", "Fake certificate verification failed"),
                                  ("reject", "causeCode", "ERR_TLS_CERT_ALTNAME_INVALID")]:
@@ -79,7 +92,6 @@ class Diagnostics(unittest.TestCase):
             self.assertFalse(assess(trial(), seen)["passed"])
             rows[name][field] = value
         self.assertFalse(assess(proc, seen[:-1])["passed"])
-        self.assertFalse(assess(proc, seen + [dict(path="/reject")])["passed"])
         proc.returncode = "timeout"
         self.assertFalse(assess(proc, seen)["passed"])
 
