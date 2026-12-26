@@ -1303,7 +1303,7 @@
           req.on('error', error => {
             if (signal?.aborted) { reject(abortReason(signal)); return; }
             // Preserve transport diagnostics and the original cause on Fetch failures.
-            reject(Object.assign(new TypeError(error.message),
+            reject(Object.assign(new TypeError('fetch failed: ' + error.message),
                                  {code:error.code, cause:error}));
           });
           req.once('response', onResponse);
