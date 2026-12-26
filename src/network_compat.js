@@ -340,9 +340,10 @@
       pending = undefined;
       // Writable starts queued successors before delivering callbacks.
       // Keep the next message behind the completed flush's callback.
-      barrier = !error && (op.action === 'flush' || op.action === 'full');
-      op.done(error);
-      if (barrier) defer(() => {
+      if (error || (op.action !== 'flush' && op.action !== 'full')) return op.done(error);
+      barrier = true;
+      op.done();
+      defer(() => {
         barrier = false;
         pump(owner);
       });
