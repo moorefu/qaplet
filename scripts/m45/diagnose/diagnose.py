@@ -147,7 +147,8 @@ def assess(proc, seen, *, runtime='candidate', direct=False):
         path = '/' + row['test']
         observed = [item for item in seen if item.get('path') == path]
         required = [item for item in expected if item['path'] == path]
-        row['passed'] = valid_result(row, runtime, direct) and observed == required
+        row.pop('verifiedCause', None)
+        row['passed'] = observed == required and valid_result(row, runtime, direct)
         passed &= row['passed']
     return dict(passed=passed, exit=proc.returncode, records=records, peer=seen,
                 unrun=[case for case in CASES if not any(r["test"] == case for r in records)])

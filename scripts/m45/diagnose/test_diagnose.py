@@ -67,9 +67,12 @@ class Diagnostics(unittest.TestCase):
         rows["status"].update(status=418, body="teapot")
         rows["disconnect"].update(causeCode="ERR_HTTP_INVALID_RESPONSE", cause="Error: Premature end of HTTP response")
         rows["reject"].update(causeCode="ERR_SOCKET", cause="Error: TLS handshake or certificate verification failed")
+        rows["reject"]["verifiedCause"] = "untrusted"
+        rows["get"]["verifiedCause"] = "untrusted"
         proc = trial()
         positive = assess(proc, seen)
         self.assertTrue(positive["passed"])
+        self.assertNotIn("verifiedCause", positive["records"][CASES.index("get")])
         rejection = positive["records"][-1]
         self.assertEqual(rejection["verifiedCause"], "tls-rejection")
         for key in ("cause", "causeCode"):
@@ -77,11 +80,14 @@ class Diagnostics(unittest.TestCase):
         for name, events in [("post", [item for item in seen if item["path"] != "/post"]),
                              ("post", seen + [seen[1]]),
                              ("get", [dict(seen[0], body="extra"), *seen[1:]]),
+                             ("disconnect", [item for item in seen if item["path"] != "/disconnect"]),
                              ("reject", seen + [dict(path="/reject")])]:
             with self.subTest(name=name):
                 result = assess(proc, events)
                 self.assertFalse(result["passed"])
-                self.assertFalse(next(r for r in result["records"] if r["test"] == name)["passed"])
+                failed = next(r for r in result["records"] if r["test"] == name)
+                self.assertFalse(failed["passed"])
+                self.assertNotIn("verifiedCause", failed)
         self.assertFalse(assess(proc, seen[::-1])["passed"])
         self.assertFalse(assess(proc, seen, runtime="node")["passed"])
         for name, field, bad in [("get", "body", "wrong"), ("abort", "code", "ERR_NETWORK"),
