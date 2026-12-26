@@ -528,8 +528,8 @@ def check_relay_trace(incoming, row, evidence, help_bytes, fixture):
     retired = ("relay-return-released", "relay-joined", "relay-native-handle-closed")
     if released:
         order = ("relay-native-handle", "relay-native-bounded-wait", *retired)
-        require(not error and "output-return-released" in ops and all(op in ops for op in order)
-                and [ops.index(op) for op in order] == sorted(ops.index(op) for op in order),
+        require(not error and "output-return-released" in ops and all(ops.count(op) == 1 for op in retired)
+                and all(op in ops for op in order) and [ops.index(op) for op in order] == sorted(ops.index(op) for op in order),
                 "Released relay retirement order differs")
     else:
         require(b"interrupt relay retained" in error and not set(retired).intersection(ops),

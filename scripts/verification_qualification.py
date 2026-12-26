@@ -505,6 +505,8 @@ def check_relay_egress(name, row, originals, help_bytes):
     release = ("first-writer-joined", "first-writer-native-handle-closed", "first-writer-ready-closed",
                "first-writer-completion-closed", "first-writer-record-freed")
     retire = ("relay-joined", "relay-native-handle-closed")
+    require(all(ops.count(op) <= 1 for op in (*release, *retire, "relay-return-released")),
+            "Repeated writer or relay retirement")
     if ready or cutoff:
         require(stdout == b"X" * size, "Wrong prefilled pipe")
     if cutoff:
@@ -519,7 +521,9 @@ def check_relay_egress(name, row, originals, help_bytes):
     require(not set(retire).intersection(ops), "Held relay claimed retirement")
     if name.endswith("multichunk-deadline"):
         chunks = [e["value"] for e in events if e["operation"] == "stdout-write-entered"]
-        require(1 <= len(chunks) <= 2 and all(type(n) is int and n > 0 for n in chunks)
+        delivery = [e["value"] for e in events[:ops.index("relay-native-zero-check")] if e["operation"] == "writer-output-wait"]
+        require(delivery and all(type(w) is int and 0 <= w <= 250 for w in delivery)
+                and 1 <= len(chunks) <= 2 and all(type(n) is int and n > 0 for n in chunks)
                 and len(stdout) == sum(chunks) and stdout.startswith(b'{"')
                 and b"interrupt relay retained" in stderr, "Relay deadline differs")
         return
