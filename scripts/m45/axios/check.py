@@ -55,7 +55,9 @@ def trial(out, label, cwd, command, keys):
     # Keep raw stdout intact on disk. The original assessor expects exactly ten rows.
     lines = proc.stdout.splitlines()
     proc.stdout = b"\n".join(lines[:len(diagnose.CASES)])
-    result = diagnose.assess(proc, http.seen[:-1] + tls.seen, runtime=runtime)
+    # Exclude only the extra JSON probe. Never hide an unexpected peer request.
+    primary = [item for item in http.seen if item.get("path") != "/json"]
+    result = diagnose.assess(proc, primary + tls.seen, runtime=runtime)
     result['peer'] = seen
     request = dict(path="/json", method="POST", contentType="application/json",
                    body=json.dumps(DATA, ensure_ascii=False, separators=(",", ":")))
