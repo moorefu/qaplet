@@ -97,7 +97,7 @@ def linux_fixtures():
         "node-writable/lifecycle.cjs": ("", ["async-destroy", "result.json"],
                                          json.dumps(LIFECYCLE_CASES["async-destroy"], separators=(",", ":"))),
         "node-fs/permissions.mjs": ("", [], "x"),
-        "node-fs/metadata-permissions.mjs": ("", [], None),
+        "node-fs/metadata-permissions.mjs": ("", [], "kept"),
     }
 
 
@@ -153,7 +153,8 @@ def compare_linux_fixtures(supply, plan):
                     result = subprocess.run([*launch, "/usr/bin/env", "-i", "PATH=", "HOME=" + str(case),
                         "/bin/sh", "-c", '/usr/bin/id -u >uid && exec "$@"', "fixture", *argv],
                         cwd=case, stdin=inp, stdout=out, stderr=err, timeout=30)
-                sidecar = case / ("mode.tmp" if fixture.startswith("node-fs/") else "result.json")
+                sidecar = case / {"permissions.mjs": "mode.tmp", "metadata-permissions.mjs": "permission-readonly/file"}.get(
+                    script.name, "result.json")
                 runs.append(dict(fixture=fixture, sha256=identity(script)["sha256"], side=side, args=args,
                                  uid=int((case / "uid").read_text()), exit_code=result.returncode,
                                  sidecar=sidecar.read_bytes().decode() if sidecar.exists() else None,
@@ -484,10 +485,60 @@ def windows_cli_arguments(base, cli, host, modules):
     return args, extra
 
 
+def check_relay_egress(name, row, originals, help_bytes):
+    from input_lock import canonical
+
+    cmd, = row["commands"]
+    originals.command(cmd, expected=1)
+    stdout, stderr = (originals.read(cmd[k + "_log"]) for k in ("stdout", "stderr"))
+    events = [parse_evidence_json(line) for line in originals.read(row["trace"]).splitlines()]
+    ops = [e["operation"] for e in events]
+    waits = [e["value"] for e in events if e["operation"] == "relay-native-bounded-wait"]
+    ready = name.startswith("relay-egress-ready-held-")
+    cutoff = name.endswith("released-after-cutoff")
+    alias = cutoff or name.endswith(("aliased", "writer-return-held"))
+    size = row["stdout_prefilled_bytes"]
+    require(row["controlled_system_fixture"] is True and row["stderr_is_duplicate_of_stdout"] is alias
+            and type(size) is int and (0 < size <= 65536 if ready or cutoff else size == 0)
+            and canonical(events) == canonical(row["observations"]) and waits
+            and all(type(w) is int and 0 < w <= 5000 for w in waits), "Relay egress trace differs")
+    release = ("first-writer-joined", "first-writer-native-handle-closed", "first-writer-ready-closed",
+               "first-writer-completion-closed", "first-writer-record-freed")
+    retire = ("relay-joined", "relay-native-handle-closed")
+    if ready or cutoff:
+        require(stdout == b"X" * size, "Wrong prefilled pipe")
+    if cutoff:
+        order = ("first-writer-delivery-timeout", "relay-return-released", *release, *retire)
+        require(all(op in ops for op in order) and [ops.index(op) for op in order] ==
+                sorted(ops.index(op) for op in order), "Relay or writer released out of order")
+        tail = events[ops.index(retire[-1]) + 1:]
+        waits = [e["value"] for e in tail if e["operation"] == "writer-output-wait"]
+        require(waits and all(type(w) is int and 0 <= w <= 250 for w in waits)
+                and any(e["operation"] == "stderr-write-entered" for e in tail), "Missing bounded diagnostic")
+        return
+    require(not set(retire).intersection(ops), "Held relay claimed retirement")
+    if name.endswith("multichunk-deadline"):
+        chunks = [e["value"] for e in events if e["operation"] == "stdout-write-entered"]
+        require(1 <= len(chunks) <= 2 and all(type(n) is int and n > 0 for n in chunks)
+                and len(stdout) == sum(chunks) and stdout.startswith(b'{"')
+                and b"interrupt relay retained" in stderr, "Relay deadline differs")
+        return
+    require(not set(release).intersection(ops), "Held writer claimed retirement")
+    incomplete = b"Host output native cleanup incomplete"
+    if ready:
+        require("first-writer-ready-held" in ops and "stdout-write-entered" not in ops
+                and (ops.count("writer-entered") == 1 if alias else
+                     b"interrupt relay retained" in stderr and incomplete in stderr), "Writer readiness differs")
+    else:
+        require("first-writer-return-held" in ops and stdout.startswith(help_bytes) and incomplete in stdout,
+                "Writer return differs")
+
+
 def check_windows_cli_cases(directory, report, files, linux):
     from pathlib import PureWindowsPath as Win
     from core_gate import Evidence, same, unique, interval
-    from m2_native_matrix import validate_cli
+    from m2_native_matrix import check_relay_trace, validate_cli
+    import sdk
 
     cli = Win(report["cli_artifact"]["path"])
     require(cli.is_absolute() and cli.parts[-3:] == ("sdk", "artifacts", "qaplet.com"), "Invalid Windows CLI path")
@@ -540,9 +591,12 @@ def check_windows_cli_cases(directory, report, files, linux):
             released = name == "relay-retirement-released"
             require(cmd["argv"] == [str(relay), *argv] and cmd["exit_code"] == int(not released)
                     and row["native_cleanup_complete"] is released and row["trace"]["path"] == str(work / "relay-retirement.ndjson")
-                    and row["observations"] and row["observations"] == [parse_evidence_json(line) for line in
-                        originals.read(row["trace"]).splitlines()], "Windows relay differs")
-            originals.command(cmd)
+                    and row["observations"], "Windows relay differs")
+            help_bytes = next(out.encode() for label, _, _, out, _ in sdk.CLI_CASES if label == "help")
+            if name.startswith("relay-retirement-"):
+                check_relay_trace(report, row, originals, help_bytes, str(relay))
+            else:
+                check_relay_egress(name, row, originals, help_bytes)
             continue
         if terminal:
             args[name] = [host, "--m2-cli-terminal", cli, host, "-", modules / "cli-terminal.mjs", name.removeprefix("terminal-")]

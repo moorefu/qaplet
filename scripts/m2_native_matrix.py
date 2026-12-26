@@ -495,13 +495,17 @@ def preview_fixture(incoming, evidence, name):
 
 
 def check_relay_retirement(incoming, row, evidence, help_bytes):
+    fixture = preview_fixture(incoming, evidence, "qaplet-cli-relay-retirement.com")
+    check_relay_trace(incoming, row, evidence, help_bytes, fixture)
+
+
+def check_relay_trace(incoming, row, evidence, help_bytes, fixture):
     from core_gate import normalized, require
     from input_lock import canonical
     from workflow_support import parse_evidence_json
 
     released = row["case_id"] == PREVIEW_RELAY[0]
     code = 0 if released else 1
-    fixture = preview_fixture(incoming, evidence, "qaplet-cli-relay-retirement.com")
     require(row["controlled_system_fixture"] is True and row["native_cleanup_complete"] is released
             and row["native_retention_verified"] is (not released)
             and canonical(row["expected"]) == canonical(dict(exit_code=code, native_cleanup_complete=released))

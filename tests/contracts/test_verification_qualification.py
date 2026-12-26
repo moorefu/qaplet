@@ -81,7 +81,7 @@ class PageDeltaReadback(unittest.TestCase):
             startup = root / "results/linux-arm64/_executions/runtime_startup.json"
             startup.parent.mkdir(parents=True)
             startup.write_text(json.dumps(dict(host=dict(os="Linux", execution_arch="aarch64",
-                                                         execution_mode="native", page_size=65536))))
+                                                         execution_mode="native", page_size=65536))), encoding="utf-8")
             jobs = {"arm-startup": dict(result="success", outputs=dict(matrix='{"include":[{"page_size":4096}]}')),
                     "page-gaps": dict(result="success")}
             with patch("verification_evidence.ProducerManifest") as manifest:
@@ -91,7 +91,7 @@ class PageDeltaReadback(unittest.TestCase):
                     with self.assertRaisesRegex(FileNotFoundError, "pages64k.json"):
                         operation(plan, root, jobs)
                 (root / "pages/native").mkdir(parents=True)
-                (root / "pages/native/pages64k.json").write_text("{}")
+                (root / "pages/native/pages64k.json").write_text("{}", encoding="utf-8")
                 with self.assertRaisesRegex(FileNotFoundError, "guest.json"):
                     _check_page_variant(plan, root, jobs)
 
@@ -110,7 +110,7 @@ class PageDeltaReadback(unittest.TestCase):
                       runs=runs)
         reader.verify_fixtures(report, plan, supply)
         for index, change in ((0, dict(stdin="one")), (2, dict(sidecar="[]")), (4, dict(uid=0)),
-                              (5, dict(exit_code=1)), (6, dict(uid=1000)), (7, dict(stderr="failure"))):
+                              (5, dict(exit_code=1)), (6, dict(uid=1000)), (6, dict(sidecar="")), (7, dict(stderr="failure"))):
             altered = runs.copy()
             altered[index] = dict(runs[index], **change)
             with self.assertRaisesRegex(ValueError, "unprivileged filesystem"):
