@@ -453,7 +453,7 @@ class VerificationSemanticsContract(unittest.TestCase):
         plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="integration"))
         catalog = load_contracts()
         paths = transport_paths(plan, Path("supply"))
-        self.assertEqual({"!" + path for path in paths["canonical"] + paths["darwin"]},
+        self.assertEqual({"!" + path for path in paths["canonical"]} | set(paths["exclude_tools"]),
                          set(paths["shared"][2:]))
         rows = {row["target"]: set(row["contracts"]) for row in matrix(plan)["include"]}
         for cid, client in CLIENTS.items():

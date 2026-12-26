@@ -15,6 +15,29 @@ import verification_qualification as reader
 
 
 class PageDeltaReadback(unittest.TestCase):
+    def test_negative_replay_binds_missing_supplier_to_attempt_even_without_manifest(self):
+        from verification_evidence import check_negatives
+        from verification_plan import build_semantic_plan
+        from verification_runner import run
+        plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="integration"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "hosted/negative"
+            missing = folder / "missing"
+            row, = run(plan, "linux-x64", ["runtime.startup"], missing, execute=True,
+                       producer_manifest=(missing / "manifest.json").as_posix())
+            cases = [dict(case=case, status=s, expected_status=s, passed=True) for case, s in
+                     (("missing", "blocked"), ("raw-failure", "fail"), ("not-selected", "not_selected"))]
+            (folder / "summary.json").write_text(json.dumps(dict(all_negative_checks_pass=True, cases=cases)),
+                                                  encoding="utf-8")
+            self.assertEqual(row["status"], "blocked")
+            lineage = row["artifact_lineage"]
+            for bad in (dict(status="blocked"), dict(row, artifact_lineage=dict(
+                    lineage, origin=dict(plan["source"], attempt="other"))), dict(row, conclusion="unavailable")):
+                (missing / "linux-x64-runtime_startup.json").write_text(json.dumps(bad), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    check_negatives(root, plan, None)
+
     def test_variant_receipts_are_distinct_and_bound_to_complete_attempt(self):
         from verification_evidence import variant_receipt, check_variants
         from verification_plan import build_semantic_plan
@@ -27,9 +50,9 @@ class PageDeltaReadback(unittest.TestCase):
                 directory = root / folder
                 directory.mkdir()
                 (directory / (report + ".json")).write_text(json.dumps(
-                    dict(status="pass", consumed_artifact_digest="cd" * 32)))
+                    dict(status="pass", consumed_artifact_digest="cd" * 32)), encoding="utf-8")
                 receipt = variant_receipt(plan, contract, directory, digest)
-                (directory / "variant.json").write_text(json.dumps(receipt))
+                (directory / "variant.json").write_text(json.dumps(receipt), encoding="utf-8")
             check_variants(plan, root, digest)
             page = root / "pages/variant.json"
             original = json.loads(page.read_bytes())
@@ -38,10 +61,10 @@ class PageDeltaReadback(unittest.TestCase):
                 check_variants(plan, root, digest)
             for change in [receipt, dict(execution_mode="native"), dict(page_size=4096), dict(input_digest=digest[::-1]),
                            dict(source=dict(plan["source"], attempt="other")), dict(workload_id="feedback_short")]:
-                page.write_text(json.dumps(dict(original, **change)))
+                page.write_text(json.dumps(dict(original, **change)), encoding="utf-8")
                 with self.assertRaises(ValueError):
                     check_variants(plan, root, digest)
-            page.write_text(json.dumps(original))
+            page.write_text(json.dumps(original), encoding="utf-8")
             (root / "pages/copy").mkdir()
             (root / "pages/copy/variant.json").write_bytes(page.read_bytes())
             with self.assertRaises(ValueError):

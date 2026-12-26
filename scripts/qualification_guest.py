@@ -370,7 +370,8 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str, *, plan=None, p
                     and refused["actual"]["case_id"] == "pages64k.environment" and refused["actual"]["status"] == "fail"
                     and parse_evidence_json(evidence.read(negative["stdout_log"])) == refused["actual"],
                     "Missing actual native wrong-environment rejection")
-            evidence.command(negative, 1)
+            if binding:
+                evidence.command(negative, 1)
         path = supply / folder / "artifacts" / (name + ".com")
         files.append(dict(checked_identity(path, artifact), guest_path="/payload/" + path.name))
         if name == "pages64k":

@@ -327,6 +327,7 @@ def selected_target(plan, contract, target):
 def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
     targets = load_targets()
     contracts = load_contracts()
+    from verification_public_c import canonical_paths, host_tools
     rows, variants = [], []
     artifacts = plan.get("artifacts", [])
     full = "evidence_bundle" in artifacts
@@ -335,23 +336,22 @@ def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
     if len(set(target_ids)) != len(target_ids) or len(set(selected)) != len(selected):
         raise ValueError("duplicate target or contract")
     docs = plan.get("change_scope") == ["docs"] and plan.get("verification_level") == "smoke"
+    tools = host_tools(plan) if not docs else {}
     for target in (() if docs else target_ids):
         if target not in targets:
             raise ValueError("unknown target in plan: " + target)
         applicable = [cid for cid in selected if cid in contracts and selected_target(plan, contracts[cid], target)]
         required = ["verification-plan"]
         if full:
-            required += ["m3-ubuntu-supply", "m3-ubuntu-sdk", "m3-ubuntu-c-supply"]
+            required += ["m3-ubuntu-supply", "m3-ubuntu-sdk"]
             if target in ("win-x64", "linux-x64"):
-                required.append("offline-trial")
+                required += ["m3-ubuntu-c-supply", "offline-trial"]
         else:
             required.append("portable-supply")
-            if target == "linux-x64":
-                from verification_public_c import canonical_paths
-                if canonical_paths(plan):
-                    required.append("canonical-clients")
-        if target.startswith("darwin-"):
-            required.append("darwin-loaders")
+            if target == "linux-x64" and canonical_paths(plan):
+                required.append("canonical-clients")
+        if target in tools:
+            required.append("tools-" + target)
         if target == "linux-x64":
             core = (load_policies()["hosted_contracts"] if "host_probes" in artifacts else
                     ["runtime.startup", "sdk.public_abi"])

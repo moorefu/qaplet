@@ -326,7 +326,7 @@ def _read_guest_4k(paths, guest, supplied):
             "4 KiB I/O mismatch")
 
 
-def check_negatives(root):
+def check_negatives(root, plan, supply):
     folder = root / "hosted/negative"
     negative = parse_evidence_json((folder / "summary.json").read_bytes())
     expected = {"missing": "blocked", "raw-failure": "fail", "not-selected": "not_selected"}
@@ -335,10 +335,39 @@ def check_negatives(root):
             or any(item["passed"] is not True or item["expected_status"] != item["status"]
                    for item in negative["cases"])):
         raise ValueError("hosted negative replay differs")
+    contracts = load_contracts()
     for case, status in expected.items():
-        receipt, = (folder / case).glob("linux-x64-*.json")
-        if parse_evidence_json(receipt.read_bytes())["status"] != status:
-            raise ValueError("Negative receipt differs from summary")
+        cid = "sdk.public_abi" if case == "raw-failure" else "runtime.startup"
+        path, = (folder / case).glob("linux-x64-*.json")
+        receipt = receipt_from_dict(parse_evidence_json(path.read_bytes()))
+        lineage = receipt.artifact_lineage
+        if (path.name != "linux-x64-" + cid.replace(".", "_") + ".json"
+                or receipt.status != status or receipt.contract_id != cid or receipt.executor != contracts[cid].executor
+                or receipt.target != "linux-x64" or receipt.host.get("target") != receipt.target
+                or receipt.source_commit != plan["source"]["commit"] or lineage.get("origin") != plan["source"]
+                or lineage.get("plan_id") != plan["plan_id"] or receipt.delivery_intent != plan["delivery_intent"]
+                or receipt.execution_mode != plan["execution_mode"] or [receipt.workload_id] != plan["workloads"]
+                or receipt.cases or receipt.producer_manifest != lineage["manifest_path"]):
+            raise ValueError("Negative receipt identity differs")
+        if case == "missing":
+            if (not receipt.conclusion.startswith("required producer input is missing: ")
+                    or not receipt.producer_manifest.endswith("/missing/manifest.json")
+                    or receipt.producer_manifest not in receipt.conclusion or "manifest_file" in lineage):
+                raise ValueError("Expected missing supplier refusal")
+            continue
+        if lineage["manifest_file"]["sha256"] != supply.file_sha or lineage["manifest_sha256"] != supply.signature:
+            raise ValueError("Wrong negative supplier")
+        if case == "not-selected":
+            if receipt.command or receipt.input_digest or receipt.conclusion != "preview requested; no product command executed":
+                raise ValueError("Expected unexecuted preview")
+        else:
+            name = "sdk/artifacts/qaplet-host.com"
+            damaged = bytearray((path.parent / "portable_supply" / name).read_bytes())
+            if not damaged or receipt.conclusion != "input differs from producer: " + name:
+                raise ValueError("Expected damaged SDK fixture refusal")
+            damaged[-1] ^= 1
+            if hashlib.sha256(damaged).hexdigest() != supply.files[name]["sha256"]:
+                raise ValueError("Damaged SDK fixture is unrelated to supplier")
 
 
 def variant_receipt(plan, cid, root, producer_digest):
@@ -452,7 +481,7 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                     raise ValueError("missing or invalid producer manifest")
                 producer.verify_plan(plan)
                 check_variants(plan, results_dir.parent, producer.file_sha)
-                check_negatives(results_dir.parent)
+                check_negatives(results_dir.parent, plan, producer)
                 if producer.file_sha != jobs["producer"]["outputs"]["manifest"]:
                     raise ValueError("producer origin or selected inputs differ")
     except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:

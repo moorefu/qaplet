@@ -498,21 +498,32 @@ def canonical_paths(plan):
     return sorted(names) if len(names) > 1 else []
 
 
+def host_tools(plan):
+    """Keep the upload selection and row downloads in agreement."""
+    targets = plan["targets"]
+    signed = "evidence_bundle" in plan["artifacts"] and "oracle" in client_inputs(plan)
+    archives = read_json(ORACLE_LOCK)["targets"] if signed else {}
+    tools = {}
+    for target in targets:
+        files = []
+        if target == "darwin-x64":
+            files += ["loaders/ape-x86_64.macho", "loaders-acquisition.json"]
+        elif target == "darwin-arm64":
+            files += ["loaders/ape-aarch64.macho", "loader-evidence"]
+        if signed:
+            files.append("oracle/cache/" + archives[target]["archive"])
+        if files:
+            tools[target] = files
+    return tools
+
+
 def transport_paths(plan, supply):
     """Keep a single producer inventory while transporting host-specific inputs separately."""
-    full = "evidence_bundle" in plan["artifacts"]
     canonical = [(supply / name).as_posix() for name in canonical_paths(plan)]
-    darwin = []
-    targets = [t for t in plan["targets"] if t.startswith("darwin-")]
-    if targets:
-        # Include the Zig acquisition and its logs so Actions preserves the loaders/ directory.
-        darwin = [(supply / name).as_posix() for name in ("loaders/*.macho", "loader-evidence", "loaders-acquisition.json")]
-        if full and "oracle" in client_inputs(plan):
-            signed = read_json(ORACLE_LOCK)["targets"]
-            darwin.extend((supply / "oracle/cache" / signed[t]["archive"]).as_posix() for t in targets)
-    exclude = ["!" + path for path in darwin]
+    tools = {t: [(supply / name).as_posix() for name in paths] for t, paths in host_tools(plan).items()}
+    exclude = ["!" + path for paths in tools.values() for path in paths]
     shared = [supply.as_posix() + "/", "!" + (supply / "verification-cache.tar.zst").as_posix()]
-    return {"canonical": canonical, "darwin": darwin, "exclude_darwin": exclude,
+    return {**tools, "canonical": canonical, "exclude_tools": exclude,
             "shared": [*shared, *("!" + path for path in canonical), *exclude]}
 
 

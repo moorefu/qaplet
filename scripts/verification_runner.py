@@ -338,7 +338,8 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
             producer = ProducerManifest(Path(producer_manifest), context["source_commit"], plan["plan_id"])
             context.update(producer=producer, lineage=producer.lineage)
         except (KeyError, OSError, ValueError, TypeError) as error:
-            context.update(manifest_error=str(error), lineage={"manifest_path": producer_manifest})
+            context.update(manifest_error=str(error), lineage={"manifest_path": producer_manifest,
+                                                                 "origin": plan["source"], "plan_id": plan["plan_id"]})
 
     def execute_one(contract_id):
         contract = contracts[contract_id]

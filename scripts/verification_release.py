@@ -137,7 +137,7 @@ def check_originals(plan, gate, root, supply, selected, pending):
         raise ValueError("missing qualification receipts: " + str(sorted(pending)))
     if read("failure-inventory.json") != build_inventory(gate, plan, root):
         raise ValueError("failure inventory differs from qualification")
-    check_negatives(root)
+    check_negatives(root, plan, supply)
     from verification_qualification import verify_fixtures
     verify_fixtures(read("results/linux-x64/_executions/linux-fixtures.json"), plan, supply)
     core = check_core(plan, root, None)

@@ -29,19 +29,25 @@ class ArtifactInventory(unittest.TestCase):
         root = Path("supply")
         paths = transport_paths(plan, root)
         lock = json.loads(ORACLE_LOCK.read_bytes())
-        expected = {"supply/loader-evidence", "supply/loaders-acquisition.json", "supply/loaders/*.macho"}
-        expected.update("supply/oracle/cache/" + row["archive"] for target, row in lock["targets"].items()
-                        if target.startswith("darwin-"))
-        self.assertEqual(set(paths["darwin"]), expected)
-        self.assertEqual(set(paths["exclude_darwin"]), {"!" + path for path in expected})
-        self.assertEqual(paths["shared"][2:], paths["exclude_darwin"])
+        from verification_plan import matrix
+        expected = {"supply/loader-evidence", "supply/loaders-acquisition.json"}
+        expected.update("supply/loaders/ape-" + arch + ".macho" for arch in ("aarch64", "x86_64"))
+        for row in matrix(plan)["include"]:
+            target = row["target"]
+            self.assertIn("tools-" + target, row["required_artifacts"])
+            self.assertEqual("m3-ubuntu-c-supply" in row["required_artifacts"], target in ("linux-x64", "win-x64"))
+            archive = "supply/oracle/cache/" + lock["targets"][target]["archive"]
+            expected.add(archive)
+            self.assertIn(archive, paths[target])
+            self.assertEqual(len(paths[target]), 3 if target.startswith("darwin-") else 1)
+        self.assertEqual(set(paths["exclude_tools"]), {"!" + path for path in expected})
+        self.assertEqual(paths["shared"][2:], paths["exclude_tools"])
         self.assertFalse(paths["canonical"])
-        # An ordinary supply acquires only the Linux Oracle, even when macOS starts the SDK.
         ordinary = dict(plan, artifacts=["portable_supply"])
-        darwin = transport_paths(ordinary, root)["darwin"]
-        self.assertTrue(darwin and all("/oracle/" not in path for path in darwin))
+        regular = transport_paths(ordinary, root)
+        self.assertFalse(any("oracle/" in p for p in regular["exclude_tools"]))
         linux = transport_paths(dict(ordinary, targets=["linux-x64", "linux-arm64", "win-x64"]), root)
-        self.assertEqual((linux["darwin"], linux["exclude_darwin"]), ([], []))
+        self.assertEqual(linux["exclude_tools"], [])
         self.assertFalse(any("/loaders/" in path for path in linux["shared"]))
 
     def test_inventory_reports_unknown_zero_and_blocks_portable_byte_difference(self):
