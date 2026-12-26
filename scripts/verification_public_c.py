@@ -160,14 +160,20 @@ def replay_statuses(raw, client, *, full_native=True):
     return statuses
 
 
-def shared_builds(selected):
-    """Prefer a cross-platform owner. Only share complete link recipes in one SDK build."""
+def client_targets(plan):
+    from verification_plan import selected_target
     catalog = load_contracts()
+    return {cid: {t for t in plan["targets"] if selected_target(plan, catalog[cid], t)}
+            for cid in (item["id"] for item in plan["contracts"]) if cid in CLIENTS}
+
+
+def shared_builds(selected):
+    """An owner must ship to every consumer of its exact link recipe in this plan."""
     owners, aliases = {}, {}
     def priority(cid):
         # The stdio verifier also requires its own per-image symbol logs.
         # Other multi-host owners can supply standalone clients without chaining aliases.
-        return cid != "host.stdio_close", -len(catalog[cid].targets), -len(recipe(CLIENTS[cid]).hosts)
+        return cid != "host.stdio_close", -len(selected[cid]), -len(recipe(CLIENTS[cid]).hosts)
 
     for cid in sorted(selected, key=priority):
         spec = recipe(CLIENTS[cid])
@@ -175,7 +181,7 @@ def shared_builds(selected):
             key = spec.link_inputs(host)
             if key in owners:
                 owner, other = owners[key]
-                if set(catalog[cid].targets) <= set(catalog[owner].targets) and owner not in aliases:
+                if selected[cid] <= selected[owner] and owner not in aliases:
                     aliases.setdefault(cid, {})[host] = (recipe(CLIENTS[owner]), other)
             else:
                 owners[key] = (cid, host)
@@ -281,8 +287,8 @@ def build(plan, supply):
         handoff = read_json(supply / HANDOFF)
     else:
         write_json(supply / HANDOFF, handoff)
-    selected = [item["id"] for item in plan["contracts"] if item["id"] in CLIENTS]
-    if len(set(selected)) != len(selected):
+    selected = client_targets(plan)
+    if sum(item["id"] in CLIENTS for item in plan["contracts"]) != len(selected):
         raise ValueError("duplicate public consumer")
     dependencies = client_inputs(plan)
     if "endurance" in dependencies:
@@ -475,11 +481,8 @@ def run(args, supply):
 
 def transport_paths(plan, supply):
     """Ship canonical-only inputs just to Linux under the same producer inventory."""
-    from verification_plan import selected_target
-    catalog = load_contracts()
-    selected = {row["id"] for row in plan["contracts"]}
-    names = {recipe(CLIENTS[cid]).scope for cid in selected.intersection(CLIENTS)
-             if {t for t in plan["targets"] if selected_target(plan, catalog[cid], t)} == {"linux-x64"}}
+    names = {recipe(CLIENTS[cid]).scope for cid, targets in client_targets(plan).items()
+             if targets == {"linux-x64"}}
     names.update(name for name in ("oracle", "npm", "typescript", "npm-acquisition.json")
                  if (supply / name).exists())
     # A single directory upload loses its enclosing directory in Actions.

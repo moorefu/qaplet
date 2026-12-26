@@ -27,12 +27,15 @@ class GuestInputSupplyPlan(unittest.TestCase):
                 patch.object(shutil, "which", return_value=path), patch.object(subprocess, "run") as apt, \
                 patch.object(subprocess, "check_output", return_value="QEMU emulator version 6.2.0") as banner, \
                 patch.object(guest_inputs, "identity", side_effect=[QEMU_ID, {}, QEMU_ID, {}, {}]), \
-                patch.object(guest_inputs, "qemu_archive", return_value="original.deb") as archive:
+                patch.object(guest_inputs, "qemu_archive", return_value=Path(directory) / "original.deb") as archive:
+            archive.return_value.write_bytes(b"locked tool")
             self.assertEqual(guest_inputs.ensure_qemu("6.2.0"), "preinstalled")
             apt.assert_not_called()
             archive.assert_not_called()
             self.assertEqual(guest_inputs.ensure_qemu("6.2.0"), "installed")
-            self.assertEqual(apt.call_args.args[0][-3:], ["original.deb", "qemu-system-common=1:6.2+dfsg-2ubuntu6.32",
+            cached = Path(directory) / ".cache/apt/cache/archives/qemu-system-arm_1%3a6.2+dfsg-2ubuntu6.32_amd64.deb"
+            self.assertEqual(cached.read_bytes(), b"locked tool")
+            self.assertEqual(apt.call_args.args[0][-3:], [str(archive.return_value), "qemu-system-common=1:6.2+dfsg-2ubuntu6.32",
                                                          "qemu-system-data=1:6.2+dfsg-2ubuntu6.32"])
             with self.assertRaisesRegex(guest_inputs.BuildError, "Expected QEMU"):
                 guest_inputs.ensure_qemu("6.2.0")

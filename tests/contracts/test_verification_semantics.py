@@ -439,13 +439,20 @@ class VerificationSemanticsContract(unittest.TestCase):
                     modes[case][side]["status"] = "pass"
 
     def test_shared_builds_require_identical_inputs_and_selected_owner(self):
-        from verification_public_c import CLIENTS, recipe, shared_builds
-        owners = shared_builds(CLIENTS)
+        from verification_public_c import CLIENTS, client_targets, recipe, shared_builds
+        for intent in ("integration", "qualification"):
+            plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent=intent))
+            selected = client_targets(plan)
+            owners = shared_builds(selected)
+            by_scope = {recipe(CLIENTS[cid]).scope: targets for cid, targets in selected.items()}
+            for cid, hosts in owners.items():
+                for owner, _ in hosts.values():
+                    self.assertLessEqual(selected[cid], by_scope[owner.scope], (intent, cid, owner.scope))
         self.assertEqual(sum(map(len, owners.values())), 8)
         self.assertNotIn("host.stdio_close", owners)
-        self.assertNotIn("host.stdio_close", shared_builds(["runtime.util_console", "host.stdio_close"]))
+        self.assertNotIn("host.stdio_close", shared_builds({cid: selected[cid] for cid in ("runtime.util_console", "host.stdio_close")}))
         for cid, hosts in owners.items():
-            self.assertFalse(shared_builds([cid]))
+            self.assertFalse(shared_builds({cid: selected[cid]}))
             for name, (owner, original) in hosts.items():
                 self.assertNotEqual(owner.scope, recipe(CLIENTS[cid]).scope)
                 self.assertEqual(owner.link_inputs(original), recipe(CLIENTS[cid]).link_inputs(name))

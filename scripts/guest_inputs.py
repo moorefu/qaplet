@@ -184,6 +184,13 @@ def ensure_qemu(version):
     cache = ROOT / ".cache/apt"
     for part in ("cache/archives/partial", "lists/partial"):
         (cache / part).mkdir(parents=True, exist_ok=True)
+    # APT prefers the indexed URI even with a local .deb argument. Stage the
+    # verified bytes under its epoch-qualified archive name before resolution.
+    archives = cache / "cache/archives"
+    with tempfile.TemporaryDirectory(dir=archives) as tmp:
+        staged = Path(tmp) / f"qemu-system-arm_1%3a{QEMU_PACKAGE_VERSION}_amd64.deb"
+        shutil.copyfile(archive, staged)
+        staged.replace(archives / staged.name)
     apt = ["sudo", "-n", "apt-get", "-o", "Acquire::Retries=2", "-o", "Acquire::http::Timeout=30",
            "-o", "Acquire::https::Timeout=30", "-o", f"Dir::Cache={cache / 'cache'}",
            "-o", f"Dir::State::lists={cache / 'lists'}"]
