@@ -384,7 +384,13 @@ def darwin_runtime(directory, roots, target, row, controls):
                 else:
                     os.link(first, dest, follow_symlinks=False)
                     created.append(dest)
-                before[root.name] = identity(dest)
+                # Both roots refer to the same staging inode. Prove that fact
+                # before sharing its digest. Native before/after checks remain independent.
+                if before:
+                    require(first.samefile(dest), 'Darwin runtime alias changed')
+                    before[root.name] = {**next(iter(before.values())), 'path': str(dest.resolve())}
+                else:
+                    before[root.name] = identity(dest)
                 require(fingerprint(before[root.name]) == fingerprint(original), 'Darwin host runtime copy changed')
             runtime[name] = {'source': original, 'before': before,
                              'source_ownership': {'uid': info.st_uid, 'flags': info.st_flags}}

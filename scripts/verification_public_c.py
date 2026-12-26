@@ -56,7 +56,7 @@ def planned_cases(cid, target, workload, *, full_native=True):
     full = full_native and workload in {"qualification_standard", "release_smoke"}
     if hasattr(client, "applicable"):
         rows = client.applicable(target)
-        if target == "win-x64" and not full:
+        if target == "win-x64" and (not full or cid == "runtime.event_listener_lifecycle"):
             return set(rows) - set(client.applicable("linux-x64"))
         return set(rows)
     if hasattr(client, "applicable_cases"):
@@ -69,8 +69,6 @@ def planned_cases(cid, target, workload, *, full_native=True):
     if cid == "runtime.job_checkpoints":
         return {"16-c-" + name for name in client.MODES}
     if cid == "runtime.module_format_failures":
-        if full and target == "win-x64":
-            return set(client.CASES)
         return {name for name, case in client.CASES.items()
                 if (case.kind == client.CANONICAL_CLOSE) == (target == "win-x64")}
     if cid == "runtime.execution_limits" and workload not in {"qualification_standard", "release_smoke"}:
@@ -196,6 +194,9 @@ def shared_builds(selected):
 
 
 def client_inputs(plan):
+    from verification_plan import standalone
+    if standalone(plan):
+        return {"network_profile"} if "windows_trial" in plan["artifacts"] else set()
     catalog = load_contracts()
     return {requirement for item in plan["contracts"] for requirement in catalog[item["id"]].inputs}
 
@@ -274,6 +275,11 @@ def acquire(plan, supply):
 
 def build(plan, supply):
     commit = plan["source"]["commit"]
+    from verification_plan import standalone
+    if standalone(plan) and "windows_trial" in plan["artifacts"]:
+        from ci_network import build_profile
+        build_profile(supply, fetch=False, windows_offline=True)
+        return
     sdk = supplier(supply, commit)
     from m3_native_matrix import PORTABLE_SUPPLY
     from verification_producer import distribute_loaders
@@ -374,7 +380,7 @@ def replay_cases(cid, raw):
         if bool(groups) != (work.id == "feedback_short"):
             return {}
         suites = ({suite for group in groups for suite in oracle_suites(group, raw["target"])}
-                  if groups else current_ci_suites(raw["target"], inventory))
+                  if groups else current_ci_suites(raw["target"], inventory, delta=raw["target"] != "linux-x64"))
         expected = {key for key, case in inventory["cases"].items()
                     if raw["target"] in case["applicable"] and case["route"] and case["route"]["suite"] in suites
                     and not case.get("c_route") and not case.get("native_route")}
@@ -445,6 +451,7 @@ def run(args, supply):
             if lane == "oracle":
                 if bool(args.suite_group) != bool(profile):
                     raise ValueError("Oracle subset differs from workload")
+                options.platform_delta = full and args.target != "linux-x64"
                 raw["suite_groups"] = args.suite_group
                 group = args.suite_group or None
             run_supplied(options, raw, output, supply, handoff, loader, handoff_name=HANDOFF, group=group)

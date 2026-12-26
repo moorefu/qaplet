@@ -560,7 +560,21 @@ def child_suite(target, fixture_directory, child, loader, context, missing):
     return resolve_child_cases(template, entries, fixture_directory, child, loader, context, missing)
 
 
-def current_ci_suites(target, inventory, suites=CURRENT_CI_SUITES):
+# The Linux x64 row owns the same JavaScript fixtures and assertion IDs.
+# Native stream I/O, process lifetimes, clocks and numeric profiles stay local.
+CANONICAL_SUITES = frozenset({
+    "tests/fixtures/node-oracle/events-suite.json",
+    "tests/fixtures/node-duplex/suite.json",
+    "tests/fixtures/node-oracle/stream-composition-suite.json",
+    "tests/fixtures/node-oracle/buffer-suite.json",
+})
+PLATFORM_SCOPE = "platform-delta"
+
+
+def current_ci_suites(target, inventory, suites=CURRENT_CI_SUITES, *, delta=False):
+    if delta:
+        require(target != "linux-x64" and CANONICAL_SUITES <= set(suites), "Invalid canonical Oracle selection")
+        suites = [name for name in suites if name not in CANONICAL_SUITES]
     hooks = read(ROOT / PROMISE_HOOKS)["cases"]
     require(hooks, "Promise hook suite must have declared cases")
     applicable = any(target in inventory["cases"][case["id"]]["applicable"] for case in hooks)
@@ -684,14 +698,16 @@ def controlled_oracle_supply(args, host, index):
 
 
 def collect_oracle(args):
-    current_ci = getattr(args, "current_ci", False)
+    delta = getattr(args, "platform_delta", False)
+    require(not (delta and getattr(args, "current_ci", False)), "Conflicting Oracle selections")
+    current_ci = getattr(args, "current_ci", False) or delta
     probe = getattr(args, "controlled_probe", False)
     require(not probe or not current_ci, "Controlled Oracle probes cannot select formal CI")
     require(probe or not getattr(args, "path_map", None), "Only probes may map a frozen workflow path")
     require(not current_ci or not args.suite, "Current CI selects the complete applicable suite inventory")
     require(not (current_ci or probe) or (args.timeout, args.max_output_bytes) == (ORACLE_TIMEOUT, ORACLE_OUTPUT_LIMIT),
             "Current CI uses the fixed Oracle invocation budgets")
-    applicable = current_ci_suites(args.target, catalog()) if current_ci or probe else SUITES
+    applicable = current_ci_suites(args.target, catalog(), delta=delta) if current_ci or probe else SUITES
     selected = args.suite or applicable
     require(len(selected) == len(set(selected)), "Repeated Oracle suite would overwrite previous results")
     require(not probe or set(selected) <= set(applicable), "Oracle suite is inapplicable on this host")
@@ -699,7 +715,7 @@ def collect_oracle(args):
     native_host(host, args.target)
     loader = identity(args.loader) if args.loader else None
     loader_manifest = identity(args.loader_manifest) if args.loader_manifest else None
-    index_inputs = {"scope": CURRENT_CI_SCOPE} if current_ci else {}
+    index_inputs = {"scope": PLATFORM_SCOPE if delta else CURRENT_CI_SCOPE} if current_ci else {}
     if probe:
         handoff = controlled_oracle_supply(args, host, index_inputs)
         originals = Originals([])
@@ -1516,7 +1532,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                 receipt["product_pagesize_claim"] == "none; Oracle host facts do not establish product 64K coverage",
                 "Child-process differential used a different product scope or supply")
         declared_cases = replay_child_suite(originals, report_record, receipt, target, handoff, index, supplier)
-    elif suite_name == PROCESS and index.get("scope") == CURRENT_CI_SCOPE:
+    elif suite_name == PROCESS and index.get("scope") in (CURRENT_CI_SCOPE, PLATFORM_SCOPE):
         require(not historical, "Current CI process suite requires the current supervisor")
         declared_cases = replay_current_process_suite(originals, report_record, receipt, target)
     elif suite_name in m3_exit_finish.NATIVE_SUITES:
@@ -1577,7 +1593,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
                 require(same(identity(fixture), frozen_files[relative]),
                         "Synchronous filesystem fixture differs from the sealed SDK recipe: " + relative)
             if darwin_sync:
-                archived_darwin_sync = (index.get("scope") == CURRENT_CI_SCOPE
+                archived_darwin_sync = (index.get("scope") in (CURRENT_CI_SCOPE, PLATFORM_SCOPE)
                                         and handoff.get("source") == ROUND_38_CI_SOURCE
                                         and handoff.get("recipe") == ROUND_28_CI_RECIPE)
                 if archived_darwin_sync:
@@ -1609,7 +1625,7 @@ def oracle_suite(originals, report_record, suite_name, target, handoff_ref, hand
     originals.oracle_executable(oracle["archive"], oracle["executable"], lock["targets"][target])
     raw = report_path.with_name(report_path.stem + "-raw")
     rows = receipt["cases"]
-    if index.get("scope") == CURRENT_CI_SCOPE and not historical_current_ci:
+    if index.get("scope") in (CURRENT_CI_SCOPE, PLATFORM_SCOPE) and not historical_current_ci:
         # The workflow supplies the default budgets. Check them before supplements read their neighbors.
         timeout, output_limit = oracle_suite_schedule(suite_name, ORACLE_TIMEOUT, ORACLE_OUTPUT_LIMIT)
         for row in rows:
@@ -2576,10 +2592,14 @@ def replay_target_oracle(originals, index_ref, target, supply_ref, handoff, inve
     if handoff.get("schema") in PARTIAL_SUPPLIES:
         require(same(index["acquisition"], selected_acquisition), "CI Oracle index used a different acquisition")
     scope = index.get("scope")
-    require(scope in (None, CURRENT_CI_SCOPE), "Unknown native Oracle selection scope")
+    require(scope in (None, CURRENT_CI_SCOPE, PLATFORM_SCOPE), "Unknown native Oracle selection scope")
     requires_directory_os = False
     archived_discovery = False
-    if scope == CURRENT_CI_SCOPE:
+    if scope == PLATFORM_SCOPE:
+        require(set(index["suites"]) == set(current_ci_suites(target, inventory, delta=True)),
+                "Incomplete or unexpected platform Oracle suites")
+        requires_directory_os = True
+    elif scope == CURRENT_CI_SCOPE:
         recipe_sha = HISTORICAL_CURRENT_CI_RECIPES.get(handoff.get("source"))
         if recipe_sha:
             expected_suites = historical_current_ci_suites(originals, handoff, target, inventory, recipe_sha)
@@ -2728,6 +2748,7 @@ def main():
     oracle.add_argument("--loader", type=Path)
     oracle.add_argument("--loader-manifest", type=Path)
     oracle.add_argument("--suite", action="append", choices=SUITES)
+    oracle.add_argument("--platform-delta", action="store_true")
     oracle.add_argument("--current-ci", action="store_true", help="Run the complete current native CI selection")
     oracle.add_argument("--controlled-probe", action="store_true",
                         help="Use a frozen dev.py workflow.json as --handoff, never formal CI evidence")

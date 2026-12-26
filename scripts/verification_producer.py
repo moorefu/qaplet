@@ -107,7 +107,7 @@ def _build_script_digest(root: Path) -> str:
     import inspect
     from verification_public_c import DRIVERS
     paths = [
-        "GNUmakefile", "Makefile", "scripts/verification_producer.py",
+        "GNUmakefile", "Makefile", "scripts/verification_producer.py", "scripts/build_supply.sh", "scripts/offline_integrity.py",
         "scripts/build_ape.py", "scripts/startup_loaders.py", "scripts/sdk.py",
         "scripts/probe_cli.py", "scripts/m2_waker.py", "scripts/m2_stdio.py", "scripts/m2_process.py",
         "scripts/fetch_locked_toolchain.py", "scripts/quickjs_source.py", "scripts/verification_public_c.py",
@@ -239,7 +239,8 @@ def distribute_loaders(plan, supply):
 
     directory = supply / "loaders"
     targets = load_targets()
-    if not plan["targets"] or "linux-x64" not in plan["targets"] or set(plan["targets"]) - targets.keys():
+    from verification_plan import standalone
+    if not plan["targets"] or ("linux-x64" not in plan["targets"] and not standalone(plan)) or set(plan["targets"]) - targets.keys():
         raise ValueError("Invalid native loader selection")
     producer = read_json(supply / "core/build-info.json")
     if (producer["status"], producer["report_kind"], producer["host"]["os"]) != ("pass", "ape-build", "Linux"):
@@ -290,7 +291,7 @@ def main() -> int:
                     from workflow_support import identity
                     if identity(args.output / "loaders/helpers.json") != _read_json(handoff)["loaders"]:
                         raise ValueError("Loader manifest changed after client builds")
-                else:
+                elif plan["targets"] != ["win-x64"]:
                     distribute_loaders(plan, args.output)
             result = build(plan, args.output, [Path(item) for item in args.file], args.scan)
         else:

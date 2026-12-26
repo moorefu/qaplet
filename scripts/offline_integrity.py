@@ -13,6 +13,7 @@ import shutil
 import stat
 import socket
 import sys
+import tempfile
 import uuid
 
 from build_ape import BuildError, identity
@@ -348,7 +349,7 @@ def produce(args, report, directory):
     report["recipe_inputs_after"] = recipe_inputs()
     if report["recipe_inputs_after"] != report["recipe_inputs"]:
         raise BuildError("Build recipe changed during production")
-    if args.phase == "produce":
+    if args.phase == "produce" and os.environ["WINDOWS_ONLY"] != "true":
         core = ROOT / os.environ["SUPPLY"] / "core"
         report["producer"] = identity(core / "build-info.json")
         if "offline_rebuild" in plan["artifacts"]:
@@ -532,7 +533,10 @@ def main():
                 else:
                     cache_environment(args, report)
                     if args.phase in ("produce", "sdk-repeat"):
-                        produce(args, report, directory)
+                        # The SDK external Host rejects any work tree under ROOT.
+                        with tempfile.TemporaryDirectory(prefix="qaplet-build-", dir="/tmp") as tmp:
+                            os.environ["TMPDIR"] = report["cache_environment"]["TMPDIR"] = tmp
+                            produce(args, report, directory)
                     elif args.phase == "refusals":
                         refusal_cases(args, report, directory)
                         report.update(status="pass", reason="Copy-only missing/corrupt input cases refused before any supplier executable; no product rebuild claim")

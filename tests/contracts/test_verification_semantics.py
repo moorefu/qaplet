@@ -48,6 +48,34 @@ class VerificationSemanticsContract(unittest.TestCase):
         self.assertNotIn("run_cross", plan)
         self.assertNotIn("m3_mode", plan)
 
+    def test_standalone_observations_require_exactly_the_requested_originals(self):
+        change = dict(event="workflow_dispatch", delivery_intent="integration")
+        for mode, target in (("windows-only", "win-x64"), ("guest-only", "linux-arm64")):
+            plan = build_semantic_plan(dict(change, environment_checks=mode))
+            rows = matrix(plan)
+            self.assertEqual(rows["include"], [])
+            row, = rows["variants"]
+            self.assertEqual(row["target"], target)
+            self.assertEqual([item["id"] for item in plan["contracts"]], row["contracts"])
+            self.assertEqual(plan["pending_requirements"], ["qualification_gate"])
+            with tempfile.TemporaryDirectory() as tmp:
+                self.assertEqual(evaluate(plan, Path(tmp))["status"], "fail")
+            with self.assertRaises(ValueError):
+                build_semantic_plan(dict(change, delivery_intent="qualification", environment_checks=mode))
+            with self.assertRaises(ValueError):
+                matrix(dict(plan, targets=["darwin-x64"]))
+        with self.assertRaises(ValueError):
+            build_semantic_plan(dict(change, environment_checks="guest-only", page_size=4096))
+
+    def test_development_full_does_not_grant_qualification(self):
+        manual = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="development_full"))
+        scheduled = build_semantic_plan(dict(event="schedule"))
+        for key in ("targets", "contracts", "workloads", "artifacts", "pending_requirements"):
+            self.assertEqual(manual[key], scheduled[key])
+        self.assertNotIn("evidence_bundle", manual["artifacts"])
+        full = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification"))
+        self.assertTrue({"reproducibility", "sdk_comparison", "offline_rebuild"} <= set(full["artifacts"]))
+
     def test_integration_environments_are_independent_of_full_qualification(self):
         from verification_public_c import archive_keys
         change = dict(self.legacy("cross", [], "workflow_dispatch"), delivery_intent="integration")
@@ -390,9 +418,18 @@ class VerificationSemanticsContract(unittest.TestCase):
     def test_complete_native_supply_requires_the_package_external_cases(self):
         from verification_public_c import CLIENTS, planned_cases, replay_statuses
         child = "process.child_host_isolation"
-        contracts = {"runtime.event_listener_lifecycle": (11, {"warning-handles"}),
-                     "runtime.module_format_failures": (6, {"12-c-close-canonical"}),
-                     child: (4, {"37-execfile-sdk-held"}),
+        for cid, count, special in (("runtime.event_listener_lifecycle", 11, "warning-handles"),
+                                    ("runtime.module_format_failures", 6, "12-c-close-canonical")):
+            client = CLIENTS[cid]
+            original = set(client.applicable("win-x64") if hasattr(client, "applicable") else client.CASES)
+            self.assertEqual(len(original), count)
+            for work in ("qualification_standard", "integration_standard", "release_smoke"):
+                canonical = planned_cases(cid, "linux-x64", work)
+                windows = planned_cases(cid, "win-x64", work)
+                self.assertEqual(windows, {special})
+                self.assertFalse(windows & canonical)
+                self.assertEqual(canonical | windows, original)
+        contracts = {child: (4, {"37-execfile-sdk-held"}),
                      "process.warning_diagnostics": (5, {"07-native-status", "07-native-status-no-memory"})}
         for cid, (count, delta) in contracts.items():
             full = planned_cases(cid, "win-x64", "qualification_standard")
@@ -413,6 +450,21 @@ class VerificationSemanticsContract(unittest.TestCase):
                    cases={client.HELD: {}}, replay={"controlled": {client.HELD: {"status": "pass"}}})
         self.assertEqual(replay_statuses(raw, client, full_native=False), {client.HELD: "pass"})
         self.assertFalse(replay_statuses(raw, client))
+
+    def test_native_oracle_delta_is_covered_by_the_canonical_cases(self):
+        from m3_native_matrix import CANONICAL_SUITES, catalog, current_ci_suites
+        inventory = catalog()
+        primary = set(current_ci_suites("linux-x64", inventory))
+        for target in ("win-x64", "darwin-arm64", "darwin-x64", "linux-arm64"):
+            full = set(current_ci_suites(target, inventory))
+            delta = set(current_ci_suites(target, inventory, delta=True))
+            self.assertEqual(full - delta, CANONICAL_SUITES)
+            self.assertLessEqual(full - delta, primary)
+            for case in inventory["cases"].values():
+                if case["route"] and case["route"]["suite"] in full - delta and target in case["applicable"]:
+                    self.assertIn("linux-x64", case["applicable"])
+        with self.assertRaises(ValueError):
+            current_ci_suites("linux-x64", inventory, delta=True)
 
     def test_windows_filemap_is_a_checked_projection_of_one_native_command(self):
         from verification_public_c import CLIENTS, replay_statuses

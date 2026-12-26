@@ -412,15 +412,19 @@ def replay_pages(plan, root, manifest, digest):
     from qualification_guest import delta_commands
     from verification_qualification import replay_page_delta
 
-    host = parse_evidence_json((root / "results/linux-arm64/_executions/runtime_startup.json").read_bytes())["host"]
-    require((host["os"], host["execution_arch"], host["execution_mode"]) == ("Linux", "aarch64", "native"),
-            "Wrong ARM64 measurement")
-    require(type(host["page_size"]) is int and {plan.get("page_size"), host["page_size"]} == {4096, 65536},
-            "Missing complementary page size")
-    if host["page_size"] == 65536:
-        require(digest == "", "Unexpected emulated 64 KiB result")
-        return _read_native_64k(plan, root, manifest)
-    require(host["page_size"] == 4096 and digest, "Missing complementary page size")
+    from verification_plan import standalone
+    if standalone(plan):
+        require(plan["page_size"] == 65536 and digest, "Missing standalone deep guest")
+    else:
+        host = parse_evidence_json((root / "results/linux-arm64/_executions/runtime_startup.json").read_bytes())["host"]
+        require((host["os"], host["execution_arch"], host["execution_mode"]) == ("Linux", "aarch64", "native"),
+                "Wrong ARM64 measurement")
+        require(type(host["page_size"]) is int and {plan.get("page_size"), host["page_size"]} == {4096, 65536},
+                "Missing complementary page size")
+        if host["page_size"] == 65536:
+            require(digest == "", "Unexpected emulated 64 KiB result")
+            return _read_native_64k(plan, root, manifest)
+        require(host["page_size"] == 4096 and digest, "Missing complementary page size")
     report = _bound_report(root / "pages/readback.json", digest, "Changed page-size readback")
     require(report["scope"] == "page_delta" and report["status"] == "pass"
             and report["evidence_verified"] is True and report["release_ready"] is False
@@ -441,6 +445,10 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                                          "publish": "release"}.get(intent, "core")
     if intent in {"release_candidate", "publish"}:
         current = "release"
+    from verification_plan import standalone
+    single = standalone(plan)
+    if single:
+        matrix(plan)
     active = {"core", current}
     if current == "release":
         active.add("qualification")
@@ -481,7 +489,8 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                     raise ValueError("missing or invalid producer manifest")
                 producer.verify_plan(plan)
                 check_variants(plan, results_dir.parent, producer.file_sha)
-                check_negatives(results_dir.parent, plan, producer)
+                if not single:
+                    check_negatives(results_dir.parent, plan, producer)
                 if producer.file_sha != jobs["producer"]["outputs"]["manifest"]:
                     raise ValueError("producer origin or selected inputs differ")
     except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
@@ -517,12 +526,13 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                    "duplicate public consumer or hosted selection")
     if not selections or len(selections) != len(plan["contracts"]) or not plan["targets"]:
         record("plan", "workflow", "invalid", "core", True, "workflow_orchestration_failure", "empty or duplicate selection")
-    for name in sorted((set(selections) - contracts.keys()) | (set(plan["targets"]) - targets.keys())):
+    native = {} if single else selections
+    for name in sorted((set(native) - contracts.keys()) | (set(plan["targets"]) - targets.keys())):
         record(name, "workflow", "unknown", "core", True, "unknown", "unknown contract or target")
-    pairs = {(cid, t) for cid in selections if cid in contracts and not docs
+    pairs = {(cid, t) for cid in native if cid in contracts and not docs
              for t in plan["targets"] if t in targets and selected_target(plan, contracts[cid], t)}
     if not docs:
-        for cid in sorted(set(selections).intersection(contracts) - {name for name, _ in pairs}):
+        for cid in sorted(set(native).intersection(contracts) - {name for name, _ in pairs}):
             record(cid, "workflow", "not_run", "core", True, "workflow_orchestration_failure",
                    "selected contract has no applicable target")
     for cid, target in sorted(receipts.keys() - pairs):
@@ -586,7 +596,7 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
             for cid, target, reason in readback(plan, results_dir.parent, jobs):
                 record(cid, target, "fail" if reason else "pass", "qualification", True,
                        "qualification_failure" if reason else "", reason)
-        selected_jobs = {"plan": True, "checks": True, "producer": not docs, "consumers": not docs,
+        selected_jobs = {"plan": True, "checks": True, "producer": not docs, "consumers": not docs and not single,
                          "variant-consumers": bool(set(plan.get("artifacts", ())) & {"page_variant", "windows_trial"}),
                          "offline-rebuild": "reproducibility" in plan.get("artifacts", ())}
         for name, selected in selected_jobs.items():

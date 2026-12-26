@@ -4,6 +4,10 @@
 set -euo pipefail
 test "$(id -u)" != 0
 python scripts/build_ape.py prepare-toolchain --report $SUPPLY/inputs/native-toolchain.json
+if [ "$WINDOWS_ONLY" = true ]; then
+    python scripts/verification_public_c.py --supply "$SUPPLY" build --plan out/verification/plan.json
+    exit
+fi
 make build-ape OUT=$SUPPLY/core APE_OUTPUT_DIR=$SUPPLY/core/artifacts &
 first=$!
 python scripts/sdk.py build --output-dir $SUPPLY/sdk/artifacts --report $SUPPLY/sdk/build.json &
