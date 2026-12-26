@@ -61,8 +61,11 @@ def traced(report, directory, label, argv, timeout):
     if not shutil.which("strace"):
         raise BuildError("strace is required to independently record actual build network/process calls", "blocked")
     trace = directory / (label + ".strace.log")
+    # The external SDK also runs process teardown tests. With seccomp
+    # acceleration their children can hang at exit under strace.
+    options = [] if label == "external-sdk" else ["--seccomp-bpf"]
     record = execute(report, directory, label,
-                     ["strace", "-f", "--seccomp-bpf", "-qq", "-s", "512", "-e", "trace=execve,%network", "-o", trace, *argv], timeout)
+                     ["strace", "-f", *options, "-qq", "-s", "512", "-e", "trace=execve,%network", "-o", trace, *argv], timeout)
     evidence = network_trace(trace, loopback=label == "external-sdk" or (label == "rebuild-first" and "scripts/build_supply.sh" in argv))
     report.setdefault("trace_audits", []).append({"label": label, **evidence})
     if evidence["internet_attempts"]:

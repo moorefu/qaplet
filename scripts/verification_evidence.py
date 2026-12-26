@@ -558,6 +558,8 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                     "qualification": "qualification_failure", "platform_optional": "optional_platform_failure"}[scope]
             if status in {"not_selected", "not_run", "not_applicable"}:
                 kind = "workflow_orchestration_failure"
+            if status == "not_selected" and plan["verification_level"] in {"qualification", "release"}:
+                required = True  # A preview cannot stand in for any selected execution.
             record(cid, target, status, scope, required, kind, reason or "receipt did not pass")
 
     if not full:

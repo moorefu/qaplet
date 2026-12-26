@@ -282,6 +282,20 @@ class VerificationSemanticsContract(unittest.TestCase):
                 result = evaluate(plan, results)
             self.assertEqual(result["status"], "fail")
 
+    def test_qualification_rejects_preview_even_for_an_application_observation(self):
+        plan = build_semantic_plan(self.legacy("full", ["include/qaplet.h"], event="pull_request"))
+        cid = "application.commander"
+        self.assertFalse(next(r["required"] for r in plan["contracts"] if r["id"] == cid))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            receipt = EvidenceReceipt(cid, plan["delivery_intent"], "win-x64", plan["source"]["commit"],
+                                      "manifest", load_contracts()[cid].executor, {}, {}, "not_selected", "preview")
+            (root / "app.json").write_text(json.dumps(receipt.to_dict()), encoding="utf-8")
+            gate = evaluate(plan, root)
+            self.assertTrue(any(r["contract_id"] == cid and r["target"] == "win-x64"
+                                and r["status"] == "not_selected" and r["gate_scope"] == "application"
+                                for r in gate["required_failures"]))
+
     def test_producer_manifest_uses_stage_free_artifact_kind(self):
         plan = build_semantic_plan(self.legacy("fast", ["src/runtime.c"]))
         with tempfile.TemporaryDirectory() as temp:

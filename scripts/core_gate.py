@@ -1010,7 +1010,10 @@ class Gate:
         traces = unique(item["trace_audits"], "label")
         require(set(traces) == {"rebuild-first", "rebuild-second"} | refusal_names, "Missing actual rebuild/refusal trace")
         for name, build in builds.items():
-            require(traces["rebuild-" + name] == build["trace"], "Trace detached from its build")
+            # The trace index adds a label to the raw rebuild record. Build A
+            # arrives through that index and already carries its original label.
+            label = "rebuild-" + name
+            require(traces[label] == {"label": label, **build["trace"]}, "Trace detached from its build")
         for label, trace in traces.items():
             text = decode(self.evidence.read(trace["trace"]))
             lines = text.splitlines()
