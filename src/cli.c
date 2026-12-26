@@ -1003,9 +1003,10 @@ static int run_cli(int argc, char **argv, int embedded) {
     if (argc-position!=3 || strcmp(argv[position],"eval") || strcmp(argv[position+1],"--source")) return invalid_arguments();
     input=argv[position+2];
   }
+  size_t input_length = strlen(input);
 #ifdef QAPLET_PORTABLE
   qjb_app *app=NULL;
-  if(is_run && strlen(input)>=4 && !strcmp(input+strlen(input)-4,".qjb")){
+  if(is_run && input_length>=4 && !memcmp(input+input_length-4,".qjb",4)){
     const char *reason;
     qaplet_code status=qjb_app_open(input,embedded,&app,&reason);
     if(status){
@@ -1054,7 +1055,7 @@ static int run_cli(int argc, char **argv, int embedded) {
     if(!code){application=calloc(config.argc+2,sizeof(*application));if(!application)code=QAPLET_MEMORY_LIMIT;}
     if(!code){application[0]=(qaplet_string){executable,strlen(executable)};application[1]=(qaplet_string){entry,strlen(entry)};code=embedded ? node_application_arguments(argc-3,argv+3,1,application+2,&raw_arguments)
                     : node_application_arguments(argc,argv,position+3,application+2,&raw_arguments);}
-    if(!code){node.base.argv=application;node.base.argc=config.argc+2;node.host_executable=node.launcher=(qaplet_string){executable,strlen(executable)};}
+    if(!code){node.base.argv=application;node.base.argc=config.argc+2;node.host_executable=node.launcher=application[0];}
     unsigned leased_stdio=0;
     if(!code)code=prepare_node_stdio(&host,&leased_stdio);
     if(!code)code=qaplet_create_m3_cli(&node,leased_stdio,&runtime,&diagnostic);
@@ -1074,10 +1075,13 @@ static int run_cli(int argc, char **argv, int embedded) {
   }
   if(!code && !node_mode)code=connect_stdio(runtime,&host,&diagnostic);
 #ifdef QAPLET_PORTABLE
-  if(!code && app)input=qjb_app_bind(app,runtime);
+  if(!code && app){
+    input=qjb_app_bind(app,runtime);
+    input_length=strlen(input);
+  }
 #endif
-  if (!code) code=is_run ? qaplet_run_entry(runtime,input,strlen(input),&progress,&diagnostic) :
-                          qaplet_eval(runtime,input,strlen(input),&progress,&diagnostic);
+  if (!code) code=is_run ? qaplet_run_entry(runtime,input,input_length,&progress,&diagnostic) :
+                          qaplet_eval(runtime,input,input_length,&progress,&diagnostic);
   int unsettled=0;int32_t application_exit_code=0;int application_finished=0;
   while (!code && !node_mode && progress.phase==QAPLET_PHASE_PENDING) {
     code=qaplet_drive_entry(runtime,&drive,&diagnostic);
