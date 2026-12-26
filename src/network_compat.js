@@ -255,14 +255,35 @@
 
   const querystring = {parse, decode:parse, stringify, encode:stringify, escape, unescape};
 
+  const constants = Object.freeze({
+    Z_DEFAULT_WINDOWBITS:15, Z_MIN_WINDOWBITS:8, Z_MAX_WINDOWBITS:15,
+    Z_NO_FLUSH:0, Z_SYNC_FLUSH:2, Z_FULL_FLUSH:3, Z_FINISH:4
+  });
+  function invalidOption(key, type) {
+    const error = type ? new TypeError('Expected a number for ' + key) :
+      new RangeError('Out of range: ' + key);
+    error.code = type ? 'ERR_INVALID_ARG_TYPE' : 'ERR_OUT_OF_RANGE';
+    return error;
+  }
+  function windowSize(mode, bits) {
+    if ((mode === 'inflate' || mode === 'gunzip') && (bits == null || bits === 0)) return 0;
+    if (bits === undefined || Number.isNaN(bits)) return constants.Z_DEFAULT_WINDOWBITS;
+    if (typeof bits !== 'number') throw invalidOption('windowBits', true);
+    if (bits < (mode === 'gzip' ? 9 : 8) || bits > 15) throw invalidOption('windowBits', false);
+    // zlib requires a 9-bit encoder window for raw streams, even for an
+    // 8-bit request. Its actual maximum distance then fits in 8 bits.
+    return mode === 'deflateRaw' && bits < 9 ? 9 : Math.trunc(bits);
+  }
   // Never silently accept options that change the encoded wire format.
   function open(mode, options = {}, signal) {
     if (!options || typeof options !== 'object') throw new TypeError('Expected codec options');
     for (const key of Object.keys(options)) {
-      if (key !== 'maxOutputLength' && key !== 'signal')
+      if (key !== 'maxOutputLength' && key !== 'signal' && key !== 'windowBits' &&
+          key !== 'highWaterMark' && key !== 'readableHighWaterMark' && key !== 'writableHighWaterMark')
         throw new TypeError('Unsupported zlib option: ' + key);
     }
-    return createCodec(mode, {maxOutputBytes:options.maxOutputLength, signal});
+    return createCodec(mode, {windowBits:windowSize(mode, options.windowBits),
+                              maxOutputBytes:options.maxOutputLength, signal});
   }
   function sync(mode, input, options) {
     const bytes = typeof input === 'string' ? Buffer.from(input) : input;
@@ -277,17 +298,17 @@
     } finally { codec.close(); }
   }
   function transform(mode, options) {
-    const marker = Buffer.alloc(0);
+    const syncFlush = Buffer.alloc(0), fullFlush = Buffer.alloc(0), reset = Buffer.alloc(0);
     const signal = options?.signal;
     const codec = open(mode, options, signal);
     // Duplex provides just one demand gate. A Transform would park the
     // write again if a final block exactly filled the readable queue.
     // One outstanding write owns one iterator. Each next() borrows
     // the input only during a synchronous native step. Pause at readable HWM.
-    let pending, steps = 0;
+    let pending, barrier = false, steps = 0;
     function pump(owner) {
       const op = pending;
-      if (!op || op.active || op.ticket) return;
+      if (!op || op.active || op.ticket || barrier) return;
       op.active = true;
       let error;
       try {
@@ -317,7 +338,15 @@
       } catch (e) { error = e; }
       if (op !== pending) return;
       pending = undefined;
-      op.done(error);
+      // Writable starts queued successors before delivering callbacks.
+      // Keep the next message behind the completed flush's callback.
+      if (error || (op.action !== 'flush' && op.action !== 'full')) return op.done(error);
+      barrier = true;
+      op.done();
+      defer(() => {
+        barrier = false;
+        pump(owner);
+      });
     }
     function start(owner, chunk, action, done) {
       pending = {cursor:codec.steps(chunk, action), done, active:false, action};
@@ -326,9 +355,16 @@
     try {
       const result = new Duplex({
         signal,
+        highWaterMark:options?.highWaterMark,
+        readableHighWaterMark:options?.readableHighWaterMark,
+        writableHighWaterMark:options?.writableHighWaterMark,
         read() { pump(this); },
-        write(chunk, encoding, done) { start(this, chunk, chunk === marker ? 'flush' : 'write', done); },
-        final(done) { start(this, marker, 'finish', done); },
+        write(chunk, encoding, done) {
+          const action = chunk === syncFlush ? 'flush' : chunk === fullFlush ? 'full' :
+            chunk === reset ? 'reset' : 'write';
+          start(this, chunk, action, done);
+        },
+        final(done) { start(this, syncFlush, 'finish', done); },
         destroy(error, done) {
           const op = pending;
           pending = undefined;
@@ -343,16 +379,36 @@
           done(error);
         }
       });
-      if (mode === 'gzip' || mode === 'deflate' || mode === 'deflateRaw') {
-        result.flush = (kind, callback) => {
-          if (kind !== 2) throw new RangeError('Only explicit Z_SYNC_FLUSH supported');
-          result.write(marker, callback);
-        };
-      }
+      result.flush = (kind, callback) => {
+        if (typeof kind === 'function') { callback = kind; kind = undefined; }
+        if (kind === undefined) kind = constants.Z_FULL_FLUSH;
+        if (!Number.isInteger(kind)) throw invalidOption('flush', true);
+        if (kind !== constants.Z_SYNC_FLUSH && kind !== constants.Z_FULL_FLUSH)
+          throw invalidOption('flush', false);
+        if (result.writableEnded) {
+          if (typeof callback === 'function') {
+            if (result.writableFinished) defer(callback);
+            else stream.finished(result, {readable:false}, callback);
+          }
+          return;
+        }
+        result.write(kind === constants.Z_SYNC_FLUSH ? syncFlush : fullFlush, callback);
+      };
+      result.reset = () => {
+        if (!result.writable) throw new RuntimeError('Codec closed');
+        result.write(reset);
+      };
+      result.close = callback => {
+        if (callback !== undefined) stream.finished(result, callback);
+        result.destroy();
+      };
       return result;
     } catch (error) { codec.close(); throw error; }
   }
-  const zlib = {constants:Object.freeze({Z_NO_FLUSH:0, Z_SYNC_FLUSH:2, Z_FINISH:4})};
+  const zlib = {};
+  Object.defineProperty(zlib, 'constants', {value:constants, enumerable:true});
+  for (const key of Object.keys(constants))
+    Object.defineProperty(zlib, key, {value:constants[key]});
   for (const mode of ['gzip','gunzip','deflate','inflate','deflateRaw','inflateRaw']) {
     zlib[mode + 'Sync'] = (bytes, options) => sync(mode, bytes, options);
     zlib['create' + mode[0].toUpperCase() + mode.slice(1)] = options => transform(mode, options);
