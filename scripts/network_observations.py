@@ -103,7 +103,7 @@ def _http(lines, root):
     dns = 'dns ' + lines[1].partition(' dns ')[2]
     _require(dns in (f'dns [{v4}]', f'dns [{v6},{v4}]', f'dns [{v4},{v6}]'), 'Invalid localhost DNS')
     success = dns + '\nhello, Qaplet\n' + hashlib.sha512(b'abc').hexdigest()
-    refusal = dns + ' qaplet: code=7 TLS handshake or certificate verification failed'
+    refusal = dns + ' qaplet: code=7 fetch failed: TLS handshake or certificate verification failed'
     client = fixture + 'client.mjs -- '
     for protocol in ('plain', 'TLSv1_2', 'TLSv1_3'):
         _require(lines.popleft() == 'Transport ' + protocol, 'Wrong HTTP transport')
