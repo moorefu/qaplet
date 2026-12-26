@@ -16,7 +16,6 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import ci_m3_replay as replay
-import m3_guest_node_replay as short
 import evidence_m3_local_full as full
 from workflow_support import identity, read_json, write_json
 
@@ -306,9 +305,9 @@ class M3PullReplay(unittest.TestCase):
             roles()
 
     def split_setup(self):
-        self.mode = "targeted"
-        self.guest_inputs = ["--phase", "guest", "--plan-id", "a" * 64, "--validation-profile", "full"]
-        self.rows = self.rows[:6]
+        self.mode = "functional"
+        self.guest_inputs = ["--phase", "guest", "--plan-id", "a" * 64, "--validation-profile", "qualification"]
+        self.rows = self.rows[:16]
         self.cache = self.root / ".cache/guests"
         self.work = self.root / "out/m3-guest"
         self.transfer = self.work / "transfer"
@@ -316,7 +315,7 @@ class M3PullReplay(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         self.plan = stack.enter_context(patch.object(replay.ci_tiers, "plan", return_value={
-            **replay.ci_profiles.describe("full", True), "plan_id": "a" * 64, "m3_mode": "targeted", "commit": MERGE}))
+            **replay.ci_profiles.describe("qualification", True), "plan_id": "a" * 64, "m3_mode": "functional", "commit": MERGE}))
         stack.enter_context(patch.object(replay.provider, "workflow_roles", return_value=(tuple(ROLES[:6]), "d" * 64, True)))
         write_json(self.root / "toolchains/node-oracle.lock.json", {"version": "v24.21.0"})
 
@@ -337,7 +336,7 @@ class M3PullReplay(unittest.TestCase):
         self.assertTrue((staged / "m3-ubuntu-supply/checkpoint-c/file").is_file())
         self.assertTrue((staged / "m3-ubuntu-supply/sdk/original").is_file())
         self.assertTrue(options["parallel"])
-        self.assertEqual(options["development_profile"], "full" if self.mode == "targeted" else None)
+        self.assertIsNone(options.get("development_profile"))
         for lane, row in self.guests.items():
             path = output / lane
             image = cache / "build" / row["report_id"] / "initramfs.cpio.gz"
@@ -381,49 +380,28 @@ class M3PullReplay(unittest.TestCase):
         self.guest_inputs[1] = "verify"
         return files
 
-    def test_split_full_stages_six_then_reopens_nine_originals(self):
-        self.split_setup()
-        self.transfer_guest()
-        with ExitStack() as readers:
-            for module, method, name in ((short, "verify_platform", "platform"), (short, "verify_endurance", "endurance"),
-                                         (replay.native, "verify_public_contracts", "public"),
-                                         (replay.native, "verify_differential", "differential")):
-                lanes = {lane: self.guests[lane] for lane in replay.GUEST_SCOPES["actual_64k_" + name]}
-                section = short.section(lanes, PRODUCT, self.binding["provider"])
-                readers.enter_context(patch.object(module, method, return_value=section))
-            self.invoke(0, "verdict")
-        self.assertEqual(self.downloads, list(range(1, 8)))
-        self.launch.assert_called_once()
+    def test_retired_short_guest_cannot_read_a_qualification(self):
+        for phase in ("guest", "verify"):
+            with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, "Split replay requires"):
+                replay.replay(self.root, {}, TOKEN, None, None, False, "targeted", phase, "full", "a" * 64)
+        self.assertFalse(self.pages)
         self.child.assert_not_called()
-        verdict = read_json(self.output / "replay/development-guest.json")
-        self.assertEqual(verdict["scope"], "development")
-        self.assertEqual(verdict["samples"], {"lifecycle": 10, "mixed": 12})
-        self.assertFalse(verdict["release_ready"])
-        images = list(self.cache.glob("build/*/initramfs.cpio.gz"))
-        self.assertEqual(len(images), 9)
-        for image in images:
-            self.assertEqual(replay.provider.selected_file(str(image), self.root), image)
-
-    def qualification_setup(self):
-        native = self.rows[6:16]
-        self.split_setup()
-        self.mode = "functional"
-        self.guest_inputs[-1] = "qualification"
-        self.plan.return_value.update(**replay.ci_profiles.describe("qualification", True), m3_mode="functional")
-        # The guest artifact arrives after the ten native uploads.
-        self.rows.extend(native)
 
     def test_split_qualification_final_reader_requires_all_sixteen_plus_guest(self):
-        self.qualification_setup()
+        self.split_setup()
         self.transfer_guest()
         self.invoke(0, "verdict")
         self.assertCountEqual(self.downloads, range(1, 18))
         self.launch.assert_called_once()
         self.child.assert_called_once()
         self.assertEqual(len(read_json(self.output / "provider.json")["artifacts"]), 16)
+        images = list(self.cache.glob("build/*/initramfs.cpio.gz"))
+        self.assertEqual(len(images), 9)
+        for image in images:
+            self.assertEqual(replay.provider.selected_file(str(image), self.root), image)
 
     def test_rc_tag_push_binds_event_and_tag_in_both_qualification_phases(self):
-        self.qualification_setup()
+        self.split_setup()
         tag = "v1.0-rc1"
         ref = "refs/tags/" + tag
         self.env.update(GITHUB_EVENT_NAME="push", GITHUB_REF=ref)
@@ -460,9 +438,9 @@ class M3PullReplay(unittest.TestCase):
         self.split_setup()
         self.env.update(GITHUB_EVENT_NAME="push", GITHUB_REF="refs/tags/v1-rc1")
         self.event.write_bytes(encode({"ref": self.env["GITHUB_REF"], "after": MERGE, "repository": REPO}))
-        self.invoke(1, "identity", "development")
+        self.mode = "native"
+        self.invoke(1, "identity", "native")
         self.mode = "functional"
-        self.guest_inputs[-1] = "qualification"
         for index, ref in enumerate(("refs/heads/v1-rc1", "refs/tags/v1", "refs/tags/v2-rc1")):
             with patch.dict(self.env, GITHUB_REF=ref):
                 self.invoke(1, "identity", f"wrong-ref-{index}")
@@ -471,7 +449,7 @@ class M3PullReplay(unittest.TestCase):
         self.assertFalse(self.pages)
 
     def test_manual_qualification_restores_full_branch_ref_and_allows_other_job_retries(self):
-        self.qualification_setup()
+        self.split_setup()
         self.env.update(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/topic/review")
         self.event.write_bytes(encode({"ref": self.env["GITHUB_REF"], "repository": REPO,
                                        "inputs": {"tier": "qualification"}}))
@@ -495,7 +473,7 @@ class M3PullReplay(unittest.TestCase):
         self.split_setup()
         files = self.transfer_guest()
         files.pop(next(name for name in files if name.startswith("images/")))
-        self.set_archive(7, archive(files))
+        self.set_archive(17, archive(files))
         self.invoke(1, "guest-transfer")
         self.child.assert_not_called()
 
@@ -505,14 +483,14 @@ class M3PullReplay(unittest.TestCase):
         selection = json.loads(files["guests/cases64.json"])
         selection["platform"]["inputs"]["npm_cache"] = str(self.root / "other")
         files["guests/cases64.json"] = encode(selection)
-        self.set_archive(7, archive(files))
+        self.set_archive(17, archive(files))
         self.invoke(1, "guest-transfer")
         self.child.assert_not_called()
 
     def test_dispatch_requires_same_branch_and_head(self):
         self.split_setup()
         self.env.update(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/review")
-        self.event.write_bytes(encode({"ref": "review", "repository": REPO, "inputs": {"tier": "development-full"}}))
+        self.event.write_bytes(encode({"ref": "review", "repository": REPO, "inputs": {"tier": "qualification"}}))
         for row in self.rows:
             row["workflow_run"].update(head_branch="review", head_sha=MERGE, event="workflow_dispatch")
         self.invoke(0, "guest-transfer", "m3-guest")
@@ -522,11 +500,13 @@ class M3PullReplay(unittest.TestCase):
 
     def test_split_profile_and_original_set_fail_closed(self):
         self.split_setup()
-        self.mode = "functional"
+        self.mode = "native"
         self.invoke(1, "identity", "mismatched-profile")
-        self.guest_inputs[-1] = "qualification"
+        self.mode = "functional"
+        self.plan.return_value["plan_id"] = "b" * 64
         self.invoke(1, "identity", "mismatched-plan")
-        self.plan.return_value.update(**replay.ci_profiles.describe("qualification", True), m3_mode="functional")
+        self.plan.return_value["plan_id"] = "a" * 64
+        self.rows = self.rows[:6]
         self.guest_inputs[1] = "verify"
         self.invoke(1, "catalog", "missing-native")
         self.pages.clear()

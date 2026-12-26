@@ -109,14 +109,12 @@ def path_mappings(cache, support, oracle, acquisition, runtime, libraries):
     return {"path_mappings": [{"source": source, "root": str(local)} for source, local in mappings.items()]}
 
 
-def exports(supply, oracle, acquisition, inputs, paths, development_profile=None):
-    profile_args = ["--development-profile", development_profile] if development_profile else []
+def exports(supply, oracle, acquisition, inputs, paths):
     node = "scripts/m3_guest_node.py"
     product = ["--supplier", supply / "sdk/build.json", "--distribution", supply / "sdk/artifacts"]
     hosted = [*product, "--hosted-lineage", supply / "lineage.json"]
     for lane in ENDURANCE:
-        yield lane, [node, "export-endurance", *product, "--endurance", supply / "endurance/report.json", "--lane", lane,
-                     *profile_args]
+        yield lane, [node, "export-endurance", *product, "--endurance", supply / "endurance/report.json", "--lane", lane]
     yield "public", [node, "export-contracts", *hosted, "--example-report", supply / "relocated/build.json",
                      "--example-host", supply / "relocated/artifacts/qaplet-node-example.com"]
     for lane, profile, folder in (("checkpoint", "checkpoint", "checkpoint-c"), ("mixed-c", "mixed", "resource-termination-c")):
@@ -127,7 +125,7 @@ def exports(supply, oracle, acquisition, inputs, paths, development_profile=None
     yield "signed-node", [node, "export-oracle", *signed]
     for lane, side in PLATFORM.items():
         args = [*hosted, "--tty-host", supply / "tty-c/build.json"] if side == "sdk" else product
-        yield lane, ["scripts/m3_guest_node_platform.py", "export", "--side", side, *profile_args, *args, *signed,
+        yield lane, ["scripts/m3_guest_node_platform.py", "export", "--side", side, *args, *signed,
                      "--npm-cache", inputs["npm_cache"], "--npm-report", inputs["npm_report"]["path"],
                      "--python-report", inputs["python_report"]["path"]]
 
@@ -202,10 +200,13 @@ def hosted_delta(supply, plan_path, expected):
                         "--event-name", os.environ["GITHUB_EVENT_NAME"], "--event-json", os.environ["GITHUB_EVENT_PATH"],
                         "--ref", os.environ["GITHUB_REF"], "--report", rebuilt], cwd=ROOT, check=True,
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-        require(plan == read_json(rebuilt) and plan["delivery_intent"] == "integration"
-                and plan["verification_level"] == "targeted" and plan["execution_mode"] == "consume"
-                and "linux-arm64" in plan["targets"] and "page_variant" in plan["artifacts"]
-                and "guest_payload" not in plan["artifacts"], "Wrong page variant event plan")
+        profile = (plan["delivery_intent"], plan["verification_level"], plan["execution_mode"])
+        require(plan == read_json(rebuilt) and "linux-arm64" in plan["targets"]
+                and "page_variant" in plan["artifacts"] and (
+                    profile == ("integration", "targeted", "consume") or
+                    profile in (("qualification", "qualification", "consume"), ("release_candidate", "release", "assemble"))
+                    and {"evidence_bundle", "offline_rebuild", "windows_trial"} <= set(plan["artifacts"])),
+                "Wrong page variant event plan")
     manifest = ProducerManifest(supply / "manifest.json", plan["source"]["commit"], plan["plan_id"])
     require(manifest.file_sha == expected, "Wrong portable supply manifest")
     manifest.verify_plan(plan)
@@ -236,8 +237,9 @@ def build_delta_manifest(supply: Path, cache: Path, digest: str, *, plan=None, p
         plan, portable = hosted_delta(supply, plan, producer_manifest)
         digest = plan["plan_id"]
         original = PurePosixPath(read_json(supply / "pages64k/build-info.json")["artifacts"][0]["path"])
+        base = "out/m3-ci/supply" if "evidence_bundle" in plan["artifacts"] else "out/verification/portable_supply"
         require(original.is_absolute() and ".." not in original.parts and
-                original.parts[-4:] == ("portable_supply", "pages64k", "artifacts", "pages64k.com"),
+                original.parts[-6:] == PurePosixPath(base, "pages64k/artifacts/pages64k.com").parts,
                 "Unexpected original page probe location")
         mappings.append(dict(source=str(original.parents[2]), root=str(supply)))
         binding = dict(origin=plan["source"], producer_manifest=portable.file_sha, workloads=plan["workloads"],
@@ -347,10 +349,10 @@ def execute_delta(supply, cache, output, plan_id, **options):
     return manifest, output / "guest.json"
 
 
-def run_guest(root, cache, manifest, development_profile=None, *, page_delta=False):
+def run_guest(root, cache, manifest, *, page_delta=False):
     lane = manifest.parent.name
     report = manifest.with_name("guest.json")
-    watchdog = ["--timeout", "3600", "--long-lifecycle"] if lane == "single-lifecycle" and not development_profile else [
+    watchdog = ["--timeout", "3600", "--long-lifecycle"] if lane == "single-lifecycle" else [
         "--timeout", "600" if lane == "mixed" else "700"]
     command_timeout = "60"
     if page_delta:
@@ -383,8 +385,7 @@ def selected_inputs(cache, support, oracle, npm_cache, output):
     return inputs, differential
 
 
-def execute(root, staged, cache, support, output, *, development_profile=None, timings=None, parallel=False):
-    require(development_profile in (None, "full"), "Unexpected guest validation profile")
+def execute(root, staged, cache, support, output, *, timings=None, parallel=False):
     timings = {} if timings is None else timings
     require(sys.platform == "linux" and platform.freedesktop_os_release()["ID"] == "ubuntu",
             "Full-system ARM64 guests require Ubuntu")
@@ -418,7 +419,7 @@ def execute(root, staged, cache, support, output, *, development_profile=None, t
             "Offline npm materialization differs from the selected source or acquisition")
     inputs, differential = selected_inputs(cache, support, oracle, npm_cache, output)
     manifests = {}
-    for lane, arguments in exports(supply, oracle, acquisition, inputs, paths, development_profile):
+    for lane, arguments in exports(supply, oracle, acquisition, inputs, paths):
         manifest = output / lane / "manifest.json"
         with timed(timings, "export/" + lane):
             run(root, *arguments, "--output", manifest.with_name("export.json") if lane in PLATFORM else manifest)
@@ -428,7 +429,7 @@ def execute(root, staged, cache, support, output, *, development_profile=None, t
 
     def launch(name):
         with timed(timings, "run/" + name):
-            return run_guest(root, cache, manifests[name], development_profile)
+            return run_guest(root, cache, manifests[name])
 
     if parallel:
         # One short boot populates the shared kernel cache. Each later boot
@@ -455,7 +456,7 @@ def execute(root, staged, cache, support, output, *, development_profile=None, t
 
 def main():
     parser = argparse.ArgumentParser(description="Run offline ARM64 64 KiB guests on Ubuntu")
-    parser.add_argument("--page-delta", action="store_true", help="Only the single-boot page-size experiment")
+    parser.add_argument("--page-delta", action="store_true", help="Run the single-boot page-size check")
     for name in ("root", "staged", "cache", "support", "output", "supply"):
         parser.add_argument("--" + name, required=name in ("cache", "output"), type=Path)
     choice = parser.add_mutually_exclusive_group()

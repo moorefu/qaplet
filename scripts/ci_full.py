@@ -63,7 +63,7 @@ def strings(value):
         yield value
 
 
-def manifest(collection_path, commit):
+def manifest(collection_path, commit, *, page_variant_digest=None):
     require(re.fullmatch(r"[0-9a-f]{40}", commit or ""), "An exact submitted commit is required")
     collection = read_json(collection_path)
     artifacts = collection.get("artifacts")
@@ -147,8 +147,15 @@ def manifest(collection_path, commit):
         if path.name == "recipe-comparison.json":
             recipe.append(str(path.resolve()))
     require(all(len(paths) == 1 for paths in producers.values()), "Full needs exactly one distributed producer per family")
-    require(all(paths for paths in selected.values()) and len(offline) == len(recipe) == 1, "Full required native/page/offline evidence is missing")
-    return {"schema_version": 1, "profile": "full", "producers": {key: paths[0] for key, paths in producers.items()},
+    if page_variant_digest:
+        pages = [p for name, member, p, _ in documents
+                 if name.startswith("m0-page-gap-65536-") and member == "readback.json"]
+        require(len(pages) == 1 and identity(pages[0])["sha256"] == page_variant_digest and not selected["pages64k"],
+                "Missing, ambiguous or changed page variant")
+    require(selected["startup"] and selected["io"] and (selected["pages64k"] or page_variant_digest)
+            and len(offline) == len(recipe) == 1, "Full required native/page/offline evidence is missing")
+    profile = "full" if page_variant_digest is None else "full-page-variant"
+    return {"schema_version": 1, "profile": profile, "producers": {key: paths[0] for key, paths in producers.items()},
             "startup_reports": selected["startup"], "io_reports": selected["io"], "pages64k_reports": selected["pages64k"],
             "offline_report": offline[0], "offline_recipe_comparison": recipe[0], "transports": transports,
             "path_mappings": [{"source": key, "root": value} for key, value in sorted(mapping.items())]}

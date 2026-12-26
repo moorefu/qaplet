@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -41,6 +42,62 @@ class GuestPageCatalog(unittest.TestCase):
             core_gate.arm64_page_gaps({4096}, {4096, 65536})
         with self.assertRaisesRegex(ValueError, "native"):
             core_gate.arm64_page_gaps(set(), {4096, 65536})
+
+    def test_variant_requires_explicit_profile_and_native_measurement(self):
+        manifest = dict(schema_version=1, profile="full-page-variant", producers={}, startup_reports=[],
+                        io_reports=[], pages64k_reports=[], offline_report="", offline_recipe_comparison="")
+        with self.assertRaisesRegex(ValueError, "profile"):
+            core_gate.Gate(manifest, ROOT, {})
+        gate = core_gate.Gate(manifest, ROOT, {}, page_variant_digest="")
+        for family in ("startup", "io"):
+            gate.native_arm[family].add(65536)
+            gate.guest_arm[family].add(4096)
+        gate.page_variant()
+        self.assertEqual(len(gate.coverage), 6)
+        gate.guest_arm["io"].clear()
+        with self.assertRaisesRegex(ValueError, "ARM64 page"):
+            gate.page_variant()
+
+    def test_variant_binds_original_member_attempt_and_digest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "pages.zip"
+            commit = "a" * 40
+            origin = dict(commit=commit, run_id="29", attempt="2")
+            data = dict(scope="page_delta", source=commit, origin=origin, evidence_verified=True, status="pass",
+                        execution_mode="emulated-system", page_size=65536, native_arm64_slot=False,
+                        observations=sorted("pages64k." + key for key in core_gate.DEEP_REQUIRED))
+            (root / "delta").mkdir()
+            with zipfile.ZipFile(archive, "w") as bundle:
+                for key, name in (("guest_report", "delta/guest.json"), ("manifest", "delta/manifest.json"),
+                                  ("rootfs", "initramfs.cpio.gz")):
+                    (root / name).write_bytes(key.encode())
+                    data[key] = core_gate.identity(root / name)
+                    bundle.write(root / name, name)
+                path = root / "readback.json"
+                path.write_bytes(json.dumps(data).encode())
+                bundle.write(path, path.name)
+            transport = dict(name="m0-page-gap-65536-2-" + commit, id=7, archive=core_gate.identity(archive), root=str(root))
+            manifest = dict(schema_version=1, profile="full-page-variant", producers={}, startup_reports=[],
+                            io_reports=[], pages64k_reports=[], offline_report="", offline_recipe_comparison="",
+                            transports=[transport])
+            gate = core_gate.Gate(manifest, root, {}, page_variant_digest=core_gate.digest(path.read_bytes()))
+            ci = dict(commit=commit, run_id="29", run_attempt="1")
+            gate.producers["startup"] = dict(ci=ci)
+            for family in ("startup", "io"):
+                gate.native_arm[family].add(4096)
+            with self.assertRaisesRegex(ValueError, "archive"):
+                gate.page_variant()
+            ci["run_attempt"] = "2"
+            gate.page_variant()
+            self.assertEqual(len(gate.coverage), 5)
+            gate.page_variant_digest = "0" * 64
+            with self.assertRaisesRegex(ValueError, "digest"):
+                gate.page_variant()
+            gate.page_variant_digest = core_gate.digest(path.read_bytes())
+            (root / "delta/guest.json").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                gate.page_variant()
 
 
 @unittest.skipUnless(os.environ.get("QAPLET_GATE_4K_GUEST") and guest_manifest_selection(), "Explicit actual locked 4096 guest and producer evidence required")

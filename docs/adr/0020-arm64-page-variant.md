@@ -1,7 +1,8 @@
 # 0020. Separate ARM64 page-size checks from platform qualification
 
-**Proposed amendment to [ADR 0015](0015-ci-verification-scope.md).**
-The current required build, full guest jobs and release gates remain in force.
+**Accepted on 2026-12-26 as an amendment to [ADR 0015](0015-ci-verification-scope.md).**
+The required `build`, native platforms and product support commitments remain in force.
+The decision concerns verification scope and grants no release authorization.
 
 ## Context
 
@@ -12,7 +13,7 @@ Core, SDK and OS probe boots for 64 KiB. Nine more boots run the independent
 qualification workloads. An additional page configuration duplicates most
 of the ordinary platform work.
 
-## Proposed change
+## Decision
 
 Keep both measured page sizes and all five native platforms. Assign each
 assertion by the behavior it can detect.
@@ -26,8 +27,8 @@ assertion by the behavior it can detect.
 
 Continue requiring the single-process 1,000 lifecycle and 100 mixed cycles on
 applicable native targets. Keep full SDK, signed Node comparisons and public C
-consumers under their existing product contracts. The proposed default page
-check would no longer repeat those entire catalogs or continuous workloads.
+consumers under their existing product contracts. The default page
+check does not repeat those entire catalogs or continuous workloads.
 Keep the full guest implementation available for explicit deep regression
 and every unresolved historical or release obligation. Do not concatenate
 short runs or migrate a host-specific assertion to a different OS.
@@ -87,20 +88,27 @@ init digest, sealed journal, pre/post payload hashes, serial bytes, captured
 streams, monotonic timings and shutdown result. Replay the original bytes
 independently. No user-mode emulation or physical performance claim applies.
 
-The opt-in `verify-page-delta` result is scoped to the experiment. It cannot
-satisfy the existing qualification or release reader. Adoption needs acceptance
-of this amendment, assertion-level comparison with the current full suite and
-same-source execution evidence for the replacement owners. Preserve independent
-original-archive readback across jobs. Apply plan selection, evidence checks and
-release consumption together. Keep the full path if any required evidence is
-missing, including continuous cycles or historical failures. Restore the full
-selection and replay for the same candidate if a gap is discovered.
+The project approved adoption after the comparison on `aa80e74b`.
+[Qualification](https://github.com/moorefu/qaplet/actions/runs/51872679097)
+ran the full guest and all five native targets. The independent
+[Integration run](https://github.com/moorefu/qaplet/actions/runs/51872682483)
+verified the compact boot on the same source tree. The
+[rehearsal](https://github.com/moorefu/qaplet/actions/runs/51880835720)
+used only Qualification attempt 1. The comparison establishes coverage of
+the replacement owners. Its runs are never combined to issue a verdict.
 
-## Coverage required before adoption
+Require the selected page variant in Qualification and recheck its evidence
+during release consumption. A standalone experiment cannot grant qualification.
+Keep the original payload, serial, journal, initramfs and separate readback
+bound to the actual producer, run, attempt and plan. A missing observation
+blocks admission. If a regression has lost its owner, restore the full
+selection and replay the same candidate before seeking admission.
+
+## Coverage after adoption
 
 The same-source comparison at 8cdd130a counted 450 checks across 12 boots.
 Ten assertions directly depend on page size. Fourteen check the environment,
-startup and recovery. The Integration boot retains all ten direct observations and
+startup and recovery. The compact boot retains all ten direct observations and
 all fourteen environment observations. Eight image facts supplement the
 original sixteen assertions. The Host, Hello, QuickJS, native I/O, waker,
 stdio, process and terminal probes must each report ARM64 and 65,536 bytes.
@@ -118,12 +126,11 @@ exit codes and file bytes during qualification and release rehearsal.
 If native ARM64 measures 64 KiB, replay the three native deep probe commands
 with their original output and the 4 KiB kernel's startup and I/O evidence.
 Both page sizes use the producer's portable ARM loader in the guest.
-Adoption still needs approval and same-candidate hosted evidence. Retain
-the independent full Guest execution and release reader until then.
+The explicit legacy path remains available for historical deep regression.
 
-Each Integration page run uses the native startup measurement to select only
+Each selected page run uses the native startup measurement to select only
 the other kernel. The shared Guest Base has its own locked, reproducible
 archive and kernel identities. The dynamic overlay carries the supervisor,
 current executable bytes and commands. No compiled product or prior result
 belongs in the base. Retain raw serial, journal, initramfs and the independent
-readback. Use the full jobs until all adoption conditions above are met.
+readback. A cached base can never supply the result.

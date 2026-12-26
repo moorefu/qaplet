@@ -132,12 +132,12 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             digest = input_digest_for(contract.id, target, contract.compatibility, lineage["consumed_inputs"])
             if receipt["input_digest"] != digest:
                 return "input digest differs from consumed inputs"
-            status, _, cases = report_status(raw, 0, contract.id, full_native="guest_payload" in plan["artifacts"])
+            status, _, cases = report_status(raw, 0, contract.id, full_native="evidence_bundle" in plan["artifacts"])
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"
             if contract.id == "planner.plan_generation" and plan["source"].get("run_id") and raw != matrix(plan):
                 return "executed matrix differs from selection"
-            if contract.id in ("runtime.lifecycle", "runtime.mixed") and "guest_payload" in plan.get("artifacts", ()):
+            if contract.id in ("runtime.lifecycle", "runtime.mixed") and "evidence_bundle" in plan.get("artifacts", ()):
                 verified = raw_path.with_suffix("") / "verified.json"
                 run = verified.parent / "run/report.json"
                 mismatch = "continuous workload or replay identity differs"
@@ -194,7 +194,7 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                 from sdk import NATIVE_SMOKE
                 from sdk_matrix import catalog
                 host = raw["host"]
-                expected = ({row[0] for row in catalog(host)} if (target == "linux-x64" and receipt["workload_id"] != "feedback_short") or "guest_payload" in plan.get("artifacts", ()) else
+                expected = ({row[0] for row in catalog(host)} if (target == "linux-x64" and receipt["workload_id"] != "feedback_short") or "evidence_bundle" in plan.get("artifacts", ()) else
                             {"qaplet-host." + suffix for suffix in NATIVE_SMOKE})
                 if set(cases) != expected:
                     return "incomplete SDK case inventory"
@@ -241,15 +241,13 @@ def _problem(plan, contract, target, receipt, manifest, directory):
     return ""
 
 
-def _read_native_64k(plan, root, jobs):
+def _read_native_64k(plan, root, manifest):
     """Replay the native deep suite and the missing 4 KiB kernel independently."""
     from ci_full import require
     from core_gate import Evidence, same, unique
     from verification_qualification import check_page_observations
 
     source = plan["source"]
-    manifest = ProducerManifest(root / "hosted/manifest.json", source["commit"], plan["plan_id"])
-    require(manifest.file_sha == jobs["producer"]["outputs"]["manifest"], "Wrong ARM64 producer")
     paths = root / "pages"
     native = parse_evidence_json((paths / "native/pages64k.json").read_bytes())
     guest = parse_evidence_json((paths / "guest.json").read_bytes())
@@ -321,34 +319,40 @@ def _read_guest_4k(paths, guest, supplied):
 
 
 def _check_page_variant(plan, root, jobs):
-    from qualification_guest import delta_commands
     from ci_full import require
     for job in ("arm-startup", "page-gaps"):
         require(jobs[job]["result"] == "success", f"Missing {job}")
+    manifest = ProducerManifest(root / "hosted/manifest.json", plan["source"]["commit"], plan["plan_id"])
+    require(manifest.file_sha == jobs["producer"]["outputs"]["manifest"], "Wrong ARM64 producer")
+    matrix = json.loads(jobs["arm-startup"]["outputs"]["matrix"])
+    digest = jobs["page-gaps"]["outputs"].get("digest", "")
+    require(matrix == {"include": [{"page_size": 65536 if digest else 4096}]}, "Missing complementary page size")
+    replay_pages(plan, root, manifest, digest)
+
+
+def replay_pages(plan, root, manifest, digest):
+    from ci_full import require
+    from qualification_guest import delta_commands
+    from verification_qualification import replay_page_delta
+
     host = parse_evidence_json((root / "results/linux-arm64/_executions/runtime_startup.json").read_bytes())["host"]
     require((host["os"], host["execution_arch"], host["execution_mode"]) == ("Linux", "aarch64", "native"),
             "Wrong ARM64 measurement")
-    matrix = json.loads(jobs["arm-startup"]["outputs"]["matrix"])
-    page = host["page_size"]
-    require(page in (4096, 65536) and matrix == {"include": [{"page_size": 65536 if page == 4096 else 4096}]},
-            "Missing complementary page size")
-    if page == 65536:
-        return _read_native_64k(plan, root, jobs)
-    report = _bound_report(root / "pages/readback.json", jobs["page-gaps"]["outputs"]["digest"],
-                           "Changed page-size readback")
+    if host["page_size"] == 65536:
+        require(digest == "", "Unexpected emulated 64 KiB result")
+        return _read_native_64k(plan, root, manifest)
+    require(host["page_size"] == 4096 and digest, "Missing complementary page size")
+    report = _bound_report(root / "pages/readback.json", digest, "Changed page-size readback")
     require(report["scope"] == "page_delta" and report["status"] == "pass"
             and report["evidence_verified"] is True and report["release_ready"] is False
             and report["native_arm64_slot"] is False and report["target"] == "linux-arm64"
             and report["execution_mode"] == "emulated-system" and report["page_size"] == 65536
             and report["plan_id"] == plan["plan_id"] and report["origin"] == plan["source"]
-            and report["producer_manifest"] == jobs["producer"]["outputs"]["manifest"]
+            and report["producer_manifest"] == manifest.file_sha
             and report["workloads"] == plan["workloads"]
             and report["commands"] == [row["case_id"] for row in delta_commands()],
             "Wrong page-size workload, source or producer")
-    for key, path in (("guest_report", "delta/guest.json"), ("manifest", "delta/manifest.json"),
-                      ("rootfs", "initramfs.cpio.gz")):
-        if hashlib.sha256((root / "pages" / path).read_bytes()).hexdigest() != report[key]["sha256"]:
-            raise ValueError("Missing original page-size input: " + key)
+    replay_page_delta(root / "pages", report, plan, manifest)
 
 
 def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=None) -> dict[str, Any]:
@@ -375,7 +379,7 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
             failures.append(dict(decision, classification=classification, blocking=required, reason=reason,
                                  classification_reason=reason))
 
-    full = "guest_payload" in plan.get("artifacts", ())
+    full = "evidence_bundle" in plan.get("artifacts", ())
     if full and jobs is None and plan.get("partition") != "linux-core":
         record("qualification", "workflow", "not_run", "qualification", True, "qualification_failure",
                "missing independent qualification jobs and originals")
@@ -387,7 +391,8 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
             source = plan["source"]
             if (source["event"] == "pull_request" and plan.get("qualification_reasons") and not full):
                 raise ValueError("risk requires qualification")
-            if full and (set(plan["targets"]) != set(policies["qualification_targets"]) or
+            if full and (not {"page_variant", "offline_rebuild", "windows_trial"} <= set(plan["artifacts"]) or
+                         set(plan["targets"]) != set(policies["qualification_targets"]) or
                          plan["workloads"] != (["release_smoke"] if current == "release" else ["qualification_standard"])):
                 raise ValueError("incomplete qualification matrix or workload")
             if jobs["plan"]["outputs"]["plan_id"] != plan["plan_id"]:

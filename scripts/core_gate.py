@@ -437,11 +437,13 @@ def verify_guest_transport(evidence, item, output, *, observed_failed_exits=None
 
 
 class Gate:
-    def __init__(self, manifest, base, report, *, product_source=ROOT):
+    def __init__(self, manifest, base, report, *, product_source=ROOT, page_variant_digest=None):
         require(isinstance(manifest, dict), "Evidence manifest must be an object")
         required = {"schema_version", "profile", "producers", "startup_reports", "io_reports", "pages64k_reports", "offline_report", "offline_recipe_comparison"}
         require(required <= set(manifest) <= required | {"transports", "path_mappings", "svc_reports"}, "Manifest has missing/unknown evidence selections")
-        require(manifest.get("schema_version") == 1 and manifest.get("profile") == "full", "Full versioned evidence profile required")
+        self.page_variant_digest = page_variant_digest
+        profile = "full" if page_variant_digest is None else "full-page-variant"
+        require(manifest.get("schema_version") == 1 and manifest.get("profile") == profile, "Full versioned evidence profile required")
         self.manifest, self.output = manifest, report
         self.product_source = product_source
         self.evidence = Evidence(manifest, base)
@@ -819,6 +821,37 @@ class Gate:
             self.trace(item, case, host, "pages64k")
         self.output["deep_probe"] = {"status": "pass", "report_id": item["report_id"], "host": host, "cases": len(cases)}
 
+    def page_variant(self):
+        """Bind the separate ADR 0020 replay to Core's original archives and measured native page."""
+        expected = 4096 if self.page_variant_digest else 65536
+        supplement = set() if expected == 4096 else {4096}
+        for family in ("startup", "io"):
+            require(self.native_arm[family] == {expected} and self.guest_arm[family] == supplement,
+                    "Missing or contradictory ARM64 page evidence: " + family)
+        self.output["page_variant_sha256"] = self.page_variant_digest
+        if expected == 65536:
+            return  # Native deep evidence and the 4 KiB guest have already been replayed.
+        ci = self.producers["startup"]["ci"]
+        name = f"m0-page-gap-65536-{ci['run_attempt']}-{ci['commit']}"
+        pages = [item for item in self.evidence.transports if item["name"] == name]
+        require(len(pages) == 1 and pages[0]["id"] > 0, "Required page archive missing or ambiguous")
+        root = self.evidence.local(pages[0]["root"])
+        raw = self.evidence.read(root / "readback.json")
+        require(digest(raw) == self.page_variant_digest, "Page readback digest mismatch")
+        report = parse_evidence_json(raw)
+        origin = report["origin"]
+        require((origin["run_id"], origin["attempt"], origin["commit"]) ==
+                (ci["run_id"], ci["run_attempt"], ci["commit"]) and report["source"] == ci["commit"]
+                and report["scope"] == "page_delta" and report["status"] == "pass"
+                and report["evidence_verified"] is True and report["native_arm64_slot"] is False
+                and report["page_size"] == 65536 and report["execution_mode"] == "emulated-system"
+                and report["observations"] == sorted("pages64k." + key for key in DEEP_REQUIRED),
+                "Wrong ARM64 page readback or producer")
+        for key, path in (("guest_report", "delta/guest.json"), ("manifest", "delta/manifest.json"),
+                          ("rootfs", "initramfs.cpio.gz")):
+            self.evidence.read(dict(report[key], path=str(root / path)))
+        del self.coverage["linux-aarch64-64k"]  # Report only actual startup and I/O suites.
+
     def run(self):
         self.producer_paths = {}
         for family in ("startup", "io", "pages64k"):
@@ -832,11 +865,17 @@ class Gate:
             self.evidence.read(str(producer_path.parent / "loaders" / helper["file"]))
             require(same(helper, self.identity(str(producer_path.parent / "loaders" / helper["file"]))), "Distributed helper bytes differ from loader manifest")
         for field, method in (("startup_reports", self.startup), ("io_reports", self.io), ("pages64k_reports", self.deep)):
+            if field == "pages64k_reports" and self.page_variant_digest:
+                require(self.manifest[field] == [], "Conflicting deep probe selection")
+                continue
             require(self.manifest.get(field), "Required execution report set missing: " + field)
             for reference in self.manifest[field]:
                 method(reference)
-        for family in ("startup", "io"):
-            require(not arm64_page_gaps(self.native_arm[family], self.guest_arm[family]), "Missing required ARM64 page target execution: " + family)
+        if self.page_variant_digest is not None:
+            self.page_variant()
+        else:
+            for family in ("startup", "io"):
+                require(not arm64_page_gaps(self.native_arm[family], self.guest_arm[family]), "Missing required ARM64 page target execution: " + family)
         for slot in self.coverage.values():
             require(slot["startup"] and slot["io"], "Missing required target execution: " + slot["target"])
         self.offline(self.manifest["offline_report"])
@@ -980,7 +1019,7 @@ class Gate:
                      "Independent CI helper identities remain distinct."}
 
 
-def evaluate(input_manifest, guest_report=None, *, product_source=ROOT):
+def evaluate(input_manifest, guest_report=None, *, product_source=ROOT, page_variant_digest=None):
     report = {"schema_version": 1, "report_kind": "m0-core-gate", "report_id": str(uuid.uuid4()), "scope": "full",
               "started_at": now(), "finished_at": None,
               "core": {"status": "fail", "errors": []}, "svc": {"status": "not_run", "reports": []}}
@@ -994,7 +1033,8 @@ def evaluate(input_manifest, guest_report=None, *, product_source=ROOT):
     try:
         manifest = read_json(Path(input_manifest))
         report["selected_inputs"] = manifest
-        gate = Gate(manifest, Path(input_manifest).resolve().parent, verdict, product_source=product_source)
+        gate = Gate(manifest, Path(input_manifest).resolve().parent, verdict, product_source=product_source,
+                    page_variant_digest=page_variant_digest)
         if guest_report is None:
             gate.run()
         else:
@@ -1047,14 +1087,18 @@ def main():
     parser.add_argument("--input-manifest", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--guest-report", type=Path)
+    parser.add_argument("--page-variant-digest")
     args = parser.parse_args()
+    if args.guest_report and args.page_variant_digest is not None:
+        parser.error("The page variant is an evaluation profile")
     if (args.operation == "validate-guest") != bool(args.guest_report):
         parser.error("validate-guest requires --guest-report; evaluate does not accept it")
     try:
         guard_evidence_outputs([args.report], [args.input_manifest, args.guest_report])
     except ValueError as error:
         parser.error(str(error))
-    report = evaluate(args.input_manifest, args.guest_report.resolve() if args.guest_report else None)
+    report = evaluate(args.input_manifest, args.guest_report.resolve() if args.guest_report else None,
+                      page_variant_digest=args.page_variant_digest)
     try:
         write_evidence_report(args.report, report)
     except ValueError as error:

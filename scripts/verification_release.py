@@ -18,7 +18,7 @@ from release_version import check_source
 from verification_lineage import ProducerManifest, _digest, build_lineage
 from verification_model import SCHEMA_VERSION
 from verification_plan import build_semantic_plan, matrix
-from verification_qualification import supplements, check_core, check_guest_records, check_windows_diagnostics
+from verification_qualification import supplements, check_core, check_windows_diagnostics
 from workflow_support import parse_evidence_json, git_read, identity, workspace, write_json
 
 
@@ -113,7 +113,7 @@ def check_windows_originals(plan, root, producer_digest):
 
 def check_originals(plan, gate, root, supply, selected, pending):
     from verification_catalog import load_contracts
-    from verification_evidence import _problem, _read_json_files
+    from verification_evidence import _problem, _read_json_files, replay_pages
     from verification_failure_inventory import build_inventory
     from verification_model import receipt_from_dict
 
@@ -147,20 +147,11 @@ def check_originals(plan, gate, root, supply, selected, pending):
     from verification_qualification import verify_fixtures
     verify_fixtures(read("results/linux-x64/_executions/linux-fixtures.json"), plan, supply)
     core = check_core(plan, root, None)
-    source = plan["source"]
-    guest = read("guest.json")
-    check_guest_records(plan, guest, supply.file_sha)
+    replay_pages(plan, root, supply, core["page_variant_sha256"])
     sdk, = (item for item in selected if not item["name"].startswith("evidence-bundle-"))
-    if dict(name=sdk["name"], id=sdk["id"], sha256=sdk["archive"]["sha256"],
-            size_bytes=sdk["archive"]["size_bytes"]) not in guest["supplies"]:
-        raise ValueError("Guest used a different SDK archive")
-    native = read("results/linux-arm64/_executions/runtime_startup.json")["host"]
-    if native["page_size"] != 65536:
-        page = read("pages/sdk/import.json")
-        if (native["page_size"] != 4096 or page["status"] != "pass" or page["evidence_verified"] is not True
-                or page["plan_id"] != plan["plan_id"] or page["qaplet_commit"] != source["commit"]
-                or page["page_size"] != 65536):
-            raise ValueError("SDK page evidence differs")
+    source = plan["source"]
+    if sdk["name"] != f"m3-ubuntu-sdk-{source['commit']}-{source['attempt']}":
+        raise ValueError("SDK archive differs from qualification")
     check_windows_originals(plan, root, supply.file_sha)
     check_windows_diagnostics(plan, root)
     return core["dependencies"]

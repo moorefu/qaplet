@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""The short page-size experiment must retain its assertions and stay out of Qualification."""
+"""Qualification and release replay the original page-specific evidence."""
 import json
 from pathlib import Path
 import sys
@@ -83,7 +83,7 @@ class PageDeltaReadback(unittest.TestCase):
             startup.write_text(json.dumps(dict(host=dict(os="Linux", execution_arch="aarch64",
                                                          execution_mode="native", page_size=65536))), encoding="utf-8")
             jobs = {"arm-startup": dict(result="success", outputs=dict(matrix='{"include":[{"page_size":4096}]}')),
-                    "page-gaps": dict(result="success")}
+                    "page-gaps": dict(result="success", outputs={})}
             with patch("verification_evidence.ProducerManifest") as manifest:
                 jobs["producer"] = dict(outputs=dict(manifest=manifest.return_value.file_sha))
                 plan = dict(source=dict(commit="abc"), plan_id="plan")
@@ -116,7 +116,7 @@ class PageDeltaReadback(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unprivileged filesystem"):
                 reader.verify_fixtures(dict(report, runs=altered), plan, supply)
 
-    def test_incomplete_or_expanded_catalog_and_qualification_relabel_rejected(self):
+    def test_incomplete_or_expanded_catalog_rejected(self):
         commands = unique(delta_commands())
         for name in commands:
             altered = {key: row for key, row in commands.items() if key != name}
@@ -125,5 +125,23 @@ class PageDeltaReadback(unittest.TestCase):
         expanded = dict(commands, unrelated={})
         with self.assertRaisesRegex(ValueError, "page delta commands"):
             reader.check_delta_outputs(expanded, expanded, None)
-        with self.assertRaisesRegex(ValueError, "Guest origin"):
-            reader.check_guest_records({"source": {}}, {"scope": "page_delta", "status": "pass"}, "manifest")
+
+
+    def test_release_needs_original_64k_files_for_the_actual_native_gap(self):
+        from verification_evidence import replay_pages
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            startup = root / "results/linux-arm64/_executions/runtime_startup.json"
+            startup.parent.mkdir(parents=True)
+            startup.write_text(json.dumps(dict(host=dict(os="Linux", execution_arch="aarch64",
+                                                         execution_mode="native", page_size=4096))))
+            with self.assertRaisesRegex(ValueError, "complementary page"):
+                replay_pages({}, root, None, "")
+            with self.assertRaisesRegex(FileNotFoundError, "readback.json"):
+                replay_pages({}, root, None, "a" * 64)
+            (root / "pages").mkdir()
+            (root / "pages/readback.json").write_bytes(b"{}")
+            with self.assertRaisesRegex(ValueError, "Changed page-size"):
+                replay_pages({}, root, None, hashlib.sha256(b"changed").hexdigest())

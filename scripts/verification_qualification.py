@@ -3,7 +3,6 @@
 """Join independent Guest, disconnected rebuild and Windows originals to the event plan."""
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -42,51 +41,6 @@ def prepare_qemu(root, *, fetch=False, warm=False):
             checked_identity(staged, QEMU_ID)
             staged.replace(selected)
     return checked_identity(selected, QEMU_ID)
-
-
-def guest(plan, verify):
-    import ci_m3_replay as replay
-    from input_lock import InputLock
-    from verification_plan import build_semantic_plan
-    from ci_tiers import plan as original_plan
-
-    token = os.environ.pop("GITHUB_TOKEN")
-    event = Path(os.environ["GITHUB_EVENT_PATH"])
-    name = os.environ["GITHUB_EVENT_NAME"]
-    ref = os.environ["GITHUB_REF"]
-    change = original_plan(argparse.Namespace(event_name=name, event_json=event, ref=ref, changed_paths=None,
-                                              conservative_diff=True))
-    payload = read_json(event)
-    if name == "workflow_dispatch":
-        change["delivery_intent"] = payload["inputs"]["delivery_intent"]
-    require(build_semantic_plan(change) == plan and "guest_payload" in plan["artifacts"], "Wrong Guest plan")
-    origin = plan["source"]
-    output = ROOT / ("out/guest-readback" if verify else "out/m3-guest")
-    output.mkdir(parents=True)
-    context = dict(repository=origin["repository"], repository_id=int(os.environ["GITHUB_REPOSITORY_ID"]),
-                   run_id=int(origin["run_id"]), attempt=int(origin["attempt"]), ref=ref, source_commit=origin["commit"])
-    head = dict(ref=payload["pull_request"]["head"]["ref"] if name == "pull_request" else ref.split("/", 2)[-1],
-                sha=origin["head"])
-    if name in ("workflow_dispatch", "push"):
-        context["dispatch_event" if name == "workflow_dispatch" else "push_event"] = replay.identity(event)
-    names = replay.required_names(context, "targeted")
-    if verify:
-        names.append(f"m3-guest-{origin['commit']}-{origin['attempt']}")
-    rows, _ = replay.catalog(output, context, token, names)
-    originals = replay.download(output, replay.select(context, head, rows, names), token)
-    transfer = originals.pop() if verify else None
-    archive = ROOT / ".cache/downloads/cosmocc.zip"
-    replay.provider.checked_identity(archive, InputLock().component("cosmocc")["archive"])
-    binding = dict(scope="qualification", producer_manifest=os.environ["PRODUCER_MANIFEST"],
-                   plan_id=plan["plan_id"], head=head, origin=origin,
-                   provider={key: context[key] for key in replay.RUN_KEYS}, oracle_lock_uploaded=True,
-                   workloads=plan["workloads"], target="linux-arm64", page_size=65536,
-                   supplies=[dict(id=row["id"], name=row["name"], sha256=row["archive"]["sha256"],
-                                  size_bytes=row["archive"]["size_bytes"]) for row in originals])
-    require(len(binding["supplies"]) == 6, "Incomplete Guest supply")
-    receipt = dict(timings_seconds={})
-    replay.split_guests(output, receipt, binding, originals, archive, transfer)
-    write_json(output / "receipt.json", receipt)
 
 
 def linux_fixtures():
@@ -184,28 +138,8 @@ def check_fixtures(plan, root, jobs):
 
 
 def check_pages(plan, root, jobs):
-    from sdk_guest import catalog
-    native = read_json(root / "results/linux-arm64/_executions/runtime_startup.json")
-    host = native["host"]
-    require((host["os"], host["execution_arch"], host["execution_mode"]) == ("Linux", "aarch64", "native"),
-            "Missing native ARM64 observation")
-    page = host["page_size"]
-    require(page in (4096, 65536), "Unknown native page size")
-    if page == 65536:
-        from verification_evidence import _check_page_variant
-        return _check_page_variant(plan, root, jobs)
-    report = read_json(root / "pages/sdk/import.json")
-    expected = {case["case_id"] for case in catalog(65536)}
-    require(report["status"] == "pass" and report["evidence_verified"] is True
-            and report["qaplet_commit"] == plan["source"]["commit"] and report["plan_id"] == plan["plan_id"]
-            and report["page_size"] == report["guest"]["page_size"] == 65536
-            and report["guest"]["architecture"] == "aarch64" and report["execution_mode"] == "emulated-system"
-            and len(report["cases"]) == len(expected) and set(report["required_cases"]) == expected
-            and jobs["page-gaps"]["outputs"]["sdk_plan_id"] == plan["plan_id"], "Incomplete SDK guest")
-    for probe in ("process", "tty", "stdio", "waker"):
-        item = read_json(root / f"pages/m2/{probe}.json")
-        require(item["status"] == "pass" and item["cases"] and all(c["status"] == "pass" for c in item["cases"]),
-                "Guest probe failed " + probe)
+    from verification_evidence import _check_page_variant
+    return _check_page_variant(plan, root, jobs)
 
 
 def check_page_observations(raw):
@@ -284,14 +218,67 @@ def check_delta_outputs(commands, cases, evidence):
     return observations
 
 
+def replay_transport(evidence, item, selected):
+    from core_gate import verify_guest_transport
+    from sdk_guest import verify_64k_init
+
+    report_id = item["report_id"]
+    qemu = item["qemu"]
+    _, cases = verify_guest_transport(evidence, item, {}, sdk_64k=True, sdk_development=True)
+    init = evidence.read(qemu["init"])
+    token = "QAPLET_" + report_id.replace("-", "")
+    verify_64k_init(init, selected, token)
+    serial = evidence.read(qemu["serial_log"])
+    require((token + " DONE ").encode() in serial and serial.rstrip().endswith(b"reboot: Power down"),
+            "Truncated page delta serial console")
+    return init, cases
+
+
+def replay_page_delta(paths, report, plan, manifest):
+    """Read the transported originals again, independently of the worker and its checkout."""
+    from core_gate import Evidence, same, unique
+    from qualification_guest import PAGE_PROBES, delta_commands
+
+    source = plan["source"]
+    original = Path(report["guest_report"]["path"]).parent
+    delta = (paths / "delta").resolve()
+    require(original.name == "delta" and report["guest_report"]["path"] == (original / "guest.json").as_posix()
+            and report["manifest"]["path"] == (original / "manifest.json").as_posix(), "Wrong page originals")
+    evidence = Evidence(dict(path_mappings=[dict(source=original.as_posix(), root=str(delta))]), delta)
+    item = evidence.report(report["guest_report"], "arm64-guest")
+    selected = evidence.json(report["manifest"])
+    ci = item["ci"]
+    require((ci["commit"], ci["run_id"], ci["run_attempt"]) == (source["commit"], source["run_id"], source["attempt"])
+            and item["report_id"] == report["report_id"] and item["manifest"] == report["manifest"]
+            and item["qemu"]["rootfs"] == report["rootfs"] and same(identity(paths / "initramfs.cpio.gz"), report["rootfs"])
+            and item["plan_id"] == selected["sdk_development_plan_id"] == plan["plan_id"]
+            and item["files"] == selected["files"] and selected["commands"] == delta_commands()
+            and selected["source"] == report["source"] == source["commit"]
+            and all(selected[key] == report[key] for key in
+                    ("origin", "producer_manifest", "target", "execution_mode", "page_size", "workloads", "scripts"))
+            and selected["scripts"] == {name: identity(ROOT / "scripts" / name)["sha256"] for name in
+                ("qualification_guest.py", "arm64_guest.py", "verification_qualification.py")}, "Wrong 64 KiB page origin")
+    files = unique(item["files"], "guest_path")
+    expected = {"sdk/artifacts/" + name for name in ("ape-aarch64.elf", "qaplet.com", "qaplet-host.com")}
+    expected.update({"core/artifacts/hello.com", "core/artifacts/quickjs-eval.com", "io/artifacts/native-io.com",
+                     "pages64k/artifacts/pages64k.com", "cli/artifacts/sdk-guest-cli.com"})
+    expected.update(f"m2-probes/{name}/artifacts/m2-{name}.com" for name in PAGE_PROBES)
+    manifest.verify_inputs([dict(files["/payload/" + Path(name).name], path=name) for name in expected])
+    require(len(files) == len(expected) + 2 and same(files["/payload/m2-guest-capture.sh"],
+            identity(ROOT / "tests/fixtures/sdk/m2-guest-capture.sh")) and same(files["/payload/busybox"],
+            read_json(ROOT / "guests/arm64.lock.json")["rootfs_files"]["bin/busybox"]), "Wrong page payload files")
+    _, cases = replay_transport(evidence, item, selected)
+    require(list(cases) == report["commands"] and check_delta_outputs(unique(selected["commands"]), cases, evidence)
+            == report["observations"], "Page readback differs from actual command output")
+
+
 def verify_page_delta(supply, cache, output, plan_id, **options):
     """Read back a single page-size experiment. Never issue a qualification verdict."""
     import stat
     from uuid import UUID
     from arm64_guest import cpio
-    from core_gate import Evidence, unique, verify_guest_transport
+    from core_gate import Evidence, unique
     from qualification_guest import build_delta_manifest
-    from sdk_guest import verify_64k_init
 
     supply, cache, output = (path.resolve() for path in (supply, cache, output))
     selected = build_delta_manifest(supply, cache, plan_id, **options)
@@ -313,13 +300,7 @@ def verify_page_delta(supply, cache, output, plan_id, **options):
             and qemu["init"] == identity(raw / "init") and qemu["protocol"]["log"] == identity(raw / "qemu-evidence.log")
             and qemu["serial_log"] == identity(raw / "qemu-serial.stdout.log")
             and qemu["stderr_log"] == identity(raw / "qemu-serial.stderr.log"), "Wrong page delta boot evidence")
-    _, cases = verify_guest_transport(evidence, item, {}, sdk_64k=True, sdk_development=True)
-    init = evidence.read(qemu["init"])
-    token = "QAPLET_" + report_id.replace("-", "")
-    verify_64k_init(init, selected, token)
-    serial = evidence.read(qemu["serial_log"])
-    require((token + " DONE ").encode() in serial and serial.rstrip().endswith(b"reboot: Power down"),
-            "Truncated page delta serial console")
+    init, cases = replay_transport(evidence, item, selected)
     lock = read_json(ROOT / "guests/arm64.lock.json")
     unpacked = cache / "unpacked" / lock["profiles"]["65536"]["id"]
     mode = stat.S_IFREG | 0o755
@@ -341,34 +322,6 @@ def verify_page_delta(supply, cache, output, plan_id, **options):
                 page_size=item["guest"]["page_size"], report_id=report_id, guest_report=ref,
                 manifest=item["manifest"], rootfs=qemu["rootfs"], commands=list(cases), observations=deep,
                 **{k: selected[k] for k in ("producer_manifest", "workloads", "origin", "target", "scripts") if k in selected})
-
-
-def check_guest(plan, root, jobs):
-    raw = (root / "guest.json").read_bytes()
-    require(hashlib.sha256(raw).hexdigest() == jobs["guest-readback"]["outputs"]["digest"], "Guest digest differs")
-    check_guest_records(plan, parse_evidence_json(raw), jobs["producer"]["outputs"]["manifest"])
-
-
-def check_guest_records(plan, report, manifest):
-    from ci_m3_replay import GUEST_SCOPES, SUPPLY_ROLES
-    source = plan["source"]
-    require(report["status"] == "pass"
-            and report["scope"] == "qualification" and report["plan_id"] == plan["plan_id"]
-            and report["producer_manifest"] == manifest
-            and report["workloads"] == plan["workloads"] and report["origin"] == source
-            and report["page_size"] == 65536 and report["target"] == "linux-arm64"
-            and report["product"]["source"] == source["commit"], "Guest origin differs")
-    expected = [f"{role}-{source['commit']}-{source['attempt']}" for role in SUPPLY_ROLES]
-    require([row["name"] for row in report["supplies"]] == expected
-            and len({row["id"] for row in report["supplies"]}) == len(expected), "Guest supply set differs")
-    seen = set()
-    for name, lanes in GUEST_SCOPES.items():
-        section = report[name]
-        require(set(section["lanes"]) == lanes and section["status"] == "pass"
-                and section["evidence_verified"] is True and section["execution_mode"] == "emulated-system"
-                and section["provider"] == report["provider"]["provider"], "Incomplete Guest replay " + name)
-        seen.update(row["report_id"] for row in section["lanes"].values())
-    require(len(seen) == 9, "Duplicate Guest execution")
 
 
 def check_windows_offline(plan, root, jobs):
@@ -635,7 +588,12 @@ def check_windows_cli_cases(directory, report, files, linux):
 
 def check_core(plan, root, jobs):
     data = read_json(root / "core.json")["core"]
-    require(data["status"] == "pass" and len(data["coverage"]) == 6
+    native = read_json(root / "results/linux-arm64/_executions/runtime_startup.json")["host"]["page_size"]
+    digest = data["page_variant_sha256"]
+    if jobs is not None:
+        require(digest == jobs["page-gaps"]["outputs"].get("digest", ""), "Core page digest differs")
+    require(native in (4096, 65536) and (bool(digest) if native == 4096 else digest == "")
+            and data["status"] == "pass" and len(data["coverage"]) == (5 if native == 4096 else 6)
             and data["offline"]["status"] == "pass" and len(data["offline"]["cases"]) == 16,
             "Missing full Core, page or disconnected rebuild evidence")
     for producer in data["producers"].values():
@@ -649,7 +607,7 @@ def supplements():
     from verification_catalog import load_policies
     policies = load_policies()
     rows = policies["qualification_readbacks"]
-    readers = {fn.__name__: fn for fn in (check_core, check_pages, check_guest, check_windows, check_fixtures)}
+    readers = {fn.__name__: fn for fn in (check_core, check_pages, check_windows, check_fixtures)}
     require(len(rows) == len(readers) and {item["reader"] for item in rows.values()} == set(readers)
             and all(item["jobs"] and item["target"] in policies["qualification_targets"] for item in rows.values()),
             "Incomplete qualification readback catalog")
@@ -674,8 +632,6 @@ if __name__ == "__main__":
     tool = phases.add_parser("prepare-qemu")
     tool.add_argument("--fetch", action="store_true", help="Allow fetching the pinned original Ubuntu package")
     tool.add_argument("--warm", action="store_true", help="Check the archive even when the installed member matches")
-    for phase in ("guest", "verify"):
-        phases.add_parser(phase).add_argument("--plan", type=Path, required=True)
     fixtures = phases.add_parser("linux-fixtures")
     for name in ("supply", "plan", "output"):
         fixtures.add_argument("--" + name, type=Path, required=True)
@@ -697,5 +653,3 @@ if __name__ == "__main__":
                                               plan=args.plan, producer_manifest=args.producer_manifest)))
         except (BuildError, OSError, KeyError, TypeError, ValueError, AttributeError) as error:
             parser.exit(1, f"64 KiB page delta rejected: {error}\n")
-    else:
-        guest(read_json(args.plan), args.phase == "verify")

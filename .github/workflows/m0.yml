@@ -977,60 +977,6 @@
         }
       ]
     },
-    "ci-efficiency": {
-      "name": "CI efficiency observation (not a product gate)",
-      "needs": [
-        "tier-plan",
-        "native-startup",
-        "page-plan",
-        "arm64-page-gaps",
-        "startup-matrix",
-        "full-core",
-        "offline-rebuild",
-        "portable-build",
-        "build"
-      ],
-      "if": "${{ always() }}",
-      "runs-on": "ubuntu-24.04",
-      "timeout-minutes": 5,
-      "concurrency": {
-        "group": "m0-ci-efficiency-${{ github.run_id }}",
-        "cancel-in-progress": false
-      },
-      "steps": [
-        {
-          "uses": "actions/checkout@v7",
-          "with": {
-            "persist-credentials": false
-          }
-        },
-        {
-          "uses": "actions/setup-python@v7",
-          "with": {
-            "python-version": "3.13"
-          }
-        },
-        {
-          "name": "Measure actual retained Actions metadata",
-          "env": {
-            "GITHUB_TOKEN": "${{ github.token }}",
-            "CI_TIER": "${{ needs.tier-plan.outputs.tier || 'unknown' }}"
-          },
-          "run": "python scripts/ci_evidence.py efficiency-actions --tier \"$CI_TIER\" --output-dir out/ci-efficiency/api --report out/ci-efficiency/report.json"
-        },
-        {
-          "name": "Retain metadata and timing including unknowns",
-          "if": "${{ always() }}",
-          "uses": "actions/upload-artifact@v7",
-          "with": {
-            "name": "ci-efficiency-${{ github.sha }}",
-            "path": "out/ci-efficiency/",
-            "if-no-files-found": "error"
-          }
-        }
-      ],
-      "continue-on-error": true
-    },
     "foundation": {
       "uses": "./.github/workflows/foundation.yml",
       "needs": "tier-plan",

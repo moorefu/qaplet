@@ -206,7 +206,7 @@ class GuestContracts(unittest.TestCase):
     def test_full_exports_and_concurrent_guests_have_independent_paths_and_timings(self):
         self.pair = Barrier(2)
         timings = {}
-        self.execute(development_profile="full", timings=timings, parallel=True)
+        self.execute(timings=timings, parallel=True)
         exports = {Path(row[-1]).parent.name: row for row in self.calls[1:10]}
         runs = {Path(row[row.index("--report") + 1]).parent.name: row for row in self.calls[10:]}
         self.assertEqual(len(self.calls[10:]), 9)
@@ -214,8 +214,8 @@ class GuestContracts(unittest.TestCase):
         self.assertEqual(len(runs), 9)
         self.assertEqual(set(timings), {"npm", *("export/" + key for key in runs), *("run/" + key for key in runs)})
         for lane, row in exports.items():
-            self.assertEqual("--development-profile" in row, lane in (*guest.ENDURANCE, *guest.PLATFORM))
-            self.assertNotIn("--long-lifecycle", runs[lane])
+            self.assertNotIn("--development-profile", row)
+            self.assertEqual("--long-lifecycle" in runs[lane], lane == "single-lifecycle")
         self.assertFalse(any(value < 0 for value in timings.values()))
 
     def test_failed_parallel_guest_prevents_both_selections(self):

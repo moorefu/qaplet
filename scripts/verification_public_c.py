@@ -229,7 +229,7 @@ def archive_keys(plan):
 def acquire(plan, supply):
     """Verify or obtain the signed and digest-locked inputs before running compilers."""
     dependencies = client_inputs(plan)
-    full = "guest_payload" in plan["artifacts"]
+    full = "evidence_bundle" in plan["artifacts"]
     if "network_profile" in dependencies:
         from ci_network import acquire as network_inputs
         from workflow_support import workspace
@@ -284,7 +284,7 @@ def build(plan, supply):
                    sdk=sdk["sdk"]["sha256"], supplier=identity(supply / "sdk/build.json"),
                    archive=require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", sdk["package"]),
                    primary_artifacts=[identity(supply / CLI)], replay={})
-    full = "guest_payload" in plan["artifacts"]
+    full = "evidence_bundle" in plan["artifacts"]
     if full:
         from m3_ci import seal
         # Historical readers bind this original path and the official ARM loader.

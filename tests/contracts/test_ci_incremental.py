@@ -82,9 +82,9 @@ class Incremental(unittest.TestCase):
             self.assertFalse(second[key])
             workflow = json.loads((ROOT / ".github/workflows" / (name + ".yml")).read_bytes())
             self.assertNotIn("concurrency", workflow)
+            self.assertNotIn("ci-efficiency", workflow["jobs"])
             for job, definition in workflow["jobs"].items():
-                if job != "ci-efficiency":
-                    self.assertNotIn("concurrency", definition, (name, job))
+                self.assertNotIn("concurrency", definition, (name, job))
 
     def test_pr14_and_first_push(self):
         for event in ("push", "pull_request"):

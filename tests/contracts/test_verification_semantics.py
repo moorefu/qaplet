@@ -871,13 +871,33 @@ class VerificationSemanticsContract(unittest.TestCase):
                 self.assertEqual(plan["targets"], load_policies()["qualification_targets"])
                 self.assertTrue(plan["qualification_reasons"])
                 self.assertEqual(plan["workloads"], ["qualification_standard"])
-                self.assertTrue({"guest_payload", "compiler_cache", "offline_rebuild", "windows_trial"} <= set(plan["artifacts"]))
+                self.assertTrue({"page_variant", "evidence_bundle", "compiler_cache", "offline_rebuild", "windows_trial"} <= set(plan["artifacts"]))
                 self.assertNotIn("packaging.release_manifest", {c["id"] for c in plan["contracts"]})
                 for row in matrix(plan)["include"]:
                     self.assertTrue({"runtime.lifecycle", "runtime.mixed", "compatibility.host_cycles"} <= set(row["contracts"]))
         request = self.legacy("fast", ["src/node_events.js"], event="pull_request")
         for delta in ({"deleted_paths": ["src/former.js"]}, {"diff_complete": False}):
             self.assertEqual(build_semantic_plan(dict(request, **delta))["gate_scope"], "qualification")
+
+    def test_qualification_keeps_native_workloads_and_one_missing_page(self):
+        workflow = json.loads((ROOT / ".github/workflows/ci.yml").read_bytes())
+        jobs = workflow["jobs"]
+        self.assertFalse({"guest", "guest-readback"} & jobs.keys())
+        self.assertTrue({"arm-startup", "page-gaps", "offline-rebuild", "consumers",
+                         "linux-core", "windows-offline-trial"} <= set(jobs["core-evidence-gate"]["needs"]))
+        pages = jobs["page-gaps"]["steps"]
+        self.assertEqual(sum("qualification_guest.py --page-delta" in step.get("run", "") for step in pages), 1)
+        self.assertEqual(sum("verify-page-delta" in step.get("run", "") for step in pages), 1)
+        self.assertFalse(any("--sdk-64k" in step.get("run", "") for step in pages))
+        self.assertEqual(sum("--page-variant-digest" in step.get("run", "") for step in
+                             jobs["core-evidence-gate"]["steps"]), 2)
+        for profile in ("qualification", "release_candidate"):
+            plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent=profile))
+            self.assertNotIn("guest_payload", plan["artifacts"])
+            self.assertTrue({"page_variant", "evidence_bundle", "offline_rebuild", "windows_trial"} <= set(plan["artifacts"]))
+            self.assertEqual(len(plan["targets"]), 5)
+            for row in matrix(plan)["include"]:
+                self.assertTrue({"runtime.lifecycle", "runtime.mixed", "sdk.public_abi"} <= set(row["contracts"]))
 
     def test_full_admission_needs_independent_originals(self):
         plan = build_semantic_plan(self.legacy("fast", ["scripts/verification_evidence.py"], event="pull_request"))
@@ -887,7 +907,7 @@ class VerificationSemanticsContract(unittest.TestCase):
             result = evaluate(plan, Path(folder), jobs={})
             self.assertEqual({f["contract_id"] for f in result["required_failures"]
                               if f["contract_id"].startswith("qualification.") and f["status"] == "fail"},
-                             {"qualification.guest", "qualification.linux_fixtures", "qualification.page_coverage",
+                             {"qualification.linux_fixtures", "qualification.page_coverage",
                               "qualification.offline_rebuild", "qualification.windows_trial"})
 
     def test_admission_rejects_skips_cancellation_and_wrong_plan(self):

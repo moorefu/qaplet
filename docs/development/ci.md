@@ -41,13 +41,13 @@ Installer 预览的 Onedir 样例分别使用 [固定的原归档](../../example
 
 ADR 明确要求对判定器、共享资源所有权、未知影响、ABI 和锁变更升级。工程规则还覆盖 planner、目录、公共头、启动、加载器、QuickJS、Cosmopolitan、补丁及新增的产品输入。禁用 Git 重命名检测以同时查看移出和移入端。缺失差异保守升级，缺失提交、父提交或运行身份阻断。
 
-Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行的编译缓存摘要，再按锁复核 QuickJS、工具链和 APE helper 源码，单独准备 Zig，断网重建。缺失或污染的缓存直接拒绝。ARM64 启动报告决定补测页大小，64 KiB 系统模拟另用六份按 GitHub 摘要核验的供件，先执行 mixed-c，核对并准备共享内核缓存。其余八组各自启动独立系统，最多同时运行两组。九份原件由另一个 job 回读。连续负载分别要求单进程 1000 和 100。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
+Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行的编译缓存摘要，再按锁复核 QuickJS、工具链和 APE helper 源码，单独准备 Zig，断网重建。缺失或污染的缓存直接拒绝。[ADR 0020](../adr/0020-arm64-page-variant.md) 将架构验证交给真实 Linux ARM64。Qualification 由五个平台承担原有产品合同，包括适用的 SDK、签名 Node 对照、公共 C 消费者、单进程 1000 次生命周期及 100 次混合负载。按原生 ARM64 启动报告补测另一种页大小，缺少真实平台或无法确定页大小时阻断。旧版完整 Guest 仅供显式深度回归及历史 RC 职责使用。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
 
-复核同一 run 和 attempt 的 `evidence-bundle-*`，核对 `plan.json` 的 head、commit、tree、inputs 和 plan_id，检查 `gate.json`、`lineage.json`、`failure-inventory.json` 与负向回放。资格还需 `core.json`、`guest.json`、SDK 页报告及 Windows 试运行。按提供方 ID、字节数与 SHA-256 重算各 ZIP。
+复核同一 run 和 attempt 的 `evidence-bundle-*`，核对 `plan.json` 的 head、commit、tree、inputs 和 plan_id，检查 `gate.json`、`lineage.json`、`failure-inventory.json` 与负向回放。资格还需 `core.json`、`m0-page-gap-*` 页专项原件及 Windows 试运行。Core 仅在显式指定 `--page-variant-digest` 时采用新配置，按实测结果要求对应的原生深探针或独立回读摘要。按提供方 ID、字节数与 SHA-256 重算各 ZIP。
 
-Integration 选择 `page-size` 时，原生 ARM64 启动实测决定缺页补测。缺少 64 KiB 时在一次系统启动内运行 17 条命令，含 8 个镜像的独立页观测。缺少 4 KiB 时核对原生 64 KiB 深探针和 4 KiB 系统内的启动、I/O、串口、journal 及 initramfs。两种配置均需门禁回读原件。
+Qualification 及选择 `page-size` 的 Integration 中，原生 ARM64 启动实测决定缺页补测。缺少 64 KiB 时在一次系统启动内运行 17 条命令，含 8 个镜像的独立页观测。缺少 4 KiB 时核对原生 64 KiB 深探针和 4 KiB 系统内的启动、I/O、串口、journal 及 initramfs。两种配置均需门禁和发行消费端独立回读原件。64 KiB 系统补测保留 `readback.json`、`delta/` 下的清单、Guest 报告、串口、journal、原始输出和同包 `initramfs.cpio.gz`。
 
-完整 Qualification 的 Linux x64 consumer 另行核验原始 19 字节 Readline 输入、Writable 异步销毁、权限和元数据权限，使用 UID 65534 与锁定 Node 对照。保留 `results/linux-x64/_executions/linux-fixtures.json` 供最终门禁和无发布装配复核。ADR 0020 尚未采纳，完整 Guest 及独立读取仍为必需。
+完整 Qualification 的 Linux x64 consumer 另行核验原始 19 字节 Readline 输入、Writable 异步销毁、权限和元数据权限，使用 UID 65534 与锁定 Node 对照。保留 `results/linux-x64/_executions/linux-fixtures.json` 供最终门禁和无发布装配复核。
 
 默认工程检查使用 unittest 发现普通用例。依赖留存原件的 SDK 闭包和 Guest 用例可通过以下入口选择。显式选择时必须提供真实输入，缺件或严格回读跳过时不能通过。
 
@@ -454,7 +454,7 @@ CI Fast 在任何输入获取之前执行同一 CLI 的 `--reuse-only --reuse-ac
 
 独立 `ci_evidence.py reuse --input-report FILE --commit SHA --profile engine --expected-os Linux --expected-arch x86_64 --report out/reuse.json` 仍可作只读复验；生产入口已经调用同一验证函数。远端实际调度尚未运行，本地 loopback/API 合同与实际 Linux/Windows 原件复用分别记录。
 
-`ci_evidence.py efficiency --input-response RUN_JSON --jobs-response JOBS_JSON --tier fast --report out/efficiency.json` 离线观测原始API。m0收尾用`efficiency-actions`只读当前run的元数据并保存原件/快照；报告job和最终conclusion可能未完成时保持可见。runner0/空steps的等待不算产品执行，继承attempt排除新增Runner成本，cache/平台/归因缺信息保留null/Unknown。步骤名分类的build含验证，不能直接从关键路径减去阶段合计。失败分类包含Product、ABI、Toolchain、Runner、Missing Resource、Evidence、Cancelled、Unknown。基准和样本限制见[审计](../reviews/qaplet-development-efficiency-review.md)。
+M0 不再单独调度耗时采集。分析历史运行时，保留同一 run 和 attempt 的 Actions run 与 jobs 原始 JSON，在本地执行 `python scripts/ci_evidence.py efficiency --input-response RUN_JSON --jobs-response JOBS_JSON --tier full --report out/efficiency.json`。按实测档位选择 `--tier`，分页时可重复指定 `--jobs-response`。仍可在 Actions 内按需用 `efficiency-actions` 读取当前 run 的快照，采集时未结束的作业和最终结论会保持未完成状态。未分配 runner 或步骤为空的等待不计入产品执行，之前 attempt 继承的作业不计新增 runner 成本。缓存、平台或归因缺失时保留 null 或 Unknown。按步骤名汇总的构建阶段含验证，不能直接从关键路径减去阶段合计。失败分类和样本限制见[审计](../reviews/qaplet-development-efficiency-review.md)。
 
 ## 封存 SDK 声明与公开能力
 

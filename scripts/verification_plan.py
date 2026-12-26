@@ -279,7 +279,7 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     if any(item.id == "network.loopback" for item in contracts):
         artifacts.append("network_profile")
     if level in {"qualification", "release"} and execution_mode != "endurance" and event != "schedule":
-        artifacts += ["guest_payload", "offline_rebuild", "windows_trial", "evidence_bundle"]
+        artifacts += ["page_variant", "offline_rebuild", "windows_trial", "evidence_bundle"]
     if level == "targeted" and intent == "integration":
         artifacts.extend(integration_environments(legacy, targets, chosen, risks))
     if intent in {"release_candidate", "publish"}:
@@ -313,7 +313,7 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
 
 def selected_target(plan, contract, target):
     if contract.applicability(target) == "qualification":
-        return "guest_payload" in plan["artifacts"]
+        return "evidence_bundle" in plan["artifacts"]
     return contract.applicability(target) is not None
 
 
@@ -348,7 +348,7 @@ def partition(plan):
     if len(hosted) != len(hosted_ids) or not set(hosted_ids) <= set(canonical["contracts"]):
         raise ValueError("incomplete hosted contract selection")
     canonical["contracts"] = [cid for cid in canonical["contracts"] if cid not in hosted_ids]
-    if {"guest_payload", "page_variant"}.intersection(plan["artifacts"]):
+    if "page_variant" in plan["artifacts"]:
         arm, = [row for row in rows if row["target"] == "linux-arm64"]
         arm["contracts"].remove("runtime.startup")  # Independent native page measurement.
     return [row for row in rows if row["contracts"]], dict(plan, contracts=hosted, targets=["linux-x64"], partition="linux-core")
@@ -370,7 +370,7 @@ def feedback_owner(legacy, plan):
             return False
         other = build_semantic_plan(candidate)
         pairs = {(row["target"], cid) for row in matrix(other)["include"] for cid in row["contracts"]}
-        return (plan["workloads"] == other["workloads"] or "guest_payload" in other["artifacts"]) and selected <= pairs
+        return (plan["workloads"] == other["workloads"] or "evidence_bundle" in other["artifacts"]) and selected <= pairs
 
     return push_feedback_owner(legacy, workflow="ci.yml", covers=covers,
                                retry_empty=bool(plan["artifacts"]))

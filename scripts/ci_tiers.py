@@ -899,7 +899,7 @@ def check_tier_transport(workflow):
         require(planning.get("outputs", {}).get(key) == "${{ steps.plan.outputs." + key + " }}", "Required shared planner output missing: " + key)
     cache_paths = ".cache/downloads/cosmocc.zip"
     for name, job in jobs.items():
-        require(name == "ci-efficiency" or not job.get("continue-on-error"), "Required product jobs cannot tolerate failures: " + name)
+        require(not job.get("continue-on-error"), "Required product jobs cannot tolerate failures: " + name)
         for step in job.get("steps", []):
             run, uses = step.get("run", ""), step.get("uses", "")
             require(not step.get("continue-on-error") or uses.startswith(("actions/download-artifact@", "actions/cache/restore@")), "Required probe cannot tolerate failures: " + name)
@@ -1011,14 +1011,8 @@ def check_tier_transport(workflow):
     for name in required:
         require(any(step.get("uses", "").startswith("actions/upload-artifact@") and step.get("if") == "${{ always() }}" and
                     step.get("with", {}).get("if-no-files-found") == "error" for step in jobs[name]["steps"]), "Failure evidence retention missing: " + name)
-    require("concurrency" not in workflow and all("concurrency" not in job for name, job in jobs.items()
-                                                 if name != "ci-efficiency"),
+    require("concurrency" not in workflow and all("concurrency" not in job for job in jobs.values()),
             "M0 must preserve coverage from independent runs")
-    measured = jobs.get("ci-efficiency", {})
-    require(measured.get("if") == "${{ always() }}" and measured.get("continue-on-error") is True and
-            measured.get("concurrency", {}).get("cancel-in-progress") is False and
-            any("scripts/ci_evidence.py efficiency-actions" in step.get("run", "") for step in measured.get("steps", [])),
-            "Every M0 run must retain an efficiency observation without cancelling evidence")
 
 
 def check_cli_transport(workflow):
@@ -1214,6 +1208,7 @@ def main():
     parser.add_argument("--github-output", type=Path)
     parser.add_argument("--offline-report", type=Path)
     parser.add_argument("--collection-report", type=Path)
+    parser.add_argument("--page-variant-digest")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--commit")
     parser.add_argument("--current-attempt", action="store_true")
@@ -1246,7 +1241,7 @@ def main():
                 result = seal_offline(args.offline_report.resolve())
             elif args.operation == "manifest":
                 require(args.collection_report, "Full manifest requires verified collection report")
-                result = manifest(args.collection_report, args.commit)
+                result = manifest(args.collection_report, args.commit, page_variant_digest=args.page_variant_digest)
             else:
                 require(args.output_dir, "Actions collection needs an output directory")
                 result = collect_actions(args.output_dir.resolve(), args.commit, current_attempt=args.current_attempt)
