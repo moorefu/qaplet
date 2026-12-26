@@ -1,0 +1,6 @@
+tree d08f3db052d423cc263fb5509a2c78b7fe03920f
+parent c7addb3354bcacbf701d95a00a6e9fa6f1c8829a
+author Fabrice Bellard <fabrice@bellard.org> 1797099649 +0100
+committer Fabrice Bellard <fabrice@bellard.org> 1797099649 +0100
+
+when setting the length property of an Array, the writable test must be done before ArraySetLength() (#640)

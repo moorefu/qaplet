@@ -124,14 +124,17 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
             extra += [supply / "loaders/helpers.json", supply / "loaders" / ("ape-" + expected_arch +
                       (".macho" if expected_os == "Darwin" else ".elf"))]
         dependencies = load_contracts()[contract_id].inputs
-        if target == "linux-arm64" and {"endurance", "cycle_fixture"}.intersection(dependencies):
+        if target == "linux-arm64" and context.get("full_native"):
             extra.append(supply / "official-arm64/ape-aarch64.elf")
         if "endurance" in dependencies:
             extra.append(supply / "endurance")
         if "cycle_fixture" in dependencies:
             extra.append(supply / "m2-cycles")
         if "oracle" in dependencies and (target == "linux-x64" or context.get("full_native")):
-            extra += [supply / "oracle/acquisition.json", supply / "oracle/cache"]
+            from m3_ci import ORACLE_LOCK
+            archive = parse_evidence_json(ORACLE_LOCK.read_bytes())["targets"][target]["archive"]
+            extra.append(supply / "oracle/acquisition.json")
+            extra.extend(supply / "oracle/cache" / name for name in (archive, "SHASUMS256.txt", "SHASUMS256.txt.sig"))
         if "npm" in dependencies:
             extra += [supply / "npm", supply / "npm-acquisition.json"]
         if "typescript" in dependencies:
@@ -140,6 +143,8 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
                    "--contract", contract_id, "--source-commit", str(context["source_commit"]),
                    "--target", target, "--workload", context.get("workload_id", "feedback_short"),
                    "--runner-label", str(context.get("runner_label", "semantic-runner")), "--report", str(report)]
+        if context.get("full_native"):
+            command.append("--full-native")
         if contract_id == "compatibility.node_api":
             for group in context.get("suite_groups", ()):
                 command.extend(["--suite-group", group])
@@ -170,10 +175,18 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
         if contract_id == "sdk.public_abi" and not context.get("full_native") and (target != "linux-x64" or
                                              context.get("workload_id") == "feedback_short"):
             command.append("--native-smoke")
-        if script == "scripts/sdk.py" or contract_id in {"process.child_lifecycle", "host.stdio_borrowing"}:
+        if contract_id == "sdk.cli_consumer" and context.get("full_native"):
+            shared = supply / "cli-contract"
+            command += ["--from-build", str(shared / "build.json")]
+            extra.extend([shared / "build.json", shared / "artifacts"])
+        elif script == "scripts/sdk.py" or contract_id in {"process.child_lifecycle", "host.stdio_borrowing"}:
             command += ["--output-dir", str(output_dir)]
 
-    required = list(dict.fromkeys(p for p in (build_report, artifact, artifact_dir, loader_dir, *extra, manifest_path) if p))
+    if loader_dir:
+        extra.append(loader_dir / "helpers.json")
+        if expected_os != "Windows":
+            extra.append(loader_dir / ("ape-" + expected_arch + (".macho" if expected_os == "Darwin" else ".elf")))
+    required = list(dict.fromkeys(p for p in (build_report, artifact, artifact_dir, *extra, manifest_path) if p))
     lineage = context.get("lineage", {})
     inputs = [item for path in required
               if (item := lineage.get("manifest_file") if path == manifest_path else _file_identity(path))]
@@ -185,7 +198,7 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
     }
 
 
-def report_status(value, returncode, contract_id):
+def report_status(value, returncode, contract_id, *, full_native=True):
     if not isinstance(value, dict):
         return "fail", "executor report is not an object", {}
     raw = str(value.get("status", "not_run"))
@@ -202,7 +215,7 @@ def report_status(value, returncode, contract_id):
             if not value.get("replay"):
                 return "fail", "missing public replay", {}
             try:
-                cases = replay_statuses(value, DRIVERS[contract_id])
+                cases = replay_statuses(value, DRIVERS[contract_id], full_native=full_native)
             except (TypeError, AttributeError, KeyError, ValueError):
                 return "fail", "invalid public C replay", {}
             if not cases or any(outcome != "pass" for outcome in cases.values()):
@@ -261,7 +274,8 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
             (results_dir / "_executions" / (contract_id.replace(".", "_") + ".json")).write_bytes(raw)
         lineage["raw_report"] = dict(path=report.relative_to(results_dir).as_posix(),
                                      sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw))
-        status, reason, cases = report_status(parse_evidence_json(raw), completed.returncode, contract_id)
+        status, reason, cases = report_status(parse_evidence_json(raw), completed.returncode, contract_id,
+                                               full_native=context["full_native"])
     except (OSError, ValueError, TypeError) as error:
         status, reason, cases = "fail", "executor report missing or invalid: " + str(error), {}
     if public_c and not cases and status == "pass":
@@ -277,6 +291,23 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
     return status, reason, tuple(command), metadata["input_digest"], lineage, cases
 
 
+def arm_facts(raw):
+    host = raw["host"]
+    artifacts = {a["name"]: a["sha256"] for a in raw["artifacts"]}
+    facts = [case["actual"]["facts"] for case in raw["cases"] if case["case_id"].endswith(".facts")]
+    if ((host["os"], host["cpu"], host["execution_arch"], host["execution_mode"]) != ("Linux", "aarch64", "aarch64", "native")
+            or raw["qemu"] != {"status": "not_applicable"} or type(host["page_size"]) is not int
+            or host["page_size"] not in (4096, 65536) or raw["status"] != "pass"
+            or (raw["loader"]["os"], raw["loader"]["arch"]) != ("Linux", "aarch64")
+            or len(facts) != 2 or {fact["probe"] for fact in facts} != set(artifacts)
+            or any((fact["arch"], fact["page_size"]) != ("aarch64", host["page_size"]) for fact in facts)
+            or len(raw["artifacts"]) != 2 or set(artifacts) != {"hello", "quickjs-eval"}
+            or any(a["sha256"] != a["sha256_after"] for a in [*raw["artifacts"], raw["loader"]])):
+        raise ValueError("Invalid native ARM64 startup measurement")
+    return dict(execution_mode="native", page_size=host["page_size"], artifacts=artifacts,
+                loader_sha256=raw["loader"]["sha256"])
+
+
 def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_dir: Path,
         source_commit: str = "", producer_manifest: str = "", dry_run: bool = False,
         execute: bool = False, context: Mapping[str, Any] | None = None,
@@ -289,7 +320,7 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
     context = dict(context or {})
     if plan_path:
         context["plan_path"] = str(plan_path)
-    context.update(full_native="guest_payload" in plan.get("artifacts", []), workload_id=workload_id, source_commit=str(plan.get("source", {}).get("commit", "")), plan_id=plan.get("plan_id"))
+    context.update(full_native="evidence_bundle" in plan.get("artifacts", []), workload_id=workload_id, source_commit=str(plan.get("source", {}).get("commit", "")), plan_id=plan.get("plan_id"))
     if len(set(contract_ids)) != len(contract_ids) or not set(contract_ids) <= {item["id"] for item in plan["contracts"]}:
         raise ValueError("execution requires unique selected contracts")
     if not plan.get("execution_mode") or len(plan["workloads"]) != 1:
@@ -307,7 +338,8 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
             producer = ProducerManifest(Path(producer_manifest), context["source_commit"], plan["plan_id"])
             context.update(producer=producer, lineage=producer.lineage)
         except (KeyError, OSError, ValueError, TypeError) as error:
-            context.update(manifest_error=str(error), lineage={"manifest_path": producer_manifest})
+            context.update(manifest_error=str(error), lineage={"manifest_path": producer_manifest,
+                                                                 "origin": plan["source"], "plan_id": plan["plan_id"]})
 
     def execute_one(contract_id):
         contract = contracts[contract_id]
@@ -335,6 +367,8 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
             host.update({"expected_os": expected_os, "expected_arch": expected_arch})
         except ValueError:
             pass
+        if target == "linux-arm64" and contract_id == "runtime.startup" and status == "pass":
+            host.update(arm_facts(parse_evidence_json((results_dir / lineage["raw_report"]["path"]).read_bytes())))
         receipt = EvidenceReceipt(contract_id=contract_id, delivery_intent=intent, target=target,
                                   source_commit=source_commit or str(plan.get("source", {}).get("commit", "")),
                                   producer_manifest=producer_manifest, executor=contract.executor,

@@ -1,4 +1,8 @@
 {
+  "base_cpio": {
+    "sha256": "d72f111f9bd15e4cbaabfe89a8de90c9410720a4977554ed2cdf65ffcd0f8b9f",
+    "size_bytes": 3913728
+  },
   "derivation": {
     "method": "SHA-verified pinned Debian package tar members; gzip decompression; ARM64 Image page flag and actual config assertion",
     "report_path": "out/m0-integration/core-gate/guest4096/derived-identities.json",
@@ -6,6 +10,10 @@
   },
   "guest_lock_sha256": "22b7512319c9484071eaf90e4db22bde4f0ecf8300e2997f72e5e149a01a976e",
   "kind": "arm64-package-derived-identities",
+  "legacy_tree_sha256": {
+    "4096": "cd3555d5ab36343194e9c7845d4d6f68e9d915905fbeea8bc85a5ef27fc6a505",
+    "65536": "be9eaffb200b369a5f9c0cf69a19769ecc4ac5a1bd6a89c5b71c972690f46f49"
+  },
   "profiles": {
     "4096": {
       "compressed_kernel": {
@@ -30,6 +38,32 @@
         "linux-image-6.8.0-147-generic_6.8.0-147.147_arm64.deb": {
           "sha256": "75159df987469ba9feb93a638a7f2a42511802fbf0f06ff891d2702bd7d3b23c",
           "size_bytes": 18313352
+        }
+      }
+    },
+    "65536": {
+      "compressed_kernel": {
+        "sha256": "d31196a8f809bf8433009b79a1846d93f5ee2d7e25cd1c7b5a0eca5d437d1189",
+        "size_bytes": 18496273
+      },
+      "config": {
+        "sha256": "17325c06fb19d6a4f7f18703c2b1e2bd6676a44b3d1d42c1f78bb05afa2c281e",
+        "size_bytes": 335763
+      },
+      "image": {
+        "sha256": "39e298eabca51c5589424b1d78408233aeae04cc73be9a7b4c28f32661b2e9a8",
+        "size_bytes": 60270984
+      },
+      "image_page_code": 3,
+      "kernel_release": "6.8.0-147-generic-64k",
+      "packages": {
+        "linux-buildinfo-6.8.0-147-generic-64k_6.8.0-147.147_arm64.deb": {
+          "sha256": "8fb5447aa91a5839cd232cf20651697bdced6eece0c29c36bdb989c49d7a7fcd",
+          "size_bytes": 699544
+        },
+        "linux-image-6.8.0-147-generic-64k_6.8.0-147.147_arm64.deb": {
+          "sha256": "8995fd72c93c04f9a621f870451764abb6f87625ce2baa03ad9d13d752b1bf54",
+          "size_bytes": 18207916
         }
       }
     }

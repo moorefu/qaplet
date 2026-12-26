@@ -102,7 +102,7 @@ def current_run(output, token, profile):
     tag_ref = provider.RC_TAG.fullmatch(ref)
     require(os.environ["GITHUB_ACTIONS"] == "true" and (
         (event == "pull_request" and pull_ref)
-        or (event == "workflow_dispatch" and profile in ("full", "qualification"))
+        or (event == "workflow_dispatch" and profile == "qualification")
         or (event == "push" and tag_ref and profile == "qualification")),
         "Expected an Actions PR, explicit branch dispatch or RC tag qualification")
     repository = os.environ["GITHUB_REPOSITORY"]
@@ -124,8 +124,7 @@ def current_run(output, token, profile):
         context["push_event"] = provider.tag_push_identity(identity(event_path), context, ROOT)
         return context, {"ref": tag_ref[1], "sha": commit}
     if event == "workflow_dispatch":
-        tier = "development-full" if profile == "full" else "qualification"
-        context["dispatch_event"] = provider.dispatch_identity(identity(event_path), context, tier)
+        context["dispatch_event"] = provider.dispatch_identity(identity(event_path), context, "qualification")
         return context, {"ref": provider.branch_name(ref), "sha": commit}
     context["pull_request_event"] = identity(event_path)
     branch, head, originals = provider.pull_request_identity(
@@ -179,11 +178,11 @@ def catalog(output, context, token, names):
             time.sleep(1.0)
 
 
-def required_names(context, mode):
+def required_names(context, mode=None):
     commit, attempt = context["source_commit"], context["attempt"]
     suffix = f"-{commit}-{attempt}"
     roles = list(SUPPLY_ROLES)
-    if mode != "targeted":
+    if mode is not None:
         roles.extend(prefix + target for target in provider.TARGETS for prefix in ("m3-native-", "m3-native-oracle-"))
     if mode == "extended":
         roles.extend("m3-soak-" + target for target in FULL_TARGETS)
@@ -410,7 +409,7 @@ def check_plan(context, mode, profile, plan_id):
 
 def supply_binding(context, head, supplies, mode, profile, plan_id):
     roles, workflow, uploaded = provider.workflow_roles(ROOT, context["source_commit"])
-    require(roles == SUPPLY_ROLES and [row["name"] for row in supplies] == required_names(context, "targeted"),
+    require(roles == SUPPLY_ROLES and [row["name"] for row in supplies] == required_names(context),
             "Expected exactly the six reviewed M3 supply originals")
     tree = git_read(ROOT, "--no-replace-objects", "rev-parse", context["source_commit"] + "^{tree}").decode().strip()
     require(re.fullmatch("[0-9a-f]{40}", tree), "Missing tested Git tree")
@@ -445,12 +444,6 @@ def prepare_supplies(work, binding, supplies, archive, timings, *, transport_onl
              if not transport_only or role in provider.INPUTS}
     if transport_only:
         return
-    if "origin" in binding:
-        path = roots["m3-ubuntu-supply"] / "manifest.json"
-        manifest = read_json(path)
-        require(identity(path)["sha256"] == binding["producer_manifest"]
-                and manifest["origin"] == binding["origin"] and manifest["plan_id"] == binding["plan_id"]
-                and manifest["workloads"] == binding["workloads"], "Guest producer or selection differs")
     native.merge_c_supply(staged)
     commit = binding["provider"]["source_commit"]
     with timed(timings, "freeze_source"):
@@ -458,9 +451,8 @@ def prepare_supplies(work, binding, supplies, archive, timings, *, transport_onl
     with timed(timings, "supply_selection"):
         lock = native.bind_oracle_lock(roots, source, binding["oracle_lock_uploaded"])
         args = SimpleNamespace(source_commit=commit, toolchain_archive=archive)
-        refs, handoff, compiler, product = native.supply_selection(args, binding, roots, source, lock)
-    return (dict(supply_root=roots["m3-ubuntu-supply"], product_source=source, supply_refs=refs, handoff=handoff,
-                 provider=binding["provider"], toolchain_archive=compiler), roots["m3-oracle-inputs"], product)
+        native.supply_selection(args, binding, roots, source, lock)
+    return source
 
 
 def bind_transfer(work, cache, *, producing):
@@ -509,6 +501,8 @@ def bind_transfer(work, cache, *, producing):
 
 
 def split_guests(output, receipt, binding, supplies, archive, guest_artifact):
+    require(binding["scope"] == "qualification" and binding["mode"] == "functional" and "origin" not in binding,
+            "Only the historical functional qualification can replay this transfer")
     producing = guest_artifact is None
     work = ROOT / "out/m3-guest"
     timings = receipt["timings_seconds"]
@@ -520,15 +514,13 @@ def split_guests(output, receipt, binding, supplies, archive, guest_artifact):
     cache = ROOT / ".cache/guests"
     transfer = work / "transfer"
     receipt["stage"] = "supply-verification"
-    prepared = prepare_supplies(work, binding, supplies, archive, timings,
-                                transport_only=not producing and binding["scope"] == "qualification" and "origin" not in binding)
+    source = prepare_supplies(work, binding, supplies, archive, timings, transport_only=not producing)
     with timed(timings, "guest_support"):
         support = guest_support(work, cache, cache / "support")
     if producing:
         receipt["stage"] = "actual-64k-execution"
-        development = "full" if binding["scope"] == "development" else None
-        qualification_guest.execute(prepared[0]["product_source"], work / "staged", cache, support, transfer / "guests",
-                            development_profile=development, timings=timings, parallel=True)
+        qualification_guest.execute(source, work / "staged", cache, support, transfer / "guests",
+                                    timings=timings, parallel=True)
         with timed(timings, "pack"):
             actual, cases = bind_transfer(work, cache, producing=True)
             write_json(transfer / "binding.json", binding, exclusive=True)
@@ -545,49 +537,18 @@ def split_guests(output, receipt, binding, supplies, archive, guest_artifact):
         require(read_json(transfer / "binding.json") == binding, "Guest plan, run or supply originals changed")
         actual, cases = bind_transfer(work, cache, producing=False)
     receipt["guest_manifests"] = [identity(actual), identity(cases)]
-    if binding["scope"] == "development" or "origin" in binding:
-        receipt["stage"] = "guest-readback"
-        verdict = verify_guest_sections(output, binding, prepared, actual, cases, receipt)
-        receipt.update(status="pass", stage="verdict", development_evidence=identity(verdict))
     return actual, cases
-
-
-def verify_guest_sections(output, binding, prepared, actual, cases, receipt):
-    import m3_guest_node_replay as short
-
-    inputs, oracle, product = prepared
-    full = binding["scope"] == "qualification"
-    readers = native if full else short
-    schema = "qaplet-qualification-guest.v1" if full else "qaplet-m3-development-guest.v1"
-    report = {"schema": schema, **binding, "provider": {"provider": binding["provider"]},
-              "product": {**product, "source": binding["provider"]["source_commit"]}, "formal_m3": False}
-    endurance, base = native.supplement_manifest(actual, {"lanes"})
-    selections, _ = native.supplement_manifest(cases, native.ACTUAL_64K_CASE_SCOPES.keys())
-    for name, reader in (("endurance", readers.verify_endurance), ("public", native.verify_public_contracts),
-                         ("platform", readers.verify_platform), ("differential", native.verify_differential)):
-        group = endurance if name == "endurance" else selections[name]
-        with timed(receipt["timings_seconds"], "verify/" + name):
-            if name in ("endurance", "public"):
-                require(name == "endurance" or set(group) == {"lanes"}, "Unexpected guest selection")
-                section = reader(group["lanes"], base, **inputs)
-            else:
-                section = reader(group, base, oracle_root=oracle, **inputs)
-            report["actual_64k_" + name] = section
-    check_guest_verdict(report, actual, cases, receipt["guest_manifests"])
-    verdict = output / ("guest.json" if full else "replay/development-guest.json")
-    write_json(verdict, {**report, "status": "pass"}, exclusive=True)
-    return verdict
 
 
 def replay(output, receipt, token, actual, cases, run_actual, mode, phase=None, profile=None, plan_id=None):
     timings = receipt["timings_seconds"] = {}
     if phase:
-        require((mode, profile) in (("targeted", "full"), ("functional", "qualification"))
+        require((mode, profile) == ("functional", "qualification")
                 and re.fullmatch("[0-9a-f]{64}", plan_id or "") and not (actual or cases or run_actual),
                 "Split replay requires a matching v3 profile and plan, without local supplements")
         receipt.update(phase=phase, plan_id=plan_id, **ci_profiles.describe(profile, True))
     else:
-        require(mode != "targeted" and not (profile or plan_id), "Development guests require a split plan")
+        require(mode in ("native", "functional", "extended") and not (profile or plan_id), "Unexpected replay mode or plan")
     context, head = current_run(output, token, profile)
     if phase:
         check_plan(context, mode, profile, plan_id)
@@ -597,7 +558,7 @@ def replay(output, receipt, token, actual, cases, run_actual, mode, phase=None, 
     archive = provider.selected_file(str(ROOT / ".cache/downloads/cosmocc.zip"), ROOT)
     toolchain = provider.checked_identity(archive, InputLock().component("cosmocc")["archive"])
     receipt["stage"] = "catalog"
-    names = required_names(context, "targeted" if phase == "guest" else mode)
+    names = required_names(context, None if phase == "guest" else mode)
     if phase == "verify":
         names.append(f"m3-guest-{context['source_commit']}-{context['attempt']}")
     with timed(timings, "catalog"):
@@ -617,7 +578,7 @@ def replay(output, receipt, token, actual, cases, run_actual, mode, phase=None, 
         supplies = originals[:len(SUPPLY_ROLES)]
         binding = supply_binding(context, head, supplies, mode, profile, plan_id)
         pair = split_guests(output, receipt, binding, supplies, archive, guest_artifact)
-        if phase == "guest" or mode == "targeted":
+        if phase == "guest":
             return
         actual, cases = pair
     supplements = []
@@ -666,9 +627,9 @@ def main():
     parser.add_argument("--actual-64k-manifest", type=Path)
     parser.add_argument("--actual-64k-cases-manifest", type=Path)
     parser.add_argument("--run-actual-64k", action="store_true")
-    parser.add_argument("--mode", choices=("targeted", "native", "functional", "extended"), default="extended")
+    parser.add_argument("--mode", choices=("native", "functional", "extended"), default="extended")
     parser.add_argument("--phase", choices=("guest", "verify"))
-    parser.add_argument("--validation-profile", choices=("full", "qualification"))
+    parser.add_argument("--validation-profile", choices=("qualification",))
     parser.add_argument("--plan-id")
     args = parser.parse_args()
     output = args.output_dir.absolute()

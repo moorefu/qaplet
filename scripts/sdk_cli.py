@@ -16,9 +16,37 @@ import ape_helpers
 from build_ape import BuildError, audit, identity, publish_ape, run
 from sdk_link import link_portable
 from foundation import ROOT, host_facts, now, sha256
-from input_lock import consumption_purpose
-from startup import measured_host, select_loader
+from input_lock import consumption_purpose, same_content
+from startup import ci_facts, measured_host, select_loader
 from workflow_support import guard_evidence_outputs, write_evidence_report
+
+
+def checked_artifacts(build, root):
+    names = {"qaplet-cli-" + suffix for suffix in ("host", "output-observer", "relay-retirement", "posix-relay")}
+    rows = build["artifacts"]
+    if len(rows) != len(names) or {row["name"] for row in rows} != names:
+        raise BuildError("Incomplete or duplicate CLI fixture inventory")
+    selected = []
+    for row in rows:
+        name = row["name"] + ".com"
+        path = root / name
+        if (Path(row["path"]).name != name or path.is_symlink() or row["audit"]["status"] != "pass"
+                or not same_content(identity(path), row)):
+            raise BuildError("CLI consumer differs from audited Ubuntu producer: " + name)
+        selected.append(dict(row, path=str(path.resolve())))
+    return selected
+
+
+def checked_build(producer, build, report, root):
+    import sdk
+    if (build["scope"] != "cli-build" or build["report_kind"] != "qaplet-sdk" or build["status"] != "pass"
+            or build["host"]["os"] != "Linux" or build["cases"] or build["controlled_probe"] != producer["controlled_probe"]
+            or not same_content(build["producer_report"], report["producer_report"])
+            or any(build[key] != producer[key] for key in ("sdk", "sdk_recipe", "input_lock", "package"))):
+        raise BuildError("CLI fixtures require the same audited Ubuntu SDK build")
+    sdk.check_sdk_execution(producer, build, True)
+    sdk.check_sdk_execution(producer, report, True)
+    return checked_artifacts(build, root)
 
 
 def compile_consumers(args, report, directory, tree, helpers, sdk, work, output):
@@ -235,7 +263,10 @@ def run_supplied(args, report, directory, artifacts, loader, cli, modules):
     host=artifacts/"qaplet-cli-host.com"; windows=os.name=="nt"
     before=[identity(path) for path in (host,cli)]
     if not windows:
-        for path in (host,cli):path.chmod(path.stat().st_mode|0o111)
+        for path in (host, cli):
+            mode = path.stat().st_mode
+            if not mode & 0o111:
+                path.chmod(mode | 0o111)
     expected=next(output for name,_,output in sdk.HOST_CASES if name=="m2-cli-results")
     execute(args,report,directory,"sdk-results",[*loader,host,"--m2-cli-results"],0,expected.encode())
     for name,arguments,code,stdout,stderr in sdk.CLI_CASES:
@@ -322,12 +353,12 @@ def check_windows_null_stdin(args, report, directory, cli, modules, *, emit=None
             0, b"windows-cli-pass\n", pipes=True, null_stdin="rb")
 
 
-def run_m3_windows_diagnostics(args, report, directory, artifacts, cli, modules):
+def run_windows_cli_diagnostics(args, report, directory, artifacts, cli, modules):
     import sdk
     from m2_cli_relay import append_egress_cases
 
     if report["host"]["os"] != "Windows":
-        raise BuildError("M3 CLI diagnostics require native Windows")
+        raise BuildError("CLI diagnostics require native Windows")
     relay = artifacts / "qaplet-cli-relay-retirement.com"
     before = [identity(path) for path in (cli, relay)]
     if before[1] not in report["artifacts"]:
@@ -353,8 +384,8 @@ def main():
     import sdk
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("operation", nargs="?", choices=("run",), default="run")
-    p.add_argument("--m3-windows-diagnostics", action="store_true",
-                   help="Run only the M3 Windows CLI diagnostics with their own report")
+    p.add_argument("--windows-cli-diagnostics", action="store_true",
+                   help="Run only the Windows CLI diagnostics with their own report")
     for key in ("producer","consumer","supplied-host","artifact-dir","report"):p.add_argument("--"+key,type=Path,required=True)
     p.add_argument("--loader-dir",type=Path);p.add_argument("--loader-manifest",type=Path)
     p.add_argument("--expected-os");p.add_argument("--expected-arch");p.add_argument("--runner-label",default="local")
@@ -363,28 +394,38 @@ def main():
     guard_evidence_outputs([args.report,directory],[args.producer,args.consumer,args.loader_manifest],[args.artifact_dir,args.supplied_host.parent])
     directory.mkdir(parents=True)
     producer=json.loads(args.producer.read_text(encoding="utf-8"));consumer=json.loads(args.consumer.read_text(encoding="utf-8"))
-    scope = "m3-windows-diagnostics" if args.m3_windows_diagnostics else "run"
-    report={"schema_version":1,"report_kind":"qaplet-sdk-cli","scope":scope,"status":"not_run","started_at":now(),"ci":None,
+    scope = "windows-cli-diagnostics" if args.windows_cli_diagnostics else "run"
+    report={"schema_version":1,"report_kind":"qaplet-sdk-cli","scope":scope,"status":"not_run","started_at":now(),"ci":ci_facts(),
         "host":host_facts(),"cases":[],"commands":[],"artifacts":[],"sdk":producer["sdk"],"sdk_recipe":producer["sdk_recipe"],
         "producer_report":identity(args.producer),"consumer_report":identity(args.consumer)}
     try:
         if producer["status"]!="pass" or consumer["status"]!="pass":raise BuildError("Successful Ubuntu SDK and external CLI consumer required")
         sdk.check_package(producer,args.supplied_host.parent.resolve())
-        for artifact in consumer["artifacts"]:
-            path=args.artifact_dir/Path(artifact["path"]).name
-            if sha256(path)!=artifact["sha256"] or artifact["audit"]["status"]!="pass":raise BuildError("CLI consumer differs from audited Ubuntu producer")
-            report["artifacts"].append(identity(path))
+        if consumer.get("scope") == "cli-build":
+            rows = checked_build(producer, consumer, report, args.artifact_dir)
+            report["artifacts"] = [{k: row[k] for k in ("path", "sha256", "size_bytes")} for row in rows]
+        else:
+            if consumer.get("scope") != "cli-consume":
+                raise BuildError("Expected CLI build or original combined CLI consumer")
+            for artifact in consumer["artifacts"]:
+                path=args.artifact_dir/Path(artifact["path"]).name
+                if sha256(path)!=artifact["sha256"] or artifact["audit"]["status"]!="pass":raise BuildError("CLI consumer differs from audited Ubuntu producer")
+                report["artifacts"].append(identity(path))
         measured_host(args,report,directory);loader=select_loader(args,report)
         supplied = args.supplied_host.parent.resolve()
         artifacts = args.artifact_dir.resolve()
         cli, modules = supplied / "qaplet.com", supplied / "sdk/modules"
-        if args.m3_windows_diagnostics:
-            run_m3_windows_diagnostics(args, report, directory, artifacts, cli, modules)
+        if args.windows_cli_diagnostics:
+            run_windows_cli_diagnostics(args, report, directory, artifacts, cli, modules)
             reason = "Actual supplied Windows CLI Node NUL access and EOF, controlled relay egress and default drive paths"
         else:
             run_supplied(args, report, directory, artifacts, loader, cli, modules)
             reason = "Actual supplied CLI and public SDK contrast; signal/cleanup-budget specialty deferred to ticket 22"
-        report.update(status="pass" if all(c["status"]=="pass" for c in report["cases"]) else "fail", reason=reason)
+        if consumer["scope"] == "cli-build":
+            checked_build(producer, consumer, report, args.artifact_dir)
+            if identity(args.consumer) != report["consumer_report"]:
+                raise BuildError("Supplied CLI build changed during execution")
+        report.update(status="pass" if report["cases"] and all(c["status"]=="pass" for c in report["cases"]) else "fail", reason=reason)
     except (BuildError,OSError,ValueError,KeyError) as error:report.update(status="fail",reason=str(error))
     report["finished_at"]=now();write_evidence_report(args.report,report)
     print(json.dumps({"status":report["status"],"report":str(args.report),"reason":report["reason"]}));return report["status"]!="pass"

@@ -8,6 +8,7 @@ from uuid import UUID
 
 from core_gate import Evidence, require, same, unique
 from evidence_m3_native_provider import checked_identity, selected_file, selected_original
+from foundation import ROOT
 from input_lock import InputLock
 import m3_guest_node as guest_node
 from sdk_node_endurance import FIXTURE, HOST, SOURCE
@@ -16,6 +17,10 @@ from sdk_node_endurance import FIXTURE, HOST, SOURCE
 LANES = {"single-lifecycle": ("lifecycle-1000", 1000), "mixed": ("mixed-100", 100)}
 GUEST_SOURCE = {"lock": "guests/arm64.lock.json", "runner": "scripts/arm64_guest.py",
                 "resource_observer": "scripts/guest_observation.py"}
+# Ubuntu jammy-updates/main amd64, qemu-system-arm 1:6.2+dfsg-2ubuntu6.32.
+# The independent verifier can read this exact member without installing or running QEMU.
+QEMU_MEMBER = "usr/bin/qemu-system-aarch64"
+QEMU_ID = {"size_bytes": 20744000, "sha256": "4a65d86ea43b503f5f4164471f7aafd8f2a56deacbd3a443dd5acbaa5fa0d30b"}
 
 
 def original_path(reference):
@@ -157,6 +162,20 @@ class LaneOriginals(Evidence):
         return selected_file(path.as_posix(), self.base)
 
 
+def checked_base(cache, guest):
+    """Bind a split initramfs to this checkout's immutable 64 KiB base."""
+    from arm64_guest import verify_base
+
+    qemu = guest["qemu"]
+    binding, base = verify_base(cache, 65536)
+    metadata = guest["base_cache"]
+    require(metadata["legacy"] is False and type(metadata["hit"]) is bool
+            and metadata["directory"] == str(Path(binding["kernel"]["path"]).parent) and qemu["base"] == binding and
+            all(qemu[k] == binding[k] for k in ("kernel", "config", "compressed_kernel")),
+            "Guest base or kernel differs")
+    return base
+
+
 def transport_originals(product_source, originals, expected_cases, *, evidence=None):
     manifest_ref, guest_ref, _, guest = originals
     manifest, guest_report = Path(manifest_ref["path"]), Path(guest_ref["path"])
@@ -190,6 +209,12 @@ def transport_originals(product_source, originals, expected_cases, *, evidence=N
             "Guest initramfs is outside its own build directory")
     cache = rootfs.parents[2]
     evidence.bind(qemu["rootfs"], Path(str(rootfs)))
+    if "base" in qemu:
+        base = checked_base(Path(cache), guest)
+        with evidence.resolve(str(rootfs)).open("rb") as stream:
+            require(stream.read(len(base)) == base, "Booted initramfs differs from the locked base")
+    elif "base_cache" in guest:
+        require(guest["base_cache"]["legacy"] is True, "Missing guest base identity")
     for field in ("kernel", "config", "compressed_kernel"):
         ref = qemu[field]
         path = original_path(ref)
@@ -197,7 +222,12 @@ def transport_originals(product_source, originals, expected_cases, *, evidence=N
         evidence.bind(ref, Path(str(path)))
     executable = original_path(qemu["executable"])
     require(executable.name == "qemu-system-aarch64", "Expected the original full-system QEMU executable")
-    evidence.bind(qemu["executable"], Path(str(executable)))
+    tool = ROOT / ".cache/guests/tools" / executable.name
+    if executable == PurePosixPath("/") / QEMU_MEMBER and same(qemu["executable"], QEMU_ID) and tool.exists():
+        checked_identity(tool, QEMU_ID)
+        evidence.bind(qemu["executable"], tool)
+    else:
+        evidence.bind(qemu["executable"], Path(str(executable)))
 
     for name, relative in GUEST_SOURCE.items():
         reference = guest["source"][name]

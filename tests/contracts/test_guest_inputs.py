@@ -14,6 +14,49 @@ CLI = ROOT / "scripts/guest_inputs.py"
 
 
 class GuestInputSupplyPlan(unittest.TestCase):
+    def test_qemu_requires_locked_bytes_before_execution_and_after_install(self):
+        from unittest.mock import patch
+        sys.path.insert(0, str(CLI.parent))
+        try:
+            import guest_inputs
+            from evidence_m3_actual64k import QEMU_ID, QEMU_MEMBER
+        finally:
+            sys.path.pop(0)
+        path = str(Path("/") / QEMU_MEMBER)
+        with tempfile.TemporaryDirectory() as directory, patch.object(guest_inputs, "ROOT", Path(directory)), \
+                patch.object(shutil, "which", return_value=path), patch.object(subprocess, "run") as apt, \
+                patch.object(subprocess, "check_output", return_value="QEMU emulator version 6.2.0") as banner, \
+                patch.object(guest_inputs, "identity", side_effect=[QEMU_ID, {}, QEMU_ID, {}, {}]), \
+                patch.object(guest_inputs, "qemu_archive", return_value=Path(directory) / "original.deb") as archive:
+            archive.return_value.write_bytes(b"locked tool")
+            self.assertEqual(guest_inputs.ensure_qemu("6.2.0"), "preinstalled")
+            apt.assert_not_called()
+            archive.assert_not_called()
+            self.assertEqual(guest_inputs.ensure_qemu("6.2.0"), "installed")
+            cached = Path(directory) / ".cache/apt/cache/archives/qemu-system-arm_1%3a6.2+dfsg-2ubuntu6.32_amd64.deb"
+            self.assertEqual(cached.read_bytes(), b"locked tool")
+            self.assertEqual(apt.call_args.args[0][-3:], [str(archive.return_value), "qemu-system-common=1:6.2+dfsg-2ubuntu6.32",
+                                                         "qemu-system-data=1:6.2+dfsg-2ubuntu6.32"])
+            with self.assertRaisesRegex(guest_inputs.BuildError, "Expected QEMU"):
+                guest_inputs.ensure_qemu("6.2.0")
+            self.assertEqual(banner.call_count, 2)
+
+    def test_partial_restore_needs_source_and_corruption_is_fatal(self):
+        lock = json.loads((ROOT / "guests/arm64.lock.json").read_bytes())
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            inputs = root / "inputs"
+            inputs.mkdir()
+            for mode in ("empty", "corrupt"):
+                if mode == "corrupt":
+                    (inputs / next(iter(lock["metadata"]))).write_bytes(b"corrupt")
+                output = root / mode
+                result = subprocess.run([sys.executable, str(CLI), "plan", "--restored-dir", str(inputs),
+                    "--github-output", str(output), "--report", str(output.with_suffix(".json"))],
+                    capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, int(mode == "corrupt"), result.stdout + result.stderr)
+                self.assertNotIn("sparse=", output.read_text(encoding="utf-8"))
+
     def test_absent_explicit_source_is_missing_resource_and_never_populates_cache(self):
         with tempfile.TemporaryDirectory(prefix="qaplet-input-missing-") as temp:
             work = Path(temp)

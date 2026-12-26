@@ -3,7 +3,7 @@
 """Explicit, test-only acquisition and same-byte fixture differential runner."""
 import argparse
 import copy
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import ctypes
 import errno
 import hashlib
@@ -21,7 +21,6 @@ import sys
 import tarfile
 import threading
 import time
-import urllib.request
 import uuid
 import zipfile
 
@@ -99,26 +98,26 @@ def load(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def obtain(url, path, fetch):
-    if path.is_file():
+@contextmanager
+def obtain(url, path, fetch, limit):
+    """Only publish a new original when the caller's validation succeeds."""
+    if path.exists() or path.is_symlink():
+        if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= limit:
+            raise ValueError("Invalid cached original: " + str(path))
+        yield path
         return
     if not fetch:
         raise ValueError("not_run: missing original " + str(path))
+    from workflow_support import download_archive
+
     temporary = path.with_name(path.name + ".download-" + uuid.uuid4().hex)
     try:
-        deadline = time.monotonic() + 300
-        with urllib.request.urlopen(url, timeout=30) as source, temporary.open("xb") as output:
-            while True:
-                block = source.read(65536)
-                if not block:
-                    break
-                output.write(block)
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("download total deadline exceeded")
-        os.link(temporary, path)  # Exclusive publication; never overwrite a retained original.
+        download_archive(url, temporary, limit, redirects=False)
+        yield temporary
+        os.link(temporary, path)
         temporary.unlink()
     except (OSError, ValueError) as error:
-        raise ValueError("download failed; partial retained at " + str(temporary) + ": " + str(error)) from error
+        raise ValueError(f"Rejected {url} (staging path {temporary}): {error}") from error
 
 
 def checked(path, expected):
@@ -142,6 +141,22 @@ def signing_fingerprints(stdout):
     return [line.split()[-1] for line in stdout.splitlines() if line.startswith("[GNUPG:] VALIDSIG ")]
 
 
+def verify_signature(args, report, lock, sig, sums, label):
+    signature = report["signature"]
+    signature["keyring"] = identity(args.keyring)
+    cmd = ["gpgv", "--status-fd=1", "--keyring", str(args.keyring.resolve()), str(sig), str(sums)]
+    raw = args.report.parent / (args.report.stem + "-raw")
+    raw.mkdir(exist_ok=label == "signature" and "command" in signature)
+    record, stdout, _ = command(cmd, raw, label, 30)
+    record["logs"] = {name: identity(record[name + "_log"]) for name in ("stdout", "stderr")}
+    valid = signing_fingerprints(stdout)
+    trusted = bool(valid) and all(fp in lock["signature_primary_fingerprints"] for fp in valid)
+    passed = record["exit_code"] == 0 and not record["timed_out"] and trusted
+    signature.update(command=record, verification="verified" if passed else "failed", signing_fingerprints=valid)
+    if not passed:
+        raise ValueError("Signature verification failed")
+
+
 def acquire(args, report):
     from startup import ci_facts
 
@@ -159,40 +174,36 @@ def acquire(args, report):
         if path.is_file():
             checked(path, entry["sha256"])
     sums = args.cache / "SHASUMS256.txt"
-    obtain(lock["checksums_source"], sums, args.fetch)
-    report["checksums"] = dict(identity(sums), source=lock["checksums_source"])
-    records = checksum_records(sums)
-    for target in args.target:
-        entry = lock["targets"][target]
-        if records.get(entry["archive"]) != entry["sha256"]:
-            raise ValueError("Official checksum differs from pinned digest")
-        path = args.cache / entry["archive"]
-        url = lock["source"] + entry["archive"]
-        obtain(url, path, args.fetch)
-        report["targets"][target] = dict(checked(path, entry["sha256"]), source=url, status="verified")
     sig = args.cache / "SHASUMS256.txt.sig"
-    try:
-        obtain(lock["source"] + sig.name, sig, args.fetch)
-    except (OSError, ValueError) as error:
-        report["signature"]["error"] = str(error)
+    with ExitStack() as stage:
+        table = stage.enter_context(obtain(lock["checksums_source"], sums, args.fetch, 1024 * 1024))
+        records = checksum_records(table)
+        for target in args.target:
+            entry = lock["targets"][target]
+            if records.get(entry["archive"]) != entry["sha256"]:
+                raise ValueError("Official checksum differs from pinned digest")
+        try:
+            signed = stage.enter_context(obtain(lock["source"] + sig.name, sig, args.fetch, 65536))
+        except (OSError, ValueError) as error:
+            if args.keyring or sig.exists() or sig.is_symlink():
+                raise
+            report["signature"]["error"] = str(error)
+        else:
+            if args.keyring and (signed != sig or table != sums):
+                verify_signature(args, report, lock, signed, table, "staged-signature")
+    report["checksums"] = dict(identity(sums), source=lock["checksums_source"])
     if sig.is_file():
         report["signature"].update(obtained=True, original=identity(sig), source=lock["source"] + sig.name)
     if args.keyring:
-        if not sig.is_file():
-            raise ValueError("Signature verification requires original signature")
-        report["signature"]["keyring"] = identity(args.keyring)
-        cmd = ["gpgv", "--status-fd=1", "--keyring", str(args.keyring.resolve()), str(sig), str(sums)]
-        raw = args.report.parent / (args.report.stem + "-raw")
-        raw.mkdir()
-        record, stdout, _ = command(cmd, raw, "signature", 30)
-        record["logs"] = {name: identity(record[name + "_log"]) for name in ("stdout", "stderr")}
-        report["signature"]["command"] = record
-        valid = signing_fingerprints(stdout)
-        trusted = bool(valid) and all(fingerprint in lock["signature_primary_fingerprints"] for fingerprint in valid)
-        report["signature"].update(verification="verified" if record["exit_code"] == 0 and trusted else "failed",
-                                    signing_fingerprints=valid)
-        if report["signature"]["verification"] != "verified":
-            raise ValueError("Signature verification failed")
+        # The independent reader binds gpgv argv to the final original paths.
+        verify_signature(args, report, lock, sig, sums, "signature")
+    for target in args.target:
+        entry = lock["targets"][target]
+        path = args.cache / entry["archive"]
+        url = lock["source"] + entry["archive"]
+        with obtain(url, path, args.fetch, 128 * 1024 * 1024) as candidate:
+            verified = checked(candidate, entry["sha256"])
+        report["targets"][target] = dict(verified, path=str(path.resolve()), source=url, status="verified")
     report["status"] = "pass"
 
 

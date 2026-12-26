@@ -437,7 +437,12 @@ int main(int argc, char **argv) {
     if (evidence != stdout && fclose(evidence)) return 4;
     return failures ? 1 : 0;
   }
-  if (argc != 2 || strcmp(argv[1], "--suite")) return 64;
+  if (argc == 2 && !strcmp(argv[1], "--page-backpressure")) {
+    if (!IsLinux() || sysconf(_SC_PAGESIZE) != 65536) return 1;
+    backpressure();
+    return failures ? 1 : 0;
+  }
+  if (argc != 2 || (strcmp(argv[1], "--suite") && strcmp(argv[1], "--facts"))) return 64;
   struct utsname host; uname(&host);
 #ifdef __aarch64__
   const char *arch = "aarch64";
@@ -447,6 +452,7 @@ int main(int argc, char **argv) {
   char json[256];
   snprintf(json, sizeof(json), "{\"probe\":\"m2-stdio\",\"os\":\"%s\",\"arch\":\"%s\",\"page_size\":%ld}", IsWindows() ? "Windows" : host.sysname, arch, sysconf(_SC_PAGESIZE));
   result("facts", true, json);
+  if (argc == 2 && !strcmp(argv[1], "--facts")) return 0;
   bytes_and_alias();
   backpressure();
   for (int i = 0; i < 3; ++i) wait_probe(i);

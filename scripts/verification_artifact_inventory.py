@@ -201,13 +201,36 @@ def _semantic_digest(metadata: Mapping[str, Any]) -> str:
 
 
 def _load(path: Path) -> dict[str, Mapping[str, Any]]:
-    value = json.loads(path.read_text(encoding="utf-8"))
-    return {str(item["name"]): item for item in value.get("producer", []) if isinstance(item, Mapping) and item.get("name")}
+    from workflow_support import parse_evidence_json
+    entries = parse_evidence_json(path.read_bytes())["producer"]
+    if not isinstance(entries, list) or not entries:
+        raise ValueError("Empty producer inventory")
+    files = {}
+    for item in entries:
+        name = item["name"]
+        if (not isinstance(name, str) or Path(name).as_posix() != name or Path(name).is_absolute()
+                or name in ("", ".") or ".." in Path(name).parts or ":" in name or "\\" in name
+                or name in files or not re.fullmatch("[0-9a-f]{64}", item["sha256"])):
+            raise ValueError("Invalid or duplicate producer file")
+        files[name] = item
+    return files
 
 
 def build_report(left_manifest: Path, right_manifest: Path, left_root: Path, right_root: Path) -> dict[str, Any]:
     left, right = _load(left_manifest), _load(right_manifest)
-    common = sorted(set(left) & set(right))
+    if left.keys() != right.keys():
+        raise ValueError("Producer inventories differ")
+    from workflow_support import identity
+    for root, entries in ((left_root, left), (right_root, right)):
+        for name, expected in entries.items():
+            original = root / name
+            if not original.is_file() or original.resolve() != root.resolve() / name:
+                raise ValueError("Missing or aliased producer file: " + name)
+            measured = identity(original)
+            if type(expected.get("size_bytes")) is not int or any(
+                    measured[k] != expected.get(k) for k in ("sha256", "size_bytes")):
+                raise ValueError("Producer inventory differs from original: " + name)
+    common = sorted(left)
     differing = [name for name in common if left[name].get("sha256") != right[name].get("sha256")]
     records = []
     for name in differing:
@@ -244,17 +267,65 @@ def build_report(left_manifest: Path, right_manifest: Path, left_root: Path, rig
             "status": "fail" if unknown or blocking else "pass"}
 
 
+def compare_sdk(left_manifest, right_manifest, left_root, right_root, *, origin=None, supply=None):
+    """Recheck both original distributions before comparing the complete ZIP."""
+    import sdk
+    from workflow_support import parse_evidence_json
+
+    ci = sdk.ci_facts() if origin is None else origin
+    builds = []
+    for manifest, root in ((left_manifest, left_root), (right_manifest, right_root)):
+        raw = manifest.read_bytes()
+        build = parse_evidence_json(raw)
+        recipe = build["sdk_recipe"]
+        if (build["scope"] != "build" or build["status"] != "pass" or recipe["working_tree_dirty"] is not False
+                or (ci and (recipe["git_commit"] != ci["commit"] or any(
+                    build["ci"][key] != ci[key] for key in ("commit", "run_id", "run_attempt"))))):
+            raise ValueError("SDK build origin differs")
+        if supply is not None:
+            if build["input_lock"]["sha256"] != origin["inputs"]:
+                raise ValueError("SDK input lock differs from plan")
+            if root == left_root:
+                produced = {name.removeprefix("sdk/artifacts/"): (item["sha256"], item["size_bytes"])
+                            for name, item in supply.items() if name.startswith("sdk/artifacts/")}
+                if produced != {item["file"]: (item["sha256"], item["size_bytes"]) for item in build["distribution"]}:
+                    raise ValueError("SDK supply differs from distribution")
+        files = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+        if files != {item["file"] for item in build["distribution"]}:
+            raise ValueError("Unexpected SDK distribution inventory")
+        sdk.check_package(build, root)
+        builds.append((build, hashlib.sha256(raw).hexdigest()))
+    (left, first_digest), (right, second_digest) = builds
+    if (left_root.samefile(right_root) or left["report_id"] == right["report_id"]
+            or left["build_directory"] == right["build_directory"]):
+        raise ValueError("Two independent SDK builds required")
+    if (left["sdk_recipe"] != right["sdk_recipe"] or left["input_lock"]["sha256"] != right["input_lock"]["sha256"]
+            or left["package"] != right["package"]):
+        raise ValueError("SDK recipe, input lock or archive bytes differ")
+    return dict(status="pass", commit=left["sdk_recipe"]["git_commit"], builds=[first_digest, second_digest],
+                members=len(left["package"]["members"]), sha256=left["package"]["sha256"])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sdk", action="store_true", help="Compare independent SDK builds and sealed packages")
     parser.add_argument("--left-manifest", type=Path, required=True)
     parser.add_argument("--right-manifest", type=Path, required=True)
     parser.add_argument("--left-root", type=Path, required=True)
     parser.add_argument("--right-root", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
-    result = build_report(args.left_manifest, args.right_manifest, args.left_root, args.right_root)
+    compare = compare_sdk if args.sdk else build_report
+    from build_ape import BuildError
+    try:
+        result = compare(args.left_manifest, args.right_manifest, args.left_root, args.right_root)
+    except (BuildError, OSError, KeyError, TypeError, ValueError, zipfile.BadZipFile) as exc:
+        result = dict(status="fail", reason=str(exc))
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if args.sdk or "reason" in result:
+        print(json.dumps(result))
+        return int(result["status"] != "pass")
     print(json.dumps({"status": result["status"], "differing_common_files": result["differing_common_files"],
                       "blocking_files": len(result["blocking_files"]), "unknown_files": len(result["unknown_files"])}))
     return 0 if result["status"] == "pass" else 1

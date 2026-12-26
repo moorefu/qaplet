@@ -685,7 +685,7 @@ class M3WorkflowContract(unittest.TestCase):
         self.assertEqual(replay['runs-on'], gaps['runs-on'])
 
         def qemu_install(job):
-            commands = [step['run'] for step in job['steps'] if 'install qemu-system-arm' in step.get('run', '')]
+            commands = [step['run'] for step in job['steps'] if 'guest_inputs.py ensure-qemu' in step.get('run', '')]
             self.assertEqual(len(commands), 1)
             return commands[0]
 
@@ -745,7 +745,12 @@ class M3WorkflowContract(unittest.TestCase):
             self.assertEqual(job['steps'][0], {'uses': 'actions/checkout@v7', 'with': checkout})
             self.assertEqual(job['steps'][1], {'uses': 'actions/setup-python@v7', 'with': {'python-version': '3.13'}})
             for step in job['steps']:
-                self.assertNotIn('continue-on-error', step)
+                if step.get('uses') == 'actions/cache/restore@v4':
+                    self.assertNotIn('run', step)
+                    self.assertTrue(step['continue-on-error'])
+                    self.assertTrue(step['id'].startswith('raw-'))
+                else:
+                    self.assertNotIn('continue-on-error', step)
                 if step.get('uses', '').startswith('actions/upload-artifact@'):
                     self.assertEqual(step['with']['if-no-files-found'], 'error')
 

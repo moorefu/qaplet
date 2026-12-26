@@ -27,6 +27,8 @@
             "python-version": "3.13"
           }
         },
+        {"id": "archives", "name": "Select original archives by locked digest", "run": "python scripts/verification_public_c.py --supply out/inputs keys >> \"$GITHUB_OUTPUT\""},
+        {"uses": "actions/cache/restore@v4", "continue-on-error": true, "id": "raw-cosmocc", "with": {"path": ".cache/downloads/cosmocc.zip", "key": "${{ steps.archives.outputs.cosmocc }}"}},
         {
           "name": "SCM public command contracts",
           "run": "python -m unittest discover -s tests/contracts -p test_svc_scm.py -v"

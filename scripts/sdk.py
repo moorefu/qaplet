@@ -698,10 +698,13 @@ def package_consume(args, report, directory):
         raise BuildError("Successful SDK producer required")
     supplied = args.artifact.resolve().parent
     check_package(producer, supplied)
-    output = args.output_dir.resolve()
-    if output.exists() and any(output.iterdir()):
-        raise BuildError("External consumer output directory must be new or empty")
-    output.mkdir(parents=True, exist_ok=True)
+    if args.from_build:
+        output = args.from_build.resolve().parent / "artifacts"
+    else:
+        output = args.output_dir.resolve()
+        if output.exists() and any(output.iterdir()):
+            raise BuildError("External consumer output directory must be new or empty")
+        output.mkdir(parents=True, exist_ok=True)
     # This is a one-use real application fixture, not a reusable input/cache.
     external = Path(tempfile.mkdtemp(prefix="qaplet-sdk-consumer-"))
     if external.is_relative_to(ROOT) or external.is_relative_to(Path(workspace(ROOT)["main_checkout"])):
@@ -729,11 +732,31 @@ def package_consume(args, report, directory):
             raise BuildError("External compiler input differs from exact SDK ZIP member: " + member["file"])
         retained.append({"package_member": {key: member[key] for key in ("file", "sha256", "size_bytes")},
                          "original": before, "retained": saved})
+    report.update(sdk=producer["sdk"], sdk_recipe=producer["sdk_recipe"], producer_report=identity(args.build_report),
+                  package=producer["package"])
+    if args.from_build:
+        import sdk_cli
+        try:
+            report["consumer_report"] = identity(args.from_build)
+            compiled = read_json(args.from_build)
+            report["artifacts"] = sdk_cli.checked_build(producer, compiled, report, output)
+            report["controlled_posix_relay"] = compiled["controlled_posix_relay"]
+            measured_host(args, report, directory)
+            sdk_cli.run_supplied(args, report, directory, output, select_loader(args, report),
+                                 supplied / "qaplet.com", external / "sdk/modules")
+            check_package(producer, external, check_archive=False)
+            if (report["consumer_report"] != identity(args.from_build)
+                    or report["artifacts"] != sdk_cli.checked_build(producer, compiled, report, output)):
+                raise BuildError("Supplied CLI build changed during execution")
+            report.update(status="pass" if report["cases"] and all(c["status"] == "pass" for c in report["cases"]) else "fail",
+                          reason="Supplied CLI and external SDK consumers executed on native Linux")
+        finally:
+            shutil.rmtree(external)
+            report["external_consumer"]["directory_removed"] = not external.exists()
+        return
     original = verify_inputs(args, report, directory)
     tree = native_toolchain(args, report, directory, original)
     helpers = prepare_portable_helpers(args, report, directory, tree)
-    report.update(sdk=producer["sdk"], sdk_recipe=producer["sdk_recipe"], producer_report=identity(args.build_report),
-                  package=producer["package"])
     if args.operation == 'node-example-consume':
         from sdk_node_example import run_cases, selected_inputs
         try:
@@ -771,13 +794,21 @@ def package_consume(args, report, directory):
         module = importlib.import_module(consumer[0])
         module.compile_consumers(args,report,directory,tree,helpers,external / "sdk",external / args.operation,output)
         measured_host(args,report,directory)
-        loader=select_loader(args,report)
-        fixture_arguments = {"cli": supplied / "qaplet.com", "modules": external / "sdk/modules", "formats": external / "sdk/node-format", "checkpoints": external / "sdk/node-checkpoints", "packages": external / "sdk/node-package", "timers": external / "sdk/node-timers"}
-        module.run_supplied(args,report,directory,output,loader,*(fixture_arguments[key] for key in consumer[1]))
+        if not args.build_only:
+            loader=select_loader(args,report)
+            fixture_arguments = {"cli": supplied / "qaplet.com", "modules": external / "sdk/modules", "formats": external / "sdk/node-format", "checkpoints": external / "sdk/node-checkpoints", "packages": external / "sdk/node-package", "timers": external / "sdk/node-timers"}
+            module.run_supplied(args,report,directory,output,loader,*(fixture_arguments[key] for key in consumer[1]))
         check_package(producer,external,check_archive=False)
         verify_inputs(args,report,directory,stage="after")
         recheck(report["native_toolchain"],original,component("cosmocc",purpose=consumption_purpose("build",args.controlled_probe)))
-        report.update(status="pass" if all(case["status"]=="pass" for case in report["cases"]) else "fail",reason="Outside-source sealed SDK public " + args.operation + " consumers and real native/fault fixtures")
+        if args.build_only:
+            check_sdk_execution(producer, report, True)
+            module.checked_artifacts(report, output)
+            shutil.rmtree(external)
+            report["external_consumer"]["directory_removed"] = not external.exists()
+            report.update(status="pass", reason="Compiled and audited the external public CLI fixtures on Ubuntu")
+        else:
+            report.update(status="pass" if all(case["status"]=="pass" for case in report["cases"]) else "fail",reason="Outside-source sealed SDK public " + args.operation + " consumers and real native/fault fixtures")
         return
     if args.operation == "fault-consume":
         compile_m2_faults(args, report, directory, tree, helpers, external / "sdk", external / "build", output)
@@ -1209,12 +1240,23 @@ IO_FAULT_CASES = (
 )
 
 
+def process_fault_wraps(sdk=None):
+    symbols = ("calloc", "pthread_create", "fork", "sys_waitid", "kill", "read", "clock_gettime",
+               "mkntcmdline", "TerminateProcess", "CloseHandle", "GetExitCodeProcess", "send")
+    # Only the previously frozen public fixture predates the wait observation.
+    previous = {"sha256": "a6af4f81941674cabe5170a652136acb624d15ed1739fc8d5702db875de70c78", "size_bytes": 25614}
+    sources = [row for row in (sdk or {}).get("components", ()) if row["file"] == "sdk/process-faults.c"]
+    if len(sources) == 1 and same_content(sources[0], previous):
+        return symbols
+    return (*symbols, "WaitForSingleObject")
+
+
 def compile_process_consumer(args, report, directory, tree, helpers, sdk, work, output, faults=False, io_faults=False, js_faults=False):
     """Public package-only Process application; wrapped OS fixture is separate."""
     (work / "tmp").mkdir(parents=True)
     name = "qaplet-js-process-faults" if js_faults else "qaplet-io-faults" if io_faults else "qaplet-process-faults" if faults else "qaplet-process-host"
     source = sdk / ("io-faults.c" if io_faults else "process-faults.c" if faults else "host-process.c")
-    symbols = ("pthread_create", "sys_waitid") if js_faults else ("read", "ReadFile", "write", "WriteFile", "close", "CloseHandle", "GetExitCodeProcess", "calloc", "pthread_create", "send", "WaitForSingleObject") if io_faults else ("calloc", "pthread_create", "fork", "sys_waitid", "kill", "read", "clock_gettime", "mkntcmdline", "TerminateProcess", "CloseHandle", "GetExitCodeProcess", "send") if faults else ()
+    symbols = ("pthread_create", "sys_waitid") if js_faults else ("read", "ReadFile", "write", "WriteFile", "close", "CloseHandle", "GetExitCodeProcess", "calloc", "pthread_create", "send", "WaitForSingleObject") if io_faults else process_fault_wraps(report.get("sdk")) if faults else ()
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / (name + ".build-commands.log")))
     report["js_process_controlled_system_fixture" if js_faults else "io_controlled_system_fixture" if io_faults else "process_controlled_system_fixture" if faults else "external_process_consumer"] = {
@@ -1724,6 +1766,9 @@ def main():
     parser.add_argument("--output-dir", type=Path, default=ROOT / "out/sdk/artifacts")
     parser.add_argument("--report", type=Path, default=ROOT / "out/sdk/report.json")
     parser.add_argument("--build-report", type=Path)
+    cli = parser.add_mutually_exclusive_group()
+    cli.add_argument("--build-only", action="store_true", help="Compile cli-consume fixtures for separate native runs")
+    cli.add_argument("--from-build", type=Path, help="Run cli-consume using the audited build report and sibling artifacts/")
     parser.add_argument("--artifact", type=Path)
     parser.add_argument("--cli-artifact", type=Path, help="Supplied qaplet.com beside Host (default: sibling qaplet.com)")
     parser.add_argument("--loader-dir", type=Path)
@@ -1738,6 +1783,8 @@ def main():
     parser.add_argument("--controlled-probe", action="store_true",
                         help="explicit candidate producer/consumer; ordinary SDK use requires pinned inputs")
     args = parser.parse_args()
+    if (args.from_build or args.build_only) and (args.operation != "cli-consume" or not args.artifact or not args.build_report):
+        parser.error("Split CLI execution requires cli-consume, --artifact and --build-report")
     if (args.validation_profile or args.plan_id) and args.operation not in ("run", "package-consume", "matrix"):
         parser.error("SDK validation profiles apply to run, package-consume and matrix only")
     if not 1 <= args.timeout <= 300 or not 1 <= args.compile_timeout <= 900:
@@ -1745,15 +1792,16 @@ def main():
     directory = args.report.resolve().parent / "evidence" / str(uuid.uuid4())
     if args.operation != "build":
         try:
-            guard_evidence_outputs([args.report, directory, *([args.output_dir] if CONSUMERS.get(args.operation, (None, (), False))[2] else [])],
-                [args.build_report, args.loader_manifest, args.target_plan, *args.input_report],
-                [*([args.artifact.resolve().parent] if args.artifact else []),
+            guard_evidence_outputs([args.report, directory, *([args.output_dir] if not args.from_build and CONSUMERS.get(args.operation, (None, (), False))[2] else [])],
+                [args.build_report, args.from_build, args.loader_manifest, args.target_plan, *args.input_report],
+                [*([args.from_build.resolve().parent / "artifacts"] if args.from_build else []),
+                 *([args.artifact.resolve().parent] if args.artifact else []),
                  *([args.loader_dir] if args.loader_dir else []), *args.input_dir],
                 [args.artifact, args.cli_artifact])
         except ValueError as error:
             parser.error(str(error))
     directory.mkdir(parents=True)
-    report = {"schema_version": 1, "report_kind": "qaplet-sdk", "scope": args.operation, "report_id": directory.name,
+    report = {"schema_version": 1, "report_kind": "qaplet-sdk", "scope": "cli-build" if args.build_only else args.operation, "report_id": directory.name,
               "status": "not_run", "reason": "", "started_at": now(), "host": host_facts(), "ci": ci_facts(),
               "commands": [], "cases": [], "artifacts": [], "input_reports": {}, "source": None, "toolchain": None,
               "build": None, "native_toolchain": None, "evidence_directory": str(directory),

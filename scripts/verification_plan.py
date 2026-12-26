@@ -108,7 +108,8 @@ def _selected_contracts(paths: list[str], level: str, *, narrow=False) -> tuple[
         if level != "smoke":
             ids.append("sdk.cli_consumer")
         ids.extend(c.id for c in contracts.values() if {"public_c", "sdk_client"}.intersection(c.capabilities)
-                   and (level != "smoke" or ("linux-x64" in c.targets and not {"oracle", "npm"}.intersection(c.inputs))))
+                   and (level != "smoke" or (c.applicability("linux-x64") == "canonical"
+                                             and not {"oracle", "npm"}.intersection(c.inputs))))
         ids.extend(policies["release_required_contracts"])
     if level in {"qualification", "release"}:
         ids = [contract_id for contract_id in contracts if contract_id not in {"evidence.aggregation", "qualification.soak"}
@@ -119,6 +120,48 @@ def _selected_contracts(paths: list[str], level: str, *, narrow=False) -> tuple[
             raise ValueError("planner selected unknown contract: " + contract_id)
         selected.append(ContractSelection(contract_id, not contract_id.startswith("application."), "selected by semantic scope"))
     return tuple(selected)
+
+
+def needs_sdk_comparison(change, level):
+    # Product sources are packaged too. Select build machinery changes separately.
+    return level == "release" or bool(set(change.get("changed_paths", ())) & {
+        "scripts/sdk.py", "scripts/sdk_link.py", "scripts/m2_process_pe.py", "scripts/build_ape.py", "scripts/ape_helpers.py",
+        "scripts/native_toolchain.py", "scripts/nightly_toolchain.py", "scripts/quickjs_source.py",
+        "scripts/input_lock.py", "scripts/fetch_locked_toolchain.py", "toolchains/qaplet.lock.json",
+    })
+
+
+def integration_environments(change, targets, chosen, risks):
+    """Supplement the native contracts without changing Qualification or the smoke budget."""
+    catalog = load_contracts()
+    capabilities = {cap for key in chosen for cap in catalog[key].capabilities}
+    paths = change.get("changed_paths", ())
+    manual = change.get("event") == "workflow_dispatch"
+    requested = change.get("environment_checks") if manual else None
+    if requested not in (None, "auto", "page-size", "windows-offline", "both"):
+        raise ValueError("Unknown integration environment")
+    common = ("toolchains/cosmocc", "toolchains/qaplet.lock", "toolchains/startup-loaders",
+              "scripts/build_ape", "scripts/ape_helpers", "scripts/startup", "scripts/qjb",
+              "scripts/fetch_locked_toolchain", "src/ape", "src/startup", "src/zip", "src/qjb",
+              "src/runtime.", "src/runtime_internal", "src/resource", "src/loader", "patches/cosmo",
+              "third_party/ape-helpers", "include/qaplet", "GNUmakefile", "Makefile")
+    shared = not manual and ("unknown impact" in risks or any(p.startswith(common) or p.endswith(".ld") for p in paths))
+    pages = shared or requested in ("page-size", "both") or any(p.startswith((
+        "guests/", "scripts/arm64_guest", "scripts/guest_inputs", "scripts/qualification_guest",
+        "scripts/verification_qualification", "scripts/pages64k", "scripts/sdk_guest", "scripts/m3_guest",
+        "scripts/quickjs_source", "scripts/native_toolchain", "tests/native/pages64", "tests/native/m2_",
+        "scripts/evidence_m3_actual64k", "patches/quickjs", "third_party/quickjs",
+        "src/process", "src/thread", "src/pipe", "src/alloc", "src/memory", "src/io.",
+        "src/loop.", "src/work.", "src/execution.", "src/values.", "src/ownership", "src/node_resources"))
+        for p in paths)
+    offline = shared or requested in ("windows-offline", "both") or any(p.startswith((
+        "scripts/m44/windows", "scripts/ci_network", "scripts/release_trial", "scripts/verification_qualification",
+        "src/windows", "src/network", "src/crypto_provider", "src/tls_provider", "src/app_host",
+        "examples/connected-local", "examples/local-service", "examples/offline")) for p in paths)
+    if pages and "linux-arm64" in targets and {"startup", "abi", "stdio", "process"} <= capabilities:
+        yield "page_variant"
+    if offline and "win-x64" in targets and "startup" in capabilities and "network.loopback" in chosen:
+        yield "windows_trial"
 
 
 def qualification_reasons(change):
@@ -236,9 +279,13 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
     if any(item.id == "network.loopback" for item in contracts):
         artifacts.append("network_profile")
     if level in {"qualification", "release"} and execution_mode != "endurance" and event != "schedule":
-        artifacts += ["guest_payload", "offline_rebuild", "windows_trial", "evidence_bundle"]
+        artifacts += ["page_variant", "offline_rebuild", "windows_trial", "evidence_bundle"]
+    if level == "targeted" and intent == "integration":
+        artifacts.extend(integration_environments(legacy, targets, chosen, risks))
     if intent in {"release_candidate", "publish"}:
         artifacts += ["release_candidate"]
+    if needs_sdk_comparison(legacy, level):
+        artifacts.append("sdk_comparison")
     pending = []
     if evidence_policy == "integration_gate" or event == "schedule" or (event == "push" and risks):
         pending.append("qualification_gate")
@@ -255,56 +302,82 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
             "workloads": [workload], "artifacts": artifacts, "pending_requirements": pending,
             "execution_status": "planned", "release_ready": False, "gate_scope": gate_scope,
             "qualification_reasons": risks}
+    if "page_variant" in artifacts:
+        requested = str(legacy.get("page_size", "65536"))
+        if requested not in {"4096", "65536"}:
+            raise ValueError("Unknown page variant")
+        body["page_size"] = int(requested)
     plan_id = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     result = VerificationPlan(SCHEMA_VERSION, plan_id, source, scopes, intent, level, execution_mode,
                               contracts, targets, (workload,), tuple(artifacts), tuple(pending), "planned", False,
                               {"legacy_tier": tier, "evidence_policy": evidence_policy}).to_dict()
     result["gate_scope"] = gate_scope
     result["qualification_reasons"] = risks
+    if "page_size" in body:
+        result["page_size"] = body["page_size"]
     return result
 
 
 def selected_target(plan, contract, target):
     if contract.applicability(target) == "qualification":
-        return "guest_payload" in plan["artifacts"]
+        return "evidence_bundle" in plan["artifacts"]
     return contract.applicability(target) is not None
 
 
 def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
     targets = load_targets()
     contracts = load_contracts()
-    rows = []
-    for target_id in plan.get("targets", []):
-        if target_id not in targets:
-            raise ValueError("unknown target in plan: " + target_id)
-        applicable = []
-        for selection in plan.get("contracts", []):
-            contract = contracts.get(selection["id"] if isinstance(selection, Mapping) else selection.id)
-            if contract and selected_target(plan, contract, target_id):
-                applicable.append(contract.id)
-        rows.append({"target": target_id, "runner": RUNNERS[target_id], "contracts": applicable,
-                     "workloads": list(plan.get("workloads", []))})
-    return {"schema_version": SCHEMA_VERSION, "plan_id": plan.get("plan_id"), "include": rows}
-
-
-def partition(plan):
-    """Reserve the hosted contracts once. The rest of the matrix owns all other pairs."""
-    rows = matrix(plan)["include"]
-    hosted_ids = (["runtime.startup", "sdk.public_abi"] if "host_probes" not in plan["artifacts"]
-                  else load_policies()["hosted_contracts"])
-    if any(item["id"] == "sdk.cli_consumer" for item in plan["contracts"]):
-        hosted_ids = [*hosted_ids, "sdk.cli_consumer"]
-    hosted = [item for item in plan["contracts"] if item["id"] in hosted_ids]
-    if plan["change_scope"] == ["docs"] and plan["verification_level"] == "smoke":
-        return [], None
-    canonical, = [row for row in rows if row["target"] == "linux-x64"]
-    if len(hosted) != len(hosted_ids) or not set(hosted_ids) <= set(canonical["contracts"]):
-        raise ValueError("incomplete hosted contract selection")
-    canonical["contracts"] = [cid for cid in canonical["contracts"] if cid not in hosted_ids]
-    if "guest_payload" in plan["artifacts"]:
-        arm, = [row for row in rows if row["target"] == "linux-arm64"]
-        arm["contracts"].remove("runtime.startup")  # Independent native page measurement.
-    return [row for row in rows if row["contracts"]], dict(plan, contracts=hosted, targets=["linux-x64"], partition="linux-core")
+    from verification_public_c import canonical_paths, host_tools
+    rows, variants = [], []
+    artifacts = plan.get("artifacts", [])
+    full = "evidence_bundle" in artifacts
+    selected = [item["id"] if isinstance(item, Mapping) else item.id for item in plan["contracts"]]
+    target_ids = plan["targets"]
+    if len(set(target_ids)) != len(target_ids) or len(set(selected)) != len(selected):
+        raise ValueError("duplicate target or contract")
+    docs = plan.get("change_scope") == ["docs"] and plan.get("verification_level") == "smoke"
+    tools = host_tools(plan) if not docs else {}
+    for target in (() if docs else target_ids):
+        if target not in targets:
+            raise ValueError("unknown target in plan: " + target)
+        applicable = [cid for cid in selected if cid in contracts and selected_target(plan, contracts[cid], target)]
+        required = ["verification-plan"]
+        if full:
+            required += ["m3-ubuntu-supply", "m3-ubuntu-sdk"]
+            if target in ("win-x64", "linux-x64"):
+                required += ["m3-ubuntu-c-supply", "offline-trial"]
+        else:
+            required.append("portable-supply")
+            if target == "linux-x64" and canonical_paths(plan):
+                required.append("canonical-clients")
+        if target in tools:
+            required.append("tools-" + target)
+        if target == "linux-x64":
+            core = (load_policies()["hosted_contracts"] if "host_probes" in artifacts else
+                    ["runtime.startup", "sdk.public_abi"])
+            if not set(core) <= set(applicable):
+                raise ValueError("incomplete hosted contract selection")
+            if "compiler_cache" in artifacts:
+                required.append("compiler-cache")
+        applicable.sort(key=lambda cid: cid != "runtime.startup")
+        rows.append(dict(consumer_id=target, target=target, runner=RUNNERS[target], execution_mode="native",
+                         contracts=applicable, workloads=plan["workloads"], required_artifacts=required))
+    if "page_variant" in artifacts:
+        size = plan["page_size"]
+        if type(size) is not int or size not in (4096, 65536) or not any(
+                row["target"] == "linux-arm64" and "runtime.startup" in row["contracts"] for row in rows):
+            raise ValueError("A page variant requires a supported size and native ARM64 startup")
+        variants.append(dict(consumer_id=f"linux-arm64-{size // 1024}k", target="linux-arm64", runner="ubuntu-22.04",
+                             execution_mode="emulated-system", page_size=size, workloads=plan["workloads"],
+                             contracts=["qualification.page_coverage" if full else "pagesize.compatibility"],
+                             required_artifacts=["verification-plan", "page-supply"]))
+    if "windows_trial" in artifacts:
+        if not any(row["target"] == "win-x64" for row in rows):
+            raise ValueError("Windows trial requires native Windows")
+        variants.append(dict(consumer_id="windows-x64-offline", target="win-x64", runner=RUNNERS["win-x64"],
+                             execution_mode="network-isolated", contracts=["qualification.windows_trial"],
+                             workloads=plan["workloads"], required_artifacts=["verification-plan", "windows-offline-payload"]))
+    return dict(schema_version=SCHEMA_VERSION, plan_id=plan.get("plan_id"), include=rows, variants=variants)
 
 
 def _legacy_args(args: argparse.Namespace) -> argparse.Namespace:
@@ -323,7 +396,7 @@ def feedback_owner(legacy, plan):
             return False
         other = build_semantic_plan(candidate)
         pairs = {(row["target"], cid) for row in matrix(other)["include"] for cid in row["contracts"]}
-        return (plan["workloads"] == other["workloads"] or "guest_payload" in other["artifacts"]) and selected <= pairs
+        return (plan["workloads"] == other["workloads"] or "evidence_bundle" in other["artifacts"]) and selected <= pairs
 
     return push_feedback_owner(legacy, workflow="ci.yml", covers=covers,
                                retry_empty=bool(plan["artifacts"]))
@@ -347,7 +420,10 @@ def main() -> int:
             from ci_tiers import plan as event_plan
             legacy = event_plan(_legacy_args(args))
             if args.event_name == "workflow_dispatch":
-                legacy["delivery_intent"] = json.loads(args.event_json.read_text())["inputs"].get("delivery_intent")
+                inputs = json.loads(args.event_json.read_text())["inputs"]
+                legacy["delivery_intent"] = inputs.get("delivery_intent")
+                legacy["environment_checks"] = inputs.get("environment_checks")
+                legacy["page_size"] = inputs.get("page_size", "65536")
             elif args.event_name == "push":
                 payload = json.loads(args.event_json.read_bytes())
                 message = (payload.get("head_commit") or {}).get("message", "")
@@ -376,13 +452,10 @@ def main() -> int:
                 plan = json.load(stream)
                 result = matrix(plan)
             if args.github_output:
-                rows, hosted = partition(plan)
-                if hosted:
-                    args.report.with_name("hosted-plan.json").write_text(json.dumps(hosted, indent=2), encoding="utf-8")
-                result["consumers"] = rows
-                result["hosted"] = [item["id"] for item in hosted["contracts"]] if hosted else []
                 with args.github_output.open("a", encoding="utf-8") as stream:
-                    stream.write("matrix=" + json.dumps(rows, separators=(",", ":")) + "\n")
+                    for key, rows in (("matrix", result["include"]), ("variants", result["variants"])):
+                        stream.write(key + "=" + json.dumps(rows, separators=(",", ":")) + "\n")
+                    stream.write("page_size=" + str(plan.get("page_size", "")) + "\n")
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(json.dumps({"status": "pass", "plan_id": result.get("plan_id")}))

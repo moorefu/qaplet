@@ -4,19 +4,36 @@
 
 `profile=embed-sdk` 的三份原件为默认 CLI、SDK ZIP 和 ARM64 ELF loader。README 的 Installer 预览使用另一个内嵌应用宿主的 CLI，仍需 `portable-preview.yml` 核对其冻结清单。
 
-手动运行 `release.yml` 时选择已包含本版装配器的完整 Qualification，指定受测提交、run ID、成功 attempt 和源码版本，保持 `rehearse` 启用。PR 使用受测合并提交。工作流按 ID 下载同轮证据和 SDK，重算两份 ZIP 的字节数和 SHA-256 后再解包。装配器复核五端收据、应用、Guest 供件和九个执行身份、Windows 试用、离线重建、ABI 和分发成员。
+手动运行 `release.yml` 时选择已包含本版装配器的完整 Qualification，指定受测提交、run ID、成功 attempt 和源码版本，保持 `rehearse` 启用。PR 使用受测合并提交。工作流按 ID 下载同轮证据和 SDK，重算两份 ZIP 的字节数和 SHA-256 后再解包。装配器复核五端收据、应用、实测页大小与对应原件、生产作业上传的 SDK 归档身份、Windows 试用、离线重建、ABI 和分发成员。
 
-成功时归档三份原件、`manifest.json`、CycloneDX SBOM、来源、许可清单、第三方声明和未签名构建记录。在解包目录执行 `sha256sum --strict -c SHA256SUMS` 复核这九份文件。`assembly.json` 单独记录执行结果。独立校验器还对照原供件、公开版本、ABI 和资格身份。libc 按锁定归档归属，完整源码映射仍为 unproven。演练保持 `release_ready=false`、`publish_authorized=false`，不能替代冻结候选 Windows 离线试用、许可审查或发布授权。关闭演练应失败。旧 RC 调度保留至全部独有职责已实测交接。
+成功时保留 30 天的演练件。三份原件、`manifest.json`、`SBOM.json`、`SOURCES.json`、`LICENSES.json`、`THIRD-PARTY-NOTICES.txt`、`provenance.json` 和 `RELEASE-NOTES.md` 共十份文件列入 `SHA256SUMS`。保留工作流日志中独立输出的 `checksums_sha256` 和两个提供方原 ZIP。先用 `sha256sum SHA256SUMS` 与该值比对，再执行 `sha256sum --strict -c SHA256SUMS`。装配器另行核验目录恰有这十一件、没有别名，并对照原供件、公开版本、ABI、来源锁、许可原文和资格身份。运行诊断 `inventory-assembly.json` 留在候选目录外。未通过时只选择诊断上传。
 
+演练保持 `release_ready=false`、`publish_authorized=false` 和 `redistribution_approved=false`。关闭演练应失败。旧 RC 调度保留至全部独有职责已实测交接。
+
+### 发行范围与证据
+
+同版本可能有不同的 CLI。每项以冻结清单中的供应提交、目标、run、attempt 和原件摘要为准。保留 [Installer 预览承诺](../releases/v0.2.0-alpha.3/RELEASE-NOTES.md) 及 [Windows 冻结验证](ci-workflows.md#pre-release-windows-verification)。下表中的五端为 Linux x64、Linux ARM64、Windows x64、Darwin x64 与 Darwin ARM64。双端为 Linux 和 Windows x64。
+
+| 范围 | 交付与承诺 | 资格与发行专项 | 来源、许可和再分发 |
+| --- | --- | --- | --- |
+| runtime | 默认 `qaplet.com` 和 ARM64 loader，离线脚本运行 | 五端 Core、原生启动、实测页覆盖、连续负载和断网重建。再核对原件、版本、脱离源码启动与回退 | MIT、QuickJS 和补丁、Node 衍生模块、APE、Cosmopolitan。保留原文与逐件摘要 |
+| embed-sdk | 上述原件及 `qaplet-sdk.zip`，ABI 1，默认关闭 Installer | 同一五端资格与独立回读。发行前检查两次独立 Ubuntu 构建、双架构库与符号、包外消费者及 ZIP 全成员 | 沿用 runtime 声明，保留 SDK 内声明、构建辅助工具 HACL 与静态链接归属 |
+| installer | 启用 Installer 的内嵌匹配 Host CLI、四对示例和离线输入 | 双端试用冻结包，核对模板和 CLI 身份、应用启动、真实归档事务及阻断外联。三个冻结试用文件只覆盖 Commander 路径 | 基础声明加 [libarchive、liblzma、zlib 和 Unicode](../third-party/installer/README.md)。Salt 外供，不随包交付 |
+| application | 按声明交付外置 QJB 或独立 APE、配套资源与输入 | 预览双端。复核 Commander 输出、Clack 交互、资源和退出码。服务管理仅按交付声明验证相应平台。资格中的应用观察不能代替冻结包试用 | 逐应用核对源码、锁定 npm 闭包与上游许可；内嵌 Host 继承相应配置的声明 |
+| bundle | 整套套件 ZIP、示例、离线输入和随件文档 | 所含范围的目标及门禁并集。验证归档成员、偏移、安装布局、离线重建示例、启动与整包回退 | 汇总各范围 SBOM、来源、许可和再分发审查，核对嵌套清单和外层摘要 |
+
+Installer 预览的 Onedir 样例分别使用 [固定的原归档](../../examples/onedir-bootstrap/salt.mjs)，安装 3006.23，升级到 3008.6，检查布局与版本，回滚后再次切换，并检查中断恢复。它不启动 Salt 或安装系统服务。Install Bootstrap 示例仅复制资源。默认 SDK 演练不能替代这两条路径。
+
+[基础许可参考](../releases/v0.1.0-alpha.1/THIRD-PARTY-NOTICES.md) 取自受测提交，作为补充文本保存。每次发行仍须比对本次两架构链接映射和源码归属。Cosmocc 归档摘要可核对，预编译 libc 与 zlib 的确切源码对应仍缺证，历史 Unicode 授权依据需另行复核。来源记录未签名。缺少对应证据时保持发行阻塞。
 
 ## 开发准入
 
-[ADR 0015](../adr/0015-ci-verification-scope.md) 的开发入口为 [ci.yml](../../.github/workflows/ci.yml)。内部 job 保留 `core-evidence-gate`，仅 PR 对外使用精确名称 `build`。main 保护将唯一必需检查绑定到 GitHub Actions 的 `build`。推送观察与手动验证不能代替 PR 准入。
+[ADR 0015](../adr/0015-ci-verification-scope.md) 的开发入口为 [ci.yml](../../.github/workflows/ci.yml)。最终 job 为 `build`，仅 PR 对外使用精确名称 `build`。main 保护将唯一必需检查绑定到 GitHub Actions 的 `build`。推送观察与手动验证不能代替 PR 准入。
 
 | 事件 | 执行责任 | 证据边界 |
 | --- | --- | --- |
 | 分支 Push | 文档仅检查工程契约，产品执行反馈。默认分支产品变更执行 Integration | 同头开放 PR 已覆盖变更和负载时仅记录所属运行。观察记录不能授予准入 |
-| PR 打开、同步、重开、转草稿、请求评审 | 包括草稿，按影响运行工程检查和合同，高风险直接执行 Qualification | `build` 重算事件计划、矩阵与 Linux 分工，检查当前 PR 合并树的原件 |
+| PR 打开、同步、重开、转草稿、请求评审 | 包括草稿，按影响运行工程检查和合同，高风险直接执行 Qualification | `build` 重算事件计划、原生与环境矩阵，检查当前 PR 合并树的原件 |
 | Integration | 手动选择或推送提交尾段 `Verification-Intent: integration` | Linux x64、Windows x64、Linux ARM64，与同头 PR 资格分开计时 |
 | 每日定时 | 同三个目标执行标准负载观察 | 完整资格仍待验证 |
 | Qualification | 高风险 PR 或手动选择 | 上述三目标加 Darwin x64 和 ARM64，独立重建、Windows 离线试运行、实测页覆盖和 Guest 原件均必需 |
@@ -24,9 +41,15 @@
 
 ADR 明确要求对判定器、共享资源所有权、未知影响、ABI 和锁变更升级。工程规则还覆盖 planner、目录、公共头、启动、加载器、QuickJS、Cosmopolitan、补丁及新增的产品输入。禁用 Git 重命名检测以同时查看移出和移入端。缺失差异保守升级，缺失提交、父提交或运行身份阻断。
 
-Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行的编译缓存摘要，再按锁复核 QuickJS、工具链和 APE helper 源码，单独准备 Zig，断网重建。缺失或污染的缓存直接拒绝。ARM64 启动报告决定补测页大小，64 KiB 系统模拟另用六份按 GitHub 摘要核验的供件，先执行 mixed-c，核对并准备共享内核缓存。其余八组各自启动独立系统，最多同时运行两组。九份原件由另一个 job 回读。连续负载分别要求单进程 1000 和 100。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
+Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行的编译缓存摘要，再按锁复核 QuickJS、工具链和 APE helper 源码，单独准备 Zig，断网重建。缺失或污染的缓存直接拒绝。[ADR 0020](../adr/0020-arm64-page-variant.md) 将架构验证交给真实 Linux ARM64。Qualification 由五个平台承担原有产品合同，包括适用的 SDK、签名 Node 对照、公共 C 消费者、单进程 1000 次生命周期及 100 次混合负载。核对原生 ARM64 和系统模拟的实测页大小集合，缺少真实平台或无法确定页大小时阻断。旧版完整 Guest 仅供显式深度回归及历史 RC 职责使用。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
 
-复核同一 run 和 attempt 的 `evidence-bundle-*`，核对 `plan.json` 的 head、commit、tree、inputs 和 plan_id，检查 `gate.json`、`lineage.json`、`failure-inventory.json` 与负向回放。资格还需 `core.json`、`guest.json`、SDK 页报告及 Windows 试运行。按提供方 ID、字节数与 SHA-256 重算各 ZIP。
+复核同一 run 和 attempt 的 `evidence-bundle-*`，核对 `plan.json` 的 head、commit、tree、inputs 和 plan_id，检查 `gate.json`、`lineage.json`、`failure-inventory.json` 与负向回放。资格还需 `core.json`、`m0-page-gap-*` 页专项原件及 Windows 试运行。Core 仅在显式指定 `--page-variant-digest` 时采用新配置，按实测结果要求对应的原生深探针或独立回读摘要。按提供方 ID、字节数与 SHA-256 重算各 ZIP。
+
+`consumers` 和 `variant-consumers` 都直接等待 plan 和 producer。前者每个目标只执行一次 startup，Linux x64 同时执行原有公共合同和负向用例。后者只下载计划和该环境的专用输入，分别交付隔离的 `pages/variant.json` 和 `isolated/variant.json`。门禁逐个核对提交、运行、尝试、工作负载、供件和原件摘要。缺件、重复、跳过、取消均阻断必要执行。
+
+Qualification 及选择 `page-size` 或 `both` 的 Integration 默认并行启动 x64 宿主上的 ARM64 64 KiB Guest。原生 ARM64 在首份 startup 回执中记录实际测量。两端必须覆盖 4096 和 65536。若原生变为 64 KiB，默认运行阻断。用 `gh workflow run ci.yml --ref <分支> -f delivery_intent=qualification -f page_size=4096` 完整重跑。Integration 还要明确选择环境。不得拼接不同运行或用手动结果替代 PR。64 KiB Guest在一次系统启动内运行 17 条命令，含 8 个镜像的独立页观测。缺少 4 KiB 时核对原生 64 KiB 深探针和 4 KiB 系统内的启动、I/O、串口、journal 及 initramfs。两种配置均需门禁和发行消费端独立回读原件。64 KiB 系统补测保留 `readback.json`、`delta/` 下的清单、Guest 报告、串口、journal、原始输出和同包 `initramfs.cpio.gz`。
+
+完整 Qualification 的 Linux x64 consumer 另行核验原始 19 字节 Readline 输入、Writable 异步销毁、权限和元数据权限，使用 UID 65534 与锁定 Node 对照。保留 `results/linux-x64/_executions/linux-fixtures.json` 供最终门禁和无发布装配复核。
 
 默认工程检查使用 unittest 发现普通用例。依赖留存原件的 SDK 闭包和 Guest 用例可通过以下入口选择。显式选择时必须提供真实输入，缺件或严格回读跳过时不能通过。
 
@@ -34,7 +57,7 @@ Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行�
 - 单独回放时将 `tests/contracts` 加入 `PYTHONPATH`。用 `python -m unittest evidence_sdk_guest.ActualSDKGuestExport` 核对 `QAPLET_SDK_BUILD`，或用 `evidence_sdk_guest.ActualSDKGuestImport` 核对 `QAPLET_SDK_GUEST_INPUTS`。
 - CLI 使用 [Guest 回放](m2-64k.md) 中的 `QAPLET_M2_GUEST_REPORT` 和 `evidence_cli_guest`。
 
-foundation、m3-acceptance、svc-job、svc-scm 仅支持复用或手动调用。acquire-nightly 和 portable-preview 仅供手动运行。下文供旧入口和历史证据回放，触发关系以上表为准。
+foundation、m3-acceptance、svc-job、svc-scm 仅支持复用或手动调用。portable-preview 仅供手动运行。acquire-nightly 的 nightly 仅供手动运行，main 上命中该工作流 paths 列表的变更还会自动预热固定输入。页专项优先核验 runner 的 QEMU 文件摘要和版本，缺失时复用与独立回读相同的 Jammy DEB，安装同版本的 common 和 data。其余系统依赖仍由签名 APT 索引解析。断网重建前核验 Noble 的 strace 6.8-0ubuntu2，缺少时才安装指定版本。下文供旧入口和历史证据回放，触发关系以上表为准。
 
 ## 历史 CI v3 验证范围与准入
 
@@ -433,7 +456,7 @@ CI Fast 在任何输入获取之前执行同一 CLI 的 `--reuse-only --reuse-ac
 
 独立 `ci_evidence.py reuse --input-report FILE --commit SHA --profile engine --expected-os Linux --expected-arch x86_64 --report out/reuse.json` 仍可作只读复验；生产入口已经调用同一验证函数。远端实际调度尚未运行，本地 loopback/API 合同与实际 Linux/Windows 原件复用分别记录。
 
-`ci_evidence.py efficiency --input-response RUN_JSON --jobs-response JOBS_JSON --tier fast --report out/efficiency.json` 离线观测原始API。m0收尾用`efficiency-actions`只读当前run的元数据并保存原件/快照；报告job和最终conclusion可能未完成时保持可见。runner0/空steps的等待不算产品执行，继承attempt排除新增Runner成本，cache/平台/归因缺信息保留null/Unknown。步骤名分类的build含验证，不能直接从关键路径减去阶段合计。失败分类包含Product、ABI、Toolchain、Runner、Missing Resource、Evidence、Cancelled、Unknown。基准和样本限制见[审计](../reviews/qaplet-development-efficiency-review.md)。
+M0 不再单独调度耗时采集。分析历史运行时，保留同一 run 和 attempt 的 Actions run 与 jobs 原始 JSON，在本地执行 `python scripts/ci_evidence.py efficiency --input-response RUN_JSON --jobs-response JOBS_JSON --tier full --report out/efficiency.json`。按实测档位选择 `--tier`，分页时可重复指定 `--jobs-response`。仍可在 Actions 内按需用 `efficiency-actions` 读取当前 run 的快照，采集时未结束的作业和最终结论会保持未完成状态。未分配 runner 或步骤为空的等待不计入产品执行，之前 attempt 继承的作业不计新增 runner 成本。缓存、平台或归因缺失时保留 null 或 Unknown。按步骤名汇总的构建阶段含验证，不能直接从关键路径减去阶段合计。失败分类和样本限制见[审计](../reviews/qaplet-development-efficiency-review.md)。
 
 ## 封存 SDK 声明与公开能力
 
@@ -448,3 +471,18 @@ SHA-512 integrity 及固定 SHA-256、长度核对原 tarball。仅将该工具�
 `typescript_archive` 原件，与该工作流分别上传的签名、源码与供应材料一同保留。评分重放各次
 命令的独立 capture 和实际 TypeScript 文件列表，并使用既有 CLI 静态/搬迁/注册和公开 SDK
 实例查询结果。两份原生收据属于同一目标及同一工作流执行轮次。缺少选定证据时无法晋级通过。
+
+## 独立环境验收
+
+Integration 的 environment_checks 支持 auto、page-size、windows-offline 和 both。
+自动选择结合原有合同能力、目标和变更风险。常规反馈不新增 Windows runner。
+Qualification 和发行始终需要完整的原生矩阵、Guest、离线重建及 Windows 环境实测。
+不允许用一次 Integration 的结果签发这些资格结论。
+
+独立矩阵行 `windows-x64-offline` 下载同次计划和 windows-offline-payload。
+仅在独立的 GitHub 托管 Windows 上执行防火墙隔离。验读需核实实际镜像、活动规则、
+重命名应用、受限回环、终止及清理原件。未确认进程树退出时保留隔离并报告失败。
+完整 CLI 和 Windows 诊断与网络补充由 Windows consumer 执行。Ubuntu 编译一次共享
+CLI 程序，Linux 与 Windows 分别运行并在最终门禁核对编译报告。组合 Installer 的
+链接与应用烟测仍在资格范围内。安装、升级和回滚由应用验收负责。发布包使用自己的
+候选身份和制品重新验证。

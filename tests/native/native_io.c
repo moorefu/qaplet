@@ -359,6 +359,7 @@ int main(int argc, char **argv) {
   const char *arch = "x86_64";
 #endif
   printf("{\"case_id\":\"facts\",\"status\":\"pass\",\"actual\":{\"probe\":\"native-io\",\"os\":\"%s\",\"arch\":\"%s\",\"page_size\":%ld}}\n", host.sysname, arch, sysconf(_SC_PAGESIZE));
+  if (argc == 2 && !strcmp(argv[1], "--facts")) return 0;
   sockets();
   pipes();
   terminals(false);

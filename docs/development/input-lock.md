@@ -209,9 +209,13 @@ consumer 拒绝 selected。源码和工具链 CLI 的显式 `fetch` 以及 `veri
 matrix/page-gaps 或完整 Core 成绩。普通 `make check` 的输入 gate 拒绝 selected。
 03 已在受控探针通过后晋级，并使用新的 pinned 锁身份重新构建和执行适用回归；候选原报告不重标。
 
-源码 `select --commit <exact>` 仅生成隔离的新 source candidate，不解析 moving master；
-`fetch --mirror <physical-local-git-repository>` 从已缓存 Git 对象离线重新物化，仍对比锁定的
-Commit/Tree、原始内容、ordered patch 与 patched 内容，并保留官方锁身份。新的
+QuickJS 的 `fetch` 在仓内读取 `third_party/quickjs/upstream/` 和 `upstream.commit`，
+冷缓存按锁重建原始 Git 树，在独立工作副本依次应用补丁。冷、热路径都核验原始文件、
+Commit/Tree、VERSION、许可证、补丁清单及内容和补后源码。`verify` 只读检查，
+缓存缺失或损坏时停止。只有依赖更新时的 `select --commit <exact>` 才向官方仓库取回
+指定对象，生成隔离候选，不解析移动 master。`--mirror` 仅供隔离的 `--fixture-lock`
+回归测试使用。更新流程见 [QuickJS 输入说明](../../third_party/quickjs/README.md)。
+
 `engine_compatibility_id` 绑定精确 commit/原始/叠加/patch，进入 build fingerprint；相同 VERSION
 不表示可复用字节码或对象。当前没有持久字节码 reader/cache，对象一律使用新的唯一构建目录。
 

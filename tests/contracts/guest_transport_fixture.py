@@ -12,7 +12,11 @@ if "--version" in sys.argv:
     print("QEMU emulator version 6.2.0")
     sys.exit(0)
 
-archive = gzip.decompress(Path(sys.argv[sys.argv.index("-initrd") + 1]).read_bytes())
+archive = Path(sys.argv[sys.argv.index("-initrd") + 1]).read_bytes()
+# The kernel also accepts a raw newc base followed by the compressed job overlay.
+split = archive.startswith(b"070701")
+if not split:
+    archive = gzip.decompress(archive)
 offset = 0
 files = {}
 while True:
@@ -24,7 +28,11 @@ while True:
         files[name] = archive[offset:offset + size]
     offset = (offset + size + 3) & ~3
     if name == "TRAILER!!!":
-        break
+        if not split:
+            break
+        archive = gzip.decompress(archive[(offset + 511) & ~511:])
+        offset = 0
+        split = False
 token = re.search(rb"QAPLET_[0-9a-f]{32}", files["init"])[0].decode("ascii")
 body = "".join(token + " " + line + "\n" for line in (
     "FACT os Linux", "FACT architecture aarch64", "FACT kernel 6.8.0-147-generic-64k",

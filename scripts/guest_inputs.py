@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -32,6 +33,20 @@ def plan(args, report):
     report.update(config=identity(args.config), source_commit=config["source_commit"], execution_status="not_run")
     if args.github_output:
         with args.github_output.open("a", encoding="utf-8") as output:
+            if args.restored_dir:
+                lock = read_json(arm64_guest.LOCK)
+                output.write("base_key=" + arm64_guest.base_key(65536) + "\n")
+                output.write("profile=" + lock["profiles"]["65536"]["id"] + "\n")
+                names = [*lock["metadata"], *lock["common_packages"], *lock["profiles"]["65536"]["packages"]]
+                present = set()
+                for name in names:
+                    path = args.restored_dir / name
+                    if path.exists() or path.is_symlink():
+                        unaliased(path, regular=True)
+                        arm64_guest.checked(path, lock["metadata"].get(name) or lock["packages"][name])
+                        present.add(name)
+                if present == set(names):
+                    output.write("sparse=manifest.json\n")
             output.write("source_commit=" + config["source_commit"] + "\n")
 
 
@@ -138,10 +153,61 @@ def import_inputs(args, report, directory):
         report["inputs"] = [identity(target / item["name"]) for item in manifest["inputs"]]
 
 
+QEMU_PACKAGE_VERSION = "6.2+dfsg-2ubuntu6.32"
+
+
+def qemu_archive(root, *, fetch):
+    from workflow_support import acquire_archive
+
+    name = f"qemu-system-arm_{QEMU_PACKAGE_VERSION}_amd64.deb"
+    archive = root / ".cache/guest-raw/tools" / name
+    # The signed jammy-updates Packages index locks the archive independently
+    # of the runner distribution, so warming on Ubuntu 24.04 also works.
+    return acquire_archive(archive, dict(url="https://archive.ubuntu.com/ubuntu/pool/main/q/qemu/" + name,
+        size_bytes=10070682, sha256="d8af25c8ca8b99e18dab05cfd0c21ca04f30e1f8c496727057a29c69ff972c7b"), fetch=fetch)
+
+
+def ensure_qemu(version):
+    from core_gate import same
+    from evidence_m3_actual64k import QEMU_ID, QEMU_MEMBER
+
+    def installed():
+        executable = shutil.which("qemu-system-aarch64")
+        if not executable or Path(executable) != Path("/") / QEMU_MEMBER or not same(identity(Path(executable)), QEMU_ID):
+            return False
+        banner = subprocess.check_output([executable, "--version"], text=True, timeout=15)
+        return bool(re.match(r"QEMU emulator version " + re.escape(version) + r"(?:\s|$)", banner))
+
+    if installed():
+        return "preinstalled"
+    archive = qemu_archive(ROOT, fetch=True)
+    cache = ROOT / ".cache/apt"
+    for part in ("cache/archives/partial", "lists/partial"):
+        (cache / part).mkdir(parents=True, exist_ok=True)
+    # APT prefers the indexed URI even with a local .deb argument. Stage the
+    # verified bytes under its epoch-qualified archive name before resolution.
+    archives = cache / "cache/archives"
+    with tempfile.TemporaryDirectory(dir=archives) as tmp:
+        staged = Path(tmp) / f"qemu-system-arm_1%3a{QEMU_PACKAGE_VERSION}_amd64.deb"
+        shutil.copyfile(archive, staged)
+        staged.replace(archives / staged.name)
+    apt = ["sudo", "-n", "apt-get", "-o", "Acquire::Retries=2", "-o", "Acquire::http::Timeout=30",
+           "-o", "Acquire::https::Timeout=30", "-o", f"Dir::Cache={cache / 'cache'}",
+           "-o", f"Dir::State::lists={cache / 'lists'}"]
+    subprocess.run([*apt, "update"], check=True, timeout=240)
+    subprocess.run([*apt, "-y", "--no-install-recommends", "install", str(archive),
+                    f"qemu-system-common=1:{QEMU_PACKAGE_VERSION}", f"qemu-system-data=1:{QEMU_PACKAGE_VERSION}"],
+                   check=True, timeout=240)
+    if not installed():
+        raise BuildError(f"Expected QEMU {version} after Ubuntu package installation")
+    return "installed"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("import", "plan"))
+    parser.add_argument("operation", choices=("import", "plan", "ensure-qemu"))
     parser.add_argument("--source-dir", type=Path)
+    parser.add_argument("--restored-dir", type=Path)
     parser.add_argument("--source-commit")
     parser.add_argument("--config", type=Path, default=ROOT / "guests/ci-inputs.json")
     parser.add_argument("--github-output", type=Path)
@@ -160,6 +226,8 @@ def main():
         lock = read_json(arm64_guest.LOCK)
         names = [*lock["metadata"], *lock["packages"]]
         protected.extend(args.cache / "inputs" / name for name in names)
+        if args.restored_dir:
+            roots.append(args.restored_dir)
         if args.source_dir:
             roots.append(args.source_dir)
             protected.append(args.source_dir / "manifest.json")
@@ -179,12 +247,15 @@ def main():
     try:
         if args.operation == "plan":
             plan(args, report)
+        elif args.operation == "ensure-qemu":
+            report["qemu"] = ensure_qemu(lock["qemu"]["version"])
         else:
             import_inputs(args, report, directory)
-        report.update(status="pass", reason="Locked input supply " + args.operation + " completed; no HTTP or guest execution")
+        reason = "Locked input supply " + args.operation + " completed"
+        report.update(status="pass", reason=reason if args.operation == "ensure-qemu" else reason + "; no HTTP or guest execution")
     except BuildError as error:
         report.update(status=error.status, reason=str(error))
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
         report.update(status="fail", reason=str(error))
     report["finished_at"] = now()
     write_json(args.report, report)

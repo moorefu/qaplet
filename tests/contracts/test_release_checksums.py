@@ -84,6 +84,39 @@ class ReleaseChecksums(unittest.TestCase):
         self.assertEqual(result.stdout, b"" if check or code else self.expected)
         return result.stdout
 
+    def test_rehearsal_rejects_resealed_version_notes_and_extra_files(self):
+        from release_checksums import DOCUMENTS, ORIGINALS, verify_rehearsal
+        from verification_lineage import _digest
+        from verification_model import SCHEMA_VERSION
+        import sdk
+
+        gate = dict(source=dict(commit=COMMIT, run_id="42", attempt="1"), plan_id="plan")
+        package = dict(version=sdk.PACKAGE_VERSION, abi_version=sdk.RUNTIME_METADATA["abi_version"])
+        supplier = self.root / "supplier"
+        original = supplier / "artifacts/sdk/manifest.json"
+        original.parent.mkdir(parents=True)
+        original.write_text(json.dumps(package), encoding="utf-8")
+        folder = self.root / "kit"
+        folder.mkdir()
+        for name in (*DOCUMENTS, *(name for _, name in ORIGINALS), "SHA256SUMS"):
+            (folder / name).write_bytes(b"wrong")
+        record = dict(schema_version=SCHEMA_VERSION, artifact_kind="rehearsal", profile="embed-sdk",
+                      release_ready=False, publish_authorized=False, source=gate["source"], originals=[],
+                      plan_id="plan", supply_sha256="supply", gate_sha256=_digest(gate), sdk_abi=package["abi_version"],
+                      files={name: {} for _, name in ORIGINALS}, documents=dict.fromkeys(DOCUMENTS,
+                      dict(sha256=sha(b"wrong"), size_bytes=5)))
+
+        def rejected(version, reason):
+            body = dict(record, version=version)
+            (folder / "manifest.json").write_text(json.dumps(dict(body, manifest_sha256=_digest(body))), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, reason):
+                verify_rehearsal(folder, supplier, gate, [], "supply")
+
+        rejected("wrong", "Wrong rehearsal identity")
+        rejected(package["version"], "Incorrect release notes")
+        (folder / "assembly.json").touch()
+        rejected(package["version"], "Unexpected candidate inventory")
+
     def test_exact_reproducible_output_and_read_only_verification(self):
         (self.root / "other.zip").write_bytes(b"unselected")
         before = {p.name: p.read_bytes() for p in self.root.iterdir()}

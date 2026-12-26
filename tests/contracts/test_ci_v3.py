@@ -35,13 +35,23 @@ class Policy(unittest.TestCase):
             workflow = json.loads(path.read_bytes())
             self.assertIn("workflow_dispatch", workflow["on"])
             self.assertEqual(set(workflow["on"]) & {"push", "pull_request", "schedule", "pull_request_target"},
-                             {"ci": {"push", "pull_request", "schedule"}, "m0": {"push"}}.get(path.stem, set()), path)
+                             {"ci": {"push", "pull_request", "schedule"}, "m0": {"push"},
+                              "acquire-nightly": {"push"}}.get(path.stem, set()), path)
+            if path.stem == "acquire-nightly":
+                push = workflow["on"]["push"]
+                self.assertEqual(push["branches"], ["main"])
+                self.assertTrue(push["paths"] and all(p.endswith(".lock.json") or p in {
+                    "guests/ci-inputs.json", "scripts/m3_typed_capabilities.py",
+                    "scripts/arm64_guest.py", "scripts/verification_qualification.py",
+                    ".github/workflows/acquire-nightly.yml"} for p in push["paths"]))
+                self.assertEqual(workflow["permissions"], {"contents": "read"})
+                self.assertIn("github.event_name == 'workflow_dispatch'", workflow["jobs"]["download"]["if"])
             if path.stem == "ci":
                 trigger = workflow["on"]["pull_request"]
                 self.assertTrue({"opened", "synchronize", "reopened", "ready_for_review"} <= set(trigger["types"]))
                 self.assertNotIn("paths", trigger)
-                gate = workflow["jobs"]["core-evidence-gate"]
-                self.assertEqual(set(gate["needs"]), set(workflow["jobs"]) - {"core-evidence-gate"})
+                gate = workflow["jobs"]["build"]
+                self.assertEqual(set(gate["needs"]), set(workflow["jobs"]) - {"build"})
                 self.assertIn("github.event_name == 'pull_request' && 'build'", gate["name"])
                 self.assertIn("always()", gate["if"])
                 self.assertTrue(any("verification_evidence.py gate --workflow" in step.get("run", "")
@@ -55,6 +65,19 @@ class Policy(unittest.TestCase):
                 del workflow["jobs"]["svc-scm"]
                 with self.assertRaises(ValueError):
                     tiers.check_tier_transport(workflow)
+
+    def test_manifest_exit_requires_the_requested_profile_after_validation(self):
+        args = ["ci_tiers.py", "manifest", "--collection-report", "collection.json",
+                "--commit", self.args.commit, "--report", str(self.args.event_json)]
+        for digest in (None, "", "ab" * 32):
+            command = args if digest is None else [*args, "--page-variant-digest", digest]
+            expected = "full" if digest is None else "full-page-variant"
+            with patch.object(sys, "argv", command), patch("ci_full.manifest") as create:
+                for profile in ("full", "full-page-variant"):
+                    create.return_value = dict(profile=profile)
+                    self.assertEqual(tiers.main(), int(profile != expected))
+                create.side_effect = ValueError("missing original")
+                self.assertEqual(tiers.main(), 1)
 
     def test_probe_must_run_only_for_its_actual_scope(self):
         for paths, selected in ((["src/cli.c"], []), (["README.md"], []),

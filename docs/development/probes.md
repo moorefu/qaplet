@@ -33,14 +33,20 @@ python scripts/foundation.py validate-report --input-report out/bootstrap.json
 
 ## 固定输入入口（BOOT-02 / BOOT-03）
 
-QuickJS 的权威锁、原始许可和有序补丁清单位于 `third_party/quickjs/`。普通使用先显式填充固定提交缓存，再离线校验：
+统一锁 `toolchains/qaplet.lock.json` 绑定 QuickJS 的来源、版本和摘要。
+`third_party/quickjs/` 保存原始源码、commit 元数据、许可证、文件清单和有序补丁。
+普通使用先从仓内准备工作副本，再离线校验。
 
 ```sh
 make quickjs-fetch OUT=out/inputs/quickjs-fetch
 make quickjs-verify OUT=out/inputs/quickjs-verify
 ```
 
-`quickjs-fetch` 使用已提交的固定 commit，不解析移动 master；`quickjs-bump` 才显式重新解析官方 master 并更新锁。默认源码缓存位于 `.cache/quickjs/`，worktree 可用 `QUICKJS_CACHE` 指定主工作区缓存。构建先校验所选缓存，并在 `.cache/build/` 的独立目录生成中间文件。源码锁验证不是编译或跨宿主验收。
+`quickjs-fetch` 在冷缓存里重建锁定的 Git 树并依次应用补丁。它不连接上游，
+也不修复损坏的已有缓存。默认路径为 `.cache/quickjs/`，worktree 可用
+`QUICKJS_CACHE` 指定主工作区缓存。构建前后只读校验所选缓存，中间文件写入
+`.cache/build/` 的独立目录。生产入口拒绝 `quickjs-bump`。依赖更新请按
+[QuickJS 输入说明](../../third_party/quickjs/README.md) 显式选择确切提交。
 
 Nightly 入口是 `make toolchain-fetch`、`make toolchain-bump`、`make toolchain-verify`。权威锁为 `toolchains/cosmocc.lock.json`，默认缓存为 `.cache/toolchains/cosmocc/`，可用 `TOOLCHAIN_CACHE` 指定主工作区缓存。`verify` 和 `path` 完全离线；缺失缓存或身份不符时失败，不自动下载。当前 DrvFS 缓存直接测其物理卷空间；仅在实际使用 VHD 存储时另提供对应 backing 卷，不假定为 C 盘。
 

@@ -7,17 +7,30 @@ license and recipe files by SHA-256 and Git blob identity. The Git blob for
 loader. Its recipe checks SYSLIB 11 and all four pthread TLS bindings. The
 bundled libc source mapping remains `unproven`.
 
-Explicit acquisition and offline verification:
+The upstream paths in `source.lock.json` are relative to this directory.
+The 27 files include the original `LICENSE`. Keep the tree pristine and the
+reviewed patch separate. The URLs record provenance for dependency updates.
+
+Prepare and verify without network access
 
 ```sh
 python3 scripts/ape_helpers.py fetch --report out/ape-helper-fetch.json
-python3 scripts/ape_helpers.py verify --controlled-probe --report out/ape-helper-verify.json
+python3 scripts/ape_helpers.py verify --report out/ape-helper-verify.json
 ```
 
-The default source root is `.cache/sources/ape-loader/<commit>/`. Worktrees pass
+The existing `fetch` command checks all vendored lengths, SHA-256 digests,
+Git blob IDs and patch inputs before staging a missing tree as a single
+directory rename under `.cache/sources/ape-loader/<commit>/`. It rejects a
+damaged cache without replacing it. Worktrees pass
 `--helper-source-cache` to the main repository cache for each producer. All
 compilation happens on Ubuntu and all objects stay under `.cache/build/`.
 Final artifacts and evidence go under `out/`.
+
+For an upstream update, review a new immutable Cosmopolitan commit and
+its file licenses. Refresh only the listed source paths and the associated
+blob and size records together with the pin, tree, overlay digests and v3
+lock. Recheck the unmodified loader and packer inputs and the patched packer
+hash before rebuilding. Keep the original notices in every distribution.
 
 `scripts/ape_helpers.py` compiles the freestanding ARM64 loader from pristine
 official sources, with both link page settings at 65536. It retains Linux ELF

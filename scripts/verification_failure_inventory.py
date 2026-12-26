@@ -41,13 +41,14 @@ ACTIONS = {
 
 
 def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_root: Path) -> dict[str, Any]:
-    from verification_catalog import load_policies
-    hosted_ids = [*load_policies()["hosted_contracts"], "sdk.cli_consumer"]
     records = []
     for index, failure in enumerate(gate.get("failures", []), start=1):
         contract_id = str(failure.get("contract_id", ""))
         target = str(failure.get("target", ""))
-        raw_path = _contract_file(evidence_root, target, contract_id)
+        pages = contract_id in ("qualification.page_coverage", "pagesize.compatibility")
+        offline = contract_id == "qualification.windows_trial"
+        raw_path = (evidence_root / ("pages" if pages else "isolated") / "variant.json" if pages or offline
+                    else _contract_file(evidence_root, target, contract_id))
         raw = _read(raw_path)
         classification = str(failure.get("classification", ""))
         action = ACTIONS.get(classification, "Inspect the original executor report and repair the failing contract.")
@@ -64,13 +65,19 @@ def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_r
         root_cause = failure.get("reason") or classification
         actual_receipt = str(raw_path) if raw else None
         expected_receipt = str(raw_path)
-        hosted = target == "linux-x64" and contract_id in hosted_ids
-        artifact_input = ("linux-core-" if hosted else f"verification-results-{target}-") + source_commit + ("-" + plan["source"]["attempt"] if "attempt" in plan["source"] else "")
+        attempt = plan["source"].get("attempt", "")
+        prefix = "windows-offline-trial" if offline else f"verification-results-{target}"
+        artifact_input = f"{prefix}-{source_commit}" + ("-" + attempt if attempt else "")
+        if pages:
+            artifact_input = f"m0-page-gap-{plan.get('page_size')}-{attempt}-{source_commit}"
+            execution = raw_path.parent / ("readback.json" if plan.get("page_size") == 65536 else "guest.json")
+        elif offline:
+            execution = raw_path.parent / "offline.json"
         record_id = f"failure-{index:02d}-{target}-{contract_id.replace('.', '-') }"
         records.append({
             "failure_id": record_id,
             "workflow": "ci.yml",
-            "job": "core-evidence-gate",
+            "job": "build",
             "step": "Evaluate semantic evidence gate",
             "command": command,
             "contract_id": contract_id,

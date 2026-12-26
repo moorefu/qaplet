@@ -61,7 +61,7 @@ def load_contracts() -> dict[str, ContractSpec]:
             raise ValueError("duplicate replay driver: " + driver)
         drivers.add(driver)
         script = "scripts/verification_public_c.py"
-        targets = {"linux-x64": "canonical"}
+        targets = item.get("targets", {"linux-x64": "canonical"})
         if name in ("runtime.lifecycle", "runtime.mixed", "compatibility.host_cycles"):
             targets.update(dict.fromkeys(("linux-arm64", "darwin-arm64", "darwin-x64"), "qualification"))
         if "endurance" in item["inputs"] or "cycle_fixture" in item["inputs"]:

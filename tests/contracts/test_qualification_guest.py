@@ -104,7 +104,107 @@ class GuestContracts(unittest.TestCase):
             write_json(Path(options[options.index("--report") + 1]), {
                 "report_kind": "arm64-guest", "report_id": "same" if self.failure == "duplicate" else lane,
                 "manifest": identity(manifest), "status": "pass", "guest": facts,
-                "cases": [{"case_id": lane, "status": "fail" if self.failure == "case" else "pass"}]})
+                "cases": [{"case_id": item["case_id"], "status": "fail" if self.failure == "case" else "pass"}
+                          for item in read_json(manifest)["commands"]]})
+
+    def test_single_boot_page_delta_retains_pipe_regressions_and_short_watchdog(self):
+        commands = guest.delta_commands()
+        self.assertEqual([c["case_id"] for c in commands], [
+            "pages64k.facts", "pages64k.suite", "pages64k.shell-header",
+            "m2-stdio.pipe.backpressure", "qaplet-host.m2-process-js-partial",
+            "m2-cli.signal.SIGINT.output", "m2-cli.signal.SIGINT.help",
+            "m2-cli.signal.SIGTERM.output", "m2-cli.signal.SIGTERM.help",
+            "qaplet-host.facts", "m2-stdio.facts", "m2-process.facts", "m2-tty.facts", "m2-waker.facts",
+            "hello.facts", "quickjs-eval.facts", "native-io.facts"])
+        self.assertEqual(commands[3]["argv"][-1], "--page-backpressure")
+        self.assertTrue(all(c["argv"][0] == "/payload/m2-guest-capture.sh" for c in commands[5:9]))
+        digest = "ab" * 32
+        with patch.object(guest.sys, "platform", "linux"), patch.object(
+                guest.platform, "freedesktop_os_release", return_value={"ID": "ubuntu"}), patch.object(
+                guest.subprocess, "run", side_effect=self.command), patch("foundation.ROOT", self.root), patch.object(
+                guest, "build_delta_manifest", return_value={"commands": commands, "sdk_development_plan_id": digest}):
+            self.assertEqual(guest.execute_delta(self.supply, self.cache, self.output, digest),
+                             (self.output / "manifest.json", self.output / "guest.json"))
+            self.assertEqual(len(self.calls), 1)
+            self.assertEqual(self.calls[0][-4:], ["--command-timeout", "30", "--timeout", "600"])
+            with self.assertRaises(FileExistsError):
+                guest.execute_delta(self.supply, self.cache, self.output, digest)
+            self.failure = "page"
+            with self.assertRaisesRegex(ValueError, "Incomplete ARM64"):
+                guest.execute_delta(self.supply, self.cache, self.output / "bad", digest)
+            self.assertEqual(len(self.calls), 2)
+        with self.assertRaises(ValueError):
+            guest.build_delta_manifest(self.supply, self.cache, "a" * 64)
+
+
+    def test_page_variant_requires_the_event_plan_and_original_portable_manifest(self):
+        from verification_plan import build_semantic_plan
+        from verification_producer import build
+
+        plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="integration",
+                                        commit=SOURCE, run_context={"GITHUB_RUN_ID": "101", "GITHUB_RUN_ATTEMPT": "3"}))
+        plan["artifacts"] = ["portable_supply", "page_variant"]
+        plan["page_size"] = 65536
+        page = self.root / "page"
+        for name in (*guest.page_images(65536), *guest.page_reports(65536).values(),
+                     *("pages64k/evidence/" + "a" * 36 + "/pages64k-native-wrong-environment." + stream + ".log"
+                       for stream in ("stdout", "stderr"))):
+            original(page / name, name)
+        self.assertIn("linux-arm64", plan["targets"])
+        selected = self.stage / "plan.json"
+        write_json(selected, plan)
+        build(plan, page, scan=True)
+        digest = identity(page / "manifest.json")["sha256"]
+
+        def rebuild(argv, **unused):
+            write_json(argv[-1], plan)
+
+        environment = dict(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_EVENT_PATH="event.json", GITHUB_REF="main")
+        with patch.dict(guest.os.environ, environment), patch.object(guest.subprocess, "run", side_effect=rebuild):
+            _, manifest = guest.hosted_delta(page, selected, digest)
+            self.assertEqual(manifest.file_sha, digest)
+            with self.assertRaisesRegex(ValueError, "portable supply manifest"):
+                guest.hosted_delta(page, selected, "ef" * 32)
+            for change in (dict(workloads=[]), dict(source=dict(plan["source"], attempt="4")),
+                           dict(execution_mode="assemble"), dict(artifacts=["guest_payload"])):
+                write_json(selected, dict(plan, **change))
+                with self.assertRaisesRegex(ValueError, "page variant event plan"):
+                    guest.hosted_delta(page, selected, digest)
+
+            write_json(selected, plan)
+            with self.assertRaisesRegex(ValueError, "page variant event plan"):
+                guest.hosted_delta(page, selected, digest, 4096)
+            (page / "sdk/artifacts/qaplet.com").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "input differs"):
+                guest.hosted_delta(page, selected, digest)
+            (page / "sdk/artifacts/qaplet-sdk.zip").write_bytes(b"unexpected")
+            with self.assertRaisesRegex(ValueError, "unexpected files"):
+                guest.hosted_delta(page, selected, digest)
+
+    def test_4k_selection_uses_only_startup_io_and_portable_loader(self):
+        from verification_plan import build_semantic_plan
+        from verification_producer import build
+        from verification_lineage import ProducerManifest
+
+        plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="integration", commit=SOURCE))
+        plan.update(artifacts=["portable_supply", "page_variant"], page_size=4096)
+        names = guest.page_files(4096, None)
+        for name in names - {"manifest.json"}:
+            original(self.supply / name, name)
+        original(self.supply / "npm/extra.tgz", "extra")
+        build(plan, self.supply, scan=True)
+        digest = identity(self.supply / "manifest.json")["sha256"]
+        for size, sha in ((65536, digest), (4096, "ab" * 32)):
+            with self.assertRaises(ValueError):
+                guest.stage_page_supply(self.supply, self.output, plan, size, sha)
+        guest.stage_page_supply(self.supply, self.output, plan, 4096, digest)
+        self.assertEqual(identity(self.output / "manifest.json")["sha256"], digest)
+        manifest = ProducerManifest(self.output / "manifest.json", SOURCE, plan["plan_id"])
+        self.assertEqual(len(names), 12)
+        self.assertFalse(any(name.startswith(("sdk/", "npm/", "oracle/", "pages64k/")) for name in names))
+        (self.output / "loaders/ape-aarch64.elf").unlink()
+        with self.assertRaisesRegex(ValueError, "missing"):
+            guest.verify_page_supply(self.output, 4096, manifest)
 
     def test_offline_guest_commands_and_selections(self):
         actual, cases = self.execute()
@@ -147,7 +247,7 @@ class GuestContracts(unittest.TestCase):
     def test_full_exports_and_concurrent_guests_have_independent_paths_and_timings(self):
         self.pair = Barrier(2)
         timings = {}
-        self.execute(development_profile="full", timings=timings, parallel=True)
+        self.execute(timings=timings, parallel=True)
         exports = {Path(row[-1]).parent.name: row for row in self.calls[1:10]}
         runs = {Path(row[row.index("--report") + 1]).parent.name: row for row in self.calls[10:]}
         self.assertEqual(len(self.calls[10:]), 9)
@@ -155,8 +255,8 @@ class GuestContracts(unittest.TestCase):
         self.assertEqual(len(runs), 9)
         self.assertEqual(set(timings), {"npm", *("export/" + key for key in runs), *("run/" + key for key in runs)})
         for lane, row in exports.items():
-            self.assertEqual("--development-profile" in row, lane in (*guest.ENDURANCE, *guest.PLATFORM))
-            self.assertNotIn("--long-lifecycle", runs[lane])
+            self.assertNotIn("--development-profile", row)
+            self.assertEqual("--long-lifecycle" in runs[lane], lane == "single-lifecycle")
         self.assertFalse(any(value < 0 for value in timings.values()))
 
     def test_failed_parallel_guest_prevents_both_selections(self):

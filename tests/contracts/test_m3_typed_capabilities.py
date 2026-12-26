@@ -5,7 +5,10 @@ from pathlib import Path, PurePosixPath
 import posixpath
 import re
 import sys
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -14,6 +17,27 @@ from m3_native_matrix import TARGETS, catalog
 
 
 class TypedCapabilities(unittest.TestCase):
+    def test_invalid_compiler_never_enters_cache_or_triggers_silent_repair(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cache = root / 'cache'
+            target = cache / typed.ARCHIVE
+
+            def transfer(url, staged, limit, **options):
+                self.assertEqual((url, limit), (typed.SOURCE, typed.PIN['size_bytes']))
+                staged.write_bytes(b'invalid tarball')
+
+            with patch('workflow_support.download_archive', side_effect=transfer) as calls:
+                for phase in ('cold', 'corrupt'):
+                    output = root / phase
+                    if phase == 'corrupt':
+                        target.write_bytes(b'bad cache')
+                    self.assertEqual(typed.acquire(SimpleNamespace(cache=cache, output=output, fetch=True)), 1)
+                    self.assertIn('SHA-256', json.loads((output / 'acquisition.json').read_bytes())['reason'])
+                    self.assertEqual(target.exists(), phase == 'corrupt')
+                self.assertEqual(calls.call_count, 1)
+                self.assertEqual(target.read_bytes(), b'bad cache')
+
     def test_all_native_targets_join_the_independent_workflow_inputs(self):
         route = catalog()['cases'][typed.CASE]
         self.assertEqual(route['applicable'], list(TARGETS))

@@ -28,9 +28,10 @@ class QuickJSSourceContract(unittest.TestCase):
         self.report = self.work / "report.json"
         self.upstream = self.work / "upstream"
 
-    def run_cli(self, operation, *options, env=None, cache=None):
+    def run_cli(self, operation, *options, env=None, cache=None, fixture=True):
+        flags = ["--fixture-lock"] if fixture else []
         result = subprocess.run(
-            [sys.executable, str(CLI), operation, "--fixture-lock", "--lock", str(self.lock),
+            [sys.executable, str(CLI), operation, *flags, "--lock", str(self.lock),
              "--cache", str(cache or self.cache), "--report", str(self.report), *options],
             cwd=ROOT, env=env, capture_output=True, text=True, timeout=40,
         )
@@ -57,6 +58,30 @@ class QuickJSSourceContract(unittest.TestCase):
 
     def bump(self):
         return self.run_cli("bump", "--repository", str(self.upstream))
+
+    def test_locked_vendor_prepares_without_transport_and_rejects_drift_on_cache_hit(self):
+        metadata = self.lock.parent
+        shutil.copytree(ROOT / "third_party/quickjs", metadata, ignore=shutil.ignore_patterns("history"))
+        selected = json.loads((ROOT / "toolchains/qaplet.lock.json").read_bytes())["selection"]["quickjs"]
+        index = self.work / "caller-index"
+        env = dict(os.environ, GIT_ALLOW_PROTOCOL="none", GIT_INDEX_FILE=str(index))
+        for phase in ("cold", "warm"):
+            result, report = self.run_cli("fetch", fixture=False, env=env)
+            self.assertEqual(result.returncode, 0, (phase, result.stdout, result.stderr))
+            self.assertFalse(index.exists())
+            self.assertFalse(any({"fetch", "ls-remote", "clone"} & set(c["argv"]) for c in report["commands"]))
+            self.assertEqual(report["source"]["git_tree_oid"], selected["git_tree_oid"])
+            self.assertEqual(report["source"]["sha256"], selected["source_sha256"])
+        source = Path(report["source"]["path"])
+        for path in (metadata / "upstream.commit", metadata / "upstream/quickjs.c", source / "quickjs.c"):
+            with self.subTest(path=path):
+                original = path.read_bytes()
+                path.write_bytes(original + b"!")
+                result, failed = self.run_cli("fetch", fixture=False, env=env)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(failed["commands"], [])
+                self.assertEqual(path.read_bytes(), original + b"!")
+                path.write_bytes(original)
 
     def test_offline_verify_missing_lock_is_blocked_and_does_not_fetch(self):
         result, report = self.run_cli("verify")

@@ -12,7 +12,7 @@ import shutil
 import struct
 import sys
 import tarfile
-import urllib.request
+import tempfile
 import uuid
 
 from build_ape import BuildError, identity, run
@@ -21,10 +21,13 @@ from evidence import read_json
 from foundation import ROOT, host_facts, now, sha256
 from nightly_toolchain import write_json
 from startup import ci_facts
+from workflow_support import acquire_archive
 
 
 def check_archive(args, lock):
     path = args.zig_cache.resolve() / lock["zig"]["archive"]
+    if path.is_symlink():
+        raise BuildError("Locked Zig archive cannot be a link")
     if not path.is_file():
         raise BuildError("Locked Zig archive missing; run explicit fetch first", "blocked")
     if path.stat().st_size != lock["zig"]["size_bytes"] or sha256(path) != lock["zig"]["sha256"]:
@@ -93,24 +96,17 @@ def verify_tree(args, lock, archive, extract=False):
     return tree
 
 
-def fetch(args, report, directory, lock):
-    archive = args.zig_cache.resolve() / lock["zig"]["archive"]
-    if not archive.exists():
-        args.zig_cache.mkdir(parents=True, exist_ok=True)
-        partial = archive.with_suffix(archive.suffix + ".partial")
-        try:
-            # Public official URL, no credentials. Fetch is always explicit.
-            with urllib.request.urlopen(lock["zig"]["url"], timeout=60) as response, partial.open("wb") as output:
-                shutil.copyfileobj(response, output)
-            if partial.stat().st_size != lock["zig"]["size_bytes"] or sha256(partial) != lock["zig"]["sha256"]:
-                raise BuildError("Downloaded Zig archive differs from official lock")
-            partial.replace(archive)
-        finally:
-            partial.unlink(missing_ok=True)
-    archive = check_archive(args, lock)
-    report["acquisition"] = {"url": lock["zig"]["url"], "checked_at": now(), **identity(archive)}
-    tree = args.zig_cache.resolve() / lock["zig"]["tree"]
-    verify_tree(args, lock, archive, extract=not tree.exists())
+def fetch(args, report, lock):
+    spec = lock["zig"]
+    archive = acquire_archive(args.zig_cache / spec["archive"], spec, fetch=True)
+    report["acquisition"] = {"url": spec["url"], "checked_at": now(), **identity(archive)}
+    tree = archive.parent / spec["tree"]
+    if tree.exists():
+        verify_tree(args, lock, archive)
+    else:
+        with tempfile.TemporaryDirectory(dir=archive.parent) as directory:
+            staged = verify_tree(argparse.Namespace(zig_cache=Path(directory).resolve()), lock, archive, extract=True)
+            staged.rename(tree)
     report.update(status="pass", reason="Explicit locked Zig acquisition and complete extracted-tree verification passed")
 
 
@@ -276,7 +272,7 @@ def main():
             check_portable_helper(producer["portable_helpers"], locked)
             args.portable_producer = producer
         if args.operation == "fetch":
-            fetch(args, report, directory, lock)
+            fetch(args, report, lock)
         elif args.operation == "verify":
             archive = check_archive(args, lock)
             verify_tree(args, lock, archive)

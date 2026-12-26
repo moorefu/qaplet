@@ -13,12 +13,12 @@ from pathlib import Path
 
 from build_ape import BuildError
 from release_alpha import check_distribution
-from release_checksums import ORIGINALS, LIBRARIES, NOTICES, DOCUMENTS, verify_rehearsal
+from release_checksums import ORIGINALS, LIBRARIES, DOCUMENTS, notice_inputs, rehearsal_notes, verify_rehearsal
 from release_version import check_source
 from verification_lineage import ProducerManifest, _digest, build_lineage
 from verification_model import SCHEMA_VERSION
 from verification_plan import build_semantic_plan, matrix
-from verification_qualification import supplements, check_core, check_guest_records, check_windows_diagnostics
+from verification_qualification import supplements, check_core, check_windows_diagnostics
 from workflow_support import parse_evidence_json, git_read, identity, workspace, write_json
 
 
@@ -31,9 +31,13 @@ def check_qualification(plan, evidence, commit, run_id, attempt):
     body = {key: value for key, value in plan.items() if key not in ("plan_id", "compatibility")}
     if plan["plan_id"] != _digest(body) or evidence["plan_id"] != plan["plan_id"]:
         raise ValueError("mismatched plan")
-    full = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification"))
+    full = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification", page_size=plan["page_size"]))
+    # A recipe-changing PR can have a stricter producer than a manual qualification.
+    # ProducerManifest.verify_plan also requires that comparison on readback.
+    if "sdk_comparison" in plan["artifacts"]:
+        full["artifacts"].append("sdk_comparison")
     if any(plan[key] != full[key] for key in ("schema_version", "delivery_intent", "verification_level",
-           "execution_mode", "gate_scope", "contracts", "targets", "workloads", "artifacts")):
+           "execution_mode", "gate_scope", "contracts", "targets", "workloads", "artifacts", "page_size")):
         raise ValueError("complete qualification plan required")
     receipts = {(row["target"], cid) for row in matrix(plan)["include"] for cid in row["contracts"]}
     extra = supplements()
@@ -85,11 +89,31 @@ def acquire(args, run):
     return selected
 
 
-def check_originals(plan, gate, root, supply, selected, pending):
-    from ci_network import check_trial_records
+def check_windows_originals(plan, root, producer_digest):
+    from ci_network import replay_offline
     from input_lock import exact_hash
+
+    def read(name):
+        return parse_evidence_json((root / name).read_bytes())
+
+    source = plan["source"]
+    trial, receipt = read("isolated/offline.json"), read("windows/receipt.json")
+    exact_hash(receipt["manifest"])
+    if (receipt["trial"] is not None or receipt["host"] != "win-x64"
+            or (receipt["commit"], receipt["run"], receipt["attempt"]) != (source["commit"], source["run_id"], source["attempt"])
+            or receipt["manifest"] != read("hosted/receipt.json")["manifest"]):
+        raise ValueError("Windows trial differs")
+    replay = replay_offline(root / "isolated", source, plan["plan_id"], producer_digest,
+                            trial["consumed_artifact_digest"])
+    combined = receipt["profiles"]["combined"]
+    if (trial != replay or replay["candidate_identity"]["profile"] != "combined"
+            or replay["program_identity"]["qaplet-one.com"] != combined["installer/codec"]["images"]["combined/qaplet-one.com"]):
+        raise ValueError("Windows trial originals differ")
+
+
+def check_originals(plan, gate, root, supply, selected, pending):
     from verification_catalog import load_contracts
-    from verification_evidence import _problem, _read_json_files
+    from verification_evidence import _problem, _read_json_files, check_negatives, check_variants, replay_pages
     from verification_failure_inventory import build_inventory
     from verification_model import receipt_from_dict
 
@@ -113,37 +137,18 @@ def check_originals(plan, gate, root, supply, selected, pending):
         raise ValueError("missing qualification receipts: " + str(sorted(pending)))
     if read("failure-inventory.json") != build_inventory(gate, plan, root):
         raise ValueError("failure inventory differs from qualification")
-    negative = read("hosted/negative/summary.json")
-    expected = {"missing": "blocked", "raw-failure": "fail", "not-selected": "not_selected"}
-    if (negative["all_negative_checks_pass"] is not True or len(negative["cases"]) != len(expected)
-            or {item["case"]: item["status"] for item in negative["cases"]} != expected
-            or any(item["passed"] is not True or item["expected_status"] != item["status"]
-                   for item in negative["cases"])):
-        raise ValueError("hosted negative replay differs")
+    check_negatives(root, plan, supply)
+    from verification_qualification import verify_fixtures
+    verify_fixtures(read("results/linux-x64/_executions/linux-fixtures.json"), plan, supply)
     core = check_core(plan, root, None)
-    source = plan["source"]
-    guest = read("guest.json")
-    check_guest_records(plan, guest, supply.file_sha)
+    check_variants(plan, root, supply.file_sha)
+    replay_pages(plan, root, supply, core["page_variant_sha256"])
     sdk, = (item for item in selected if not item["name"].startswith("evidence-bundle-"))
-    if dict(name=sdk["name"], id=sdk["id"], sha256=sdk["archive"]["sha256"],
-            size_bytes=sdk["archive"]["size_bytes"]) not in guest["supplies"]:
-        raise ValueError("Guest used a different SDK archive")
-    native = read("results/linux-arm64/_executions/runtime_startup.json")["host"]
-    if native["page_size"] != 65536:
-        page = read("pages/sdk/import.json")
-        if (native["page_size"] != 4096 or page["status"] != "pass" or page["evidence_verified"] is not True
-                or page["plan_id"] != plan["plan_id"] or page["qaplet_commit"] != source["commit"]
-                or page["page_size"] != 65536):
-            raise ValueError("SDK page evidence differs")
-    raw = (root / "windows/offline.json").read_bytes()
-    trial, receipt = parse_evidence_json(raw), read("windows/receipt.json")
-    exact_hash(trial["manifest"])
-    if (any((row["commit"], row["run"], row["attempt"]) != (source["commit"], source["run_id"], source["attempt"])
-            for row in (trial, receipt)) or receipt["trial"] != hashlib.sha256(raw).hexdigest()
-            or trial["manifest"] != receipt["manifest"] or trial["manifest"] != read("hosted/receipt.json")["manifest"]):
-        raise ValueError("Windows trial differs")
-    check_trial_records(trial["trials"], receipt["profiles"]["combined"]["version"]["images"]["combined/qaplet-one.com"])
-    check_windows_diagnostics(root)
+    if core["sdk_archive"] != dict(name=sdk["name"], id=sdk["id"], sha256=sdk["archive"]["sha256"],
+                                   size_bytes=sdk["archive"]["size_bytes"]):
+        raise ValueError("SDK archive differs from qualification")
+    check_windows_originals(plan, root, supply.file_sha)
+    check_windows_diagnostics(plan, root)
     return core["dependencies"]
 
 
@@ -173,6 +178,7 @@ def candidate_documents(directory, artifacts, manifest, build, dependencies, fac
                    files={"compat/matrix.json": {"sha256": facts["matrix_sha256"]}},
                    inputs=inputs, libc=dependencies["runtime_libc"], patches=dependencies["quickjs"]["patches"])
     write_json(directory / "SOURCES.json", sources)
+    (directory / "RELEASE-NOTES.md").write_bytes(rehearsal_notes(source, version, facts["sdk_abi"]))
     write_json(directory / "provenance.json", dict(
         source=source, builder=build["ci"], recipe_sha256=build["sdk_recipe"]["sha256"],
         input_id=build["input_lock"]["input_id"], plan_id=manifest["plan_id"], gate_sha256=manifest["gate_sha256"],
@@ -180,12 +186,12 @@ def candidate_documents(directory, artifacts, manifest, build, dependencies, fac
         subject=manifest["files"], signed=False, publish_authorized=False))
     notices = [f"Qaplet {version}\n", dependencies["runtime_libc"]["licensing"] + "\n"]
     licenses = {}
-    for component, path in NOTICES.items():
-        raw = (artifacts / path).read_bytes()
+    for component, path, raw in notice_inputs(artifacts, source["commit"]):
         notices.extend((f"\n## {component}\n\n", raw.decode("utf-8"), "\n"))
         licenses[component] = dict(file=path, sha256=hashlib.sha256(raw).hexdigest())
     (directory / "THIRD-PARTY-NOTICES.txt").write_bytes("".join(notices).encode())
-    write_json(directory / "LICENSES.json", dict(notices=licenses, libc=dependencies["runtime_libc"]["licensing"]))
+    write_json(directory / "LICENSES.json", dict(notices=licenses, libc=dependencies["runtime_libc"]["licensing"],
+                                               redistribution_approved=False))
 
     def component(ref, name, digest, kind="library", revision=version, **properties):
         return {"bom-ref": ref, "type": kind, "name": name, "version": revision,
@@ -200,6 +206,9 @@ def candidate_documents(directory, artifacts, manifest, build, dependencies, fac
                       "file", **({"sdk_abi": abi} if role == "sdk_archive" else {})) for role, name in ORIGINALS]
     rows.extend(component(ref, path, identity(artifacts / path)["sha256"]) for ref, path in LIBRARIES.items())
     rows.append(component("quickjs", "QuickJS", engine["source_sha256"], revision=engine["commit"]))
+    helper = selection["ape_helpers"]
+    rows.append(component("ape-helpers", "APE helper inputs", helper["component_manifest_sha256"],
+                          "file", helper["commit"], digest_scope="component manifest"))
     for lib in dependencies["runtime_libc"]["archives"]:
         rows.append(component(lib["path"], "libcosmo", lib["sha256"], revision=compiler["release"]["tag"]))
     rows.append(component("node-path", "node-path", inputs["node-path"]["files"]["path.js"]["sha256"],
@@ -278,8 +287,10 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     # A failed attempt must not replace an earlier inventory or any selected input.
-    report = args.output / "assembly.json"
+    report = args.output.with_name(args.output.name + "-assembly.json")
     try:
+        if report.exists() or report.is_symlink():
+            raise FileExistsError(f"Existing assembly report: {report}")
         args.output.mkdir(parents=True, exist_ok=False)
     except OSError as error:
         print(json.dumps(dict(status="fail", reason=str(error))))
@@ -292,14 +303,15 @@ def main() -> int:
         plan = parse_evidence_json(args.plan.read_bytes())
         gate = parse_evidence_json(args.plan.with_name("gate.json").read_bytes())
         manifest = assemble(plan, gate, args, run, selected)
-        result = dict(status="pass", artifact_kind=manifest["artifact_kind"], release_ready=False,
+        result = dict(status="pass", artifact_kind=manifest["artifact_kind"], release_ready=False, publish_authorized=False,
+                      checksums_sha256=identity(args.output / "SHA256SUMS")["sha256"],
                       manifest_sha256=manifest["manifest_sha256"])
-        report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        write_json(report, result, exclusive=True)
         print(json.dumps(result))
         return 0
     except (BuildError, OSError, ValueError, KeyError, TypeError, AttributeError, zipfile.BadZipFile) as error:
         result = {"status": "fail", "reason": str(error)}
-        report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        write_json(report, result, exclusive=True)
         print(json.dumps(result))
         return 1
 

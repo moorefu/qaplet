@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 import uuid
 
 from evidence import read_json
@@ -37,6 +38,49 @@ def identity(path):
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             value.update(block)
     return {"path": str(path.resolve()), "sha256": value.hexdigest(), "size_bytes": path.stat().st_size}
+
+
+def download_archive(url, temporary, limit, *, redirects=True):
+    """Fetch a bounded HTTPS input into caller-owned staging. The caller verifies the bytes."""
+    if not url.startswith("https://") or type(limit) is not int or limit <= 0:
+        raise ValueError("Expected an HTTPS archive URL and a positive size limit")
+    command = ["curl", "--disable", "--globoff", "--proto", "=https", "--proto-redir", "=https",
+               "--fail", "--silent", "--show-error", "--retry", "2", "--retry-max-time", "150",
+               "--connect-timeout", "20", "--max-time", "120", "--max-filesize", str(limit),
+               *(["--location", "--max-redirs", "5"] if redirects else []),
+               "--write-out", "%{http_code}", "-o", temporary, url]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=280)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError(f"Download timed out after {error.timeout}s: {url}") from error
+    if result.returncode or result.stdout != "200":
+        raise ValueError(f"Download failed for {url} (curl {result.returncode}, HTTP {result.stdout}): "
+                         + result.stderr.strip())
+    if temporary.stat().st_size > limit:
+        raise ValueError(f"Download exceeds {limit} bytes: {url}")
+
+
+def acquire_archive(path, spec, *, fetch):
+    """Reject corrupt hits. Only an explicit acquisition may fill a missing archive."""
+    def verify(candidate):
+        if (not candidate.is_file() or candidate.is_symlink() or candidate.stat().st_size != spec["size_bytes"]
+                or identity(candidate)["sha256"] != spec["sha256"]):
+            raise ValueError(f"Locked source mismatch (SHA-256 or size): {path}")
+
+    if path.resolve() != path.absolute() or path.is_symlink():
+        raise ValueError(f"Locked archive must have a physical path: {path}")
+    if path.exists():
+        verify(path)
+    elif not fetch:
+        raise ValueError(f"Missing offline archive: {path}")
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+            candidate = Path(directory) / path.name
+            download_archive(spec["url"], candidate, spec["size_bytes"])
+            verify(candidate)
+            candidate.replace(path)
+    return path
 
 
 def write_json(path, value, *, exclusive=False):

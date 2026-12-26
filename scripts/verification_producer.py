@@ -223,6 +223,12 @@ def build(plan: dict[str, Any], output_dir: Path, files: list[Path] | None = Non
                      "selected_targets": list(plan.get("targets", [])),
                      "workloads": list(plan.get("workloads", [])),
                      "delivery_intent": plan.get("delivery_intent"), "verification_level": plan.get("verification_level")}
+    if "sdk_comparison" in plan.get("artifacts", ()):
+        raw = (output_dir / "sdk-comparison.json").read_bytes()
+        if not any(item["name"] == "sdk-comparison.json" and item["sha256"] == hashlib.sha256(raw).hexdigest()
+                   for item in entries):
+            raise ValueError("SDK comparison changed")
+        manifest_body["sdk_comparison"] = json.loads(raw)
     manifest_body["input_summary"] = _input_summary(output_dir, plan)
     manifest_body["digest_layers"] = _digest_layers(manifest_body["input_summary"], layers)
     manifest_body["manifest_sha256"] = hashlib.sha256(json.dumps(manifest_body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()

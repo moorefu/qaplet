@@ -7,6 +7,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import platform
 import re
@@ -14,7 +15,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.request
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -286,39 +286,40 @@ def materialize(output, contents, lock, lock_sha256):
         stage.rename(output)
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise InputError("download_failed", "Redirected original input URL is not accepted")
-
-
 def fetch(lock, cache, report):
     report["downloads"] = []
     inputs = [(p[kind], lock["limits"]["archive_bytes" if kind == "archive" else "metadata_bytes"])
               for p in lock["packages"].values() for kind in ("registry", "archive")]
     # Validate ALL existing originals before any network operation. Never repair.
+    missing = []
     for item, limit in inputs:
         path = cache / item["file"]
         if path.exists() or path.is_symlink():
             raw = original(path, limit)
             require(len(raw) == item["size_bytes"] and digest(raw) == item["sha256"],
                     "digest_mismatch", "Preexisting original differs from lock: " + item["file"])
+        else:
+            missing.append(item["file"])
+    if not missing:
+        return  # main verifies the complete package trees and closure before reporting success.
+    from workflow_support import download_archive
+
     cache.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="npm-fetch-", dir=cache.parent) as temporary:
         stage = Path(temporary) / "inputs"
         stage.mkdir()
-        opener = urllib.request.build_opener(NoRedirect)
         for item, limit in inputs:
             path = cache / item["file"]
-            if path.exists():
-                raw = original(path, limit)
+            staged = stage / item["file"]
+            if item["file"] not in missing:
+                staged.write_bytes(original(path, limit))
             else:
-                with opener.open(item["url"], timeout=30) as response:
-                    raw = response.read(limit + 1)
-                    report["downloads"].append({"url": item["url"], "http_status": response.status,
-                                                "size_bytes": len(raw), "sha256": digest(raw)})
+                download_archive(item["url"], staged, min(limit, item["size_bytes"]), redirects=False)
+                raw = original(staged, limit)
+                report["downloads"].append({"url": item["url"], "http_status": 200,
+                                            "size_bytes": len(raw), "sha256": digest(raw)})
                 require(len(raw) == item["size_bytes"] and digest(raw) == item["sha256"],
                         "digest_mismatch", "Downloaded original differs from lock: " + item["file"])
-            (stage / item["file"]).write_bytes(raw)
         verify(lock, stage, report)
         if not cache.exists():
             stage.rename(cache)
@@ -330,11 +331,10 @@ def fetch(lock, cache, report):
                     raw = original(target, limit)
                     require(len(raw) == item["size_bytes"] and digest(raw) == item["sha256"],
                             "digest_mismatch", "Original changed during acquisition")
-            for item, _ in inputs:
-                target = cache / item["file"]
-                if not target.exists():
-                    with target.open("xb") as stream:
-                        stream.write((stage / item["file"]).read_bytes())
+            for name in missing:
+                # Publish a complete verified file without replacing a concurrent writer.
+                os.link(stage / name, cache / name)
+                (stage / name).unlink()
 
 
 def main():

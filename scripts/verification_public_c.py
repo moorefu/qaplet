@@ -39,7 +39,7 @@ def recipe(client):
     return client.SPEC if hasattr(client, "SPEC") else client.CHECKPOINT_BUILD
 
 
-def planned_cases(cid, target, workload):
+def planned_cases(cid, target, workload, *, full_native=True):
     client = DRIVERS[cid]
     if cid in SDK_CLIENTS:
         if cid == "runtime.cli_api":
@@ -51,14 +51,17 @@ def planned_cases(cid, target, workload):
         if cid == "sdk.type_declarations":
             return set(client.CHECKS)
         return set(client.CASES) if hasattr(client, "CASES") else {client.CASE}
+    # Scheduled observations use the qualification workload but only the
+    # development supply. In particular they have no signed Windows oracle.
+    full = full_native and workload in {"qualification_standard", "release_smoke"}
     if hasattr(client, "applicable"):
         rows = client.applicable(target)
-        if target == "win-x64":
+        if target == "win-x64" and not full:
             return set(rows) - set(client.applicable("linux-x64"))
         return set(rows)
     if hasattr(client, "applicable_cases"):
         rows = client.applicable_cases(target)
-        if target == "win-x64":
+        if target == "win-x64" and not full:
             return {key for key, value in rows.items() if client.applicable_cases("linux-x64").get(key) != value}
         return set(rows)
     if hasattr(client, "cases_for"):
@@ -66,6 +69,8 @@ def planned_cases(cid, target, workload):
     if cid == "runtime.job_checkpoints":
         return {"16-c-" + name for name in client.MODES}
     if cid == "runtime.module_format_failures":
+        if full and target == "win-x64":
+            return set(client.CASES)
         return {name for name, case in client.CASES.items()
                 if (case.kind == client.CANONICAL_CLOSE) == (target == "win-x64")}
     if cid == "runtime.execution_limits" and workload not in {"qualification_standard", "release_smoke"}:
@@ -83,10 +88,10 @@ def planned_cases(cid, target, workload):
     return set(client.CASES if hasattr(client, "CASES") else client.MODES)
 
 
-def replay_statuses(raw, client):
+def replay_statuses(raw, client, *, full_native=True):
     cid = next(k for k, d in DRIVERS.items() if d is client)
     target = raw.get("target")
-    expected = planned_cases(cid, target, raw.get("workload_id"))
+    expected = planned_cases(cid, target, raw.get("workload_id"), full_native=full_native)
     cases = raw.get("cases", {})
     replay = raw.get("replay", {})
     scope = client.SCOPE if cid in SDK_CLIENTS else recipe(client).scope
@@ -128,6 +133,13 @@ def replay_statuses(raw, client):
                 or mapped != outcomes[client.CASE]):
             return {}
         return {client.CASE: mapped["status"]}
+    if cid == "sdk.public_c_module_format" and target == "win-x64":
+        excluded = set(client.CASES) - expected
+        marker = dict(kind=client.PIPE_FIXTURE, status="not_run", reason=client.POSIX_PIPE_REASON)
+        if (set(cases) != expected or set(replay) != set(client.CASES)
+                or any(client.CASES[key] not in client.POSIX_PIPE_MODES or replay[key] != marker for key in excluded)):
+            return {}
+        return {key: replay[key]["status"] for key in expected}
     if cid == "runtime.buffer_backing":
         if set(cases) != {client.EXECUTION}:
             return {}
@@ -155,14 +167,20 @@ def replay_statuses(raw, client):
     return statuses
 
 
-def shared_builds(selected):
-    """Prefer a cross-platform owner. Only share complete link recipes in one SDK build."""
+def client_targets(plan):
+    from verification_plan import selected_target
     catalog = load_contracts()
+    return {cid: {t for t in plan["targets"] if selected_target(plan, catalog[cid], t)}
+            for cid in (item["id"] for item in plan["contracts"]) if cid in CLIENTS}
+
+
+def shared_builds(selected):
+    """An owner must ship to every consumer of its exact link recipe in this plan."""
     owners, aliases = {}, {}
     def priority(cid):
         # The stdio verifier also requires its own per-image symbol logs.
         # Other multi-host owners can supply standalone clients without chaining aliases.
-        return cid != "host.stdio_close", -len(catalog[cid].targets), -len(recipe(CLIENTS[cid]).hosts)
+        return cid != "host.stdio_close", -len(selected[cid]), -len(recipe(CLIENTS[cid]).hosts)
 
     for cid in sorted(selected, key=priority):
         spec = recipe(CLIENTS[cid])
@@ -170,51 +188,55 @@ def shared_builds(selected):
             key = spec.link_inputs(host)
             if key in owners:
                 owner, other = owners[key]
-                if set(catalog[cid].targets) <= set(catalog[owner].targets) and owner not in aliases:
+                if selected[cid] <= selected[owner] and owner not in aliases:
                     aliases.setdefault(cid, {})[host] = (recipe(CLIENTS[owner]), other)
             else:
                 owners[key] = (cid, host)
     return aliases
 
 
-def build(plan, supply):
-    commit = plan["source"]["commit"]
-    sdk = supplier(supply, commit)
-    from m3_native_matrix import PORTABLE_SUPPLY
-    from verification_producer import distribute_loaders
-    distribute_loaders(plan, supply)
-    handoff = dict(schema=PORTABLE_SUPPLY, input_lock=identity(ROOT / "toolchains/qaplet.lock.json"),
-                   loaders=identity(supply / "loaders/helpers.json"),
-                   status="pass", source=commit, workspace=str(ROOT), recipe=sdk["sdk_recipe"]["sha256"],
-                   sdk=sdk["sdk"]["sha256"], supplier=identity(supply / "sdk/build.json"),
-                   archive=require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", sdk["package"]),
-                   primary_artifacts=[identity(supply / CLI)], replay={})
-    full = "guest_payload" in plan["artifacts"]
-    if full:
-        from m3_ci import seal
-        # Historical readers bind this original path and the official ARM loader.
-        (supply / "startup").mkdir()
-        shutil.copyfile(supply / "core/build-info.json", supply / "startup/build-info.json")
-        seal(SimpleNamespace(supply=supply, commit=commit))
-        handoff = read_json(supply / HANDOFF)
-    else:
-        write_json(supply / HANDOFF, handoff)
-    selected = [item["id"] for item in plan["contracts"] if item["id"] in CLIENTS]
-    if len(set(selected)) != len(selected):
-        raise ValueError("duplicate public consumer")
+def client_inputs(plan):
     catalog = load_contracts()
-    dependencies = {requirement for item in plan["contracts"] for requirement in catalog[item["id"]].inputs}
-    if "endurance" in dependencies:
-        subprocess.run([sys.executable, "scripts/sdk_node_endurance.py", "build", "--handoff", supply / HANDOFF,
-                        "--supplier", supply / "sdk/build.json", "--archive", supply / "sdk/artifacts/qaplet-sdk.zip",
-                        "--output-dir", supply / "endurance"], check=True)
-    if "cycle_fixture" in dependencies:
-        subprocess.run([sys.executable, "scripts/sdk_m2_cycles.py", "build", "--producer", supply / "sdk/build.json",
-                        "--supplied", supply / "sdk/artifacts", "--output-dir", supply / "m2-cycles/artifacts",
-                        "--report", supply / "m2-cycles/build.json"], check=True)
+    return {requirement for item in plan["contracts"] for requirement in catalog[item["id"]].inputs}
+
+
+def archive_keys(plan):
+    """Choose data archives only. Results, working directories and run identity never enter cache keys."""
+    from input_lock import InputLock
+    from npm_inputs import LOCK as npm_lock
+    from m4_provider import LOCK as tls_lock
+    from installer_deps import LOCK as installer_lock
+
+    locked = InputLock()
+    deps = client_inputs(plan)
+    keys = {"cosmocc": locked.component("cosmocc")["archive"]["sha256"]}
+    if any(t.startswith("darwin-") for t in plan["targets"]):
+        keys["zig"] = locked.component("startup_loaders")["zig"]["sha256"]
+    if "network_profile" in deps:
+        keys["tls"] = read_json(tls_lock)["sha256"]
+        if "evidence_bundle" in plan["artifacts"]:
+            installer = read_json(installer_lock)
+            keys.update({name: installer[name]["sha256"] for name in ("libarchive", "xz")})
+    if "typescript" in deps:
+        keys["typescript"] = SDK_CLIENTS["sdk.type_declarations"].PIN["sha256"]
+    if "oracle" in deps:
+        keys["node"] = identity(ORACLE_LOCK)["sha256"]
+    if "npm" in deps:
+        keys["npm"] = identity(npm_lock)["sha256"]
+    return keys
+
+
+def acquire(plan, supply):
+    """Verify or obtain the signed and digest-locked inputs before running compilers."""
+    dependencies = client_inputs(plan)
+    full = "evidence_bundle" in plan["artifacts"]
+    if "network_profile" in dependencies:
+        from ci_network import acquire as network_inputs
+        from workflow_support import workspace
+        network_inputs(Path(workspace(ROOT)["cache_root"]), installer="evidence_bundle" in plan["artifacts"])
     if "typescript" in dependencies:
         types = SDK_CLIENTS["sdk.type_declarations"]
-        cache = ROOT / (".cache/typescript-m3" if full else ".cache/typescript")
+        cache = ROOT / ".cache/typescript-m3"
         if types.acquire(SimpleNamespace(output=supply / "typescript", cache=cache, fetch=True)):
             raise ValueError("Pinned TypeScript compiler unavailable")
         shutil.copy2(cache / types.ARCHIVE, supply / "typescript" / types.ARCHIVE)
@@ -229,22 +251,65 @@ def build(plan, supply):
             receipt = supply / "oracle"
         (receipt / "cache").mkdir()
         signed = read_json(ORACLE_LOCK)["targets"]
-        archives = [signed[t]["archive"] for t in (("linux-x64", "win-x64") if full else ("linux-x64",))]
+        archives = [signed[t]["archive"] for t in (plan["targets"] if full else ("linux-x64",))]
         for name in (*archives, "SHASUMS256.txt", "SHASUMS256.txt.sig"):
             shutil.copy2(cache / name, receipt / "cache" / name)
     if "npm" in dependencies:
         npm = ROOT / ".cache/npm-m3-02"
         subprocess.run([sys.executable, "scripts/npm_inputs.py", "fetch", "--cache", str(npm),
                         "--report", str(supply / "npm-acquisition.json")], check=True)
-        shutil.copytree(npm, supply / "npm")
+        import npm_inputs
+        (supply / "npm").mkdir()
+        for package in npm_inputs.read_lock(npm_inputs.LOCK)["packages"].values():
+            for kind in ("registry", "archive"):
+                original = package[kind]
+                name = original["file"]
+                require_identity(shutil.copy2(npm / name, supply / "npm" / name), original)
     if full:
         for name, original in (("npm", "npm-acquisition.json"), ("typescript", "typescript/acquisition.json")):
             destination = supply.parent / name
             destination.mkdir()
             shutil.copyfile(supply / original, destination / "acquisition.json")
+
+
+def build(plan, supply):
+    commit = plan["source"]["commit"]
+    sdk = supplier(supply, commit)
+    from m3_native_matrix import PORTABLE_SUPPLY
+    from verification_producer import distribute_loaders
+    distribute_loaders(plan, supply)
+    handoff = dict(schema=PORTABLE_SUPPLY, input_lock=identity(ROOT / "toolchains/qaplet.lock.json"),
+                   loaders=identity(supply / "loaders/helpers.json"),
+                   status="pass", source=commit, workspace=str(ROOT), recipe=sdk["sdk_recipe"]["sha256"],
+                   sdk=sdk["sdk"]["sha256"], supplier=identity(supply / "sdk/build.json"),
+                   archive=require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", sdk["package"]),
+                   primary_artifacts=[identity(supply / CLI)], replay={})
+    full = "evidence_bundle" in plan["artifacts"]
+    if full:
+        from m3_ci import seal
+        # Historical readers bind this original path and the official ARM loader.
+        (supply / "startup").mkdir()
+        shutil.copyfile(supply / "core/build-info.json", supply / "startup/build-info.json")
+        seal(SimpleNamespace(supply=supply, commit=commit))
+        handoff = read_json(supply / HANDOFF)
+    else:
+        write_json(supply / HANDOFF, handoff)
+    selected = client_targets(plan)
+    if sum(item["id"] in CLIENTS for item in plan["contracts"]) != len(selected):
+        raise ValueError("duplicate public consumer")
+    dependencies = client_inputs(plan)
+    if "endurance" in dependencies:
+        subprocess.run([sys.executable, "scripts/sdk_node_endurance.py", "build", "--handoff", supply / HANDOFF,
+                        "--supplier", supply / "sdk/build.json", "--archive", supply / "sdk/artifacts/qaplet-sdk.zip",
+                        "--output-dir", supply / "endurance"], check=True)
+    if "cycle_fixture" in dependencies:
+        subprocess.run([sys.executable, "scripts/sdk_m2_cycles.py", "build", "--producer", supply / "sdk/build.json",
+                        "--supplied", supply / "sdk/artifacts", "--output-dir", supply / "m2-cycles/artifacts",
+                        "--report", supply / "m2-cycles/build.json"], check=True)
     if "network_profile" in dependencies:
         from ci_network import build_profile
-        build_profile(supply, qualification=full)
+        build_profile(supply, qualification="evidence_bundle" in plan["artifacts"], fetch=False,
+                      windows_offline="windows_trial" in plan["artifacts"])
     ref = identity(supply / HANDOFF)
     aliases = shared_builds(selected)
     native = sdk["native_toolchain"]
@@ -298,7 +363,9 @@ def replay_cases(cid, raw):
         expected = {case.name for case in selected_cases(raw["target"])}
     elif driver == "clack":
         from node_clack import CASES
-        return verified if set(verified) == set(CASES) else {}
+        # clack_acceptance verifies the explicit Console-only exemption before omitting SIGTERM.
+        expected = set(CASES) - ({"sigterm"} if raw["target"] == "win-x64" else set())
+        return verified if verified == dict.fromkeys(expected, "pass") else {}
     else:
         from m3_ci import catalog, current_ci_suites, m3_exit_finish
         inventory = catalog()
@@ -344,15 +411,18 @@ def run(args, supply):
         options = SimpleNamespace(expected_os=system, expected_arch=arch, runner_label=args.runner_label,
                                   timeout=30, loader_dir=supply / "loaders", loader_manifest=None)
         measured_host(options, raw, output)
-        loader = (replay_loader(options, raw, supply) if args.contract in REPLAYS else select_loader(options, raw))
+        loader = (replay_loader(options, raw, supply) if args.full_native else select_loader(options, raw))
         original = recorded_path(handoff["supplier"]["path"]).parent.parent
         originals = Originals([str(original) + "=" + supply.as_posix()])
         invocation = (output, supply, loader, raw, handoff, originals)
         # Oracle extraction writes executables. Never extract into the sealed supply.
         cache = ROOT / ".cache/node-oracle" / args.target
-        names = planned_cases(args.contract, args.target, args.workload) if client else set()
+        full = args.full_native
+        if full != bool(handoff.get("official_arm_loader")):
+            raise ValueError("Native supply differs from the planned scope")
+        names = planned_cases(args.contract, args.target, args.workload, full_native=full) if client else set()
         dependencies = load_contracts()[args.contract].inputs
-        if "oracle" in dependencies and (args.target == "linux-x64" or handoff.get("official_arm_loader")):
+        if "oracle" in dependencies and (args.target == "linux-x64" or full):
             cache.mkdir(parents=True, exist_ok=True)
             archive = read_json(ORACLE_LOCK)["targets"][args.target]["archive"]
             for name in (archive, "SHASUMS256.txt", "SHASUMS256.txt.sig"):
@@ -396,7 +466,7 @@ def run(args, supply):
                               "runtime.event_listener_lifecycle", "process.child_host_isolation"}:
             client.run(*invocation, selected=names)
         elif args.contract == "process.warning_diagnostics":
-            client.run(*invocation, selected=names, oracle_cache=cache,
+            client.run(*invocation, selected=None if client.WARNING in names else names, oracle_cache=cache,
                        oracle_receipt=supply / "oracle/acquisition.json")
         elif args.contract in {"host.terminal", "host.readline_terminal", "sdk.commander_host"}:
             client.run(SimpleNamespace(oracle_cache=cache, npm_cache=supply / "npm",
@@ -404,7 +474,7 @@ def run(args, supply):
         else:
             client.run(*invocation)
         if raw.get("status") == "pass":
-            results = replay_statuses(raw, client)
+            results = replay_statuses(raw, client, full_native=full)
             if set(results) != names or set(results.values()) != {"pass"}:
                 raise ValueError("incomplete or nonpassing public replay")
             raw["executables"] = {host: identity(supply / spec.scope / "artifacts" / (host + ".com"))
@@ -416,30 +486,56 @@ def run(args, supply):
     return int(raw["status"] != "pass")
 
 
+def canonical_paths(plan):
+    if "evidence_bundle" in plan["artifacts"]:
+        return []
+    names = {recipe(CLIENTS[cid]).scope for cid, targets in client_targets(plan).items()
+             if targets == {"linux-x64"}}
+    names.update(client_inputs(plan) & {"oracle", "npm", "typescript"})
+    if "npm" in names:
+        names.add("npm-acquisition.json")
+    # A single directory upload loses its enclosing directory.
+    return sorted(names) if len(names) > 1 else []
+
+
+def host_tools(plan):
+    """Keep the upload selection and row downloads in agreement."""
+    targets = plan["targets"]
+    signed = "evidence_bundle" in plan["artifacts"] and "oracle" in client_inputs(plan)
+    archives = read_json(ORACLE_LOCK)["targets"] if signed else {}
+    tools = {}
+    for target in targets:
+        files = []
+        if target == "darwin-x64":
+            files += ["loaders/ape-x86_64.macho", "loaders-acquisition.json"]
+        elif target == "darwin-arm64":
+            files += ["loaders/ape-aarch64.macho", "loader-evidence"]
+        if signed:
+            files.append("oracle/cache/" + archives[target]["archive"])
+        if files:
+            tools[target] = files
+    return tools
+
+
 def transport_paths(plan, supply):
-    """Ship canonical-only inputs just to Linux under the same producer inventory."""
-    from verification_plan import selected_target
-    catalog = load_contracts()
-    selected = {row["id"] for row in plan["contracts"]}
-    names = {recipe(CLIENTS[cid]).scope for cid in selected.intersection(CLIENTS)
-             if {t for t in plan["targets"] if selected_target(plan, catalog[cid], t)} == {"linux-x64"}}
-    names.update(name for name in ("oracle", "npm", "typescript", "npm-acquisition.json")
-                 if (supply / name).exists())
-    # A single directory upload loses its enclosing directory in Actions.
-    if len(names) == 1:
-        names.clear()
-    paths = [(supply / name).as_posix() for name in sorted(names)]
+    """Keep a single producer inventory while transporting host-specific inputs separately."""
+    canonical = [(supply / name).as_posix() for name in canonical_paths(plan)]
+    tools = {t: [(supply / name).as_posix() for name in paths] for t, paths in host_tools(plan).items()}
+    exclude = ["!" + path for paths in tools.values() for path in paths]
     shared = [supply.as_posix() + "/", "!" + (supply / "verification-cache.tar.zst").as_posix()]
-    return {"canonical": paths, "shared": [*shared, *("!" + path for path in paths)]}
+    return {**tools, "canonical": canonical, "exclude_tools": exclude,
+            "shared": [*shared, *("!" + path for path in canonical), *exclude]}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--supply", type=Path, required=True)
     commands = parser.add_subparsers(dest="operation", required=True)
-    commands.add_parser("build").add_argument("--plan", type=Path, required=True)
+    for operation in ("keys", "acquire", "build"):
+        commands.add_parser(operation).add_argument("--plan", type=Path, required=operation == "build")
     consumer = commands.add_parser("run")
     consumer.add_argument("--contract", choices=sorted(DRIVERS.keys() | REPLAYS.keys()), required=True)
+    consumer.add_argument("--full-native", action="store_true")
     consumer.add_argument("--suite-group", action="append", default=[])
     consumer.add_argument("--target", required=True)
     consumer.add_argument("--workload", required=True)
@@ -447,8 +543,21 @@ def main():
     consumer.add_argument("--runner-label", required=True)
     consumer.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
-    if args.operation == "build":
-        plan = read_json(args.plan)
+    if args.operation != "run":
+        if args.plan:
+            plan = read_json(args.plan)
+        else:
+            from verification_plan import build_semantic_plan
+            plan = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification"))
+        if args.operation == "keys":
+            from input_lock import exact_hash
+            for name, digest in archive_keys(plan).items():
+                exact_hash(digest)
+                print(f"{name}=qaplet-{name}-{digest}")
+            return 0
+        if args.operation == "acquire":
+            acquire(plan, args.supply.resolve())
+            return 0
         build(plan, args.supply.resolve())
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:

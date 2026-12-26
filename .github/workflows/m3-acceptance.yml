@@ -114,6 +114,13 @@
             "python-version": "3.13"
           }
         },
+        {"id": "archives", "name": "Select original archives by locked digest", "run": "python scripts/verification_public_c.py --supply out/inputs keys >> \"$GITHUB_OUTPUT\""},
+        {"uses": "actions/cache/restore@v4", "continue-on-error": true, "id": "raw-cosmocc", "with": {"path": ".cache/downloads/cosmocc.zip", "key": "${{ steps.archives.outputs.cosmocc }}"}},
+        {"uses": "actions/cache/restore@v4", "continue-on-error": true, "id": "raw-zig", "with": {"path": ".cache/tools/zig/0.15.2/zig-x86_64-linux-0.15.2.tar.xz", "key": "${{ steps.archives.outputs.zig }}"}},
+        {"uses": "actions/cache/restore@v4", "continue-on-error": true, "id": "raw-tls", "with": {"path": ".cache/sources/mbedtls-4.1.2/mbedtls-4.1.2.tar.bz2", "key": "${{ steps.archives.outputs.tls }}"}},
+        {"uses": "actions/cache/restore@v4", "continue-on-error": true, "id": "raw-libarchive", "with": {"path": ".cache/sources/libarchive-3.8.11/libarchive-3.8.11.tar.gz", "key": "${{ steps.archives.outputs.libarchive }}"}},
+        {"uses": "actions/cache/restore@v4", "continue-on-error": true, "id": "raw-xz", "with": {"path": ".cache/sources/xz-5.8.5/xz-5.8.5.tar.gz", "key": "${{ steps.archives.outputs.xz }}"}},
+        {"uses": "actions/cache/restore@v4", "continue-on-error": true, "id": "raw-npm", "with": {"path": ".cache/npm-m3-02/*.tgz\n.cache/npm-m3-02/*.json", "key": "${{ steps.archives.outputs.npm }}"}},
         {
           "name": "Validate workflow and repository entry points",
           "run": "python scripts/dev.py preflight --report out/m3-ci/preflight.json"
@@ -462,6 +469,9 @@
             "python-version": "3.13"
           }
         },
+        {"id": "archives", "name": "Select original archives by locked digest", "run": "python scripts/verification_public_c.py --supply out/inputs keys >> \"$GITHUB_OUTPUT\""},
+        {"uses": "actions/cache/restore@v4", "continue-on-error": true, "id": "raw-node", "with": {"path": ".cache/node-oracle/v24.21.0/node-*.tar.xz\n.cache/node-oracle/v24.21.0/node-*.zip\n.cache/node-oracle/v24.21.0/SHASUMS256.txt\n.cache/node-oracle/v24.21.0/SHASUMS256.txt.sig\n.cache/node-oracle/v24.21.0/*.asc", "key": "${{ steps.archives.outputs.node }}"}},
+        {"uses": "actions/cache/restore@v4", "continue-on-error": true, "id": "raw-typescript", "with": {"path": ".cache/typescript-m3/typescript-6.0.3.tgz", "key": "${{ steps.archives.outputs.typescript }}"}},
         {
           "name": "Verify the original fixed Node releases and their signing key",
           "run": "python scripts/m3_ci.py oracle-inputs --cache .cache/node-oracle/v24.21.0 --output out/m3-ci/oracle --fetch"
@@ -1062,13 +1072,15 @@
             "python-version": "3.13"
           }
         },
+        {"id": "archives", "name": "Select original archives by locked digest", "run": "python scripts/verification_public_c.py --supply out/inputs keys >> \"$GITHUB_OUTPUT\""},
+        {"uses": "actions/cache/restore@v4", "continue-on-error": true, "id": "raw-cosmocc", "with": {"path": ".cache/downloads/cosmocc.zip", "key": "${{ steps.archives.outputs.cosmocc }}"}},
         {
           "name": "Verify locked compiler archive",
           "run": "python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/replay-input.json"
         },
         {
           "name": "Install the locked QEMU major/minor runtime with repository caches",
-          "run": "mkdir -p .cache/apt/cache/archives/partial .cache/apt/lists/partial\nsudo apt-get -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" update\nsudo apt-get -y --no-install-recommends -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" install qemu-system-arm"
+          "run": "python scripts/guest_inputs.py ensure-qemu --report out/qemu.json"
         },
         {
           "name": "Select the fixed same-repository guest input supply",
@@ -1184,13 +1196,15 @@
             "python-version": "3.13"
           }
         },
+        {"id": "archives", "name": "Select original archives by locked digest", "run": "python scripts/verification_public_c.py --supply out/inputs keys >> \"$GITHUB_OUTPUT\""},
+        {"uses": "actions/cache/restore@v4", "continue-on-error": true, "id": "raw-cosmocc", "with": {"path": ".cache/downloads/cosmocc.zip", "key": "${{ steps.archives.outputs.cosmocc }}"}},
         {
           "name": "Verify locked compiler archive",
           "run": "python scripts/fetch_locked_toolchain.py --archive .cache/downloads/cosmocc.zip --report out/replay-input.json"
         },
         {
           "name": "Install the locked QEMU major/minor runtime with repository caches",
-          "run": "mkdir -p .cache/apt/cache/archives/partial .cache/apt/lists/partial\nsudo apt-get -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" update\nsudo apt-get -y --no-install-recommends -o Dir::Cache=\"$PWD/.cache/apt/cache\" -o Dir::State::lists=\"$PWD/.cache/apt/lists\" install qemu-system-arm"
+          "run": "python scripts/guest_inputs.py ensure-qemu --report out/qemu.json"
         },
         {
           "name": "Select the fixed same-repository guest input supply",

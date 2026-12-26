@@ -1,2 +1,4 @@
 # Preserve upstream license bytes and digest-locked patch metadata on every host.
 * -text
+upstream/** -text !eol whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+upstream.commit -text !eol

@@ -109,7 +109,9 @@ def refusal_cases(args, report, directory):
         expectation = (1, "")
         if name in ("missing-source", "changed-source", "changed-patch", "unlocked-head"):
             metadata = case_dir / "metadata"
-            shutil.copytree(ROOT / "third_party/quickjs", metadata)
+            # The fixture verifier reads only the lock, license, patch set and isolated cache.
+            shutil.copytree(ROOT / "third_party/quickjs", metadata,
+                            ignore=shutil.ignore_patterns("upstream", "upstream.commit"))
             cache = case_dir / "cache"
             argv = [sys.executable, str(ROOT / "scripts/quickjs_source.py"), "verify", "--fixture-lock", "--lock", str(metadata / "source.lock.json"),
                     "--cache", str(cache), "--report", str(target)]

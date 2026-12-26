@@ -30,6 +30,7 @@ class ProducerManifest:
     """Bind one read of the supply to one plan, for this verification only."""
 
     def __init__(self, path, source_commit, plan_id):
+        self.path = path
         raw = path.read_bytes()
         self.data = parse_evidence_json(raw)
         if not isinstance(self.data, dict):
@@ -48,7 +49,7 @@ class ProducerManifest:
         self.lineage.update(manifest_path=str(path), manifest_sha256=self.signature,
                             manifest_file=dict(path=str(path), **self.files["manifest.json"]))
 
-    def verify_plan(self, plan):
+    def verify_selection(self, plan):
         data, source = self.data, plan["source"]
         if (data["origin"] != source or data["source_tree"] != source["tree"]
                 or data["selected_targets"] != plan["targets"]
@@ -56,6 +57,36 @@ class ProducerManifest:
                 or data["workloads"] != plan["workloads"]
                 or data["input_summary"]["toolchain_lock_digest"] != source["inputs"]):
             raise ValueError("producer origin or selected inputs differ")
+
+        if "sdk_comparison" in plan.get("artifacts", ()):
+            proof = data["sdk_comparison"]
+            raw = (json.dumps(proof, indent=2, sort_keys=True) + "\n").encode()
+            if (proof["status"] != "pass" or proof["commit"] != source["commit"]
+                    or len(proof["builds"]) != 2 or len(set(proof["builds"])) != 2
+                    or proof["builds"][0] != self.files["sdk/build.json"]["sha256"]
+                    or proof["sha256"] != self.files.get("sdk/artifacts/qaplet-sdk.zip", {}).get("sha256")
+                    or self.files.get("sdk-comparison.json") != dict(name="sdk-comparison.json",
+                        sha256=hashlib.sha256(raw).hexdigest(), size_bytes=len(raw))):
+                raise ValueError("Inconsistent SDK comparison")
+
+    def verify_plan(self, plan, *, sdk_repeat=None):
+        self.verify_selection(plan)
+        source = plan["source"]
+        if "sdk_comparison" in plan.get("artifacts", ()):
+            from verification_artifact_inventory import compare_sdk
+            from build_ape import BuildError
+            import zipfile
+            root = sdk_repeat or self.path.parent.parent / "sdk-repeat"
+            first, second = root / "first", root / "second"
+            ci = dict(commit=source["commit"], run_id=source["run_id"], run_attempt=source["attempt"],
+                      inputs=source["inputs"])
+            try:
+                proof = compare_sdk(first / "build.json", second / "build.json", first / "artifacts",
+                                    second / "artifacts", origin=ci, supply=self.files)
+            except (BuildError, zipfile.BadZipFile) as exc:
+                raise ValueError("Invalid SDK comparison originals") from exc
+            if proof != self.data["sdk_comparison"]:
+                raise ValueError("Inconsistent SDK comparison")
 
     def verify_inputs(self, consumed):
         files = self.files

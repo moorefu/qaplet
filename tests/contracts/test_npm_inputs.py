@@ -11,10 +11,13 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/npm_inputs.py"
 LOCK = ROOT / "toolchains/npm-m3.lock.json"
+sys.path.insert(0, str(CLI.parent))
+import npm_inputs
 
 
 class CLIHelper:
@@ -68,6 +71,30 @@ class OriginalNpmClosure(CLIHelper, unittest.TestCase):
             if source.suffix in (".json", ".tgz"):
                 shutil.copyfile(source, cache / source.name)
         return cache
+
+    def test_partial_cache_only_publishes_verified_missing_input(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = self.copy_originals(Path(temporary))
+            lock = npm_inputs.read_lock(LOCK)
+            spec = lock["packages"]["commander"]["archive"]
+            target = cache / spec["file"]
+            raw = target.read_bytes()
+            target.unlink()
+
+            def transfer(url, staged, limit, *, redirects):
+                self.assertEqual((url, limit, redirects), (spec["url"], len(raw), False))
+                staged.write_bytes(payload)
+
+            with patch("workflow_support.download_archive", side_effect=transfer) as calls:
+                payload = raw[:-1]
+                with self.assertRaises(npm_inputs.InputError):
+                    npm_inputs.fetch(lock, cache, {})
+                self.assertFalse(target.exists())
+                payload = raw
+                npm_inputs.fetch(lock, cache, {})
+                self.assertEqual(target.read_bytes(), raw)
+                npm_inputs.fetch(lock, cache, {})
+                self.assertEqual(calls.call_count, 2)
 
     def test_missing_leaf_tamper_and_registry_contradiction_reject_without_materialization(self):
         for kind, expected in [("missing_leaf", "missing_resource"), ("tamper", "digest_mismatch"),

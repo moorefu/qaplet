@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 /* External public-header/archive consumer. Controlled calloc variant is labelled separately. */
+#define _COSMO_SOURCE 1
 #include "qaplet.h"
+#include "libc/dce.h"
+#include "libc/str/str.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,10 +89,31 @@ static int copied_at(qaplet_runtime *r,qaplet_m3_string_kind kind,size_t index,c
   CHECK(qaplet_get_m3_string(r,kind,index,&out,NULL)==QAPLET_OK && out.length<capacity);buffer[out.length]=0;return 0;
 }
 static int copied(qaplet_runtime *r,qaplet_m3_string_kind kind,char *buffer,size_t capacity){return copied_at(r,kind,0,buffer,capacity);}
+/* Compare Windows display paths with the OS, not the implicit-drive path
+ * from getcwd(). Keep the SDK snapshot in libc spelling. */
+static int native_cwd(char *out,size_t capacity){
+  if(!IsWindows())return getcwd(out,capacity)!=NULL;
+  extern uint32_t GetCurrentDirectory(uint32_t,char16_t *);
+  char16_t wide[32769];
+  uint32_t n=GetCurrentDirectory(32769,wide);
+  if(!n || n>=32769 || 3*n>=capacity)return 0;
+  tprecode16to8(out,capacity,wide);
+  return 1;
+}
 int main(int argc,char **argv){
   if(argc==4 && !strcmp(argv[1],"--snapshot-child")){
     char actual[32769],expected[32769];const char *value=getenv("QAPLET_07_INITIAL");
-    return getcwd(actual,sizeof(actual)) && realpath(argv[2],expected) && !strcmp(actual,expected) && value && !strcmp(value,argv[3]) ? 0 : 41;
+    if(!value || strcmp(value,argv[3]) || !getcwd(actual,sizeof(actual)) ||
+       !realpath(argv[2],expected))return 41;
+    if(!strcmp(actual,expected))return 0;
+    /* An implicit /Users/... cwd may denote the same directory as /C/Users/...
+     * Compare the full drive and suffix against the OS path. */
+    char display[3*32769];
+    if(!IsWindows() || !native_cwd(display,sizeof(display)) ||
+       display[1]!=':' || display[2]!='\\')return 41;
+    for(char *p=display+2;*p;++p)if(*p=='\\')*p='/';
+    return expected[0]=='/' && expected[1]==display[0] &&
+           !strcmp(actual,display+2) && !strcmp(actual,expected+2) ? 0 : 41;
   }
   CHECK(argc==3 || argc==4);const char *mode=argv[1],*fixture=argv[2];observation o={0};
   int ntstatus_memory=!strcmp(mode,"--ntstatus-memory");o.ntstatus=ntstatus_memory || !strcmp(mode,"--ntstatus");
@@ -129,7 +153,12 @@ int main(int argc,char **argv){
     CHECK(defaults.limits.env_pairs==1024 && defaults.limits.env_bytes==1048576 && defaults.limits.path_bytes==32768 && defaults.base_limits.native_storage_bytes==16777216);
   }
   if(isolation){CHECK(!copied(o.runtime,QAPLET_M3_CWD,initial_cwd,sizeof(initial_cwd)));CHECK(!copied(o.runtime,QAPLET_M3_CURRENT_CWD,current_cwd,sizeof(current_cwd)));}
-  qaplet_host_export exports[9];for(unsigned i=0;i<9;++i)exports[i]=(qaplet_host_export)QAPLET_HOST_EXPORT_INIT;
+  char display[3*32769];
+  if(isolation){
+    CHECK(native_cwd(display,sizeof(display)));
+    CHECK(!strcmp(host_cwd,initial_cwd) && !strcmp(display,current_cwd));
+  }
+  qaplet_host_export exports[10];for(unsigned i=0;i<10;++i)exports[i]=(qaplet_host_export)QAPLET_HOST_EXPORT_INIT;
   const char *names[]={"observe","arm","unsafe"};qaplet_host_function functions[]={observe,arm,unsafe};
   for(unsigned i=0;i<3;++i){exports[i].name=names[i];exports[i].name_length=strlen(names[i]);exports[i].kind=QAPLET_HOST_FUNCTION;exports[i].function=functions[i];exports[i].userdata=&o;}
   qaplet_host_module module=QAPLET_HOST_MODULE_INIT;module.name="host:process07";module.name_length=14;module.exports=exports;module.export_count=9;
@@ -140,6 +169,11 @@ int main(int argc,char **argv){
   exports[6].name="nativeStatus";exports[6].name_length=12;exports[6].kind=QAPLET_HOST_CONSTANT;exports[6].value.type=QAPLET_VALUE_DOUBLE;exports[6].value.number=ntstatus_memory ? -1073741801.0 : -1073741811.0;
   exports[7].name="stop";exports[7].name_length=4;exports[7].kind=QAPLET_HOST_FUNCTION;exports[7].function=stop;exports[7].userdata=&o;
   exports[8].name="pathBytes";exports[8].name_length=9;exports[8].kind=QAPLET_HOST_CONSTANT;exports[8].value.type=QAPLET_VALUE_DOUBLE;exports[8].value.number=tmpdir_lower ? 512 : 32768;
+  if(isolation){
+    exports[9].name="nativeCwd";exports[9].name_length=9;exports[9].kind=QAPLET_HOST_CONSTANT;
+    exports[9].value.type=QAPLET_VALUE_STRING;exports[9].value.data=display;exports[9].value.length=strlen(display);
+    module.export_count=10;
+  }
   CHECK(qaplet_register_host_module(o.runtime,&module,NULL)==QAPLET_OK);
   if(!strcmp(mode,"--notify")){
     qaplet_host_notify hook=QAPLET_HOST_NOTIFY_INIT;hook.function=notify;hook.userdata=&o;

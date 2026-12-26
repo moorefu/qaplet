@@ -8,8 +8,9 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import unittest
+
+from workflow_support import acquire_archive
 
 ROOT = Path(__file__).resolve().parents[1]
 INPUTS = {"src/node_crypto.js", "src/node_crypto_source.h", "scripts/embed_builtins.py",
@@ -35,7 +36,7 @@ def installer_input(path):
     }
 
 
-def prepare_sources(cache):
+def prepare_sources(cache, *, fetch=True):
     """Explicit acquisition in the CI supplier only. The builder stays offline."""
     from installer_deps import LOCK
     lock = json.loads(LOCK.read_bytes())
@@ -48,22 +49,7 @@ def prepare_sources(cache):
         url = f"https://github.com/{project}/releases/download/v{version}/{filename}"
         if spec["url"] != url or not version.replace(".", "").isdigit():
             raise ValueError("Unexpected Installer source: " + name)
-        def verify(archive):
-            if (archive.stat().st_size != spec["size_bytes"] or
-                    hashlib.sha256(archive.read_bytes()).hexdigest() != spec["sha256"]):
-                raise ValueError("Installer source mismatch: " + name)
-
-        if target.exists():
-            verify(target)
-            continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-            candidate = Path(tmp) / filename
-            subprocess.run(["curl", "--proto", "=https", "--proto-redir", "=https", "-fsSL",
-                            "--retry", "2", "--max-filesize", str(spec["size_bytes"]),
-                            "-o", candidate, url], check=True, timeout=180)
-            verify(candidate)
-            candidate.replace(target)
+        acquire_archive(target, spec, fetch=fetch)
 
 
 def main():

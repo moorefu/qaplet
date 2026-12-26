@@ -15,6 +15,7 @@ from input_lock import component
 from native_toolchain import recheck
 from nightly_toolchain import write_json
 from sdk_link import link_portable
+from startup import ci_facts
 
 
 def main():
@@ -31,7 +32,7 @@ def main():
     report = {"schema_version": 1, "report_kind": "sdk-guest-cli-controller", "scope": "build",
               "report_id": directory.name, "status": "not_run", "started_at": now(), "host": host_facts(),
               "commands": [], "artifacts": [], "input_reports": {}, "source": None, "build": None,
-              "evidence_directory": str(directory), "ci": None}
+              "evidence_directory": str(directory), "ci": ci_facts()}
     try:
         if report["host"]["os"] != "Linux" or __import__("platform").freedesktop_os_release().get("ID") != "ubuntu":
             raise BuildError("Ubuntu compiler required")
