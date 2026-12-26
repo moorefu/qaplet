@@ -6,6 +6,9 @@
 #endif
 #include "node_checkpoints.h"
 #include "cjs.h"
+#ifdef QAPLET_M4_TLS
+#include "network.h"
+#endif
 #include "node_module_store.h"
 #include "node_process.h"
 #include <ctype.h>
@@ -504,6 +507,9 @@ static qaplet_module *resolve(qaplet_runtime *runtime, const char *base, const c
 #ifdef QAPLET_INSTALLER
       (runtime->node_enabled && installer_index(name) >= 0) ||
 #endif
+#ifdef QAPLET_M4_TLS
+      (runtime->node_enabled && !strcmp(name, "qaplet:desktop")) ||
+#endif
       (runtime->m2_enabled && (!strcmp(name, "qaplet:timers") || !strcmp(name, "qaplet:work") || !strcmp(name,"qaplet:process") || !strcmp(name,"qaplet:stdio"))))) {
     qaplet_module *entry = find_module(runtime, name);
     if (entry) {
@@ -741,6 +747,9 @@ static int compile_module(qaplet_runtime *runtime, qaplet_module *entry) {
     JSModuleDef *module =
 #ifdef QAPLET_INSTALLER
         runtime->node_enabled && installer_index(entry->url) >= 0 ? installer_load(runtime, entry->url) :
+#endif
+#ifdef QAPLET_M4_TLS
+        !strcmp(entry->url, "qaplet:desktop") ? network_load(runtime, entry->url) :
 #endif
         !strncmp(entry->url,"node:",5) ? qaplet_node_builtin_load(runtime,entry->url) : !strcmp(entry->url, "qaplet:events") ?
         qaplet_events_load(runtime) : !strcmp(entry->url, "qaplet:runtime") ?
@@ -1139,6 +1148,9 @@ qaplet_code qaplet_modules_init(qaplet_runtime *runtime, const qaplet_config *co
   if (!code && runtime->m2_enabled) code=qaplet_modules_register_host(runtime,"qaplet:stdio");
   if(!code && runtime->m2_enabled)code=qaplet_modules_register_host(runtime,"qaplet:process");
   if(!code && runtime->node_enabled)code=qaplet_node_register_builtins(runtime);
+#ifdef QAPLET_M4_TLS
+  if (!code && runtime->node_enabled) code = qaplet_modules_register_host(runtime, "qaplet:desktop");
+#endif
 #ifdef QAPLET_INSTALLER
   if (!code && runtime->node_enabled) code = installer_register(runtime);
 #endif
