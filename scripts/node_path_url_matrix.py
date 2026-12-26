@@ -23,10 +23,10 @@ def main():
     m['entries']=[e for e in m['entries'] if not e['id'].startswith('08-')]
     m['cases']=[c for c in m['cases'] if not c['id'].startswith('08-') and c['id'] not in legacy_cases]
     for path in sorted((ROOT/'tests/fixtures/node-path-url').glob('*')):
-        if path.suffix not in ('.mjs','.cjs') or path.name.startswith(('host-','support-')):continue
+        if path.stem in legacy_cases or path.suffix not in ('.mjs','.cjs') or path.name.startswith(('host-','support-')):continue
         m['cases'].append({'id':'08-'+path.stem,'source':path.relative_to(ROOT).as_posix(),'seam':'controlled public JS intrinsic hardening, separately labelled' if path.stem.startswith('controlled-') else 'unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture'})
     for name, seam in legacy_cases.items():
-        m['cases'].append({'id':name,'source':f'tests/fixtures/network/{name}.mjs','seam':seam})
+        m['cases'].append({'id':name,'source':f'tests/fixtures/node-path-url/{name}.mjs','seam':seam})
     for mode in ('limits','native','isolation','pending','stop','precheck-heap','heap','gc'):
         m['cases'].append({'id':'08-c-'+mode,'source':'tests/native/sdk_node_path_url.c','seam':'sealed package-only public header/archive; '+('separately controlled GC/heap probe' if mode in ('gc','heap','precheck-heap') else 'actual configured public ownership and close/quiescence')})
     for case in ('review-codec-private-state','review-decoder-volatile'):

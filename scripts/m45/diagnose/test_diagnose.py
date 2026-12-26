@@ -46,11 +46,38 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(result["unrun"], CASES[1:])
 
     def test_requires_peer_receipts_and_clean_exit(self):
-        stdout = "\n".join(json.dumps(dict(test=name, passed=True)) for name in CASES)
-        proc = CompletedProcess([], 0, stdout.encode())
         seen = [dict(path="/" + name, method="POST" if name == "post" else "GET",
-                     tls=name == "https", body="hello", header="sent") for name in CASES[1:-1]]
+                     tls=name == "https", body="hello" if name == "post" else "",
+                     header="sent" if name == "headers" else None) for name in CASES[1:-1]]
+        rows = {name: dict(test=name, passed=True) for name in CASES}
+
+        def trial():
+            stdout = "\n".join(json.dumps(row) for row in rows.values())
+            return CompletedProcess([], 0, stdout.encode())
+
+        self.assertFalse(assess(trial(), seen)["passed"])
+        rows["load"]["version"] = "1.13.2"
+        for name in ("get", "headers", "post", "https"):
+            rows[name].update(status=200, body="hello" if name == "post" else "ok")
+        rows["headers"]["header"] = "sent"
+        for name, code in [("status", "ERR_BAD_REQUEST"), ("timeout", "ETIMEDOUT"),
+                           ("abort", "ERR_CANCELED"), ("disconnect", "ERR_NETWORK"),
+                           ("reject", "ERR_NETWORK")]:
+            rows[name].update(isAxiosError=True, code=code)
+        rows["status"].update(status=418, body="teapot")
+        rows["disconnect"].update(causeCode="ERR_HTTP_INVALID_RESPONSE", cause="Error: Premature end of HTTP response")
+        rows["reject"].update(causeCode="ERR_SOCKET", cause="Error: TLS handshake or certificate verification failed")
+        proc = trial()
         self.assertTrue(assess(proc, seen)["passed"])
+        self.assertFalse(assess(proc, seen, runtime="node")["passed"])
+        self.assertFalse(assess(proc, [dict(seen[0], body="extra"), *seen[1:]])["passed"])
+        for name, field, bad in [("get", "body", "wrong"), ("abort", "code", "ERR_NETWORK"),
+                                 ("reject", "cause", "Fake certificate verification failed"),
+                                 ("reject", "causeCode", "ERR_TLS_CERT_ALTNAME_INVALID")]:
+            value = rows[name][field]
+            rows[name][field] = bad
+            self.assertFalse(assess(trial(), seen)["passed"])
+            rows[name][field] = value
         self.assertFalse(assess(proc, seen[:-1])["passed"])
         self.assertFalse(assess(proc, seen + [dict(path="/reject")])["passed"])
         proc.returncode = "timeout"

@@ -93,22 +93,58 @@ def peer(keys=None):
             thread.join()
 
 
-def assess(proc, seen):
+def valid_result(row, runtime, direct):
+    if row.get('passed') is not True:
+        return False
+    name = row['test']
+    if name == 'load':
+        return direct or row.get('version') == '1.13.2'
+    if name in ('get', 'post', 'headers', 'https'):
+        return (row.get('status') == 200 and row.get('body') == ('hello' if name == 'post' else 'ok')
+                and row.get('header') == ('sent' if name == 'headers' else None)
+                and 'error' not in row)
+    codes = {'status': 'ERR_BAD_REQUEST', 'disconnect': 'ERR_NETWORK',
+             'timeout': 'ETIMEDOUT', 'abort': 'ERR_CANCELED', 'reject': 'ERR_NETWORK'}
+    if name not in codes or row.get('isAxiosError') is not True or row.get('code') != codes[name]:
+        return False
+    if name == 'status':
+        return row.get('status') == 418 and row.get('body') == 'teapot'
+    if 'status' in row or 'body' in row:
+        return False
+    if name == 'disconnect':
+        if runtime == 'node':
+            valid = row.get('causeCode') == 'UND_ERR_SOCKET' and row.get('cause') == 'SocketError: other side closed'
+        else:
+            valid = (row.get('causeCode') == 'ERR_HTTP_INVALID_RESPONSE' and
+                     row.get('cause') == 'Error: Premature end of HTTP response')
+        if valid:
+            row['verifiedCause'] = 'peer-disconnect'
+        return valid
+    if name == 'reject':
+        # Node rejects a hostname mismatch, Qaplet rejects the unrelated issuer.
+        # Validate each original cause before comparing the portable failure category.
+        if runtime == 'node':
+            valid = (row.get('causeCode') == 'ERR_TLS_CERT_ALTNAME_INVALID' and
+                     row.get('cause', '').startswith('Error [ERR_TLS_CERT_ALTNAME_INVALID]: Hostname/IP does not match'))
+        else:
+            valid = (row.get('causeCode') == 'ERR_SOCKET' and
+                     row.get('cause') == 'Error: TLS handshake or certificate verification failed')
+        if valid:
+            row['verifiedCause'] = 'certificate-rejection'
+        return valid
+    return True
+
+
+def assess(proc, seen, *, runtime='candidate', direct=False):
     records = [json.loads(line) for line in proc.stdout.splitlines()]
     passed = proc.returncode == 0 and [r["test"] for r in records] == CASES
+    expected = [dict(path='/' + name, method='POST' if name == 'post' else 'GET',
+                     tls=name == 'https', body='hello' if name == 'post' else '',
+                     header='sent' if name == 'headers' else None) for name in CASES[1:-1]]
+    passed &= seen == expected
     for row in records:
-        name = row["test"]
-        hits = [r for r in seen if r["path"] == "/" + name]
-        if name == "reject":
-            row["passed"] &= not hits
-        elif name != "load":
-            row["passed"] &= (len(hits) == 1 and hits[0]["tls"] == (name == "https")
-                              and hits[0]["method"] == ("POST" if name == "post" else "GET"))
-            if name == "post":
-                row["passed"] &= len(hits) == 1 and hits[0]["body"] == "hello"
-            if name == "headers":
-                row["passed"] &= len(hits) == 1 and hits[0]["header"] == "sent"
-        passed &= row["passed"]
+        row['passed'] = valid_result(row, runtime, direct)
+        passed &= row['passed']
     return dict(passed=passed, exit=proc.returncode, records=records, peer=seen,
                 unrun=[case for case in CASES if not any(r["test"] == case for r in records)])
 
@@ -143,7 +179,8 @@ def axios(source, out, node, flags, tool, project):
                     proc = npm.execute(folder, runtime, source, [
                         *cmd, runtime, mode, spec, f"http://127.0.0.1:{httpd.server_port}",
                         f"https://localhost:{tls.server_port}"])
-                result = entry[runtime] = assess(proc, httpd.seen + tls.seen)
+                result = entry[runtime] = assess(proc, httpd.seen + tls.seen, runtime=runtime,
+                                                       direct=name == 'adapter')
                 if result["records"] and not result["records"][0]["passed"]:
                     result["load_provenance"] = provenance(result["records"][0].get("stack", ""), project, source)
                 print(name, runtime, result["exit"], "failed",

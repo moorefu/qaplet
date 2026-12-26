@@ -1177,12 +1177,12 @@
     },
     {
       "id": "m45-proxy-from-env-url-parse",
-      "source": "tests/fixtures/network/m45-proxy-from-env-url-parse.mjs",
+      "source": "tests/fixtures/node-path-url/m45-proxy-from-env-url-parse.mjs",
       "seam": "public node:url legacy parse fields exercised by the fixed proxy-from-env compatibility sample"
     },
     {
       "id": "m45-url-parse-budget",
-      "source": "tests/fixtures/network/m45-url-parse-budget.mjs",
+      "source": "tests/fixtures/node-path-url/m45-url-parse-budget.mjs",
       "seam": "M4.5 legacy URL compatibility and resource boundary fixture; product execution remains separate from Node bundle checks"
     },
     {

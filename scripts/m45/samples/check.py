@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """B9 offline transitive-package behavior matrix for a supplied Qaplet CLI."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import platform
@@ -16,6 +17,14 @@ from routes import provenance
 from scan import digest, m3, node_oracle, npm, prepare, read, save
 
 SCAN = "71fa8eda59c2c6ec5e51121f8e2fc30f5c91ffa78077c6d9124e5a2fb5e0f49e"
+MATRIX_SHA256 = "e12505c7c0d8fea6308593143f028f7ddef72126fc47b816f824f6b77ec89bd1"
+
+
+def read_samples(raw):
+    # Bind the exact 28 case names, projects, modes and expected values before parsing.
+    if hashlib.sha256(raw).hexdigest() != MATRIX_SHA256:
+        raise ValueError("Expected the original 28-case matrix")
+    return json.loads(raw)
 
 
 def portable(args, project, packages, m3_hash):
@@ -108,10 +117,10 @@ def main():
             or digest(m3.LOCK) != baseline["m3_lock_sha256"]):
         raise ValueError("Package locks changed")
     node, lock = oracle(args.cache, baseline)
-    matrix = read(HERE / "matrix.json")
+    matrix = read_samples((HERE / "matrix.json").read_bytes())
     names = [name for cases in matrix.values() for name in cases]
-    if not 20 <= len(names) <= 30 or len(set(names)) != len(names) or set(names) & baseline["projects"].keys():
-        raise ValueError("Expected 20–30 distinct additional packages")
+    if len(names) != 28 or len(set(names)) != len(names) or set(names) & baseline["projects"].keys():
+        raise ValueError("Expected 28 distinct additional packages")
     args.out.mkdir(parents=True)
     inputs = {file: digest(HERE / file) for file in (
         "probe.mjs", "load.cjs", "matrix.json", "check.py", "../diagnose/routes.py",
@@ -158,6 +167,8 @@ def main():
             print(name, row["status"], row["reason"], flush=True)
         if args.kit:
             verify_packaged_artifacts(args.tool, bundle, app, identity)
+    if set(rows) != set(names) or digest(HERE / "matrix.json") != MATRIX_SHA256:
+        raise ValueError("Incomplete or changed 28-case matrix")
     if digest(args.tool) != cli or digest(node) != report["node_sha256"]:
         raise ValueError("Runtime changed during run")
     report["counts"] = {key: sum(r["status"] == key for r in rows.values())
