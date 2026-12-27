@@ -1,0 +1,33 @@
+/* SPDX-License-Identifier: MIT */
+* { box-sizing: border-box; }
+body { margin: 0; color: #17262b; background: #f7f8f6; font: 15px/1.5 system-ui, sans-serif; }
+header, nav, section, footer, figcaption { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+header { background: white; border-bottom: 1px solid #dfe6e3; padding: 12px 5%; font-weight: 650; }
+.trail, p, #region, #sample, footer { color: #536566; font-weight: 400; }
+.trail { margin-left: 9px; }
+.mark { color: #007264; margin-right: 4px; }
+main { width: min(90%, 740px); margin: 20px auto; }
+h1 { font-size: 2.1rem; letter-spacing: -.035em; margin: 0; }
+p { margin: 0 0 14px; }
+figure { margin: 0 0 18px; padding: 10px; background: white; border-radius: 14px; border: 1px solid #dfe6e3; }
+canvas { width: 100%; height: clamp(170px, 42vh, 400px); display: block; image-rendering: pixelated; cursor: crosshair; border-radius: 6px; background: #edf0ee; }
+figcaption, footer, section { font-size: 14px; flex-wrap: wrap; margin-top: 12px; }
+#sample, #region { font: 13px ui-monospace, monospace; }
+#sample { margin-left: auto; }
+input { min-width: 40px; flex: 1; accent-color: #006d60; }
+button, select { font: inherit; color: inherit; border: 1px solid #c8d6d1; border-radius: 7px; padding: .4rem .85rem; background: white; }
+select { padding: .2rem .55rem; }
+button:enabled, select { cursor: pointer; }
+button:disabled { opacity: .55; }
+button:enabled:hover { background: #eef4f2; }
+#next:enabled { background: #006d60; color: white; border-color: transparent; }
+:focus-visible { outline: 3px solid #b4560f; outline-offset: 2px; }
+footer { padding: 10px 0; border-top: 1px solid #dfe6e3; font-size: 13px; }
+#status { color: #006d60; font-weight: 650; }
+#status.error { color: #a1331a; }
+@media (max-width: 560px) {
+  .trail { display: none; }
+  #sample { margin: 0; width: 100%; }
+  nav { gap: 6px; }
+  button { padding: .4rem .65rem; }
+}

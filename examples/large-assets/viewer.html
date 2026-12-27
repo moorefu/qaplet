@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Byte atlas · Qaplet</title>
+<link rel="stylesheet" href="viewer.css">
+<script src="viewer.js" defer></script>
+<header>
+  <div><span class="mark" aria-hidden="true">▦</span> Qaplet <span class="trail">/ &nbsp; Local resources</span></div>
+  <button id="quit">Close</button>
+</header>
+<main>
+  <h1>Byte atlas</h1>
+  <p id="summary">Opening local data…</p>
+  <figure>
+    <canvas width="256" height="256" aria-label="Resource bytes from dark violet (0) to yellow (255)"></canvas>
+    <figcaption>
+      <label for="stride">Bytes per row</label>
+      <select id="stride">
+        <option>128</option><option selected>255</option><option>256</option><option>512</option>
+      </select>
+      <span id="sample">Move over the image to inspect a byte.</span>
+    </figcaption>
+  </figure>
+  <nav aria-label="Pages">
+    <button id="back" disabled>Previous</button>
+    <input type="range" aria-label="Page" min="0" value="0" disabled>
+    <button id="next" disabled>Next</button>
+  </nav>
+  <section><b id="number"></b><span id="region"></span></section>
+  <footer><span id="status" role="status">Loading…</span><span id="storage"></span></footer>
+</main>
+</html>
