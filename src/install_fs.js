@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-((fs, lock, unlock, syncDirectory, replace, chmod, symlink, readlink, mkdtemp) => {
+((fs, lock, unlock, syncDirectory, replace, chmod, symlink, readlink, mkdtemp, Buffer, process, crypto) => {
   const {openSync, closeSync, readSync, writeSync, lstatSync, mkdirSync,
          readdirSync, realpathSync, unlinkSync, rmSync} = fs;
   const {Error, RangeError, TypeError} = globalThis;
@@ -143,6 +143,197 @@
     visit(source, dest, 0);
   }
 
+  // Trusted build-time STORE index. Never accept an archive path or open
+  // arbitrary ZIP entries. Metadata is copied before the first asynchronous I/O.
+  const {open} = fs.promises;
+  const {createHash} = crypto;
+  const allocate = Buffer.alloc.bind(Buffer);
+  const block = 256 * 1024;
+  const maxReaders = 2;
+  const batch = block * 4;
+  const maxPosition = 0x7fffffffffffffffn;
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  const isDigest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+  const decimal = value => typeof value === 'string' && /^\d{16}$/.test(value);
+
+  function range(value, limit) {
+    if (typeof value === 'bigint' && value >= 0n && value <= BigInt(limit)) return Number(value);
+    if (!Number.isSafeInteger(value) || value < 0 || value > limit)
+      fail('ERR_OUT_OF_RANGE', 'Invalid resource range', RangeError);
+    return value;
+  }
+
+  function invalidIndex() { fail('ERR_QAPLET_RESOURCE_INDEX', 'Invalid resource index'); }
+
+  function selectEntry(index, name) {
+    if (!index || index.version !== 1 || typeof name !== 'string' ||
+        !/^[a-zA-Z0-9_.-]{1,128}$/.test(name)) invalidIndex();
+    const {external, entries, length, trailerBytes, trailer} = index;
+    if (typeof external !== 'boolean' || !Array.isArray(entries) || entries.length > 256 ||
+        !decimal(length) || !isDigest(trailer) || !isInteger(trailerBytes) ||
+        trailerBytes < 22 || trailerBytes > 65536) invalidIndex();
+    let entry;
+    for (const item of entries) {
+      if (item?.name !== name) continue;
+      if (entry) invalidIndex();
+      entry = item;
+    }
+    if (!entry) fail('ENOENT', 'Resource unavailable on this platform');
+    const {size, offset, hashes, sha256, header, headerBytes} = entry;
+    if (!isInteger(size) || size <= 0 || size > 8 * 1024 ** 3 || !decimal(offset) ||
+        !isDigest(header) || !isDigest(sha256) || headerBytes !== 37 + name.length + (external ? 20 : 0) ||
+        !Array.isArray(hashes) || hashes.length !== Math.ceil(size / block)) invalidIndex();
+    const base = BigInt(offset);
+    const total = BigInt(length);
+    if (total > BigInt(Number.MAX_SAFE_INTEGER) || base < 65536n || base % 65536n ||
+        base + BigInt(size) > total - BigInt(trailerBytes) || (!external && total >= 2147483648n))
+      invalidIndex();
+    const expected = [];
+    for (let i = 0; i < Math.ceil(size / block); ++i) {
+      const hash = hashes[i];
+      if (!isDigest(hash)) invalidIndex();
+      expected.push(hash);
+    }
+    return {external, total, trailerBytes, trailer, size, base, hashes: expected, sha256, header, headerBytes};
+  }
+
+  // Keep physical positions as BigInt through FileHandle.read. A mapped view is
+  // copied and released by the existing file owner before read() settles.
+  async function exact(handle, position, length, transfer) {
+    if (position < 0n || position > maxPosition - BigInt(length))
+      throw new RangeError('Invalid file position');
+    const bytes = allocate(length);
+    for (let done = 0; done < length;) {
+      const {bytesRead} = await handle.read(bytes, done, length - done, position + BigInt(done));
+      if (!bytesRead) fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Truncated resource');
+      done += bytesRead;
+      transfer.bytes += bytesRead;
+      transfer.calls++;
+    }
+    return bytes;
+  }
+
+  function isStored(bytes, name, size, external) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+    const word = at => view.getUint16(at, true);
+    const dword = at => view.getUint32(at, true);
+    const member = 'assets/' + name;
+    if (dword(0) !== 0x04034b50 || word(6) !== 0 || word(8) !== 0 ||
+        word(26) !== member.length || word(28) !== (external ? 20 : 0)) return false;
+    for (let i = 0; i < member.length; ++i)
+      if (bytes[30+i] !== member.charCodeAt(i)) return false;
+    if (!external) return dword(18) === size && dword(22) === size;
+    const at = 30 + member.length;
+    return dword(18) === 0xffffffff && dword(22) === 0xffffffff &&
+      word(at) === 1 && word(at + 2) === 16 &&
+      view.getBigUint64(at + 4, true) === BigInt(size) &&
+      view.getBigUint64(at + 12, true) === BigInt(size);
+  }
+
+  async function openResource(index, name, options = {}) {
+    if (!options || typeof options !== 'object' || Array.isArray(options))
+      fail('ERR_INVALID_ARG_TYPE', 'Expected resource options', TypeError);
+    const {positional = false} = options;
+    if (typeof positional !== 'boolean' || Object.keys(options).some(key => key !== 'positional'))
+      fail('ERR_INVALID_ARG_VALUE', 'Expected only a boolean positional option', TypeError);
+    const {external, total, trailerBytes, trailer, size, base, hashes, sha256, header, headerBytes} =
+      selectEntry(index, name);
+    const path = external ? 'assets.qap' : process.execPath;
+    // FILEMAP is the existing Windows numeric open flag. Mapping failures and
+    // quota errors must propagate. POSIX uses positional reads on the same fd.
+    const windows = process.platform === 'win32';
+    const mapped = windows && !positional;
+    const transfer = {bytes: 0, calls: 0};
+    const file = await open(path, mapped ? 0x20000000 : 'r');
+    try {
+      const stat = await file.stat();
+      if (!stat.isFile() || !Number.isSafeInteger(stat.size) ||
+          BigInt(stat.size) !== total)
+        fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Resource file identity mismatch');
+      const local = await exact(file, base - BigInt(headerBytes), headerBytes, transfer);
+      if (!isStored(local, name, size, external) || digest(local) !== header ||
+          digest(await exact(file, total - BigInt(trailerBytes), trailerBytes, transfer)) !== trailer)
+        fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Resource framing mismatch');
+
+      let active = 0, peak = 0, closing, drained, loaded = 0;
+      const cache = new Map();
+      async function windowAt(i) {
+        if (cache.has(i)) return cache.get(i);
+        const start = i * block;
+        const bytes = await exact(file, base + BigInt(start), Math.min(block, size - start), transfer);
+        if (digest(bytes) !== hashes[i]) fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Resource integrity mismatch at ' + start);
+        loaded += bytes.length;
+        if (cache.size === maxReaders) cache.delete(cache.keys().next().value);
+        cache.set(i, bytes);
+        return bytes;
+      }
+      async function read(start, length, contiguous = false) {
+        if (closing) fail('ERR_QAPLET_RESOURCE_CLOSED', 'Resource closed');
+        start = range(start, size);
+        length = range(length, Math.min(size - start, contiguous ? batch : block));
+        if (active >= maxReaders) fail('ERR_QAPLET_LIMIT', 'Resource window budget exhausted', RangeError);
+        active++;
+        peak = Math.max(peak, active);
+        try {
+          // Sequential reads need no cache. Batch four adjacent verification
+          // windows in one private result to bound work and Promise dispatches.
+          if (contiguous) {
+            const bytes = await exact(file, base + BigInt(start), length, transfer);
+            for (let pos = 0; pos < length; pos += block) {
+              if (digest(bytes.subarray(pos, pos + block)) !== hashes[(start + pos) / block])
+                fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Resource integrity mismatch at ' + (start + pos));
+            }
+            loaded += length;
+            return bytes;
+          }
+          const result = allocate(length);
+          for (let done = 0; done < length;) {
+            const pos = start + done;
+            const bytes = await windowAt(Math.floor(pos / block));
+            const offset = pos % block;
+            const take = Math.min(length - done, bytes.length - offset);
+            result.set(bytes.subarray(offset, offset + take), done);
+            done += take;
+          }
+          return result;
+        } finally {
+          if (!--active) drained?.();
+        }
+      }
+      async function* stream(start = 0, length) {
+        if (closing) fail('ERR_QAPLET_RESOURCE_CLOSED', 'Resource closed');
+        start = range(start, size);
+        length = length === undefined ? size - start : range(length, size - start);
+        for (let pos = start; pos < start + length;) {
+          const remaining = start + length - pos;
+          const full = Math.min(batch, start + length === size
+            ? remaining : Math.floor(remaining / block) * block);
+          const bytes = pos % block === 0 && full
+            ? await read(pos, full, true)
+            : await read(pos, Math.min(block - pos % block, remaining));
+          pos += bytes.length;
+          yield bytes;
+        }
+      }
+      function close() {
+        return closing ??= (async () => {
+          if (active) await new Promise(resolve => { drained = resolve; });
+          cache.clear();
+          await file.close();
+        })();
+      }
+      const info = Object.freeze({name, size, sha256, offset: base, fileSize: stat.size,
+        block, maxReaders, external, backend: mapped ? 'FILEMAP' : windows ? 'ReadFile-at' : 'pread'});
+      function stats() {
+        return {loaded, active, peak, windows: cache.size, readBytes: transfer.bytes, reads: transfer.calls};
+      }
+      return Object.freeze({info, read: (start, length) => read(start, length), stream, close, stats});
+    } catch (error) {
+      await file.close();
+      throw error;
+    }
+  }
+
   return {lockSync, syncDirectorySync, replaceSync, chmodSync, symlinkSync, readlinkSync,
-          mkdtempSync, copyFileSync, cpSync};
+          mkdtempSync, copyFileSync, cpSync, openResource};
 })

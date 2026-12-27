@@ -79,6 +79,16 @@ _ARCHIVE_OPTIONS = ('{ allowSymlinks?: boolean; maxEntries?: number; maxBytes?: 
                     'size: number; target: string | null; mode: number }) => void }')
 _ARCHIVE_REPORT = ('{ entries: number; bytes: number; files: number; directories: number; '
                    'links: number; sha256: string }')
+_RESOURCE_POSITION = 'number | bigint'
+_RESOURCE_INFO = ('{ readonly name: string; readonly size: number; readonly offset: bigint; '
+                  'readonly sha256: string; readonly fileSize: number; readonly block: 262144; '
+                  'readonly maxReaders: 2; readonly external: boolean; '
+                  'readonly backend: "FILEMAP" | "ReadFile-at" | "pread" }')
+_RESOURCE_READER = (f'{{ readonly info: {_RESOURCE_INFO}; '
+                    f'read(start: {_RESOURCE_POSITION}, length: {_RESOURCE_POSITION}): Promise<QapletBuffer>; '
+                    f'stream(start?: {_RESOURCE_POSITION}, length?: {_RESOURCE_POSITION}): '
+                    'AsyncGenerator<QapletBuffer, void, unknown>; stats(): { loaded: number; active: number; '
+                    'peak: number; windows: number; readBytes: number; reads: number }; close(): Promise<void> }')
 INSTALLER_EXPORTS = {
     'qaplet:fs': {
         'lockSync': '(path: string) => { close(): void }',
@@ -90,6 +100,8 @@ INSTALLER_EXPORTS = {
         'mkdtempSync': '(prefix: string) => string',
         'copyFileSync': '(source: string, destination: string) => void',
         'cpSync': '(source: string, destination: string, options?: { recursive?: boolean }) => void',
+        'openResource': ('(index: unknown, name: string, options?: { positional?: boolean }) => '
+                         f'Promise<{_RESOURCE_READER}>'),
     },
     'qaplet:compression': {
         'createCodec': (f'(mode: {_CODEC_MODE}, options?: {_CODEC_OPTIONS}) => '

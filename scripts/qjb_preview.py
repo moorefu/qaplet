@@ -108,7 +108,11 @@ def add_installer_capabilities(matrix):
                                     seam=limits))
         entry(module, "module", "", "module", "Installer only. Node-mode ESM import by exact name. " + limits)
     for module, name, shape, declaration in capabilities.installer_exports():
-        entry(module, "export", name, shape, modules[module][1], declaration=declaration)
+        limits = modules[module][1]
+        if module == "qaplet:fs" and name == "openResource":
+            limits = ("Trusted STORE index only. Bounded verified copies, two 256 KiB cache slots. "
+                      "External assets.qap or compiled application. Explicit close required.")
+        entry(module, "export", name, shape, limits, declaration=declaration)
     entry("qaplet:fs", "platform", "syncDirectorySync", "profile",
           "Windows directory sync throws ENOTSUP.", platform="win-x64", status="unsupported")
     entry("qaplet:fs", "platform", "symlinkSync", "profile",

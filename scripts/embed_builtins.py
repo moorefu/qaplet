@@ -172,10 +172,11 @@ def installer_header(root, specs, *, codec_only=False):
         path = f"src/{stem}.js"
         params = spec["parameters"]
         names = spec["namedExports"]
+        imports = {"fs": ["fs", "Buffer", "process", "crypto"],
+                   "codec": ["fs", "Buffer"], "archive": ["fs"]}[suffix]
         if (len(params) > 12 or len(params) != len(set(params)) or
-                set(params) - {"fs", "Buffer"} != services.keys() or
-                [p for p in params if p in {"fs", "Buffer"}] !=
-                (["fs", "Buffer"] if suffix == "codec" else ["fs"])):
+                set(params) - set(imports) != services.keys() or
+                [p for p in params if p in imports] != imports):
             raise ValueError("Unknown or missing installer service: " + key)
         source = (root / path).read_text(encoding="utf-8")
         factory = re.fullmatch(r"// SPDX-License-Identifier: MIT\n\(\(([^)]*)\)\s*=>\s*\{(.*)"
@@ -193,7 +194,7 @@ def installer_header(root, specs, *, codec_only=False):
         parts.append(f"static const builtin_argument {stem}_args[] = {{")
         for param in params:
             fn = stem + "_" + param if param in services else "NULL"
-            parts.append(f'  {{"{param}", {fn}, {services.get(param, -1 if param == "fs" else 0)}}},')
+            parts.append(f'  {{"{param}", {fn}, {services.get(param, 0 if param == "Buffer" else -1)}}},')
         parts.append("};")
         parts.append(f"static const char *const {stem}_exports[] = {{" + ", ".join(map(json.dumps, names)) + "};")
         parts.append(f'static const builtin_factory {stem}_factory = {{\n'
