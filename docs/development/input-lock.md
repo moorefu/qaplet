@@ -10,11 +10,15 @@
 
 依照[固定来源决策](../adr/0013-cosmocc-release-candidates.md)，后续优先选明确批准的 Release。Nightly 只用于定向调查，不能自动晋级或回退。新 Release 在 Ubuntu 上用 `nightly_toolchain.py select-release` 显式传入原件、元数据、独立批准的 SHA 和 tag commit，仅向 `out/` 新路径写候选。重新检查 loader 和 helper 绑定、必要配方后使用原迁移入口。旧锁、回滚提交和实测见[升级记录](../reviews/qaplet-cosmopolitan-5.1.0-upgrade.md)。
 
-### 本分支 QuickJS C2 候选校验
+### QuickJS 05ea3cca 正式输入
 
-[C2 候选锁](../../toolchains/quickjs-05ea3cca-c2.lock.json) 与本分支的 [v3 输入锁](../../toolchains/qaplet.lock.json) 字节一致。状态为 `selected_pending_validation`，选用 Bellard QuickJS `05ea3cca30c3219fa6fa279ddddad37bb1b6c40f`，VERSION 仍为 `2026-06-04`。按[清单](../../third_party/quickjs/patches.json)应用 16 个补丁，其中第 16 个保留 Proxy 拒绝严格赋值时的 TypeError。旧的 `quickjs-05ea3cca.lock.json` 仅含前 15 个补丁。
+[正式 v3 锁](../../toolchains/qaplet.lock.json) 使用 `pinned`。按[晋级记录](../reviews/quickjs-c2-promotion.md)核对受验输入、正式输入和回滚点。普通 Ubuntu 构建直接运行 `python3 scripts/dev.py check`，不得设置候选授权变量。正式供应需要使用新提交重新构建、验证，不能沿用旧回执。
 
-仅在准备好锁定 cosmocc 归档与物理缓存的 Ubuntu 候选检出执行。授权摘要限下列子进程使用，不能从待验锁动态取值。更换任何锁定输入需重新核准。使用新的输出目录，WSL 下以 Bash 启动 APE。
+### 历史 C2 候选校验
+
+[C2 候选锁](../../toolchains/quickjs-05ea3cca-c2.lock.json) 与历史提交 `82f50a93` 的 v3 输入锁字节一致。状态为 `selected_pending_validation`，选用 Bellard QuickJS `05ea3cca30c3219fa6fa279ddddad37bb1b6c40f`，VERSION 仍为 `2026-06-04`。按[清单](../../third_party/quickjs/patches.json)应用 16 个补丁，其中第 16 个保留 Proxy 拒绝严格赋值时的 TypeError。旧的 `quickjs-05ea3cca.lock.json` 仅含前 15 个补丁。
+
+仅在历史提交 `82f50a93` 的 Ubuntu 检出中复核候选，并预先准备好锁定 cosmocc 归档与物理缓存。授权摘要限下列子进程使用，不能从待验锁动态取值。更换任何锁定输入需重新核准。使用新的输出目录，WSL 下以 Bash 启动 APE。
 
 ```sh
 (
@@ -235,8 +239,9 @@ input ID 为 `a8e91c45d818d294b96cabfd852ea43814a233de9606a6ecb4bb33ab8566f8ef`�
 
 | 字段 | 合同 |
 | --- | --- |
-| `lock_state` | 主线 C 使用 `pinned`。本分支 C2 为 `selected_pending_validation`，仅接受与上文候选锁摘要匹配的显式构建授权 |
+| `lock_state` | 正式输入使用 `pinned`。历史候选为 `selected_pending_validation`，仅接受与候选锁摘要匹配的显式构建授权 |
 | `manifests` | QuickJS、cosmocc、APE helper 源码、startup loader/Zig 四份旧清单的路径、原始字节长度、SHA-256；旧文件不再独立选版本 |
+| `selection.promotion` | 受审来源记录，仅正式 C2 锁含此项。参与 input_id，不能授予候选验证或发行权限 |
 | `selection.quickjs` | repository、Commit、原始 Git Tree、VERSION、upstream/source 内容清单摘要和有序 patchset 摘要，分别保留 |
 | `selection.cosmocc` | 原始 ZIP 长度/SHA、完整组件清单摘要、Release/asset 或 Run/Artifact 关联、`libc_source: unproven`、无独立签名 attestation |
 | `selection.ape_helpers` | 独立源 Commit/Tree、组件清单摘要、provider 原 ZIP SHA；不作为原 Nightly helper/libc 的源码证明 |

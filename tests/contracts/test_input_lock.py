@@ -81,26 +81,79 @@ class InputLockContract(unittest.TestCase):
             self.assertTrue(report.is_file(), result.stdout + result.stderr)
             return result, json.loads(report.read_text(encoding="utf-8"))
 
-    def test_current_candidate_requires_exact_approval_and_remains_unreleased(self):
+    def check_c2_promotion(self, raw):
+        candidate = (ROOT / "toolchains/quickjs-05ea3cca-c2.lock.json").read_bytes()
+        self.assertEqual(hashlib.sha256(candidate).hexdigest(), C2_SHA256)
+        expected = json.loads(candidate)
+        self.assertEqual(expected["lock_state"], "selected_pending_validation")
+        expected["lock_state"] = "pinned"
+        expected["selection"]["promotion"] = {
+            "product_source": "82f50a93f6bd11da6335287102e7c337bf737713",
+            "qualification_source": "30f4fcfeab6cfd74e2559e659e601a4357a538c7",
+            "qualification_run_id": 52112863312,
+            "qualification_attempt": 1,
+            "evidence_bundle_sha256": "c1f0022242a1389363d2069363a4942d530860a0e0dd7678ccb38163e7a7d105",
+            "candidate_lock_sha256": C2_SHA256,
+            "previous_lock_sha256": "fc4572c56a308ed9577bf9415067e56971ae8081fc78eec9d6df86adf0a5f5af",
+        }
+        self.assertEqual(raw, (json.dumps(expected, indent=2) + "\n").encode())
+
+    def test_c2_promotion_rejects_changed_provenance_even_with_valid_recipes(self):
+        pinned = json.loads((ROOT / "toolchains/qaplet.lock.json").read_bytes())
+        for mutate in (
+            lambda v: v.update(lock_state="selected_pending_validation"),
+            lambda v: v["selection"].pop("promotion"),
+            lambda v: v["selection"]["promotion"].update(qualification_attempt=True),
+            lambda v: v["selection"]["promotion"].update(qualification_run_id=52112863312.0),
+            lambda v: v["selection"]["promotion"].update(product_source="0" * 40),
+            lambda v: v["selection"]["promotion"].update(evidence_bundle_sha256="0" * 64),
+        ):
+            other = copy.deepcopy(pinned)
+            mutate(other)
+            with self.assertRaises(AssertionError):
+                self.check_c2_promotion((json.dumps(other, indent=2) + "\n").encode())
+
+    def test_promotion_keeps_qualified_selection_and_uses_ordinary_builds(self):
         raw = (ROOT / "toolchains/qaplet.lock.json").read_bytes()
-        self.assertEqual(raw, (ROOT / "toolchains/quickjs-05ea3cca-c2.lock.json").read_bytes())
-        self.assertEqual(hashlib.sha256(raw).hexdigest(), C2_SHA256)
-        key = "QAPLET_VALIDATION_LOCK_SHA256"
-        with patch.dict(os.environ):
+        self.check_c2_promotion(raw)
+        result, report = self.run_cli()
+        self.assertEqual(result.returncode, 0, report)
+        self.assertEqual(report["selection"], json.loads(raw)["selection"])
+        current = report["input_lock"]
+        self.assertEqual(current["lock_state"], "pinned")
+        self.assertEqual(current["sha256"], "74217a958f7b7129f0d505eb0fa9e2478c5d226b6535ff49da3ef345e3d10c6c")
+        self.assertEqual(current["input_id"], "23a0518b80490acad93a67c0f9052f55ce2c7a4ae7b7acb12ba26cccc8ffcbb3")
+        self.assertNotIn("validation_scope", current)
+        self.assertFalse(report["release_ready"])
+        for digest in (C2_SHA256, current["sha256"], "1" * 64):
+            with self.subTest(digest=digest), patch.dict(os.environ, QAPLET_VALIDATION_LOCK_SHA256=digest):
+                result, refused = self.run_cli()
+                self.assertEqual(result.returncode, 1, refused)
+                self.assertIn("conflicts with a pinned input", refused["reason"])
+
+    def test_preserved_c2_candidate_still_requires_its_own_approval(self):
+        with tempfile.TemporaryDirectory(prefix="qaplet-c2-") as temp, patch.dict(os.environ):
+            repo = Path(temp)
+            self.copied_repo(repo)
+            path = repo / "toolchains/qaplet.lock.json"
+            shutil.copyfile(repo / "toolchains/quickjs-05ea3cca-c2.lock.json", path)
+            key = "QAPLET_VALIDATION_LOCK_SHA256"
             for variable in (key, "QAPLET_VALIDATION_REF", "GITHUB_ACTIONS", "GITHUB_REF", "GITHUB_EVENT_NAME"):
                 os.environ.pop(variable, None)
-            result, refused = self.run_cli()
+            result, refused = self.run_cli("--lock", path)
             self.assertEqual(result.returncode, 1, refused)
             self.assertIn("selected_pending_validation", refused["reason"])
             os.environ[key] = C2_SHA256
-            result, checked = self.run_cli()
+            result, checked = self.run_cli("--lock", path)
             self.assertEqual(result.returncode, 0, checked)
             self.assertEqual(checked["input_lock"]["lock_state"], "selected_pending_validation")
             self.assertEqual(checked["input_lock"]["validation_scope"], "candidate")
+            self.assertEqual(checked["input_lock"]["input_id"],
+                             "fb84bf2e5c518492773bc043ab96d6f675651791665f87652e87fefe0ed3add4")
             self.assertFalse(checked["release_ready"])
             os.environ.update(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="push",
                               GITHUB_REF="refs/heads/codex/m3.1-cosmocc-5.1.0")
-            result, refused = self.run_cli()
+            result, refused = self.run_cli("--lock", path)
             self.assertEqual(result.returncode, 1, refused)
             self.assertIn("exact approved branch and event", refused["reason"])
 
@@ -131,10 +184,9 @@ class InputLockContract(unittest.TestCase):
             value = json.loads(path.read_text(encoding="utf-8"))
             value["archive"]["sha256"] = "1234567890abcdef" * 4
             path.write_text(json.dumps(value), encoding="utf-8")
-            # Pass the approved digest for the unchanged candidate. The
-            # corrupted component must fail its own manifest binding.
-            ordinary = dict(os.environ, QAPLET_VALIDATION_LOCK_SHA256=C2_SHA256)
-            for variable in ("GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_REF", "QAPLET_VALIDATION_REF"):
+            # Exercise the actual component guard under ordinary pinned resolution.
+            ordinary = dict(os.environ)
+            for variable in ("QAPLET_VALIDATION_LOCK_SHA256", "QAPLET_VALIDATION_REF"):
                 ordinary.pop(variable, None)
             commands = [("quickjs_source.py", "verify"), ("nightly_toolchain.py", "verify"),
                         ("ape_helpers.py", "verify"), ("startup_loaders.py", "verify"),
@@ -220,6 +272,9 @@ class InputLockContract(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(json.loads(candidate.read_text(encoding="utf-8"))["lock_state"], "selected_pending_validation")
             published = candidate.read_bytes()
+            # Migration reconstructs selected inputs, never a previous promotion.
+            qualified = (ROOT / "toolchains/quickjs-05ea3cca-c2.lock.json").read_bytes()
+            self.assertEqual(json.loads(published), json.loads(qualified))
             result = subprocess.run(argv, capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1)
             self.assertEqual(candidate.read_bytes(), published)
