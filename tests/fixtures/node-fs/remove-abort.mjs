@@ -20,4 +20,11 @@ const after = await completion;
 if (after?.name !== 'AbortError' || after.code !== 'ABORT_ERR' || after.cause !== reason) throw new Error('accepted cancellation');
 await new Promise(resolve => setImmediate(resolve));
 if (calls !== 1) throw new Error('cancellation settled twice');
-if (fs.existsSync('accepted') && fs.readFileSync('accepted', 'utf8') !== 'seed') throw new Error('unexpected file content');
+
+// Cancellation can settle while an already-started unlink is still completing.
+// Observe by opening once so removal cannot race an earlier existence check.
+try {
+  if (fs.readFileSync('accepted', 'utf8') !== 'seed') throw new Error('unexpected file content');
+} catch (error) {
+  if (error?.code !== 'ENOENT' || error.syscall !== 'open') throw error;
+}
