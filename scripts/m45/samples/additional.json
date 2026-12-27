@@ -1,0 +1,28 @@
+{
+  "@clack/prompts": {
+    "fast-string-truncated-width": ["3.0.2", "esm", [[3, 7, true, true], [6, 10, false, false]]]
+  },
+  "axios": {
+    "delayed-stream": ["1.0.0", "cjs", [4, ["DelayedStream#maxDataSize of 3 bytes exceeded."], ["DelayedStream#maxDataSize of 3 bytes exceeded.", "ab", "cd", "ef"]]],
+    "follow-redirects": ["1.15.11", "cjs", [[200, "done"], [["GET", "/old"], ["GET", "/new?q=1"]]]]
+  },
+  "express": {
+    "body-parser": ["2.2.1", "cjs", [[1, "中"], [400, "entity.parse.failed"]]],
+    "debug": ["4.4.3", "cjs", [[true, false, false], false]],
+    "ee-first": ["1.1.1", "cjs", [[[null, true, "done", ["second", 3]]], 0, 0]],
+    "forwarded": ["0.2.0", "cjs", ["127.0.0.1", "192.0.2.3", "192.0.2.2", "192.0.2.1"]],
+    "media-typer": ["1.1.0", "cjs", ["application", "problem", "json", "application/problem+json", false]],
+    "merge-descriptors": ["2.0.0", "cjs", ["old!", 4, ["label"]]],
+    "negotiator": ["1.0.0", "cjs", [["fr", "en"], ["br", "identity"]]],
+    "object-inspect": ["1.13.4", "cjs", ["{ label: 'ok', self: [Circular] }", "{ outer: [Object] }"]],
+    "on-finished": ["2.4.1", "cjs", [[[1, null, true], [2, null, true]], 0, 0]],
+    "once": ["1.4.0", "cjs", [6, 6, true, 1]],
+    "parseurl": ["1.3.3", "cjs", [true, true, "/new", "b=2", "/base/old"]],
+    "raw-body": ["3.0.2", "cjs", ["A中", [413, "entity.too.large", 3, 4]]],
+    "router": ["2.2.0", "cjs", ["GET", "a b"]],
+    "safer-buffer": ["2.1.2", "cjs", ["631e", "141e", "0000"]],
+    "side-channel": ["1.1.0", "cjs", ["updated", "second", false, false, true]],
+    "unpipe": ["1.0.0", "cjs", [[0, true], [1, true]]],
+    "vary": ["1.1.2", "cjs", ["Accept, Origin, Accept-Encoding", "*", "*"]]
+  }
+}
