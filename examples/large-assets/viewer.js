@@ -7,9 +7,10 @@ const heartbeat = setInterval(() => fetch('__qaplet/heartbeat', {method: 'POST'}
 const hex = value => '0x' + value.toString(16).padStart(8, '0').toUpperCase();
 const fmt = value => value.toLocaleString('en-US');
 let info, current, bytes;
+let closing = false, generation = 0;
 
 function draw() {
-  if (!bytes) return;
+  if (closing || !bytes) return;
   canvas.width = Number(el('#stride').value);
   canvas.height = Math.ceil(bytes.length / canvas.width);
   const context = canvas.getContext('2d');
@@ -27,20 +28,24 @@ function draw() {
 }
 el('#stride').onchange = draw;
 canvas.onpointermove = event => {
-  if (!bytes) return;
+  if (closing || !bytes) return;
   const x = Math.floor(event.offsetX * canvas.width / canvas.clientWidth);
   const y = Math.floor(event.offsetY * canvas.height / canvas.clientHeight);
   const i = y * canvas.width + x;
   el('#sample').textContent = i >= bytes.length ? 'Padding' : hex(current * info.pageBytes + i) + '  =  ' + bytes[i];
 };
 async function show(page) {
+  if (closing) return;
+  const request = generation;
   slider.disabled = el('#back').disabled = el('#next').disabled = true;
   statusText.className = '';
   statusText.textContent = 'Reading…';
   try {
     const response = await fetch('page/' + page);
+    if (request !== generation) return;
     if (!response.ok) throw Error();
     const data = new Uint8Array(await response.arrayBuffer());
+    if (request !== generation) return;
     const start = page * info.pageBytes;
     if (data.length !== Math.min(info.pageBytes, info.size - start)) throw Error();
     bytes = data;
@@ -50,31 +55,55 @@ async function show(page) {
     el('#region').textContent = hex(start) + ' – ' + hex(start + bytes.length - 1);
     statusText.textContent = 'Verified window · ' + fmt(bytes.length) + ' bytes';
   } catch {
+    if (request !== generation) return;
     statusText.className = 'error';
     statusText.textContent = 'Could not verify this page. Check the data file.';
   } finally {
-    slider.disabled = false;
-    slider.value = current ?? 0;
-    el('#back').disabled = !current;
-    el('#next').disabled = current === undefined || current + 1 === info.pages;
+    if (request === generation) {
+      slider.disabled = false;
+      slider.value = current ?? 0;
+      el('#back').disabled = !current;
+      el('#next').disabled = current === undefined || current + 1 === info.pages;
+    }
   }
 }
 el('#next').onclick = () => show(current + 1);
 el('#back').onclick = () => show(current - 1);
 slider.onchange = () => show(Number(slider.value));
-el('#quit').onclick = async () => {
+async function start() {
+  const request = generation;
+  try {
+    const response = await fetch('info');
+    if (request !== generation) return;
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (request !== generation) return;
+    info = data;
+    slider.max = data.pages - 1;
+    el('#summary').textContent = fmt(data.size) + ' bytes · ' + fmt(data.pageBytes / 1024) + ' KiB per page';
+    el('#storage').textContent = (data.external ? 'assets.qap' : 'Embedded') + ' · STORE · ' + data.backend;
+    await show(0);
+  } catch {
+    if (request === generation) statusText.textContent = 'Resource unavailable.';
+  }
+}
+
+const quit = el('#quit');
+quit.onclick = async () => {
+  if (closing) return;
+  closing = quit.disabled = true;
+  // Invalidate outstanding requests even if the close request itself fails.
+  generation++;
   try {
     const response = await fetch('close', {method: 'POST'});
     if (!response.ok) throw Error();
     clearInterval(heartbeat);
     document.querySelector('main').textContent = 'Closed. You may close this tab.';
-    el('#quit').disabled = true;
-  } catch { statusText.textContent = 'Could not close this session.'; }
+  } catch {
+    closing = quit.disabled = false;
+    if (info) await show(current ?? 0);
+    else await start();
+    if (!closing) statusText.textContent = 'Could not close this session.';
+  }
 };
-fetch('info').then(response => response.json()).then(data => {
-  info = data;
-  slider.max = data.pages - 1;
-  el('#summary').textContent = fmt(data.size) + ' bytes · ' + fmt(data.pageBytes / 1024) + ' KiB per page';
-  el('#storage').textContent = (data.external ? 'assets.qap' : 'Embedded') + ' · STORE · ' + data.backend;
-  show(0);
-}).catch(() => { statusText.textContent = 'Resource unavailable.'; });
+start();
