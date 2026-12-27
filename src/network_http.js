@@ -840,13 +840,23 @@
       // Public setters can throw or re-enter. Finish them before committing
       // framing or handing a single byte to the transport.
       const bytes = Buffer.from(text, 'latin1');
-      this.statusCode = code;
+      // Node assigns the reason first. A rejected reason must not change
+      // the code used by a subsequent implicit end().
       this.statusMessage = reason;
+      this.statusCode = code;
+      const socket = this.socket;
       this.#empty = empty;
       this.#length = size;
       this.#headers = headers;
       this.#headersSent = true;
-      this.socket.write(bytes);
+      try { socket.write(bytes); }
+      catch (error) {
+        // A transport may have accepted part of the head before throwing.
+        // Retire the connection rather than retry an ambiguous write.
+        this.writableEnded = true;
+        socket.destroy();
+        throw error;
+      }
     }
     write(data) {
       check(!this.writableEnded, 'Response ended');

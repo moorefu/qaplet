@@ -9,7 +9,9 @@ declare module "node:stream" {
   }
   export type WritableByteChunk = string | ArrayBufferView;
   export type WritableObjectChunk = {} | undefined;
-  export interface Writable<Chunk = WritableByteChunk, HookChunk = Chunk> extends Stream {
+  export interface Writable<Chunk = WritableByteChunk, HookChunk = Chunk> extends EventEmitter {
+    /** Reports ERR_STREAM_CANNOT_PIPE on writable-only streams. */
+    pipe: (...args: Parameters<Stream['pipe']>) => void;
     write: (chunk: Chunk, encoding?: string | StreamCallback, callback?: StreamCallback) => boolean;
     end: (chunk?: Chunk | StreamCallback, encoding?: string | StreamCallback, callback?: StreamCallback) => this;
     destroy: (error?: Error | null) => this;

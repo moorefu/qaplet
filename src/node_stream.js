@@ -102,7 +102,10 @@
       function forward(chunk) {
         if (!active) return;
         try {
-          if (destination.writable && destination.write(chunk) === false && active)
+          // Both lookups can synchronously close the pipe.
+          if (!destination.writable || !active) return;
+          const write = destination.write;
+          if (active && apply(write, destination, [chunk]) === false && active)
             source.pause?.();
         } catch (error) {
           disconnect();
@@ -110,11 +113,13 @@
         }
       }
       try {
-        subscribe(source, 'error', failed);
-        subscribe(destination, 'error', failed);
+        // Installing an error listener can synchronously trigger a
+        // newListener hook that closes a peer or ends the source.
         subscribe(destination, 'close', disconnect);
         subscribe(source, 'close', () => terminate(true));
         subscribe(source, 'end', () => terminate(false));
+        subscribe(source, 'error', failed);
+        subscribe(destination, 'error', failed);
         subscribe(destination, 'drain', () => {
           try {
             if (!active || !source.readable) return;

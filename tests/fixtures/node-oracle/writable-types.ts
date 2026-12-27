@@ -38,6 +38,10 @@ text.write('typed text');
 text.write(new Uint8Array(1));
 
 const bytes = new Writable();
+const noDestination: void = bytes.pipe(destination);
+// @ts-expect-error A writable-only source reports ERR_STREAM_CANNOT_PIPE.
+const notPiped: typeof destination = bytes.pipe(destination);
+const readableDestination: typeof destination = input.pipe(destination);
 bytes.write('text');
 bytes.write(new DataView(new ArrayBuffer(2)));
 // @ts-expect-error Default mode accepts only strings and views.

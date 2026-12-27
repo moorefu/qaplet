@@ -4,8 +4,38 @@ import net from 'node:net';
 import {Buffer} from 'node:buffer';
 function check(ok, reason) { if (!ok) throw new Error(reason); }
 
+// A synchronous write exception cannot tell us if the peer got any bytes.
+// Neither the same socket nor its partially committed head can be reused.
+for (const accepted of [false, true]) {
+  let writes = 0, destroyed = 0, bytes, error;
+  const failure = new Error('transport write');
+  const socket = {
+    write(chunk) { ++writes; if (accepted) bytes = chunk; throw failure; },
+    destroy() { ++destroyed; }
+  };
+  const res = new http.ServerResponse({method:'GET', headers:{}, socket});
+  try { res.writeHead(201, 'First'); } catch (e) { error = e; }
+  check(error === failure && res.headersSent && res.writableEnded && !res.writable &&
+    !!bytes === accepted, 'ambiguous write terminates response');
+  for (const again of [() => res.writeHead(200), () => res.write('x'), () => res.end()]) {
+    let rejected = false;
+    try { again(); } catch { rejected = true; }
+    check(rejected && writes === 1 && destroyed === 1, 'no retry after write failure');
+  }
+}
+
 let retired;
 const server = http.createServer((req, res) => {
+  if (req.url === '/implicit') {
+    const failure = new Error('status setter');
+    Object.defineProperty(res, 'statusMessage', {set() { throw failure; }, configurable:true});
+    let error;
+    try { res.writeHead(201, 'First', {x:'stale'}); } catch (e) { error = e; }
+    check(error === failure && !res.headersSent && !res.hasHeader('x') &&
+      res.statusCode === 200, 'implicit status after rejected message');
+    delete res.statusMessage;
+    return res.end('ok');
+  }
   if (req.url === '/head-owner') {
     Object.defineProperty(res, 'statusCode', {value:200, writable:false, configurable:true});
     let error;
@@ -97,6 +127,7 @@ try {
   check(peers === 1 && hits === 2, 'sequential keep-alive');
 } finally { agent.destroy(); }
 for (const [path, status, reason, body] of [
+  ['/implicit', 200, 'OK', 'ok'],
   ['/redirect', 302, 'Found', 'redirect'], ['/new?q=1', 200, 'Custom', 'done']
 ]) {
   await new Promise((resolve, reject) => {

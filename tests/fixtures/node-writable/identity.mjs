@@ -52,7 +52,7 @@ pipeCase('end', false);
 pipeCase('close', false);
 const sinkOnly = new Writable();
 const pipeError = new Promise(resolve => sinkOnly.once('error', resolve));
-sinkOnly.pipe(new Stream());
+check(sinkOnly.pipe(new Stream()) === undefined, 'writable-only return');
 check((await pipeError).code === 'ERR_STREAM_CANNOT_PIPE', 'writable-only pipe');
 let replaced = 0;
 // Legacy constructors may initialize a fresh receiver, never replace an
@@ -76,6 +76,53 @@ for (const Base of [Writable, Readable, Duplex, Transform, PassThrough]) {
   receiver.destroy();
 }
 check(replaced === 0 || replaced === 5, 'mixed receiver policy');
+if (!replaced) {
+  let release, completed = 0, finished = 0, rejected;
+  const writer = new Writable({write(chunk, encoding, done) { release = done; }});
+  writer.on('finish', () => ++finished);
+  writer.write('x', () => ++completed);
+  try { Writable.call(writer); } catch (error) { rejected = error; }
+  check(rejected?.code === 'ERR_QAPLET_UNSUPPORTED' && writer.writableLength === 1, 'pending queue');
+  const closed = new Promise(resolve => writer.once('close', resolve));
+  writer.end();
+  release();
+  await closed;
+  check(completed === 1 && finished === 1 && !writer.writableLength, 'pending ownership');
+}
+// Unlike Node, Qaplet must not deliver after a synchronous close or leave a
+// partially registered pipe attached to a terminal receiver.
+if (!replaced) for (const hook of ['writable', 'write', 'source-error', 'sink-error', 'source-end']) {
+  const source = Object.create(Stream.prototype);
+  const sink = new EventEmitter();
+  let writes = 0, ends = 0, pipes = 0;
+  sink.writable = true;
+  sink.write = () => { ++writes; return false; };
+  sink.end = () => ++ends;
+  const old = () => ++pipes;
+  sink.on('pipe', old);
+  const getter = hook === 'writable' || hook === 'write';
+  if (getter) {
+    const value = sink[hook];
+    Object.defineProperty(sink, hook, {get() { sink.emit('close'); return value; }});
+  } else {
+    const emitter = hook === 'source-error' ? source : sink;
+    const duringSetup = event => {
+      if (event === 'error') {
+        if (hook === 'source-end') source.emit('end');
+        else sink.emit('close');
+      }
+    };
+    emitter.on('newListener', duringSetup);
+    source.pipe(sink);
+    emitter.removeListener('newListener', duringSetup);
+  }
+  if (getter) source.pipe(sink);
+  source.emit('data', 'late');
+  check(!writes && ends === Number(hook === 'source-end') && pipes === Number(getter), 'terminal ' + hook);
+  check(sink.listeners('pipe')[0] === old, 'preexisting listener');
+  sink.removeListener('pipe', old);
+  check(!source.eventNames().length && !sink.eventNames().length, 'terminal listeners ' + hook);
+}
 for (const side of ['readable', 'resume']) {
   const source = Object.create(Stream.prototype);
   const sink = new EventEmitter();

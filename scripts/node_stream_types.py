@@ -227,7 +227,9 @@ def declarations(matrix):
         '  }',
         '  export type WritableByteChunk = string | ArrayBufferView;',
         '  export type WritableObjectChunk = {} | undefined;',
-        '  export interface Writable<Chunk = WritableByteChunk, HookChunk = Chunk> extends Stream {',
+        '  export interface Writable<Chunk = WritableByteChunk, HookChunk = Chunk> extends EventEmitter {',
+        '    /** Reports ERR_STREAM_CANNOT_PIPE on writable-only streams. */',
+        "    pipe: (...args: Parameters<Stream['pipe']>) => void;",
     ]
     for name in METHODS:
         lines.append(f"    {name}: {entries['Writable.prototype.' + name]};")
