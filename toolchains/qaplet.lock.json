@@ -4,8 +4,8 @@
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
-      "sha256": "6d641909d40de234d412cc1eaa74c62956202427b0ae285436f0c7f5998cd768",
-      "size_bytes": 44471
+      "sha256": "5a0e22d3e91fb475b0c6ee39ab88acb5648d5b6da32a0bc5e689383f2bc115d8",
+      "size_bytes": 44945
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
@@ -46,8 +46,8 @@
     },
     {
       "path": "third_party/quickjs/patches.json",
-      "sha256": "d4542e593d011451d6d95b634193aac02f7aecb82cbfd7b7fadd5937d2a9906d",
-      "size_bytes": 8656
+      "sha256": "504f68814eb8378b1dfdef516d50f31a8539bc95a1066af3023c2edfe5023352",
+      "size_bytes": 9128
     },
     {
       "path": "third_party/quickjs/patches/0001-arm64-full-pointer-values.patch",
@@ -125,6 +125,11 @@
       "size_bytes": 3112
     },
     {
+      "path": "third_party/quickjs/patches/0015-strict-proxy-define.patch",
+      "sha256": "09853b79e648720d39a825d9d8150fd0b70a43e12d10605a6226f614b57ac7b0",
+      "size_bytes": 429
+    },
+    {
       "path": "toolchains/cosmocc.acquisition.json",
       "sha256": "393e4a2b6de5f45596a599e389e52fc4a6cf61e7b89a932cac8343d0e026f932",
       "size_bytes": 10418
@@ -200,12 +205,12 @@
   "selection": {
     "quickjs": {
       "repository": "https://github.com/bellard/quickjs.git",
-      "commit": "1cbb32a0b5d235b04cfffb55889958b4ea147fed",
-      "git_tree_oid": "d08f3db052d423cc263fb5509a2c78b7fe03920f",
+      "commit": "05ea3cca30c3219fa6fa279ddddad37bb1b6c40f",
+      "git_tree_oid": "7baf1d9afa32d709ef6b3b01aca0af750cdcea69",
       "version_file": "2026-06-04",
-      "upstream_sha256": "8405811aca0f30c098898fc092cee9207337ed36350b9d0d775708431785ecbd",
-      "source_sha256": "259c6c547e305772b6871537df258681661680b01aae43f792ef4dba2aa3d03e",
-      "patchset_sha256": "d4542e593d011451d6d95b634193aac02f7aecb82cbfd7b7fadd5937d2a9906d"
+      "upstream_sha256": "32c9af545dbb7009d5ddf9446963908e913b2f96d5646be458783edb0ce511bd",
+      "source_sha256": "51be6231c7468614e36a068cd17b6d7587e1b8c635742c390efc7310e32398c1",
+      "patchset_sha256": "504f68814eb8378b1dfdef516d50f31a8539bc95a1066af3023c2edfe5023352"
     },
     "cosmocc": {
       "archive": {
@@ -273,7 +278,16 @@
         "signing": "Zig Mach-O linker emits an ad-hoc signature on the separate helper; never sign or assimilate product APEs"
       }
     },
-    "native_toolchain_recipe": "official-assimilate-linux-x86_64-v1"
+    "native_toolchain_recipe": "official-assimilate-linux-x86_64-v1",
+    "promotion": {
+      "product_source": "82f50a93f6bd11da6335287102e7c337bf737713",
+      "qualification_source": "30f4fcfeab6cfd74e2559e659e601a4357a538c7",
+      "qualification_run_id": 52112863312,
+      "qualification_attempt": 1,
+      "evidence_bundle_sha256": "c1f0022242a1389363d2069363a4942d530860a0e0dd7678ccb38163e7a7d105",
+      "candidate_lock_sha256": "35cceacc486d6a292d39d3f9f17dc1ec6cb4861f91d6c97565773a693d7238cb",
+      "previous_lock_sha256": "fc4572c56a308ed9577bf9415067e56971ae8081fc78eec9d6df86adf0a5f5af"
+    }
   },
   "policy": {
     "network_during_build": false,

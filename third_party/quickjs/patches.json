@@ -90,6 +90,12 @@
       "sha256": "2004b0be83b836a629a2097f79b3232c3069a63ed7ec9e5f306f491ac8cab52d",
       "origin": "Qaplet M3 ticket 43 fixed Node CommonJS named export observation",
       "reason": "Register and initialize native module export slots directly by atom so CommonJS property names keep their full JavaScript string identity, including embedded U+0000."
+    },
+    {
+      "path": "patches/0015-strict-proxy-define.patch",
+      "sha256": "09853b79e648720d39a825d9d8150fd0b70a43e12d10605a6226f614b57ac7b0",
+      "origin": "Qaplet candidate 05ea3cca, tests/fixtures/quickjs-refresh.mjs",
+      "reason": "Honor JS_PROP_THROW_STRICT when a Proxy defineProperty trap refuses an assignment. Reflect.set and non-strict assignments must keep their nonthrowing semantics. Remove when the upstream Proxy path handles strict writes."
     }
   ]
 }

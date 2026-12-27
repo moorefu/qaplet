@@ -2,10 +2,10 @@
   "schema_version": 1,
   "repository": "https://github.com/bellard/quickjs.git",
   "ref": "refs/heads/master",
-  "commit": "1cbb32a0b5d235b04cfffb55889958b4ea147fed",
-  "fetched_at": "2026-12-15T07:21:28.725881+00:00",
+  "commit": "05ea3cca30c3219fa6fa279ddddad37bb1b6c40f",
+  "fetched_at": "2026-12-26T11:11:34.362910+00:00",
   "upstream": {
-    "sha256": "8405811aca0f30c098898fc092cee9207337ed36350b9d0d775708431785ecbd",
+    "sha256": "32c9af545dbb7009d5ddf9446963908e913b2f96d5646be458783edb0ce511bd",
     "files": [
       {
         "path": ".github/workflows/ci.yml",
@@ -30,7 +30,7 @@
       {
         "path": "Makefile",
         "size": 16176,
-        "sha256": "bbd9bfdc9764cdd80f2e1154aab6a7e1ecb728423e6e34bd91f977a9ce3a60b3"
+        "sha256": "28d630e5dd15c9350b2726a0a7de95bc153489233d7de622404b9913df52fad1"
       },
       {
         "path": "TODO",
@@ -194,8 +194,8 @@
       },
       {
         "path": "intl/datetimeformat.c",
-        "size": 155366,
-        "sha256": "24a57bea13a219b8e0e47d13805b073461a24c4d1c5bcde4e5a86bd55c9070c7"
+        "size": 154618,
+        "sha256": "c1b458cf9ca79d0c06adf0ee9c1b3c1d2f8ab7369157e890890bfbcb2f05dad4"
       },
       {
         "path": "intl/displaynames.c",
@@ -234,8 +234,8 @@
       },
       {
         "path": "intl/numberformat.c",
-        "size": 139492,
-        "sha256": "e8f7863ea417e0745f976c89aeb9fe3c80e6e39f86619f1d1151b866223fce1d"
+        "size": 139712,
+        "sha256": "c4eb82f67ea5c40b80601c9e8ffe10fa54b12c026cc80e166b782a5d06cb33be"
       },
       {
         "path": "intl/pluralrules.c",
@@ -254,13 +254,13 @@
       },
       {
         "path": "libregexp-opcode.h",
-        "size": 2887,
-        "sha256": "2a98d646089f3a72f25480116297c5fdb5b28fd9f815447273951f4ade4a115e"
+        "size": 2970,
+        "sha256": "255fe5d1b6f34bc20762f851ac9a246978a723c104f5d3629bb6ba2d1d22a926"
       },
       {
         "path": "libregexp.c",
-        "size": 113658,
-        "sha256": "f106a5b856218550ceda995833c25f095cc25c7782466ee733e0405b975aca90"
+        "size": 115084,
+        "sha256": "d1ada8a230e3459ef19799bc304d6ea95f8f9c25ae380cfc6c9d2f90308a373d"
       },
       {
         "path": "libregexp.h",
@@ -319,13 +319,13 @@
       },
       {
         "path": "quickjs.c",
-        "size": 2201794,
-        "sha256": "48bdaf2a02a7d24550a95edfd5ae9a5dc0ae1f722d527a26550e4d80eddb8885"
+        "size": 2202119,
+        "sha256": "1479ca4ee2a4d768343297938c18f07e2b46da8c4cf446635c1d7635976f9e72"
       },
       {
         "path": "quickjs.h",
-        "size": 52778,
-        "sha256": "3f55ed069c022f8454513259852ccbb0955c44fd7edb86a3bac760890c88e711"
+        "size": 52913,
+        "sha256": "b609a3d67794625bd561a5dfa69db7ad9743dcc9beaed1fa299abeb9cdd63e51"
       },
       {
         "path": "readme-cosmo.txt",
@@ -404,8 +404,8 @@
       },
       {
         "path": "temporal/temporal.c",
-        "size": 147639,
-        "sha256": "d7e0120900166c2e77324d5262c0beb4d5253a1c8e717ded3588d52ccd90c2b6"
+        "size": 147668,
+        "sha256": "4f2a225a4214a665d0536daa49c197bff85036a532e48a4a97963e2e44fbfb87"
       },
       {
         "path": "temporal/temporal_private.h",
@@ -434,13 +434,13 @@
       },
       {
         "path": "test262.conf",
-        "size": 9013,
-        "sha256": "4dbb413dba6880129881358939058925081990658de0ce1962ea244fae26dc61"
+        "size": 9038,
+        "sha256": "f87bd1ae5b21fd10af7fe6a264dfd4ab551b9a7ab19a576b7594a43fd468f618"
       },
       {
         "path": "test262_errors.txt",
-        "size": 2927,
-        "sha256": "6b1b3f74dbe212c2c00a58c0f8e30fe7924b9051f202bf430cbd5a7c8024a22d"
+        "size": 7628,
+        "sha256": "715273efc5838e98e0ee0ba2f7fc3eb1e47bfc5f509b1fdaf65f00476852b79c"
       },
       {
         "path": "test262o.conf",
@@ -479,8 +479,8 @@
       },
       {
         "path": "tests/test_bigint.js",
-        "size": 9940,
-        "sha256": "165cf4c92ce6ae794c16e4b4680acccf18f380d48bcaf3be2290aaa8955bfb08"
+        "size": 11145,
+        "sha256": "e2428083b18398eea00003433c2ad0f0d14f859b8d868215fec232bd2a4aa083"
       },
       {
         "path": "tests/test_bjson.js",
@@ -489,8 +489,8 @@
       },
       {
         "path": "tests/test_builtin.js",
-        "size": 37420,
-        "sha256": "2562c7576ad0424f05bae7877e83515ad8b670bfc6a8f85dbcdfbc02af45405f"
+        "size": 37578,
+        "sha256": "ce89c4d47edb48efcd1dec42e39309bda34944b480c1ea5250d1dc7b3dc4fa24"
       },
       {
         "path": "tests/test_closure.js",
@@ -555,7 +555,7 @@
     ]
   },
   "source": {
-    "sha256": "259c6c547e305772b6871537df258681661680b01aae43f792ef4dba2aa3d03e",
+    "sha256": "51be6231c7468614e36a068cd17b6d7587e1b8c635742c390efc7310e32398c1",
     "files": [
       {
         "path": ".github/workflows/ci.yml",
@@ -580,7 +580,7 @@
       {
         "path": "Makefile",
         "size": 16176,
-        "sha256": "bbd9bfdc9764cdd80f2e1154aab6a7e1ecb728423e6e34bd91f977a9ce3a60b3"
+        "sha256": "28d630e5dd15c9350b2726a0a7de95bc153489233d7de622404b9913df52fad1"
       },
       {
         "path": "TODO",
@@ -744,8 +744,8 @@
       },
       {
         "path": "intl/datetimeformat.c",
-        "size": 155366,
-        "sha256": "24a57bea13a219b8e0e47d13805b073461a24c4d1c5bcde4e5a86bd55c9070c7"
+        "size": 154618,
+        "sha256": "c1b458cf9ca79d0c06adf0ee9c1b3c1d2f8ab7369157e890890bfbcb2f05dad4"
       },
       {
         "path": "intl/displaynames.c",
@@ -784,8 +784,8 @@
       },
       {
         "path": "intl/numberformat.c",
-        "size": 139492,
-        "sha256": "e8f7863ea417e0745f976c89aeb9fe3c80e6e39f86619f1d1151b866223fce1d"
+        "size": 139712,
+        "sha256": "c4eb82f67ea5c40b80601c9e8ffe10fa54b12c026cc80e166b782a5d06cb33be"
       },
       {
         "path": "intl/pluralrules.c",
@@ -804,13 +804,13 @@
       },
       {
         "path": "libregexp-opcode.h",
-        "size": 2887,
-        "sha256": "2a98d646089f3a72f25480116297c5fdb5b28fd9f815447273951f4ade4a115e"
+        "size": 2970,
+        "sha256": "255fe5d1b6f34bc20762f851ac9a246978a723c104f5d3629bb6ba2d1d22a926"
       },
       {
         "path": "libregexp.c",
-        "size": 113658,
-        "sha256": "f106a5b856218550ceda995833c25f095cc25c7782466ee733e0405b975aca90"
+        "size": 115084,
+        "sha256": "d1ada8a230e3459ef19799bc304d6ea95f8f9c25ae380cfc6c9d2f90308a373d"
       },
       {
         "path": "libregexp.h",
@@ -869,13 +869,13 @@
       },
       {
         "path": "quickjs.c",
-        "size": 2231914,
-        "sha256": "6e29230877f76b2960570be20ea0430c494702fb392b19080f70af6b61d1791d"
+        "size": 2232312,
+        "sha256": "1032ad938c405d12e45cce3907a49f021e88955e61bf409466e1c7e12b98145f"
       },
       {
         "path": "quickjs.h",
-        "size": 58466,
-        "sha256": "4f061f59ea7a81a113703141013d7d2e02a27bac398f09191d459a04cadfc8d0"
+        "size": 58601,
+        "sha256": "b941c0cef4edd3370f0aba3985ba4bb3dbf0f6826204b61c6ff985006dea8b3d"
       },
       {
         "path": "readme-cosmo.txt",
@@ -954,8 +954,8 @@
       },
       {
         "path": "temporal/temporal.c",
-        "size": 147639,
-        "sha256": "d7e0120900166c2e77324d5262c0beb4d5253a1c8e717ded3588d52ccd90c2b6"
+        "size": 147668,
+        "sha256": "4f2a225a4214a665d0536daa49c197bff85036a532e48a4a97963e2e44fbfb87"
       },
       {
         "path": "temporal/temporal_private.h",
@@ -984,13 +984,13 @@
       },
       {
         "path": "test262.conf",
-        "size": 9013,
-        "sha256": "4dbb413dba6880129881358939058925081990658de0ce1962ea244fae26dc61"
+        "size": 9038,
+        "sha256": "f87bd1ae5b21fd10af7fe6a264dfd4ab551b9a7ab19a576b7594a43fd468f618"
       },
       {
         "path": "test262_errors.txt",
-        "size": 2927,
-        "sha256": "6b1b3f74dbe212c2c00a58c0f8e30fe7924b9051f202bf430cbd5a7c8024a22d"
+        "size": 7628,
+        "sha256": "715273efc5838e98e0ee0ba2f7fc3eb1e47bfc5f509b1fdaf65f00476852b79c"
       },
       {
         "path": "test262o.conf",
@@ -1029,8 +1029,8 @@
       },
       {
         "path": "tests/test_bigint.js",
-        "size": 9940,
-        "sha256": "165cf4c92ce6ae794c16e4b4680acccf18f380d48bcaf3be2290aaa8955bfb08"
+        "size": 11145,
+        "sha256": "e2428083b18398eea00003433c2ad0f0d14f859b8d868215fec232bd2a4aa083"
       },
       {
         "path": "tests/test_bjson.js",
@@ -1039,8 +1039,8 @@
       },
       {
         "path": "tests/test_builtin.js",
-        "size": 37420,
-        "sha256": "2562c7576ad0424f05bae7877e83515ad8b670bfc6a8f85dbcdfbc02af45405f"
+        "size": 37578,
+        "sha256": "ce89c4d47edb48efcd1dec42e39309bda34944b480c1ea5250d1dc7b3dc4fa24"
       },
       {
         "path": "tests/test_closure.js",
@@ -1104,7 +1104,7 @@
       }
     ]
   },
-  "patch_manifest_sha256": "d4542e593d011451d6d95b634193aac02f7aecb82cbfd7b7fadd5937d2a9906d",
+  "patch_manifest_sha256": "504f68814eb8378b1dfdef516d50f31a8539bc95a1066af3023c2edfe5023352",
   "patches": [
     {
       "path": "patches/0001-arm64-full-pointer-values.patch",
@@ -1195,6 +1195,12 @@
       "sha256": "2004b0be83b836a629a2097f79b3232c3069a63ed7ec9e5f306f491ac8cab52d",
       "origin": "Qaplet M3 ticket 43 fixed Node CommonJS named export observation",
       "reason": "Register and initialize native module export slots directly by atom so CommonJS property names keep their full JavaScript string identity, including embedded U+0000."
+    },
+    {
+      "path": "patches/0015-strict-proxy-define.patch",
+      "sha256": "09853b79e648720d39a825d9d8150fd0b70a43e12d10605a6226f614b57ac7b0",
+      "origin": "Qaplet candidate 05ea3cca, tests/fixtures/quickjs-refresh.mjs",
+      "reason": "Honor JS_PROP_THROW_STRICT when a Proxy defineProperty trap refuses an assignment. Reflect.set and non-strict assignments must keep their nonthrowing semantics. Remove when the upstream Proxy path handles strict writes."
     }
   ],
   "license": {

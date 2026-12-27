@@ -4,7 +4,7 @@
     "runtime": "qaplet",
     "version": "0.2.0-alpha.3",
     "engine": "QuickJS",
-    "engine_commit": "1cbb32a0b5d235b04cfffb55889958b4ea147fed"
+    "engine_commit": "05ea3cca30c3219fa6fa279ddddad37bb1b6c40f"
   },
   "oracle": {
     "version": "v24.21.0",

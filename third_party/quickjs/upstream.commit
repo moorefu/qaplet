@@ -1,6 +1,6 @@
-tree d08f3db052d423cc263fb5509a2c78b7fe03920f
-parent c7addb3354bcacbf701d95a00a6e9fa6f1c8829a
-author Fabrice Bellard <fabrice@bellard.org> 1797099649 +0100
-committer Fabrice Bellard <fabrice@bellard.org> 1797099649 +0100
+tree 7baf1d9afa32d709ef6b3b01aca0af750cdcea69
+parent e665695a1bdde1d50b0cc0953716427258587679
+author Fabrice Bellard <fabrice@bellard.org> 1798203481 +0100
+committer Fabrice Bellard <fabrice@bellard.org> 1798203481 +0100
 
-when setting the length property of an Array, the writable test must be done before ArraySetLength() (#640)
+Propagate exceptions from string to BigInt in comparisons (W1ght)
