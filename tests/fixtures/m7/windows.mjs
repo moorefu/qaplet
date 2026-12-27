@@ -50,6 +50,51 @@ async function closeWithReentry(methods) {
   }
 }
 
+async function releaseOnThrow(methods) {
+  const {max} = Math;
+  const {clear} = Map.prototype;
+  const {close} = methods;
+  const leaks = [];
+  for (const point of ['bytes', 'peak', 'clear']) {
+    const file = await open();
+    await file.read(0, 1);
+    const sentinel = Error(point);
+    let calls = 0, releases = 0;
+    methods.close = function () {
+      releases++;
+      return close.call(this);
+    };
+    try {
+      if (point === 'clear') {
+        Map.prototype.clear = function () { throw sentinel; };
+      } else {
+        Math.max = function (...args) {
+          if (++calls === (point === 'bytes' ? 1 : 2)) throw sentinel;
+          return max(...args);
+        };
+        const result = await file.read(0, 1).catch(error => error);
+        check(result === sentinel, 'Missing injected failure');
+        Math.max = max;
+      }
+      const usage = file.resourceUsage();
+      if (usage.active || usage.inFlightBytes) {
+        leaks.push(point + ': active=' + usage.active + ', bytes=' + usage.inFlightBytes);
+        continue;
+      }
+      const closing = file.close();
+      await closing.catch(error => check(error === sentinel, error));
+      check(closing === file.close(), 'Changed close identity');
+      if (releases !== 1 || file.resourceUsage().cachedBytes)
+        leaks.push(point + ': releases=' + releases + ', cached=' + file.resourceUsage().cachedBytes);
+    } finally {
+      Math.max = max;
+      Map.prototype.clear = clear;
+      methods.close = close;
+    }
+  }
+  check(!leaks.length, leaks.join(' / '));
+}
+
 // A FileHandle method can synchronously call back into its owner. Exercise
 // a real close and a one-byte physical transfer, replacing only the timing.
 async function boundaries() {
@@ -57,6 +102,7 @@ async function boundaries() {
   const methods = Object.getPrototypeOf(probe);
   const {read, close} = methods;
   await probe.close();
+  await releaseOnThrow(methods);
   await closeWithReentry(methods);
   const reader = await open();
   let nested, attempt, calls = 0, state;

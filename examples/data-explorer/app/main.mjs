@@ -85,7 +85,7 @@ function snapshot() {
   return {size: file.size, storage: file.label, format: file.csv ? 'CSV' : 'JSONL',
     memory: {engine: Number(engineBytes), native: Number(nativeBytes)},
     backend: file.backend, offset: String(file.info?.offset ?? 0), usage: file.resourceUsage(),
-    id: job.id, start: job.start, position: job.position, state: job.state, error: job.error,
+    id: job.id, start: job.start, filter: job.filter, position: job.position, state: job.state, error: job.error,
     rows: job.state === 'ready' ? job.rows : []};
 }
 

@@ -183,10 +183,18 @@ async function query() {
       return;
     }
     let response = await fetch('search', {method: 'POST', body});
+    // A previous page can leave a server-owned scan running after reload.
+    // Recover its id and literal query before offering cancellation.
+    const resume = response.status === 409;
+    if (resume) response = await fetch('status');
     while (current === generation) {
       if (!response.ok) throw Error('Search request failed.');
       const data = await response.json();
       if (current !== generation) return;
+      if (resume && !job) {
+        el('#term').value = filter = data.filter;
+        historyPages = data.start ? [0, data.start] : [0];
+      }
       job = data;
       display();
       if (job.state !== 'reading') break;
@@ -230,7 +238,7 @@ el('#original').onclick = () => {
 el('#search').onsubmit = event => {
   event.preventDefault();
   if (busy || closing) return;
-  filter = el('#term').value.trim();
+  filter = el('#term').value;
   historyPages = [0];
   query();
 };

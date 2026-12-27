@@ -26,6 +26,17 @@ def probe(cli):
         app.mkdir()
         source = Path(__file__).resolve().parents[1] / 'tests/fixtures/m7/windows.mjs'
         (app / 'main.mjs').write_bytes(source.read_bytes())
+        ui = root / 'ui'
+        ui.mkdir()
+        app_root = source.parents[3] / 'examples/data-explorer/app'
+        (ui / 'test.mjs').write_bytes(source.with_name('explorer-ui.mjs').read_bytes())
+        (ui / 'ui.mjs').write_bytes((app_root / 'ui.js').read_bytes())
+        (ui / 'search.mjs').write_bytes((app_root / 'search.mjs').read_bytes())
+        result = subprocess.run([*argv, 'run', '--compat=node', 'ui/test.mjs'], cwd=root, check=True,
+                                timeout=8, capture_output=True, text=True)
+        if result.stdout.strip() != 'Reload, cancellation, retry and literal filters ok' or result.stderr:
+            raise ValueError('UI regression did not finish')
+        print(json.dumps(dict(ui=result.stdout.strip())), flush=True)
         data = bytes(range(256)) * 4097
         nested = app / 'inline'
         nested.mkdir()
@@ -33,7 +44,7 @@ def probe(cli):
         asset.write_bytes(data)
         for cmd, name in [('pack', 'bad.qjb'), ('compile', 'bad.com')]:
             error = run(cmd, 'app', '--store', 'app/inline/records.bin', '-o', name, fail=True)
-            if 'outside' not in error or asset.read_bytes() != data or set(root.iterdir()) != {app}:
+            if 'outside' not in error or asset.read_bytes() != data or set(root.iterdir()) != {app, ui}:
                 raise ValueError('Nested input was copied, removed or modified')
         asset.rename(root / 'data.bin')
         nested.rmdir()

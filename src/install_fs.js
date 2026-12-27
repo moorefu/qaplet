@@ -146,6 +146,8 @@
   // Trusted build-time STORE index. Never accept an archive path or open
   // arbitrary ZIP entries. Metadata is copied before the first asynchronous I/O.
   const {open} = fs.promises;
+  const Wait = Promise;
+  const clearWindows = Function.prototype.call.bind(Map.prototype.clear);
   const {createHash} = crypto;
   const allocate = Buffer.alloc.bind(Buffer);
   const block = 256 * 1024;
@@ -324,9 +326,9 @@
         if (active >= maxReaders) fail('ERR_QAPLET_LIMIT', 'Resource window budget exhausted', RangeError);
         active++;
         inFlightBytes += length;
-        peakInFlightBytes = Math.max(peakInFlightBytes, inFlightBytes);
-        peak = Math.max(peak, active);
         try {
+          peakInFlightBytes = Math.max(peakInFlightBytes, inFlightBytes);
+          peak = Math.max(peak, active);
           // Sequential reads need no cache. Batch four adjacent verification
           // windows in one private result to bound work and Promise dispatches.
           if (mode === 'batch') {
@@ -375,9 +377,9 @@
         return closing ??= (async () => {
           // Publish closing before invoking any replaceable JS method.
           await 0;
-          if (active) await new Promise(resolve => { drained = resolve; });
-          cache.clear();
-          await releaseFile(file);
+          if (active) await new Wait(resolve => { drained = resolve; });
+          try { clearWindows(cache); }
+          finally { await releaseFile(file); }
         })();
       }
       const info = Object.freeze({name, size, sha256, offset: base, fileSize: stat.size, method: 'STORE',

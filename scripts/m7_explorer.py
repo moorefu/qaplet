@@ -75,7 +75,10 @@ def run(exe, host=None):
                         time.sleep(.01)
                         row=status()
                     require(row['state']=='reading' and row['position']>0, 'No partial scan')
-                    row=json.loads(request('POST',prefix+'cancel/'+str(row['id']),b''))
+                    request('POST',prefix+'search',b'{"start":0,"filter":""}',expected=409)
+                    resumed=status()
+                    require(resumed['id']==row['id'] and resumed['filter']==query,'Missing refresh state')
+                    row=json.loads(request('POST',prefix+'cancel/'+str(resumed['id']),b''))
                     require(row['state']=='cancelled' and 0 < row['position'] < row['size'], row['state'])
                 else:
                     for _ in range(750 if full else 100):

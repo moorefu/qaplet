@@ -59,6 +59,11 @@ def exercise(exe):
         run('deferred.jsonl', invalid, '--start=90', error='UTF-8')
         blank = run('space.csv', b'text\r\n   \r\n\r\n')
         check([json.loads(line)['text'] for line in blank['rows']] == ['   ', ''], 'Whitespace data')
+        for ending in (b'\n', b'\r\n'):
+            heading = b'k' * 1024
+            full = run('limit.csv', heading + ending + b'ok' + ending)
+            check(json.loads(full['rows'][0])['k' * 1024] == 'ok', 'Full CSV heading')
+            run('over.csv', heading + b'!' + ending + b'bad', error='1 KiB')
         run('two.csv', b'k,v\n   \n', error='field count')
         run('duplicate.csv', b'a,a\n1,2\n', error='unique')
         run('wrong.csv', b'a,b\n1\n', error='field count')

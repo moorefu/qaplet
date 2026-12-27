@@ -85,14 +85,15 @@ async function records(file, start, options, visit) {
         if (position < file.size) break;
         end = bytes.length;
       }
-      if (end - at > maxRecord) throw Error('Record exceeds 8 KiB at byte ' + (base + at) + '.');
+      const recordBytes = end - at;
+      if (recordBytes > maxRecord) throw Error('Record exceeds 8 KiB at byte ' + (base + at) + '.');
       let raw;
       try { raw = ascii === undefined ? decoder.decode(bytes.subarray(at, end)) : ascii.slice(at, end); }
       catch { throw Error('Invalid UTF-8 at record starting at byte ' + (base + at) + '.'); }
       if (base + at === 0 && raw.startsWith('\uFEFF')) raw = raw.slice(1);
       const begin = base + at;
       at = Math.min(end + 1, bytes.length);
-      if (!visit(raw, begin, base + at)) return false;
+      if (!visit(raw, begin, base + at, recordBytes)) return false;
     }
     if (bytes.length - at > maxRecord) throw Error('Record exceeds 8 KiB at byte ' + (base + at) + '.');
     carry = bytes.subarray(at);
@@ -114,9 +115,12 @@ export async function search(file, job) {
   let fields;
   if (file.csv) {
     let header;
-    await records(file, 0, options, (raw, _, next) => { header = {raw, next}; return false; });
+    await records(file, 0, options, (raw, _, next, length) => {
+      header = {raw, next, bytes: length - (raw.endsWith('\r') ? 1 : 0)};
+      return false;
+    });
     if (signal.aborted) return;
-    if (!header || header.next > 1024) throw Error('Expected a CSV header of at most 1 KiB.');
+    if (!header || header.bytes > 1024) throw Error('Expected a CSV header of at most 1 KiB.');
     fields = csvFields(header.raw.replace(/\r$/, ''), 0);
     if (fields.some(key => !key.trim()) || new Set(fields).size !== fields.length)
       throw Error('CSV needs a unique, non-empty heading for each column.');

@@ -28,18 +28,24 @@ def snapshot(child, path):
     if WINDOWS:
         kernel = ctypes.WinDLL('kernel32', use_last_error=True)
         process = ctypes.c_void_p(int(child._handle))
-        # The Windows x64 PROCESS_MEMORY_COUNTERS_EX includes PrivateUsage.
-        values = (ctypes.c_size_t * 11)()
-        width = ctypes.sizeof(values)
-        ctypes.cast(values, ctypes.POINTER(ctypes.c_ulong))[0] = width
+        class ProcessMemoryCountersEx(ctypes.Structure):
+            _fields_ = [('cb', ctypes.c_ulong), ('PageFaultCount', ctypes.c_ulong),
+                        ('PeakWorkingSetSize', ctypes.c_size_t), ('WorkingSetSize', ctypes.c_size_t),
+                        ('QuotaPeakPagedPoolUsage', ctypes.c_size_t), ('QuotaPagedPoolUsage', ctypes.c_size_t),
+                        ('QuotaPeakNonPagedPoolUsage', ctypes.c_size_t), ('QuotaNonPagedPoolUsage', ctypes.c_size_t),
+                        ('PagefileUsage', ctypes.c_size_t), ('PeakPagefileUsage', ctypes.c_size_t),
+                        ('PrivateUsage', ctypes.c_size_t)]
+
+        values = ProcessMemoryCountersEx()
+        width = values.cb = ctypes.sizeof(values)
         handles = ctypes.c_ulong()
-        if not (kernel.K32GetProcessMemoryInfo(process, values, width) and
+        if not (kernel.K32GetProcessMemoryInfo(process, ctypes.byref(values), width) and
                 kernel.GetProcessHandleCount(process, ctypes.byref(handles))):
             raise ctypes.WinError(ctypes.get_last_error())
         # Read access with share mode zero must fail until the child releases
         # its external file. An executable itself remains in use until exit.
-        result = dict(peak_kib=values[1] // 1024, rss_kib=values[2] // 1024, handles=handles.value,
-                      private_commit_kib=values[10] // 1024 or None)
+        result = dict(peak_kib=values.PeakWorkingSetSize // 1024, rss_kib=values.WorkingSetSize // 1024, handles=handles.value,
+                      private_commit_kib=values.PrivateUsage // 1024)
         # Virtual commitment by kind at this barrier. Neither residency nor
         # the transient peak of a mapped view can be inferred from this.
         class Region(ctypes.Structure):
