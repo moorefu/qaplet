@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from git_fixture import verify_clone, isolated_git_module as setUpModule
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/guest_inputs.py"
@@ -101,8 +102,9 @@ class GuestInputSupplyPlan(unittest.TestCase):
                      "Explicit seven original locked inputs and Ubuntu keyring required")
 class LockedGuestInputImport(unittest.TestCase):
     def clone_source(self, target):
-        subprocess.run(["git", "clone", "--quiet", "--shared", os.environ["QAPLET_GUEST_INPUT_SOURCE"], str(target)],
+        subprocess.run(["git", "clone", "--quiet", "--no-local", os.environ["QAPLET_GUEST_INPUT_SOURCE"], str(target)],
                        check=True, capture_output=True, timeout=30)
+        verify_clone(target)
         return subprocess.check_output(["git", "-C", str(target), "rev-parse", "HEAD"], text=True).strip()
 
     def import_source(self, source, commit, cache, report, *extra):

@@ -248,4 +248,9 @@ def main():
 
 
 if __name__ == "__main__":
+    from dev_execution import git_environment
+
+    # Resolve --repo before launching any test or build, even under a parent Git hook.
+    for key in os.environ.keys() - git_environment(os.environ).keys():
+        del os.environ[key]
     raise SystemExit(main())

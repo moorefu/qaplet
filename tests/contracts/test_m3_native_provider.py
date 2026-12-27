@@ -9,6 +9,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from git_fixture import fixture_clone, isolated_git_module as setUpModule
 from unittest.mock import Mock, patch
 from uuid import uuid4
 import zipfile
@@ -46,7 +47,7 @@ class NativeProviderSelection(unittest.TestCase):
         self.workflow.parent.mkdir(parents=True)
         self.catalogue = self.root / "github-artifacts.json"
         self.manifest = self.root / "selection.json"
-        self.git("init", "-q")
+        fixture_clone(self.repo)
 
     def git(self, *args):
         return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True,

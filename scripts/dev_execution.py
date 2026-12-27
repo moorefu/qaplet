@@ -13,6 +13,17 @@ from foundation import command
 from workflow_support import git_read, write_json
 
 
+def git_environment(environment):
+    """Use the explicit checkout even when launched from a Git hook or linked shell."""
+    fixed = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_NAMESPACE",
+             "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
+             "GIT_REPLACE_REF_BASE", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_CEILING_DIRECTORIES",
+             "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_QUARANTINE_PATH",
+             "GIT_IMPLICIT_WORK_TREE", "GIT_TEMPLATE_DIR", "GIT_EXEC_PATH", "GIT_DEFAULT_HASH"}
+    return {k: v for k, v in environment.items() if k.upper() not in fixed
+            and not k.upper().startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
+
+
 def temporary_root(path, minimum):
     if type(minimum) is not int or minimum < 0:
         raise ValueError('Temporary free-space minimum must be nonnegative')
@@ -29,11 +40,11 @@ def temporary_root(path, minimum):
 
 
 def child_environment(root):
-    return dict(os.environ, TMPDIR=str(root), TEMP=str(root), TMP=str(root))
+    return dict(git_environment(os.environ), TMPDIR=str(root), TEMP=str(root), TMP=str(root))
 
 
 def record_command(report, output, label, argv, timeout, cwd, environment):
-    record, _, _ = command(list(map(str, argv)), output, label, timeout, cwd=cwd, env=environment)
+    record, _, _ = command(list(map(str, argv)), output, label, timeout, cwd=cwd, env=git_environment(environment))
     report['commands'].append(record)
     if record['exit_code'] != 0 or record['timed_out']:
         raise ValueError('Development execution failed; see captured ' + label + ' logs')
@@ -65,6 +76,20 @@ def sdk_command(source, cache, output):
             '--output-dir', str(output / 'artifacts'), '--report', str(output / 'sdk-build.json')]
 
 
+def empty_clone(source, environment, output, report, timeout):
+    """Give the snapshot private refs, index and objects before adding any files."""
+    with tempfile.TemporaryDirectory(dir=environment['TMPDIR']) as seed:
+        for label, argv in (
+            ('seed', ['git', 'init', '--bare', '-q', seed]),
+            ('clone', ['git', '-c', 'core.autocrlf=false', 'clone', '--no-local', '--no-hardlinks',
+                       '--no-checkout', '-q', seed, str(source)]),
+            ('disconnect', ['git', '-C', str(source), 'remote', 'remove', 'origin']),
+        ):
+            record_command(report, output, label, argv, timeout, source.parent, environment)
+    if (source / '.git/objects/info/alternates').exists():
+        raise ValueError('Development snapshot has a shared object directory')
+
+
 def frozen_sdk(args, context, output, report, environment):
     if not args.source_ref:
         raise ValueError('build-sdk requires --source-ref; commit or explicitly select the intended immutable source')
@@ -79,9 +104,10 @@ def frozen_sdk(args, context, output, report, environment):
     report['planned_commands'] = [build]
     if args.plan:
         return
-    source.mkdir()
+    if source.exists():
+        raise ValueError('Expected a new source snapshot')
+    empty_clone(source, environment, output, report, args.timeout)
     for label, argv in (
-        ('snapshot-init', ['git', '-c', 'core.autocrlf=false', 'init', '-q', str(source)]),
         ('snapshot-fetch', ['git', '-C', str(source), 'fetch', '--no-tags', '--depth=1', str(repo), commit]),
         ('snapshot-checkout', ['git', '-c', 'core.autocrlf=false', '-C', str(source), 'checkout', '--detach', commit]),
     ):
@@ -106,7 +132,8 @@ def native_check(args, context, output, report, environment):
     if args.plan:
         return
     with tempfile.TemporaryDirectory(prefix='qaplet-native-check-', dir=environment['TMPDIR']) as temporary:
-        source = Path(temporary)
+        source = Path(temporary) / 'source'
+        empty_clone(source, environment, output, report, args.timeout)
         probe = source / 'permission-probe'
         probe.write_bytes(b'x')
         probe.chmod(stat.S_IRUSR)
@@ -124,7 +151,6 @@ def native_check(args, context, output, report, environment):
                                      'files': rows, 'original_checkout': str(repo), 'temporary_filesystem': str(source)}
         write_json(output / 'source-snapshot.json', report['source_snapshot'])
         for label, argv in (
-            ('native-init', ['git', 'init', '-q']),
             ('native-add', ['git', '-c', 'core.autocrlf=false', 'add', '.']),
             ('native-commit', ['git', '-c', 'core.autocrlf=false', '-c', 'user.name=Qaplet checks',
                                '-c', 'user.email=checks@localhost', 'commit', '-qm', 'One-use source byte snapshot']),

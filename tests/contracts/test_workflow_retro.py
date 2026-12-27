@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from git_fixture import fixture_clone, isolated_git_module as setUpModule
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,7 +23,7 @@ def git(repo, *args):
 
 
 def repository(repo):
-    git(repo, 'init', '-q')
+    fixture_clone(repo)
     git(repo, 'config', 'user.name', 'Fixture')
     git(repo, 'config', 'user.email', 'fixture@example.invalid')
 

@@ -7,6 +7,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from git_fixture import fixture_clone, isolated_git_module as setUpModule
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -126,7 +127,7 @@ class Profile(unittest.TestCase):
         def git(*args):
             return subprocess.check_output(["git", "-c", "user.name=CI", "-c", "user.email=ci@localhost",
                                             *args], cwd=directory, text=True).strip()
-        git("init", "-q")
+        fixture_clone(directory)
         (directory / "contract.h").write_text("public", encoding="utf-8")
         git("add", "contract.h")
         git("commit", "-qm", "base")
