@@ -18972,6 +18972,32 @@
       ],
       "difference": "Runtime-owned descriptors only. Synchronous operations reject pending work with EBUSY first. Otherwise QJB resources reject sync with EROFS. Host durability depends on the filesystem and OS.",
       "evidence": []
+    },
+    {
+      "id": "global-alias",
+      "module": "global",
+      "dimension": "export",
+      "path": "global",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "object",
+      "callable": false,
+      "declaration": "typeof globalThis",
+      "cases": [
+        "07-facade",
+        "07-facade-cjs"
+      ],
+      "difference": "In Node mode, global initially refers to this Runtime's globalThis. Reassignment replaces only the alias.",
+      "evidence": []
     }
   ],
   "catalog_evidence": {

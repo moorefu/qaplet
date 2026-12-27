@@ -22,6 +22,7 @@ static const char node_exit_source[] =
   "  const integer=Number.isSafeInteger, number=Number, isNaN=Number.isNaN;\n"
   "  const Type=TypeError, Range=RangeError;\n"
   "  const define=Object.defineProperty;\n"
+  "  define(globalThis, 'global', {value:globalThis, writable:true, enumerable:true, configurable:true});\n"
   "  const apply=Reflect.apply, slice=String.prototype.slice;\n"
   "  class UnhandledPromiseRejection extends Error {\n"
   "    constructor(reason) {\n"

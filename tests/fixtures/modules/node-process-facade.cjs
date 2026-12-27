@@ -1,3 +1,5 @@
+if (global !== globalThis || global.process !== process || global.Promise !== Promise)
+  throw new Error('CJS global identity');
 const original=process,required=require('node:process');
 if(required!==original)throw new Error('CJS process identity');
 required.env={BEFORE:'first'};required.argv=['facade before'];

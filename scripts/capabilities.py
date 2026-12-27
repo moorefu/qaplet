@@ -213,7 +213,9 @@ def validate(matrix, root=ROOT, *, node_crypto=False, installer=False, m4=False)
             ('node:child_process','ChildProcess.prototype.kill'): ('function','(signal?: ChildSignal) => boolean'),
         })
     actual.update({('global',key):value for key,value in abort_implemented.items()})
-    if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):actual[('global','process')]=('object','import("node:process").Process')
+    if any(b['id']=='node:process' and b['registered'] for b in matrix['builtins']):
+        actual[('global','process')]=('object','import("node:process").Process')
+        actual[('global','global')]=('object','typeof globalThis')
     actual[('global','queueMicrotask')]=('function','(callback: () => void) => void')
     actual[('global', 'Error.captureStackTrace')] = ('function', STACK_CAPTURE_DECLARATION)
     actual.update({('node:perf_hooks','default'):('object','PerfHooks'),('node:perf_hooks','performance'):('object','Performance'),('node:perf_hooks','performance.now'):('function','() => number'),('global','performance'):('object','import("node:perf_hooks").Performance')})
@@ -426,6 +428,7 @@ interface ImportMeta {
         if module=='process':
             lines.insert(0,'/// <reference path="./node-tty.d.ts" />')
             lines.append('declare var process: import("node:process").Process;')
+            lines.append('declare var global: typeof globalThis;')
         result['types/node-'+module+'.d.ts']='\n'.join(lines)+'\n'
     capture = next(e['declaration'] for e in matrix['entries']
                    if (e['module'], e['path']) == ('global', 'Error.captureStackTrace'))
