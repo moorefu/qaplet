@@ -968,9 +968,9 @@ static int run_cli(int argc, char **argv, int embedded) {
           "       For directories: [--npm name --npm-cache dir] [--tgz locked-archive]\n"
 #ifdef QAPLET_RESOURCE_COMMANDS
           "       qaplet pack <directory> --store <file> -o <file.qjb> (also writes assets.qap)\n"
-          "       qaplet compile <directory> --store <file> -o <app.com>\n"
+          "       qaplet compile <directory> --store <file> [--external <file>] -o <app.com>\n"
           "       qaplet pack <file> --assets -o assets.qap\n"
-          "       qaplet inspect|verify <file.qjb|assets.qap> --assets\n"
+          "       qaplet inspect|verify <file.qjb|app.com|assets.qap> --assets\n"
 #endif
 #endif
           "       qaplet inspect <file.qjb> [--json]\n"

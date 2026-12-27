@@ -46,7 +46,7 @@ qaplet compile explorer.qjb -o external.com
 
 For a single-file STORE build, inspect or verify the executable with the matching builder from a private writable working directory. Verification checks the embedded index, reconstructed host and payload without launching the program. For the external edition, verify the original QJB and its sidecar together.
 
-The STORE builder starts the same executable again to create and check the QJB. In a WSL session that dispatches MZ files to Windows, invoking the parent with Bash alone may leave these children on the wrong platform. If packaging reports `File operation failed`, check that the nested CLI runs on Linux and actually wrote the expected files. Use native Ubuntu or a Windows workspace with the Windows CLI for local development. Leave system interop settings unchanged.
+The STORE builder starts the same executable again to create and check the QJB. When Linux reports a registered WSLInterop handler, the builder passes the executable as a script to `/bin/sh`. This keeps child processes on Linux. If the builder reports a missing verification receipt, check that the child CLI is running on the intended platform. Leave system interop settings unchanged.
 
 The sample generator creates 524,288 synthetic weather readings totaling 64 MiB. For a quick test use 1 instead of 64. Supply another compatible JSONL file in place of readings.jsonl when building your own application. The generator needs the extended time budget for the 64 MiB sample. The application itself reads 64 KiB slices and checks 256 KiB blocks.
 

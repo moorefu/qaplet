@@ -98,16 +98,37 @@ async function metadata(path, name, limit) {
   });
 }
 
-async function build(command, source, asset, destination, entry) {
-  const compile = command === 'compile';
-  requireValue(lstatSync(source).isDirectory(), 'Expected an application directory');
-  requireValue(compile || destination.endsWith('.qjb'), 'Expected .qjb output');
+function scanInput(source, asset, embedded) {
   // Stage only application code. Otherwise the ordinary packer also embeds
   // a second copy of the STORE input and can hit the legacy QJB size limit.
   const local = relative(realpathSync(source), realpathSync(asset));
   requireValue(isAbsolute(local) || local.startsWith('..' + sep),
     'Keep the STORE input outside the application directory');
-  const record = withFile(asset, (fd, length) => scan(fd, 0, length));
+  return withFile(asset, (fd, length) => {
+    requireValue(!embedded || length < 2 ** 31, 'Use external assets.qap');
+    return scan(fd, 0, length);
+  });
+}
+
+function publishPair(destination, layout, asset, publish) {
+  const sidecar = join(dirname(destination), 'assets.qap');
+  emit(sidecar, layout, asset);
+  try { publish(); }
+  catch (error) {
+    unlinkSync(sidecar);
+    throw error;
+  }
+}
+
+async function build(command, source, asset, destination, entry, external) {
+  const compile = command === 'compile';
+  requireValue(lstatSync(source).isDirectory(), 'Expected an application directory');
+  requireValue(compile || destination.endsWith('.qjb'), 'Expected .qjb output');
+  const record = scanInput(source, asset, compile);
+  const side = external === undefined ? undefined : plan(scanInput(source, external, false));
+  if (side) requireValue(record.size + side.index.entries[0].size <= 8 * 1024 ** 3,
+                         'Combined resource budget exceeded');
+  const bind = index => side ? {...index, sidecar: side.index} : index;
   const scratch = mkdtempSync(destination + '.work-');
   try {
     const app = join(scratch, 'source');
@@ -124,7 +145,7 @@ async function build(command, source, asset, destination, entry) {
     const generated = join(app, 'asset-index.mjs');
     async function stage(stem, index) {
       const qjb = join(scratch, stem + '.qjb');
-      output(generated, fd => write(fd, render(index)));
+      output(generated, fd => write(fd, render(bind(index))));
       await invoke('pack', app, '--entry', selected.slice(4), '-o', qjb);
       await invoke('verify', qjb, '--portable');
       if (!compile) return qjb;
@@ -135,14 +156,8 @@ async function build(command, source, asset, destination, entry) {
     if (!compile) {
       const layout = plan(record);
       const qjb = await stage('app', layout.index);
-      const sidecar = join(dirname(destination), 'assets.qap');
-      emit(sidecar, layout, asset);
-      try {
-        output(destination, fd => withFile(qjb, (src, size) => copy(src, fd, size)));
-      } catch (error) {
-        unlinkSync(sidecar);
-        throw error;
-      }
+      publishPair(destination, layout, asset, () =>
+        output(destination, fd => withFile(qjb, (src, size) => copy(src, fd, size))));
       return layout.index;
     }
     // Fixed-width offsets and hashes keep the two QJB layouts identical.
@@ -152,8 +167,10 @@ async function build(command, source, asset, destination, entry) {
     const host = await stage('host', expected.index);
     const actual = plan(record, withFile(host, hostLayout));
     requireValue(render(actual.index).equals(render(expected.index)), 'Unstable APE layout');
-    emit(destination, actual, asset, host);
-    return actual.index;
+    const publish = () => emit(destination, actual, asset, host);
+    if (side) publishPair(destination, side, external, publish);
+    else publish();
+    return bind(actual.index);
   } finally {
     rmSync(scratch, {recursive: true, force: true});
   }
@@ -166,7 +183,7 @@ async function packageIndex(input) {
   const claimed = JSON.parse(raw.slice(15, -2));
   requireValue(Array.isArray(claimed?.entries) && claimed.entries.length === 1 &&
     claimed.entries[0], 'Invalid STORE entry');
-  return {data, record: claimed.entries[0]};
+  return {data, record: claimed.entries[0], sidecar: claimed.sidecar};
 }
 
 async function inspectApp(input, verify) {
@@ -175,10 +192,17 @@ async function inspectApp(input, verify) {
     const qjb = join(scratch, 'app.qjb');
     const host = join(scratch, 'host.com');
     withFile(input, (fd, size) => output(qjb, dest => extract(fd, size, dest)));
-    const {data, record} = await packageIndex(qjb);
+    const {data, record, sidecar} = await packageIndex(qjb);
     await invoke('compile', qjb, '-o', host);
     const index = withFile(input, (fd, size) => withFile(host, (template, length) =>
       validateEmbedded(fd, size, template, length, record, verify)));
+    if (sidecar !== undefined) {
+      requireValue(Array.isArray(sidecar?.entries) && sidecar.entries.length === 1 &&
+        sidecar.entries[0], 'Invalid sidecar entry');
+      index.sidecar = checkSidecar(join(dirname(input), 'assets.qap'), verify, sidecar.entries[0]);
+      requireValue(index.entries[0].size + index.sidecar.entries[0].size <= 8 * 1024 ** 3,
+        'Combined resource budget exceeded');
+    }
     requireValue(render(index).equals(data), 'Asset digest or index mismatch');
     return index;
   } finally {
@@ -186,18 +210,21 @@ async function inspectApp(input, verify) {
   }
 }
 
+function checkSidecar(path, verify, record) {
+  const index = withFile(path, (fd, size) => validate(fd, size, verify));
+  if (verify || !record) return index;
+  const {size, crc} = index.entries[0];
+  const {hashes, sha256} = record;
+  return plan({size, crc, hashes, sha256}).index;
+}
+
 async function inspect(input, verify) {
   const packaged = input.endsWith('.qjb');
   if (!packaged && basename(input) !== 'assets.qap') return inspectApp(input, verify);
-  const sidecar = packaged ? join(dirname(input), 'assets.qap') : input;
-  const index = withFile(sidecar, (fd, size) => validate(fd, size, verify));
-  if (packaged) {
-    const {data, record} = await packageIndex(input);
-    const {size, crc} = index.entries[0];
-    const {hashes, sha256} = record;
-    const expected = verify ? index : plan({size, crc, hashes, sha256}).index;
-    requireValue(render(expected).equals(data), 'Asset digest or index mismatch');
-  }
+  if (!packaged) return checkSidecar(input, verify);
+  const {data, record} = await packageIndex(input);
+  const index = checkSidecar(join(dirname(input), 'assets.qap'), verify, record);
+  requireValue(render(index).equals(data), 'Asset digest or index mismatch');
   return index;
 }
 
@@ -213,13 +240,21 @@ async function main() {
     requireValue(cmd === 'pack' && args.length === 2 && args[0] === '-o', 'Expected -o assets.qap');
     index = buildSidecar(input, args[1]);
   } else {
+    let external;
+    if (cmd === 'compile' && args.length >= 5 && args[1] === '--external') {
+      external = args[2];
+      args.splice(1, 2);
+    }
     const entry = args.length === 5 && args[1] === '--entry';
     requireValue(option === '--store' && (entry || args.length === 3) && args.at(-2) === '-o',
-      'Expected --store file [--entry script] -o output');
-    index = await build(cmd, input, args[0], args.at(-1), entry ? args[2] : undefined);
+      'Expected --store file [--external file] [--entry script] -o output');
+    index = await build(cmd, input, args[0], args.at(-1), entry ? args[2] : undefined, external);
   }
   const [record] = index.entries;
+  const side = index.sidecar?.entries[0];
   console.log(JSON.stringify({command: cmd, name: record.name, size: record.size,
+    sidecar: side && {store: 'assets.qap', size: side.size, offset: side.offset, zip64: true,
+      sha256: cmd === 'inspect' ? undefined : side.sha256},
     offset: record.offset, store: index.external ? 'assets.qap' : 'APE', zip64: index.external,
     compression: 'STORE', readAt: true, stream: true, block: 262144,
     integrity: cmd === 'inspect' ? 'framing-only' : cmd !== 'verify' ? 'written'

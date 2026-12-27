@@ -38,4 +38,10 @@ Installer 构建工具在独立的 tools/resource-cli.qjb 中携带受信脚本�
 2. `qaplet pack app --store input.csv -o demo.qjb` 产出普通 demo.qjb 与同目录的 assets.qap。普通 `qaplet compile demo.qjb -o external.com` 也可保留外包。运行时从当前工作目录定位外包，分发时把外包与同一应用配对。独立重建可执行 `qaplet pack input.csv --assets -o assets.qap`。
 3. `qaplet inspect demo.qjb --assets` 校验 QJB 并检查 STORE 和 ZIP64 的规范布局、摘要格式与窗口数量，报告大小、偏移和可读能力，不执行应用代码。`qaplet verify demo.qjb --assets` 还逐块检查数据摘要并比对受信索引。直接检查 assets.qap 不提供来源认证，verify 单独只验证布局和 CRC，输出实测 SHA-256。外包必需且固定名，缺失、截断或错配时不能静默回退。
 
-本轮限制为单个外层资源，普通 app 目录内的小资源保持原机制。asset-index.mjs 必须预留，数据源放在 app 目录外。构建必须使用私有、静态、本地、可信的输入和独立输出目录，不覆盖同名目标。写入异常尽力清理本次创建的输出。两个外包文件不构成原子发布单元，收到中断后应清点输出并重新核验。应用与外包应共同冻结、更新或回退。脚本限制按块读取与复制字节，生成时不把完整资源交给 JS。
+每个容器只容纳一个外层资源，普通 app 目录内的小资源保持原机制。asset-index.mjs 必须预留，数据源放在 app 目录外。构建必须使用私有、静态、本地、可信的输入和独立输出目录，不覆盖同名目标。写入异常尽力清理本次创建的输出。两个外包文件不构成原子发布单元，收到中断后应清点输出并重新核验。应用与外包应共同冻结、更新或回退。脚本限制按块读取与复制字节，生成时不把完整资源交给 JS。
+
+## 混合布局与受验生命周期
+
+`qaplet compile app --store legend.csv --external readings.csv -o mixed.com` 同时产生 Embedded 的图例和 External 的 ZIP64 数据。两者合计至多 8 GiB，单文件仍严格小于 2 GiB。复用 QJB v1 中的普通模块，默认导出是内嵌资源索引，附属的 `sidecar` 是独立外包索引。调用方分别调用 `openResource(index, 'data')` 与 `openResource(index.sidecar, 'data')`。CLI 对两份布局一起 inspect 或 verify。缺失、错配和篡改不会切换容器。应用按需打开时，只检查当前打开的资源和实际访问的窗口。需要完整验收时先执行配对 verify。
+
+每次创建资源读取器取得独立文件所有权。任意一端打开失败，应用都负责在 finally 中关闭先前取得的读取器。测试通过 Embed Host 事件分别驱动两个 Runtime，保持另一个读取器活动，验证取消、异常和引擎内存耗尽后的跨实例隔离。仅测试构建使用 QuickJS 强制 GC。资源代码沿用现有私有工厂，不增加原生操作或 ABI。回退时将混合程序和 assets.qap 一起撤回，原有单一布局不依赖 sidecar 属性。
