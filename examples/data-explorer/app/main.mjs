@@ -100,11 +100,29 @@ function finish() {
 }
 
 async function handle(req, res) {
-  function send(code, bytes, type = 'text/plain; charset=utf-8') {
+  async function send(code, bytes, type = 'text/plain; charset=utf-8') {
     if (res.closed) return;
     res.statusCode = code;
     res.setHeader('content-type', type);
-    res.end(bytes);
+    // One bounded page can still exceed the HTTP server's per-write cap.
+    // Slice encoded bytes, including when a UTF-8 character straddles writes.
+    const data = typeof bytes === 'string' ? Buffer.from(bytes) : bytes;
+    if (data.length <= 65536) return res.end(data);
+    for (let at = 0; at < data.length; at += 65536) {
+      if (res.closed) return;
+      if (!res.write(data.subarray(at, at + 65536))) {
+        await new Promise(resolve => {
+          function resume() {
+            res.off('drain', resume);
+            res.off('close', resume);
+            resolve();
+          }
+          res.once('drain', resume);
+          res.once('close', resume);
+        });
+      }
+    }
+    if (!res.closed) res.end();
   }
   const json = () => send(200, JSON.stringify(snapshot()), 'application/json');
   if (closing) return send(410, 'Session closed');
@@ -118,9 +136,9 @@ async function handle(req, res) {
   }
   if (req.method === 'POST') {
     if (req.url === '/close') {
-      send(200, 'Closing');
       closing = true;
-      session?.close();
+      try { await send(200, 'Closing'); }
+      finally { session?.close(); }
       return;
     }
     if (job && req.url === '/cancel/' + job.id) {
@@ -140,7 +158,7 @@ async function handle(req, res) {
       return json();
     }
   }
-  send(404, 'Unknown request');
+  return send(404, 'Unknown request');
 }
 
 try {
