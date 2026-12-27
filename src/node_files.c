@@ -16,6 +16,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 /* Locked Cosmopolitan dispatch ABIs. Numeric Linux and Darwin flags
  * keep kernel semantics; the Windows dispatch still owns its fd table. */
 extern int __sys_openat(int,const char *,int,unsigned);

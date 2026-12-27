@@ -15,10 +15,22 @@ typedef struct {
   size_t original_length;
   qaplet_code code;
   int error, nonrecursive_directory;
+#ifdef QAPLET_M4_TLS
+  int teardown;
+#endif
   file_error_origin origin;
   const char *syscall;
   char failed_name[768];
 } file_remove_result;
+
+static int remove_running(qaplet_runtime *runtime, qaplet_work_context *work, const file_remove_result *result) {
+#ifdef QAPLET_M4_TLS
+  if (result->teardown) return 1;
+#else
+  (void)result;
+#endif
+  return file_work_running(runtime, work);
+}
 
 /* Each descent is relative to a retained directory fd. O_NOFOLLOW prevents a
  * concurrent replacement by a symlink from redirecting removal to its target. */
@@ -90,7 +102,7 @@ static void remove_tree(qaplet_runtime *runtime, qaplet_work_context *work, cons
   int error = 0;
   file_error_origin close_origin = FILE_ERROR_NATIVE;
   qaplet_code code = remove_open_directory(runtime, NULL, path, &current, &error);
-  while (current && !code && !error && file_work_running(runtime, work)) {
+  while (current && !code && !error && remove_running(runtime, work, result)) {
     errno = 0;
     struct dirent *child = readdir(current->handle);
     if (!child) {
@@ -103,7 +115,7 @@ static void remove_tree(qaplet_runtime *runtime, qaplet_work_context *work, cons
       if (error) break;
       syscall = "rmdir";
       remove_directory *parent = current->parent;
-      if (file_work_running(runtime, work)) {
+      if (remove_running(runtime, work, result)) {
         int base = parent ? dirfd(parent->handle) : AT_FDCWD;
         if (unlinkat(base, current->path + current->basename, AT_REMOVEDIR) && errno != ENOENT) error = errno;
       }
@@ -130,7 +142,7 @@ static void remove_tree(qaplet_runtime *runtime, qaplet_work_context *work, cons
       code = remove_open_directory(runtime, current, child->d_name, &descendant, &error);
       if (error == ENOENT) error = 0;
       if (descendant) current = descendant;
-    } else if (file_work_running(runtime, work) && unlinkat(dirfd(current->handle), child->d_name, 0) && errno != ENOENT) {
+    } else if (remove_running(runtime, work, result) && unlinkat(dirfd(current->handle), child->d_name, 0) && errno != ENOENT) {
       syscall = "unlink";
       error = errno;
     }
@@ -170,7 +182,7 @@ static void read_file_remove(qaplet_runtime *runtime, qaplet_work_context *work,
     int original_directory = S_ISDIR(status.st_mode);
     if (IsWindows() && original_directory)
       result->code = windows_lstat_link(runtime, path, &status, &result->error, &result->origin);
-    if (!result->error && !result->code && file_work_running(runtime, work)) {
+    if (!result->error && !result->code && remove_running(runtime, work, result)) {
       if (S_ISDIR(status.st_mode)) {
         if (!(options & REMOVE_RECURSIVE)) result->nonrecursive_directory = 1;
         else if (IsWindows()) windows_remove_tree(runtime, work, path, result);
@@ -221,3 +233,111 @@ static JSValue file_rm(JSContext *context, qaplet_runtime *runtime, JSValueConst
   release_file_paths(runtime, paths);
   return result;
 }
+
+#ifdef QAPLET_M4_TLS
+/* Owner-only temporary directories. A reservation spans mkdir, child use
+ * and removal. The last pass after the worker barrier cannot call into JS. */
+typedef struct temporary_directory {
+  struct temporary_directory *next;
+  file_paths paths;
+  dev_t device;
+  ino_t inode;
+} temporary_directory;
+
+static void retire_directory(qaplet_runtime *runtime, temporary_directory **slot, file_remove_result *result) {
+  temporary_directory *entry = *slot;
+  struct stat status;
+  char *path = entry->paths.path;
+  if (lstat(path, &status)) {
+    if (errno != ENOENT) result->error = errno;
+  } else if (!S_ISDIR(status.st_mode) || status.st_dev != entry->device || status.st_ino != entry->inode) {
+    /* A replacement is not ours. Do not traverse it. */
+    result->code = QAPLET_IO_ERROR;
+  } else if (IsWindows()) windows_remove_tree(runtime, NULL, path, result);
+  else remove_tree(runtime, NULL, path, result);
+  if (!result->teardown && qaplet_execution_check(runtime)) result->code = QAPLET_EXECUTION_STOPPED;
+  if (result->code || result->error) return;
+  *slot = entry->next;
+  release_file_paths(runtime, entry->paths);
+  file_data_free(runtime, entry, sizeof(*entry));
+}
+
+JSValue qaplet_node_temporary_directory(JSContext *context, JSValueConst self, int argc, JSValueConst *args) {
+  (void)self;
+  qaplet_runtime *runtime = JS_GetContextOpaque(context);
+  if (argc != 2 || !JS_IsString(args[0]) || !JS_IsBool(args[1]))
+    return JS_ThrowTypeError(context, "Expected temporary directory path and create flag");
+  if (!active(runtime)) return JS_EXCEPTION;
+  file_paths paths;
+  if (copy_file_paths(context, runtime, args[0], JS_UNDEFINED, &paths)) return JS_EXCEPTION;
+  if (paths.path[0] != '/') {
+    release_file_paths(runtime, paths);
+    return JS_ThrowTypeError(context, "Expected absolute temporary directory path");
+  }
+  if (!JS_ToBool(context, args[1])) {
+    temporary_directory **slot = &runtime->temporary_directories;
+    while (*slot && strcmp((*slot)->paths.path, paths.path)) slot = &(*slot)->next;
+    release_file_paths(runtime, paths);
+    if (!*slot) return JS_ThrowTypeError(context, "Unknown temporary directory");
+    file_remove_result result = {.syscall = "rmdir"};
+    retire_directory(runtime, slot, &result);
+    release_file_remove(runtime, &result);
+    if (!active(runtime)) return JS_EXCEPTION;
+    if (result.code == QAPLET_MEMORY_LIMIT) return JS_ThrowOutOfMemory(context);
+    if (result.code == QAPLET_IO_ERROR)
+      return JS_ThrowInternalError(context, "Temporary directory identity changed");
+    if (result.code) return qaplet_node_limit_error(context);
+    if (result.error) return os_error(context, result.error, "rmdir", args[0], result.origin);
+    return JS_UNDEFINED;
+  }
+  void *memory;
+  qaplet_code code = file_data_allocate(runtime, sizeof(temporary_directory), &memory);
+  if (code) {
+    release_file_paths(runtime, paths);
+    return code == QAPLET_MEMORY_LIMIT ? JS_ThrowOutOfMemory(context) : qaplet_node_limit_error(context);
+  }
+  int error = mkdir(paths.path, 0700) ? errno : 0;
+  struct stat status;
+  if (!error && lstat(paths.path, &status)) {
+    error = errno;
+    rmdir(paths.path);
+  }
+  if (error) {
+    release_file_paths(runtime, paths);
+    file_data_free(runtime, memory, sizeof(temporary_directory));
+    return os_error(context, error, "mkdir", args[0], FILE_ERROR_NATIVE);
+  }
+  temporary_directory *entry = memory;
+  *entry = (temporary_directory){runtime->temporary_directories, paths, status.st_dev, status.st_ino};
+  runtime->temporary_directories = entry;
+  return JS_UNDEFINED;
+}
+
+qaplet_code qaplet_node_retire_directories(qaplet_runtime *runtime) {
+  if (!runtime->temporary_directories) return QAPLET_OK;
+  if (runtime->cleanup_reason) return runtime->cleanup_reason;
+  qaplet_code code = QAPLET_OK;
+  /* Descendants of a terminated process can still be closing files. One
+   * shared retry budget bounds the additional delay for the entire runtime. */
+  unsigned retries = 8;
+  temporary_directory **slot = &runtime->temporary_directories;
+  while (*slot) {
+    file_remove_result result = {.teardown = 1};
+    retire_directory(runtime, slot, &result);
+    release_file_remove(runtime, &result);
+    if (runtime->cleanup_reason) return runtime->cleanup_reason;
+    if (!result.code && retries &&
+        (result.error == ENOTEMPTY || result.error == EACCES || result.error == EPERM ||
+         result.error == ENOENT || result.error == EBUSY)) {
+      --retries;
+      nanosleep(&(struct timespec){.tv_nsec = 125000000}, NULL);
+      continue;
+    }
+    if (result.code || result.error) {
+      if (!code) code = result.code ? result.code : QAPLET_IO_ERROR;
+      slot = &(*slot)->next;
+    }
+  }
+  return code ? code : runtime->cleanup_reason;
+}
+#endif

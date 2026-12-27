@@ -83,6 +83,16 @@ static int install_bindings(JSContext *c, JSValueConst imports, int (*init)(JSCo
   return put(c, imports, "bindings", obj);
 }
 
+/* Both factories need a fresh, fixed-size identifier from the provider.
+ * Keep this binding private and return only an independent copy. */
+static JSValue nonce(JSContext *c, JSValueConst self, int argc, JSValueConst *args) {
+  (void)self; (void)argc; (void)args;
+  unsigned char bytes[16];
+  if (qaplet_crypto_random(bytes, sizeof bytes))
+    return JS_ThrowInternalError(c, "Random provider unavailable");
+  return JS_NewArrayBufferCopy(c, bytes, sizeof bytes);
+}
+
 /* Private RFC 6455 inputs only: a fresh nonce/mask or the fixed-size
  * handshake proof. This primitive does not accept arbitrary messages. */
 static JSValue ws_primitive(JSContext *c, JSValueConst self, int argc, JSValueConst *a) {
@@ -104,7 +114,8 @@ static JSValue ws_primitive(JSContext *c, JSValueConst self, int argc, JSValueCo
         n != sizeof bytes) return JS_ThrowInternalError(c, "websocket proof unavailable");
   } else {
     if (!JS_IsBool(a[0])) return JS_ThrowTypeError(c, "invalid websocket input");
-    n = JS_ToBool(c, a[0]) ? 16 : 4;
+    if (JS_ToBool(c, a[0])) return nonce(c, self, 0, NULL);
+    n = 4;
     if (qaplet_crypto_random(bytes, n)) return JS_ThrowInternalError(c, "websocket random unavailable");
   }
   return JS_NewArrayBufferCopy(c, bytes, n);
@@ -174,6 +185,24 @@ qaplet_code network_init(qaplet_runtime *r) {
     JS_FreeValue(c, v);
     goto fail;
   }
+  if (put(c, imports, "http", network_value(r, "node:http")) ||
+      put(c, imports, "childProcess", qaplet_node_child_process_value(r)) ||
+      put(c, imports, "fs", qaplet_node_files_value(r, "node:fs")) ||
+      put(c, imports, "os", JS_DupValue(c, r->node_os_value)) ||
+      put(c, imports, "path", JS_DupValue(c, r->node_path_value)) ||
+      put(c, imports, "temporaryDirectory", JS_NewCFunction(c, qaplet_node_temporary_directory, "temporaryDirectory", 2)) ||
+      put(c, imports, "nonce", JS_NewCFunction(c, nonce, "nonce", 0))) {
+    JS_FreeValue(c, v);
+    JS_FreeValue(c, ws);
+    goto fail;
+  }
+  JSValue desktop = builtin_acquire(c, r->network_slots + 5, &desktop_spec, imports);
+  if (JS_IsException(desktop)) {
+    JS_FreeValue(c, v);
+    JS_FreeValue(c, ws);
+    goto fail;
+  }
+  JS_FreeValue(c, desktop);
   JS_FreeValue(c, imports);
   JSValue global = JS_GetGlobalObject(c);
   int failed = JS_IsException(global);

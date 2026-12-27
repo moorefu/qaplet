@@ -116,7 +116,7 @@ static void windows_remove_tree(qaplet_runtime *runtime, qaplet_work_context *wo
   char16_t wide[256];
   char text[768];
   int child_failure = 0;
-  while (current && !code && !error && file_work_running(runtime, work)) {
+  while (current && !code && !error && remove_running(runtime, work, result)) {
     unsigned attributes = current->windows_attributes;
     int directory = !!(attributes & kNtFileAttributeDirectory);
     int read_children = directory && !(attributes & kNtFileAttributeReparsePoint);
@@ -154,7 +154,7 @@ static void windows_remove_tree(qaplet_runtime *runtime, qaplet_work_context *wo
         break;
       }
     }
-    if (!file_work_running(runtime, work)) break;
+    if (!remove_running(runtime, work, result)) break;
     syscall = directory ? "rmdir" : "unlink";
     error = windows_remove_mark(current->windows_handle, &origin);
     if (error) break;
