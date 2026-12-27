@@ -154,7 +154,17 @@ static void retire(qaplet_runtime *r) {
   CHECK(qaplet_destroy(r, NULL) == QAPLET_OK);
 }
 
-int main(void) {
+#ifdef QAPLET_INSTALLER
+#include "m7_runtimes.inc"
+#endif
+
+int main(int argc, char **argv) {
+#ifdef QAPLET_INSTALLER
+  if (argc == 2 && !strcmp(argv[1], "--resource-runtimes")) return resource_runtimes();
+#else
+  (void)argc;
+  (void)argv;
+#endif
   qaplet_runtime *a = create(), *b = create();
   CHECK(JS_VALUE_GET_PTR(a->node_crypto.value) != JS_VALUE_GET_PTR(b->node_crypto.value));
   JSValue first = qaplet_node_crypto_value(a);
