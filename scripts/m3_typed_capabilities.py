@@ -33,7 +33,7 @@ FIXTURES = {
     'buffer': ('node-buffer/types.ts', '278769efe2ceef8b83dee1d3d0f3920422af866fbca93d7bceaa191eb59574bb'),
     'duplex': ('node-duplex/types.ts', '7487cce3d6c59eaf3053a8bc34d1a3e3586ba833e55239517dcdbd99926e8068'),
     'readable': ('node-readable/types.ts', 'd618815735515e410a797bbae84ba24944869f047a9b81d6482cde4879a541ff'),
-    'writable': ('node-oracle/writable-types.ts', '8296110862e4812c79c05ef83953d9c200744642d20f8a19c8b0a891724c110e'),
+    'writable': ('node-oracle/writable-types.ts', '2f113a4d9095f7ab7808910dfe70551c95b4945a2bf98560e8659cea9e218911'),
     'stream-composition': ('node-oracle/stream-composition-types.ts',
                            '75da6d183af77fdadc6c70ef8effdb864877bcc0903583225995238f9ea5e069'),
     'execfile': ('node-oracle/child-process-execfile-types.ts',

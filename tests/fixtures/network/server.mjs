@@ -6,7 +6,7 @@ function check(ok, reason) { if (!ok) throw new Error(reason); }
 
 // A synchronous write exception cannot tell us if the peer got any bytes.
 // Neither the same socket nor its partially committed head can be reused.
-for (const accepted of [false, true]) {
+for (const accepted of [false, true]) for (const property of ['ordinary', 'readonly', 'throwing']) {
   let writes = 0, destroyed = 0, bytes, error;
   const failure = new Error('transport write');
   const socket = {
@@ -14,8 +14,14 @@ for (const accepted of [false, true]) {
     destroy() { ++destroyed; }
   };
   const res = new http.ServerResponse({method:'GET', headers:{}, socket});
+  if (property === 'readonly') Object.defineProperty(res, 'writableEnded', {value:false, writable:false});
+  if (property === 'throwing') Object.defineProperty(res, 'writableEnded', {
+    get() { return false; },
+    set() { throw new Error('public state'); }
+  });
   try { res.writeHead(201, 'First'); } catch (e) { error = e; }
-  check(error === failure && res.headersSent && res.writableEnded && !res.writable &&
+  check(error === failure && res.headersSent && !res.writable && destroyed === 1 &&
+    res.writableEnded === (property === 'ordinary') &&
     !!bytes === accepted, 'ambiguous write terminates response');
   for (const again of [() => res.writeHead(200), () => res.write('x'), () => res.end()]) {
     let rejected = false;

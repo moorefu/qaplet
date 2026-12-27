@@ -763,6 +763,7 @@
     #headers = new Headers();
     #starting = false;
     #headersSent = false;
+    #headFailed = false;
     #sent = 0;
     #length;
     #done;
@@ -776,7 +777,7 @@
       this.writableEnded = false;
       this.close = /(?:^|,)\s*close\s*(?:,|$)/i.test(request.headers.connection || '');
     }
-    get writable() { return !this.closed && !this.writableEnded; }
+    get writable() { return !this.#headFailed && !this.closed && !this.writableEnded; }
     get headersSent() { return this.#headersSent; }
     #checkHeaders() {
       if (this.#starting || this.#headersSent) throw failure('Headers sent', 'ERR_HTTP_HEADERS_SENT');
@@ -853,13 +854,16 @@
       catch (error) {
         // A transport may have accepted part of the head before throwing.
         // Retire the connection rather than retry an ambiguous write.
-        this.writableEnded = true;
-        socket.destroy();
+        this.#headFailed = true;
+        // Public accessors and cleanup hooks must not mask the write error
+        // or reopen the response while the transport is being retired.
+        try { socket.destroy(); } catch {}
+        try { this.writableEnded = true; } catch {}
         throw error;
       }
     }
     write(data) {
-      check(!this.writableEnded, 'Response ended');
+      check(!this.#headFailed && !this.writableEnded, 'Response ended');
       const chunk = bytes(data);
       limit(chunk.length, 65536, 'server chunk');
       this.#start();
@@ -880,7 +884,7 @@
       throw failure('Response length mismatch', 'ERR_HTTP_CONTENT_LENGTH_MISMATCH');
     }
     end(data) {
-      check(!this.writableEnded, 'Response ended');
+      check(!this.#headFailed && !this.writableEnded, 'Response ended');
       if (data != null) this.write(data);
       this.#start();
       this.writableEnded = true;
