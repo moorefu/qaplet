@@ -129,6 +129,8 @@ function table(lines) {
 }
 
 function display() {
+  el('#reference').hidden = !job.reference;
+  if (job.reference) text('#reference', 'Reference · ' + size(job.reference.size));
   text('#size', size(job.size));
   const verified = job.usage.loaded !== null;
   text('#source', job.storage);

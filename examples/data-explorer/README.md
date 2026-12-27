@@ -52,6 +52,26 @@ The sample generator creates 524,288 synthetic weather readings totaling 64 MiB.
 
 The pack command also creates `assets.qap`. In a **separate, empty** directory, you can reproduce that sidecar from the original bytes using `qaplet pack ../readings.jsonl --assets -o assets.qap`. Standalone `qaplet verify assets.qap --assets` checks layout and CRC and reports the measured SHA-256. Verification against the matching, independently trusted QJB checks the block index as well. Pair updates and rollbacks. Do not modify a mapped file in place or use a sidecar from a different build. Neither CRC nor an unsigned QJB authenticates a publisher.
 
+## Mixed desktop edition
+
+Keep the table in an external ZIP64 sidecar and include a separate binary reference in the executable. The viewer uses the same paging, literal filters, cancellation and ten-row export. The **Reference** download uses the shared streaming adapter from `examples/desktop-shared/http.mjs`. It needs the adapter version that accepts async iterables. From this example directory, stage the adapter alongside the application in a fresh workspace. Use the Network + Installer tool above and place a trusted static file named `reference.bin` and the generated `readings.jsonl` outside the source directory.
+
+```sh
+mkdir mixed
+cp -R app mixed/source
+cp ../desktop-shared/http.mjs mixed/source/
+cd mixed
+qaplet compile source --store ../reference.bin --external ../readings.jsonl -o explorer-mixed.com
+qaplet verify explorer-mixed.com --assets
+bash ./explorer-mixed.com
+```
+
+Keep both `explorer-mixed.com` and `assets.qap` in the working directory. Replace or roll back both together. The app accepts a reference of up to 256 MiB, the HTTP server’s per-response limit. The table uses its own reader. Neither a URL nor the browser file picker selects a server-side file path.
+
+The download is a full GET without range support. Cancel it through the browser’s downloads panel. An interrupted transfer can restart from the beginning. The session admits one reference download at a time and returns 409 for a competing request. Each pull requests at most 64 KiB from the packaged reader, which checks 256 KiB blocks and retains up to 512 KiB. Queued transport bytes and browser buffers have separate accounting. The session closes both readers even if one fails. A completed producer count means the HTTP adapter consumed all blocks. It cannot confirm that the browser saved them.
+
+To run the loopback acceptance probe from the checkout, use the generated 64 MiB table and a reference of at least 32 MiB. Supply the SHA-256 of the original reference from an independent source. Run `python3 scripts/m7_desktop_stream.py /path/to/explorer-mixed.com REFERENCE_SHA256`. The probe checks a slow client, disconnect, retry, digest, simultaneous table access, close with a pending download, and wide records crossing a 64 KiB write. Passing only an executable path checks the wide page on any edition.
+
 ## Launch modes
 
 - Default Desktop uses a discovered compatible browser in an isolated profile. Installed browser and enterprise policies affect App Mode. Browser traffic outside the application is governed by that browser.

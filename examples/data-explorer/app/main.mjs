@@ -9,6 +9,7 @@ import {createDesktop} from 'qaplet:desktop';
 import {openResource} from 'qaplet:fs';
 import index from './asset-index.mjs';
 import {begin} from './search.mjs';
+import {referenceDownload} from './reference.mjs';
 
 const flag = key => process.argv.find(arg => arg.startsWith('--' + key + '='))?.slice(key.length + 3);
 const files = new Map();
@@ -73,29 +74,37 @@ async function openInput() {
   const format = flag('format') ?? (/\.csv$/i.test(path) ? 'csv' : 'jsonl');
   if (!['csv', 'jsonl'].includes(format)) throw Error('Expected --format=csv or --format=jsonl.');
   if (path !== undefined) return localFile(path, format);
-  const data = await openResource(index, 'data', {positional: process.argv.includes('--positional')});
+  const data = await openResource(index.sidecar ?? index, 'data', {positional});
   return {...data, csv: format === 'csv', label: data.info.external ? 'assets.qap' : 'Embedded',
     backend: data.info.backend};
 }
 
+const positional = process.argv.includes('--positional');
 const file = await openInput();
-let job, session, closing = false;
+let job, session, reader, reference, adapter, closing = false;
 function snapshot() {
   const {engineBytes, nativeBytes} = resourceUsage();
   return {size: file.size, storage: file.label, format: file.csv ? 'CSV' : 'JSONL',
     memory: {engine: Number(engineBytes), native: Number(nativeBytes)},
     backend: file.backend, offset: String(file.info?.offset ?? 0), usage: file.resourceUsage(),
+    reference: reference?.stats(),
     id: job.id, start: job.start, filter: job.filter, position: job.position, state: job.state, error: job.error,
     rows: job.state === 'ready' ? job.rows : []};
 }
 
 let shutdown;
-function finish() {
+function finish(reason) {
   return shutdown ??= (async () => {
     closing = true;
     job?.cancel.abort();
     try { await job?.done; }
-    finally { await file.close(); }
+    finally {
+      try { await adapter?.onClose(reason); }
+      finally {
+        try { await file.close(); }
+        finally { await reader?.close(); }
+      }
+    }
   })();
 }
 
@@ -127,6 +136,7 @@ async function handle(req, res) {
   const json = () => send(200, JSON.stringify(snapshot()), 'application/json');
   if (closing) return send(410, 'Session closed');
   if (req.method === 'GET') {
+    if (adapter && req.url === '/reference') return adapter.handle(req, res);
     if (files.has(req.url)) return send(200, ...files.get(req.url));
     if (req.url === '/status' && job) return json();
     if (job && req.url === '/export/' + job.id && job.state === 'ready' && job.rows.length) {
@@ -162,6 +172,14 @@ async function handle(req, res) {
 }
 
 try {
+  if (index.sidecar) {
+    // Only the mixed edition stages the shared Desktop streaming adapter.
+    const {createDesktopHandler} = await import('./http.mjs');
+    reader = await openResource(index, 'data', {positional});
+    reference = referenceDownload(reader);
+    if (reader.size > 256 * 1024 * 1024) throw Error('Reference exceeds the 256 MiB response limit.');
+    adapter = createDesktopHandler({fetch: request => reference.response(request.signal), maxBodyBytes: 0});
+  }
   session = await createDesktop({
     mode: flag('mode') || 'desktop', browserPath: flag('browser'), required: process.argv.includes('--required'),
     heartbeat: true, handle, onClose: finish

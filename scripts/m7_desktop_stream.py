@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Export ten wide Data Explorer records over a real loopback connection."""
+"""Run the mixed Data Explorer over real loopback connections."""
 from contextlib import contextmanager
 from hashlib import sha256
 import http.client
@@ -15,7 +15,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from m7_explorer import require
+from m7_explorer import require, run
 from m7_test import snapshot
 
 
@@ -105,6 +105,68 @@ def wide_page(exe):
         return report
 
 
+def transfer(exe, digest):
+    report = {}
+    with session(exe, report) as (request, close):
+        first, expected = page(request)
+        info = first['reference']
+        length = info['size']
+        require(first['storage'] == 'assets.qap' and first['size'] == 67108864 and
+                first['usage']['loaded'] == 262144, 'Expected the 64 MiB external sample')
+        require(length >= 32 << 20 and not info['usage']['loaded'], 'Expected a large untouched reference')
+        report['initial'] = info
+
+        def stats():
+            with request('status') as res:
+                data = json.loads(res.read())['reference']
+            usage = data['usage']
+            require(usage['cachedBytes'] <= 524288 and usage['peakInFlightBytes'] <= 65536, 'Reader budget')
+            return data
+
+        def drained():
+            for _ in range(100):
+                value = stats()
+                if not value['busy'] and not value['usage']['active'] and not value['usage']['inFlightBytes']:
+                    return value
+                time.sleep(.02)
+            raise ValueError('Download still active')
+
+        with request('reference', slow=True) as res:
+            require(len(res.read(65536)) == 65536, 'Missing first chunk')
+            time.sleep(.12)
+            with request('reference', status=409):
+                pass
+            _, again = page(request)
+            require(again == expected, 'Download blocked or changed the preview')
+            paused = report['paused'] = stats()
+            require(paused['busy'] and 0 < paused['sent'] < length, 'Expected a pending download')
+        cancelled = report['cancelled'] = drained()
+        require(cancelled['stopped'] == 1 and cancelled['sent'] < length, 'Disconnect did not interrupt')
+
+        h = sha256()
+        received = 0
+        with request('reference') as res:
+            require(int(res.getheader('Content-Length')) == length and
+                    res.getheader('Content-Type') == 'application/octet-stream', 'Bad reference headers')
+            while chunk := res.read(65536):
+                received += len(chunk)
+                h.update(chunk)
+        require(received == length and h.hexdigest() == digest, 'Download changed bytes')
+        complete = drained()
+        require(complete['completed'] == 1 and complete['sent'] == length, 'Incomplete retry')
+        report.update(complete=complete, bytes=received, sha256=digest)
+
+        with request('reference', slow=True) as res:
+            require(len(res.read(65536)) == 65536 and stats()['busy'], 'Missing live producer on close')
+            close()
+    return report
+
+
 if __name__ == '__main__':
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit('Usage: m7_desktop_stream.py executable [reference-sha256]')
     exe = Path(sys.argv[1]).resolve(strict=True)
     print(json.dumps({'host': platform.platform(), 'wide': wide_page(exe)}), flush=True)
+    if len(sys.argv) == 3:
+        print(json.dumps({'download': transfer(exe, sys.argv[2])}), flush=True)
+        print(json.dumps({'explorer': run(exe)}), flush=True)
