@@ -24,7 +24,12 @@ declare module "qaplet:fs" {
       };
       readonly size: number;
       /** Opening metadata, valid even after close. */
-      stat(): ResourceInfo;
+      stat(): {
+        readonly name: string; readonly size: number; readonly offset: bigint; readonly method: "STORE";
+        readonly sha256: string; readonly fileSize: number; readonly block: 262144;
+        readonly maxReaders: 2; readonly external: boolean;
+        readonly backend: "FILEMAP" | "ReadFile-at" | "pread"
+      };
       /** At most one block. Both positions and lengths must be exact. */
       read(start: number | bigint, length: number | bigint, options?: { signal?: AbortSignal }): Promise<QapletBuffer>;
       /** Returns only the remaining bytes when the request straddles EOF. */

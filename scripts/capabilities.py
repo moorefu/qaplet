@@ -89,7 +89,7 @@ _RESOURCE_USAGE = ('{ loaded: number; active: number; peak: number; windows: num
 _RESOURCE_READ = (f'(start: {_RESOURCE_POSITION}, length: {_RESOURCE_POSITION}, '
                   'options?: { signal?: AbortSignal }): Promise<QapletBuffer>')
 _RESOURCE_READER = (f'{{ readonly info: {_RESOURCE_INFO}; readonly size: number; '
-                    'stat(): ResourceInfo; '
+                    f'stat(): {_RESOURCE_INFO}; '
                     f'read{_RESOURCE_READ}; readAt{_RESOURCE_READ}; '
                     f'stream(start?: {_RESOURCE_POSITION}, length?: {_RESOURCE_POSITION}, '
                     'options?: { signal?: AbortSignal }): AsyncGenerator<QapletBuffer, void, unknown>; '
