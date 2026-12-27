@@ -3,15 +3,20 @@
 // ordinary QJB work to this very CLI without a shell, downloads or a compiler.
 import {execFile} from 'node:child_process';
 import {Buffer} from 'node:buffer';
-import {closeSync, lstatSync, openSync, realpathSync, rmSync, unlinkSync} from 'node:fs';
+import {closeSync, existsSync, lstatSync, openSync, realpathSync, rmSync, unlinkSync} from 'node:fs';
 import {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
 import process from 'node:process';
 import {chmodSync, cpSync, mkdtempSync} from 'qaplet:fs';
 import {copy, extract, hostLayout, plan, read, requireValue, scan, validate, validateEmbedded, write} from './store.mjs';
 
+// WSL can dispatch an MZ child to Windows and lose its Linux cwd and pipes.
+// Pass the absolute APE as a script, never a shell command string.
+const interop = process.platform === 'linux' && existsSync('/proc/sys/fs/binfmt_misc/WSLInterop');
 function invoke(...args) {
   return new Promise((resolve, reject) => {
-    execFile(process.execPath, args, {encoding: 'utf8', maxBuffer: 1024 ** 2}, (error, stdout, stderr) => {
+    const program = interop ? '/bin/sh' : process.execPath;
+    if (interop) args.unshift(process.execPath);
+    execFile(program, args, {encoding: 'utf8', maxBuffer: 1024 ** 2}, (error, stdout, stderr) => {
       if (error) reject(new Error(stderr || error.message));
       else resolve(stdout);
     });
