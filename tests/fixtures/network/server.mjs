@@ -6,6 +6,39 @@ function check(ok, reason) { if (!ok) throw new Error(reason); }
 
 let retired;
 const server = http.createServer((req, res) => {
+  if (req.url === '/head-owner') {
+    Object.defineProperty(res, 'statusCode', {value:200, writable:false, configurable:true});
+    let error;
+    try { res.writeHead(201); } catch (e) { error = e; }
+    check(error instanceof TypeError && !res.headersSent, 'read-only status');
+    Object.defineProperty(res, 'statusCode', {writable:true});
+    const failure = new Error('status setter');
+    Object.defineProperty(res, 'statusMessage', {set() { throw failure; }, configurable:true});
+    try { res.writeHead(201, 'First', {x:'stale'}); } catch (e) { error = e; }
+    check(error === failure && !res.headersSent && !res.hasHeader('x'), 'throwing status');
+    let nested;
+    Object.defineProperty(res, 'statusMessage', {set() {
+      try { res.writeHead(202, 'Nested'); } catch (e) { nested = e.code; }
+    }});
+    res.writeHead(200, 'Final', {'Content-Length':2});
+    check(nested === 'ERR_HTTP_HEADERS_SENT' && res.headersSent, 'nested head rejected');
+    return res.end('ok');
+  }
+  if (req.url === '/redirect') {
+    res.setHeader('Location', '/old');
+    for (const args of [[600], [302, 'bad\r\nreason'], [302, {location:'/bad', 'transfer-encoding':'chunked'}],
+                        [302, {'Content-Length':'-1'}], [302, {x:'x'.repeat(16384)}]]) {
+      let rejected = false;
+      try { res.writeHead(...args); } catch { rejected = true; }
+      check(rejected && !res.headersSent && res.getHeader('Location') === '/old', 'rejected head');
+    }
+    check(res.writeHead(302, {location:'/new?q=1'}) === res && res.headersSent, 'writeHead');
+    let locked;
+    try { res.writeHead(200); } catch (e) { locked = e.code; }
+    check(locked === 'ERR_HTTP_HEADERS_SENT', 'second head');
+    return res.end('redirect');
+  }
+  if (req.url === '/new?q=1') return res.writeHead(200, 'Custom', {'Content-Length':4}).end('done');
   if (req.url === '/half') { res.end('z'.repeat(60000)); return; }
   if (req.url === '/echo') {
     if (retired) retired.destroy();
@@ -63,6 +96,19 @@ try {
   }
   check(peers === 1 && hits === 2, 'sequential keep-alive');
 } finally { agent.destroy(); }
+for (const [path, status, reason, body] of [
+  ['/redirect', 302, 'Found', 'redirect'], ['/new?q=1', 200, 'Custom', 'done']
+]) {
+  await new Promise((resolve, reject) => {
+    http.get(url + path, response => {
+      check(response.statusCode === status && response.statusMessage === reason, 'status line');
+      if (status === 302) check(response.headers.location === '/new?q=1', 'merged headers');
+      let data = '';
+      response.on('data', bytes => { data += bytes.toString(); });
+      response.on('end', () => { check(data === body, 'framed response'); resolve(); });
+    }).on('error', reject);
+  });
+}
 const response = await fetch(url+'/stream',{timeout:5000});
 check(response.headers.get('content-type') === 'text/event-stream','event response type');
 const events = await response.text();
@@ -92,9 +138,107 @@ await new Promise((resolve, reject) => {
   });
   raw.end('GET /half HTTP/1.1\r\nHost: localhost\r\n\r\n');
 });
+await new Promise((resolve, reject) => {
+  const raw = net.connect({host:'127.0.0.1',port:server.address().port,timeout:3000});
+  let text = '';
+  raw.on('error', reject);
+  raw.on('data', part => { text += part.toString(); });
+  raw.on('end', () => {
+    if (text.startsWith('HTTP/1.1 200 Final\r\n') && text.indexOf('HTTP/1.1', 1) === -1 &&
+        text.endsWith('\r\n\r\nok')) resolve();
+    else reject(new Error('unexpected committed heads ' + text));
+  });
+  raw.end('GET /head-owner HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n');
+});
 await new Promise(resolve => server.close(resolve));
 check(!server.listening && server.address() === null, 'shutdown');
 let denied = false;
 try { net.createServer().listen(0, '0.0.0.0'); } catch { denied = true; }
 check(denied, 'listener scope');
+// Abort a reused socket and interrupt a streaming Fetch response. Only
+// servers explicitly accepting half-open requests should retain a peer.
+async function cancellation() {
+  let controller, reused, requests = 0, closed = 0, finished = 0, blocked = false;
+  const local = http.createServer((req, res) => {
+    requests++;
+    if (req.url === '/delay') return setTimeout(() => res.end('later'), 1100);
+    if (req.url === '/ok') return res.end('ready');
+    res.on('close', () => closed++);
+    res.on('finish', () => finished++);
+    if (req.url === '/never') controller.abort();
+    else {
+      for (let i = 0; i < 8 && !blocked; ++i)
+        blocked = !res.write(Buffer.alloc(32768));
+    }
+  });
+  await new Promise((resolve, reject) => {
+    local.once('error', reject);
+    local.listen(0, '127.0.0.1', resolve);
+  });
+  const port = local.address().port;
+  const base = 'http://127.0.0.1:' + port;
+  const agent = new http.Agent({keepAlive:true});
+  const options = {agent, timeout:4000};
+  const events = [];
+  let deadline;
+  function healthy() {
+    return new Promise((resolve, reject) => {
+      const request = http.get(base + '/ok', options, response => {
+        response.on('error', reject);
+        response.on('data', () => {});
+        response.on('end', () => resolve(request.reusedSocket));
+      });
+      request.on('error', reject);
+    });
+  }
+  try {
+    check(local.httpAllowHalfOpen === false, 'unexpected half-open default');
+    check(!await healthy(), 'initial connection');
+    controller = new AbortController();
+    await new Promise((resolve, reject) => {
+      const request = http.get(base + '/never', {...options, signal:controller.signal},
+        () => reject(Error('unexpected response')));
+      request.on('error', e => events.push(e.code));
+      request.on('close', () => {
+        events.push('close');
+        reused = request.reusedSocket;
+        resolve();
+      });
+    });
+    controller.abort();
+    check(reused && !await healthy() && await healthy(), 'cancelled socket was pooled');
+    const body = new AbortController();
+    const reader = (await fetch(base + '/partial', {signal:body.signal, timeout:4000})).body.getReader();
+    check(!(await reader.read()).done, 'missing partial reply');
+    check(blocked, 'response never applied backpressure');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const reason = new Error('stop response');
+    body.abort(reason);
+    check(await reader.read().then(() => false, e => e === reason), 'queued reader abort');
+    reader.releaseLock();
+    const slow = await fetch(base + '/delay', {timeout:4000});
+    check(await slow.text() === 'later', 'ordinary delayed response lost');
+    check(closed === 2, 'cancelled peers held open');
+    local.httpAllowHalfOpen = true;
+    await new Promise((resolve, reject) => {
+      const raw = net.connect({host:'127.0.0.1', port, timeout:3000});
+      let text = '';
+      raw.on('error', reject);
+      raw.on('data', chunk => { text += chunk.toString(); });
+      raw.on('end', () => text.endsWith('later\r\n0\r\n\r\n') ? resolve() : reject(Error('late reply lost')));
+      raw.end('GET /delay HTTP/1.1\r\nHost: localhost\r\n\r\n');
+    });
+  } finally {
+    agent.destroy();
+    try {
+      await new Promise((resolve, reject) => {
+        deadline = setTimeout(() => reject(Error('server retained cancelled peers')), 4000);
+        local.close(resolve);
+      });
+    } finally { clearTimeout(deadline); }
+  }
+  check(requests === 7 && closed === 2 && !finished, 'unfinished response lifecycle');
+  check(events.join() === 'ABORT_ERR,close', 'duplicate cancel events');
+}
+await cancellation();
 console.log('loopback server, chunked echo, keep-alive, event stream and close passed');

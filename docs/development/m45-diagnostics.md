@@ -200,3 +200,21 @@ root. It stopped before any compiler command with the recorded reason
 `Frozen builds and native checks require Ubuntu`. The raw report is
 `out/m45-rebuild-cc5/workflow.json`. No old CLI, QJB or APE has been promoted
 as evidence for this commit.
+
+## Local HTTP response lifetime
+
+A peer FIN after the request can mean cancellation or a reader waiting for
+a delayed response. Like the locked Node runtime, HTTP servers default to
+`server.httpAllowHalfOpen = false`. They close the write side on FIN. An
+already submitted response end still flushes, and upgraded sockets retain
+their own lifetime. Normal requests with the read side still open have no
+additional response deadline. FIN is observed only when reading is enabled.
+
+Set `server.httpAllowHalfOpen = true` to accept half-closed requests and
+send delayed responses. The application must then end the response or
+destroy the socket, including when the peer no longer needs the response.
+Calling `server.close()` stops admission and waits for active peers.
+
+The server fixture exercises an unanswered request on a reused socket,
+fresh pool acquisition after cancellation, Fetch cancellation during a
+backpressured reply and delayed replies with and without peer FIN.
