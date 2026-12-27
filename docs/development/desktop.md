@@ -87,8 +87,29 @@ await session.done;
 Hono 4.10.8。Hono 只存在于示例源码和示例应用中。每个会话创建独立的适配器。
 
 - 适配器按字节限制请求体，默认 512 B，可设 `maxBodyBytes` 为 0 至 65536。
-  GET 和 HEAD 不接受请求体。普通响应在网络模块上限内读完，只复制状态、
-  Content-Type 和正文。适配器按单块输出普通响应，正文限制为 64 KiB。3xx 返回 502，不透传跳转、Cookie 或跨域授权。
+  GET 和 HEAD 不接受请求体。响应按字节切成不超过 64 KiB 的写入，遇到背压
+  等待 `drain`。保留状态、Content-Type 和经校验的 Content-Length。
+  缺少长度时由 HTTP 层使用 chunked 编码。3xx 返回 502，不透传跳转、
+  Cookie 或跨域授权。直接返回内建 `fetch` 的 gzip 响应时，正文已经解压，
+  适配器去掉Content-Encoding和线上 Content-Length，按解压后的字节计量。
+  自行构造的对象须提供未编码的正文。204、205 不得附带非空正文。
+- `fetch(request)` 可返回标准 `Response`，或返回含 `status`、`headers`
+  和 `body` 的对象。后者的正文支持 `Uint8Array` 或逐块提供
+  `Uint8Array` 的异步迭代器。响应流总上限为 256 MiB。
+  直接返回字节视图时会检查长度后复制有效范围，内存预算必须能容纳两份数据。
+  流生产者应提供有界块，在下次 `next()` 前不得修改或回收当前块的存储。
+  `Response` 构造和一次性读取仍受 HTTP 正文、Buffer 及运行时内存预算约束。
+  大文件宜分块生成，避免一次性分配全部数据。长度不合法、超限或正文无效时，
+  尚未写出响应头则返回 502，已经开始发送则断开连接。应用处理器自身抛错
+  沿用 Desktop 的 500 处理。
+- 从调用处理器到最后一次写入的 `finish`，适配器都监听传输错误与断开。
+  正常完成后的 `close` 不触发取消。提前断开或会话关闭时中止 `request.signal`，
+  撤销等待并调用
+  读取器的 `cancel()` 或迭代器可用的 `return()`。生产者应主动响应取消，
+  尤其要中断正在等待的 I/O。适配器不等待任意生产者的异步清理完成。
+  [Harbor Station](../../examples/desktop-large/README.md) 演示定长静态页和
+  流式 JSON API。使用 v0.3.0-alpha.3 的旧应用需替换随包的 `source/http.mjs`
+  并重新打包。
 - 指定 `snapshot` 启用相对地址 `events` 的 SSE。快照应可序列化为有界 JSON。
   默认每 15 秒推送，`interval` 返回 100 至 60000 毫秒。状态变化可直接
   `publish()`。慢读端等待 drain 后取最新值。连接断开即取消定时器。
