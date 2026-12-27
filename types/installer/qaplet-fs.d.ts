@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 /// <reference path="../node-buffer.d.ts" />
+/// <reference path="../node-abort.d.ts" />
 // Opt in only when the matching Installer profile advertises openResource.
 declare module "qaplet:fs" {
   export const lockSync: (path: string) => { close(): void };
@@ -13,27 +14,39 @@ declare module "qaplet:fs" {
   export const cpSync: (source: string, destination: string, options?: { recursive?: boolean }) => void;
 
   /** Pass the trusted application index. Windows positional mode bypasses FILEMAP. */
-  export const openResource: (index: unknown, name: string, options?: { positional?: boolean }) =>
+  export const openResource: (index: unknown, name: string, options?: { positional?: boolean; signal?: AbortSignal }) =>
     Promise<{
       readonly info: {
-        readonly name: string; readonly size: number; readonly offset: bigint;
+        readonly name: string; readonly size: number; readonly offset: bigint; readonly method: "STORE";
         readonly sha256: string; readonly fileSize: number; readonly block: 262144;
         readonly maxReaders: 2; readonly external: boolean;
         readonly backend: "FILEMAP" | "ReadFile-at" | "pread"
       };
+      readonly size: number;
+      /** Opening metadata, valid even after close. */
+      stat(): ResourceInfo;
       /** At most one block. Both positions and lengths must be exact. */
-      read(start: number | bigint, length: number | bigint): Promise<QapletBuffer>;
+      read(start: number | bigint, length: number | bigint, options?: { signal?: AbortSignal }): Promise<QapletBuffer>;
+      /** Returns only the remaining bytes when the request straddles EOF. */
+      readAt(start: number | bigint, length: number | bigint, options?: { signal?: AbortSignal }): Promise<QapletBuffer>;
       /** Caller-owned batches of at most 1 MiB. */
-      stream(start?: number | bigint, length?: number | bigint): AsyncGenerator<QapletBuffer, void, unknown>;
+      stream(start?: number | bigint, length?: number | bigint, options?: { signal?: AbortSignal }): AsyncGenerator<QapletBuffer, void, unknown>;
       stats(): {
         loaded: number; active: number; peak: number; windows: number;
         readBytes: number; reads: number
       };
+      /** Per-reader byte counters. Excludes engine, OS, native and caller-owned allocations. */
+      resourceUsage(): Readonly<{
+        loaded: number; active: number; peak: number; windows: number;
+        readBytes: number; reads: number; cachedBytes: number; cacheBudget: number;
+        inFlightBytes: number; peakInFlightBytes: number; returnedBytes: number; closing: boolean
+      }>;
       /** Drain active reads and close the underlying handle. Idempotent. */
       close(): Promise<void>
     }>;
 
   export type Resource = Awaited<ReturnType<typeof openResource>>;
+  export type ResourceInfo = Resource['info'];
   const fs: {
     lockSync: typeof lockSync; syncDirectorySync: typeof syncDirectorySync;
     replaceSync: typeof replaceSync; chmodSync: typeof chmodSync;

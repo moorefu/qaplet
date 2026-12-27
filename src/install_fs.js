@@ -245,11 +245,33 @@
     }
   }
 
+  function checkSignal(signal) {
+    if (signal === undefined) return;
+    const aborted = signal?.aborted;
+    if (typeof aborted !== 'boolean')
+      fail('ERR_INVALID_ARG_TYPE', 'Expected AbortSignal', TypeError);
+    if (aborted) {
+      const error = new Error('Resource operation aborted');
+      error.name = 'AbortError';
+      error.code = 'ABORT_ERR';
+      error.cause = signal.reason;
+      throw error;
+    }
+  }
+
+  function operationSignal(options, opening = false) {
+    if (!options || typeof options !== 'object' || Array.isArray(options) ||
+        Object.keys(options).some(k => k !== 'signal' && !(opening && k === 'positional')))
+      fail('ERR_INVALID_ARG_TYPE', opening ? 'Expected positional or signal' : 'Expected signal', TypeError);
+    const {signal} = options;
+    checkSignal(signal);
+    return signal;
+  }
+
   async function openResource(index, name, options = {}) {
-    if (!options || typeof options !== 'object' || Array.isArray(options))
-      fail('ERR_INVALID_ARG_TYPE', 'Expected resource options', TypeError);
+    const signal = operationSignal(options, true);
     const {positional = false} = options;
-    if (typeof positional !== 'boolean' || Object.keys(options).some(key => key !== 'positional'))
+    if (typeof positional !== 'boolean')
       fail('ERR_INVALID_ARG_VALUE', 'Expected only a boolean positional option', TypeError);
     const {external, total, trailerBytes, trailer, size, base, hashes, sha256, header, headerBytes} =
       selectEntry(index, name);
@@ -261,16 +283,21 @@
     const transfer = {bytes: 0, calls: 0};
     const file = await open(path, mapped ? 0x20000000 : 'r');
     try {
+      checkSignal(signal);
       const stat = await file.stat();
+      checkSignal(signal);
       if (!stat.isFile() || !Number.isSafeInteger(stat.size) ||
           BigInt(stat.size) !== total)
         fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Resource file identity mismatch');
       const local = await exact(file, base - BigInt(headerBytes), headerBytes, transfer);
+      checkSignal(signal);
       if (!isStored(local, name, size, external) || digest(local) !== header ||
           digest(await exact(file, total - BigInt(trailerBytes), trailerBytes, transfer)) !== trailer)
         fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Resource framing mismatch');
 
+      checkSignal(signal);
       let active = 0, peak = 0, closing, drained, loaded = 0;
+      let inFlightBytes = 0, peakInFlightBytes = 0, returnedBytes = 0;
       const cache = new Map();
       function verifyBlock(bytes, start) {
         if (digest(bytes) !== hashes[start / block])
@@ -286,37 +313,48 @@
         cache.set(i, bytes);
         return bytes;
       }
-      async function read(start, length, contiguous = false) {
+      async function read(start, length, options = {}, partial = false, contiguous = false) {
+        const signal = operationSignal(options);
         if (closing) fail('ERR_QAPLET_RESOURCE_CLOSED', 'Resource closed');
         start = range(start, size);
-        length = range(length, Math.min(size - start, contiguous ? batch : block));
+        const limit = contiguous ? batch : block;
+        length = partial ? Math.min(range(length, limit), size - start)
+                         : range(length, Math.min(limit, size - start));
         if (active >= maxReaders) fail('ERR_QAPLET_LIMIT', 'Resource window budget exhausted', RangeError);
         active++;
+        inFlightBytes += length;
+        peakInFlightBytes = Math.max(peakInFlightBytes, inFlightBytes);
         peak = Math.max(peak, active);
         try {
           // Sequential reads need no cache. Batch four adjacent verification
           // windows in one private result to bound work and Promise dispatches.
           if (contiguous) {
             const bytes = await exact(file, base + BigInt(start), length, transfer);
+            checkSignal(signal);
             for (let pos = 0; pos < length; pos += block)
               verifyBlock(bytes.subarray(pos, pos + block), start + pos);
+            returnedBytes += length;
             return bytes;
           }
           const result = allocate(length);
           for (let done = 0; done < length;) {
             const pos = start + done;
             const bytes = await windowAt(Math.floor(pos / block));
+            checkSignal(signal);
             const offset = pos % block;
             const take = Math.min(length - done, bytes.length - offset);
             result.set(bytes.subarray(offset, offset + take), done);
             done += take;
           }
+          returnedBytes += length;
           return result;
         } finally {
+          inFlightBytes -= length;
           if (!--active) drained?.();
         }
       }
-      async function* stream(start = 0, length) {
+      async function* stream(start = 0, length, options = {}) {
+        const signal = operationSignal(options);
         if (closing) fail('ERR_QAPLET_RESOURCE_CLOSED', 'Resource closed');
         start = range(start, size);
         length = length === undefined ? size - start : range(length, size - start);
@@ -325,8 +363,9 @@
           const full = Math.min(batch, start + length === size
             ? remaining : Math.floor(remaining / block) * block);
           const bytes = pos % block === 0 && full
-            ? await read(pos, full, true)
-            : await read(pos, Math.min(block - pos % block, remaining));
+            ? await read(pos, full, {signal}, false, true)
+            : await read(pos, Math.min(block - pos % block, remaining), {signal});
+          checkSignal(signal);
           pos += bytes.length;
           yield bytes;
         }
@@ -338,12 +377,20 @@
           await releaseFile(file);
         })();
       }
-      const info = Object.freeze({name, size, sha256, offset: base, fileSize: stat.size,
+      const info = Object.freeze({name, size, sha256, offset: base, fileSize: stat.size, method: 'STORE',
         block, maxReaders, external, backend: mapped ? 'FILEMAP' : windows ? 'ReadFile-at' : 'pread'});
       function stats() {
         return {loaded, active, peak, windows: cache.size, readBytes: transfer.bytes, reads: transfer.calls};
       }
-      return Object.freeze({info, read: (start, length) => read(start, length), stream, close, stats});
+      function resourceUsage() {
+        let cachedBytes = 0;
+        for (const bytes of cache.values()) cachedBytes += bytes.length;
+        return Object.freeze({...stats(), cachedBytes, cacheBudget: maxReaders * block, inFlightBytes,
+          peakInFlightBytes, returnedBytes, closing: !!closing});
+      }
+      return Object.freeze({info, size, stat: () => info, resourceUsage, stream, close, stats,
+        read: (start, length, options) => read(start, length, options),
+        readAt: (start, length, options) => read(start, length, options, true)});
     } catch (error) {
       try { await releaseFile(file); }
       catch (cleanup) { error.cause = cleanup; }

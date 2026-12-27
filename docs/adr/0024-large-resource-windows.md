@@ -20,3 +20,12 @@
 ## 兼容与回退
 
 只支持私有、稳定、本地普通文件及构建器产生的布局。不接受任意 ZIP、压缩成员直接定位、并发原地修改或未知格式。大型 Windows 可执行文件、ARM64 64 KiB 真机、完整 M5 索引和 M7 门禁仍需独立证据。先撤回示例与配对数据，再撤回 Installer 导出、生成物及类型即可回退，旧版 qaplet pack、compile、verify 和 SDK 兼容性不依赖示例。
+
+## 读取器接口补充
+
+沿用 `qaplet:fs.openResource(index, name, {positional?, signal?})`，由每位调用方拥有独立文件、两个在途名额和两个缓存窗口。资源限制 8 GiB，物理位置保持有符号 64 位可表达的非负 BigInt，当前外层文件长度同时要求可被安全整数精确表达。所有逻辑参数接受非负安全整数或范围内 BigInt，拒绝小数和不精确的 Number。接口不改变 SDK ABI 1。
+
+- `stat()` 返回打开时冻结的元数据，`size` 是资源逻辑字节数。STORE 偏移为物理文件内绝对地址。所有读取的起点为资源相对位置，互不改变游标。
+- `read(start, length, {signal?})` 保持严格范围。`readAt` 签名相同，允许在末尾截短，起点等于 EOF 时返回空 Buffer。起点过界或请求超过 256 KiB 始终拒绝。物理短读不会被当成正常 EOF。只交付完成校验的副本。
+- `stream(start?, length?, {signal?})` 仍要求范围完全合法。中止信号对单次操作生效，按打开阶段、读取与交付边界检查。已提交的 I/O 会先完成，取消不交付其结果。中止产生 AbortError 和 ABORT_ERR，原因为 cause。关闭立即拒绝新工作，等待已接受的工作，首次结果和 Promise 保留。调用者在 finally 中关闭；异常销毁由 Runtime 文件所有者回收。
+- `resourceUsage()` 返回每个读取器的冻结快照。cachedBytes 统计当前持有的缓存副本，cacheBudget 为 512 KiB，inFlightBytes 和 peakInFlightBytes 统计请求的输出空间，returnedBytes 统计累计交付量。closing 从开始关闭起保持为真。计数不含原生开销、映射、JS 引擎和调用方保留的结果，不代表进程 RSS。之前的 stats() 保持可用。

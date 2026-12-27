@@ -87,6 +87,43 @@ async function pressure(positional) {
   log({slots, postSubmit: 'simulated'});
 }
 
+async function api(reader, positional) {
+  const {info, size} = reader;
+  check(reader.stat() === info && size === info.size && info.method === 'STORE', 'Opening metadata');
+  check((await reader.readAt(BigInt(size), 128)).length === 0, 'Partial EOF');
+  check((await reader.readAt(size - 1, 128n)).length === 1, 'Partial tail');
+  await rejected(reader.readAt(BigInt(size) + 1n, 0), 'ERR_OUT_OF_RANGE');
+  await rejected(reader.readAt(size, info.block + 1), 'ERR_OUT_OF_RANGE');
+  await rejected(reader.readAt(2 ** 53, 0), 'ERR_OUT_OF_RANGE');
+  await rejected(reader.readAt(0, 1, {signal: 0}), 'ERR_INVALID_ARG_TYPE');
+  const cancel = new AbortController();
+  const options = {signal: cancel.signal};
+  const pending = reader.readAt(info.block, 16, options);
+  check(reader.resourceUsage().inFlightBytes === 16, 'Missing reservation');
+  cancel.abort('fixture');
+  const error = await rejected(pending, 'ABORT_ERR');
+  check(error.name === 'AbortError' && error.cause === 'fixture', 'Abort identity');
+  await rejected(reader.read(0, 0, options), 'ABORT_ERR');
+  await rejected(reader.stream(0, 1, options).next(), 'ABORT_ERR');
+  await rejected(openResource(index, 'data', options), 'ABORT_ERR');
+  const stop = new AbortController();
+  const iter = reader.stream(1, info.block + 7, {signal: stop.signal});
+  check(!(await iter.next()).done, 'Missing stream window');
+  stop.abort();
+  await rejected(iter.next(), 'ABORT_ERR');
+  const other = await openResource(index, 'data', {positional});
+  try {
+    check(other.resourceUsage().cachedBytes === 0, 'Shared cache');
+    check((await other.readAt(0, 1)).length === 1, 'Independent read');
+  } finally {
+    await other.close();
+  }
+  const stats = reader.resourceUsage();
+  check(stats.cachedBytes <= stats.cacheBudget && stats.cacheBudget === 524288 &&
+        stats.active === 0 && stats.inFlightBytes === 0 && !stats.closing &&
+        Object.isFrozen(stats), 'Resource budget');
+}
+
 async function test() {
   const mode = process.argv[2];
   if (mode === 'launch') return log({launched: true});
@@ -143,6 +180,7 @@ async function test() {
       const bytes = await reader.read(pos - 1, 2);
       crossings.push({start: pos - 1, absolute: Number(info.offset) + pos - 1, sha256: sha(bytes)});
     }
+    await api(reader, positional);
     const prior = reader.stats().readBytes;
     const hash = createHash('sha256');
     const t1 = now();
@@ -194,7 +232,8 @@ async function test() {
     } finally {
       await fresh.close();
     }
-    const stats = reader.stats();
+    const stats = reader.resourceUsage();
+    check(stats.closing && stats.cachedBytes === 0 && stats.inFlightBytes === 0, 'Release budget');
     check(stats.windows === 0 && stats.active === 0 && stats.peak === 2, 'Retirement');
     await pause('closed');
     log({info, retainedBuffer: sha(retained), openedMs, firstMs, protectedDigest, sequentialMs, sequential, randomMs,
