@@ -43,7 +43,9 @@
     if (error) throw error;
   }
 
-  class Stream extends EventEmitter {
+  // A derived class installs private fields on the object returned by super().
+  // This keeps ownership on the original receiver, including legacy subclasses.
+  class StreamOwner extends function (receiver) { return receiver; } {
     #record;
     #closeObservers = new Set();
 
@@ -52,11 +54,28 @@
         stream.#closeObservers : undefined;
     }
 
-    constructor(key, record = undefined, target = undefined) {
-      if (key === streamConstruction && target !== undefined) return target;
-      const token = key === streamConstruction ? record : native(CREATE);
-      super();
+    constructor(receiver, token) {
+      super(receiver);
       this.#record = token;
+    }
+  }
+
+  class Stream extends EventEmitter {
+    constructor(key, record = undefined, target, duplexWrite) {
+      if (key !== streamConstruction) {
+        target = undefined;
+        record = native(CREATE);
+      } else if (duplexWrite) {
+        return target; // The readable side already owns the emitter and token.
+      }
+      try {
+        if (target === undefined) target = super();
+        else apply(EventEmitter, target, []);
+        return new StreamOwner(target, record);
+      } catch (error) {
+        native(RETIRE, record);
+        throw error;
+      }
     }
   }
 
@@ -66,7 +85,7 @@
     errored: null, errorEmitted: false
   });
 
-  class Writable extends Stream {
+  class WritableStream extends Stream {
     #state;
     #duplex;
     #prepareWrite;
@@ -119,8 +138,7 @@
       };
     }
 
-    constructor(options, key = undefined, target, duplex, prepareWrite) {
-      if (key !== streamConstruction) target = duplex = undefined;
+    constructor(options, target, duplex, prepareWrite) {
       const objectMode = !!options?.objectMode || !!(duplex && options?.writableObjectMode);
       const highWaterMark = options?.highWaterMark ?? (duplex ? options?.writableHighWaterMark : undefined) ??
         (objectMode ? 16 : byteHighWaterMark);
@@ -134,7 +152,7 @@
         throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid signal');
 
       const token = duplex?.token ?? native(CREATE);
-      super(streamConstruction, token, target);
+      super(streamConstruction, token, target, duplex !== undefined);
       this.#token = token;
       this.#duplex = duplex;
       this.#state = duplex?.state ?? streamState();
@@ -150,7 +168,7 @@
         this.#decodeStrings = options?.decodeStrings !== false;
         this.#autoDestroy = options?.autoDestroy !== false;
         this.#emitClose = options?.emitClose !== false;
-        if (key === standardOutput) this.#prepareWrite = prepareWrite;
+        this.#prepareWrite = prepareWrite;
         for (const name of ['construct', 'write', 'writev', 'final', 'destroy']) {
           const hook = options?.[name];
           if (typeof hook === 'function')
@@ -584,6 +602,26 @@
     }
   }
 
+  function createStream(Base, Implementation, options, NewTarget, receiver) {
+    if (NewTarget || !apply(hasInstance, Base, [receiver]))
+      return construct(Implementation, [options], NewTarget ?? Base);
+    // Replacing a live or closed stream could detach pending writes, queued
+    // data and close observers from their original record.
+    if (closeObservers(receiver))
+      throw failure('ERR_QAPLET_UNSUPPORTED', 'Stream already initialized');
+    new Implementation(options, receiver);
+  }
+
+  function Writable(options, key = undefined, prepareWrite) {
+    if (key === standardOutput)
+      return construct(WritableStream, [options, undefined, undefined, prepareWrite], new.target);
+    return createStream(Writable, WritableStream, options, new.target, this);
+  }
+
+  setPrototypeOf(Writable, Stream);
+  Writable.prototype = WritableStream.prototype;
+  Writable.prototype.constructor = Writable;
+  defineProperty(Writable, Symbol.hasInstance, getOwnPropertyDescriptor(WritableStream, Symbol.hasInstance));
   const writableDestroy = Writable.prototype.destroy, writableEnd = Writable.prototype.end;
 
   class ReadableStream extends Stream {
@@ -630,7 +668,7 @@
       connectPipe = (stream, destination, end) => stream.#connectPipe(destination, end, true);
     }
 
-    constructor(options, duplex) {
+    constructor(options, target, duplex) {
       const objectMode = !!options?.objectMode || !!(duplex && options?.readableObjectMode);
       const highWaterMark = options?.highWaterMark ?? (duplex ? options?.readableHighWaterMark : undefined) ??
         (objectMode ? 16 : byteHighWaterMark);
@@ -642,7 +680,7 @@
       if (signal !== undefined && (signal === null || typeof signal !== 'object' || !('aborted' in signal)))
         throw invalid('ERR_INVALID_ARG_TYPE', 'Invalid signal');
       const token = native(CREATE);
-      super(streamConstruction, token);
+      super(streamConstruction, token, target);
       this.#token = token;
       this.#duplex = duplex;
       this.#state = duplex?.state ?? streamState();
@@ -1139,13 +1177,13 @@
 
     on(event, listener) {
       super.on(event, listener);
-      this.#listen(event);
+      if (event === 'data' || event === 'readable') this.#listen(event);
       return this;
     }
 
     once(event, listener) {
       super.once(event, listener);
-      this.#listen(event);
+      if (event === 'data' || event === 'readable') this.#listen(event);
       return this;
     }
 
@@ -1661,16 +1699,16 @@
   const promises = {finished: promiseFinished, pipeline: promisePipeline};
 
   function Readable(options) {
-    return construct(ReadableStream, [options], new.target ?? Readable);
+    return createStream(Readable, ReadableStream, options, new.target, this);
   }
 
   class DuplexStream extends ReadableStream {
-    constructor(options, duplex = {state: streamState()}) {
-      super(options, duplex);
+    constructor(options, target, duplex = {state: streamState()}) {
+      super(options, target, duplex);
       try {
         this.allowHalfOpen = options?.allowHalfOpen !== false;
         // Initialize both sides on the same EventEmitter and native record.
-        new Writable(options, streamConstruction, this, duplex);
+        new WritableStream(options, this, duplex);
       } catch (error) {
         native(RETIRE, duplex.token);
         throw error;
@@ -1679,19 +1717,19 @@
   }
 
   function Duplex(options) {
-    return construct(DuplexStream, [options], new.target ?? Duplex);
+    return createStream(Duplex, DuplexStream, options, new.target, this);
   }
 
   class TransformStream extends DuplexStream {
     #duplex;
     #pendingWrite;
 
-    constructor(options) {
+    constructor(options, target) {
       const duplex = {state: streamState(), transform: true};
       if ((options?.highWaterMark ?? options?.readableHighWaterMark) === 0)
         options = {...options, highWaterMark: null, readableHighWaterMark: 0,
           writableHighWaterMark: options.writableHighWaterMark || 0};
-      super(options, duplex);
+      super(options, target, duplex);
       this.#duplex = duplex;
       try {
         for (const name of ['transform', 'flush']) {
@@ -1775,7 +1813,7 @@
   }
 
   function Transform(options) {
-    return construct(TransformStream, [options], new.target ?? Transform);
+    return createStream(Transform, TransformStream, options, new.target, this);
   }
 
   class PassThroughStream extends TransformStream {
@@ -1783,7 +1821,7 @@
   }
 
   function PassThrough(options) {
-    return construct(PassThroughStream, [options], new.target ?? PassThrough);
+    return createStream(PassThrough, PassThroughStream, options, new.target, this);
   }
 
   setPrototypeOf(PassThrough, Transform);
@@ -1876,7 +1914,7 @@
     constructor(key, options, prepareWrite) {
       if (key !== processTerminal)
         throw failure('ERR_QAPLET_UNSUPPORTED', 'Independent terminal construction is unsupported');
-      super(options, standardOutput, undefined, undefined, prepareWrite);
+      super(options, standardOutput, prepareWrite);
     }
 
     get isTTY() { return true; }
@@ -1936,7 +1974,7 @@
         } catch (error) { done(error); }
       };
       const value = stream !== 0 ? new Readable(input) :
-        new Writable(output, standardOutput, undefined, undefined, prepareWrite);
+        new Writable(output, standardOutput, prepareWrite);
       // Each child pipe has one private observer, prepared before native spawn.
       // Defer delivery so the Stream's public close has already run.
       apply(addCloseObserver, closeObservers(value), [() => defer(childClosed)]);
@@ -1945,7 +1983,7 @@
     const value = stream === 0 ?
       (terminal ? new ReadStream(processTerminal, input, getEndpoint) : new StandardInput(input, getEndpoint)) :
       (terminal ? new WriteStream(processTerminal, output, prepareWrite) :
-        new Writable(output, standardOutput, undefined, undefined, prepareWrite));
+        new Writable(output, standardOutput, prepareWrite));
     endpoint = open && open();
     if (terminal && stream !== 0) observeTerminalSize(value, endpoint);
     return value;

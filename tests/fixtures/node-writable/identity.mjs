@@ -14,4 +14,18 @@ check(isBuiltin('stream') && isBuiltin('node:stream') && builtinModules.includes
 check(stream.Duplex === Duplex && stream.Transform === Transform && stream.PassThrough === PassThrough &&
   stream.Readable === Readable, 'composed Stream export identity');
 check(stream.prototype.pipe === undefined, 'legacy base pipe stays absent');
+// Legacy constructors may initialize a fresh receiver, never replace an
+// owned queue. Unlike Node's reinitialization, pending state must survive.
+for (const Base of [Writable, Readable, Duplex, Transform, PassThrough]) {
+  const receiver = Object.create(Base.prototype);
+  const options = {highWaterMark: 3};
+  check(Base.call(receiver, options) === undefined, 'initialize ' + Base.name);
+  const state = receiver._writableState ?? receiver._readableState;
+  let error;
+  try { Base.call(receiver, {highWaterMark: 7}); } catch (cause) { error = cause; }
+  check(error?.code === 'ERR_QAPLET_UNSUPPORTED', 'repeat ' + Base.name);
+  check((receiver._writableState ?? receiver._readableState) === state &&
+    (receiver.writableHighWaterMark ?? receiver.readableHighWaterMark) === 3, 'original state');
+  receiver.destroy();
+}
 writeSync(1, '22-stream-identity\n');

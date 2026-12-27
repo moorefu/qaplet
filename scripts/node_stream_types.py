@@ -236,12 +236,17 @@ def declarations(matrix):
     lines += [
         '  }',
         '  export interface WritableConstructor {',
-        '    new <Chunk extends WritableObjectChunk = WritableObjectChunk>(',
-        '      options: WritableOptions<Chunk, true> & {objectMode: true}',
-        '    ): Writable<Chunk>;',
-        '    new <Chunk extends WritableByteChunk = WritableByteChunk>(',
-        '      options?: WritableOptions | null',
-        '    ): Writable<Chunk, WritableByteChunk>;',
+    ]
+    for call in ('new ', ''):
+        lines += [
+            f'    {call}<Chunk extends WritableObjectChunk = WritableObjectChunk>(',
+            '      options: WritableOptions<Chunk, true> & {objectMode: true}',
+            '    ): Writable<Chunk>;',
+            f'    {call}<Chunk extends WritableByteChunk = WritableByteChunk>(',
+            '      options?: WritableOptions | null',
+            '    ): Writable<Chunk, WritableByteChunk>;',
+        ]
+    lines += [
         '    readonly prototype: Writable;',
         '  }',
         '  export type ReadableByteChunk = string | ArrayBufferView | undefined;',

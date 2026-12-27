@@ -1161,6 +1161,11 @@
       "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
     },
     {
+      "id": "08-url-format",
+      "source": "tests/fixtures/node-path-url/url-format.mjs",
+      "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
+    },
+    {
       "id": "08-url-mutators",
       "source": "tests/fixtures/node-path-url/url-mutators.mjs",
       "seam": "unchanged public file CLI and fixed Node Oracle; explicit profile differences named in the fixture"
@@ -2303,7 +2308,12 @@
     {
       "id": "22-stream-identity",
       "source": "tests/fixtures/node-writable/identity.mjs",
-      "seam": "Public bare/prefix CommonJS and ESM registration and default identity"
+      "seam": "Public CommonJS and ESM registration, default identity and duplicate initialization rejection"
+    },
+    {
+      "id": "22-stream-constructors",
+      "source": "tests/fixtures/node-writable/constructors.mjs",
+      "seam": "Public CLI and fixed Node Oracle for class, factory and inherited Stream receivers, EventEmitter initialization, backpressure and close"
     },
     {
       "id": "23-readable-oracle",
@@ -8706,6 +8716,33 @@
       "evidence": []
     },
     {
+      "id": "08-node-url-format",
+      "module": "node:url",
+      "dimension": "export",
+      "path": "format",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "(url: string | URL | UrlFormatInput) => string",
+      "cases": [
+        "08-identity",
+        "08-url-format",
+        "m45-url-parse-budget"
+      ],
+      "difference": "Common legacy request fields, strings via the bounded legacy parser and unmodified WHATWG URLs. No query-object conversion or WHATWG formatting options. Output subject to path_bytes.",
+      "evidence": []
+    },
+    {
       "id": "08-global-URL",
       "module": "global",
       "dimension": "export",
@@ -13846,9 +13883,10 @@
       "declaration": "WritableConstructor",
       "cases": [
         "22-stream-identity",
-        "22-writable-budget"
+        "22-writable-budget",
+        "22-stream-constructors"
       ],
-      "difference": "Supported with new; constructor function invocation and the writable state internals are outside the supplied subset.",
+      "difference": "Supports new and direct calls. A fresh receiver inheriting the matching prototype is initialized in place. Other receivers get a new instance. Reinitializing an owned receiver throws ERR_QAPLET_UNSUPPORTED. Writable state internals remain outside the supported subset.",
       "evidence": []
     },
     {
@@ -14580,9 +14618,11 @@
       "cases": [
         "23-readable-oracle",
         "23-readable-lifecycle",
-        "23-readable-default-limits"
+        "23-readable-default-limits",
+        "22-stream-constructors",
+        "22-stream-identity"
       ],
-      "difference": "Qaplet applies finite Stream count and queue budgets. Calling Readable with an explicit receiver returns a fresh instance. Pipe and composition are outside this subset.",
+      "difference": "Supports new and direct calls. A fresh receiver inheriting the matching prototype is initialized in place. Other receivers get a new instance. Reinitializing an owned receiver throws ERR_QAPLET_UNSUPPORTED. Qaplet applies finite Stream count and queue budgets.",
       "evidence": []
     },
     {
@@ -15411,9 +15451,11 @@
       "cases": [
         "24-duplex-half-open",
         "24-duplex-lifecycle",
-        "24-duplex-budget"
+        "24-duplex-budget",
+        "22-stream-constructors",
+        "22-stream-identity"
       ],
-      "difference": "",
+      "difference": "Supports new and direct calls. A fresh receiver inheriting the matching prototype is initialized in place. Other receivers get a new instance. Reinitializing an owned receiver throws ERR_QAPLET_UNSUPPORTED.",
       "evidence": []
     },
     {
@@ -15437,9 +15479,11 @@
       "declaration": "TransformConstructor",
       "cases": [
         "24-transform-flow",
-        "24-duplex-lifecycle"
+        "24-duplex-lifecycle",
+        "22-stream-constructors",
+        "22-stream-identity"
       ],
-      "difference": "Destroy cancels a write waiting solely for readable demand. Explicit destroy() reports ERR_STREAM_DESTROYED for those writes, which the fixed Node release can leave pending after close.",
+      "difference": "Supports new and direct calls. A fresh receiver inheriting the matching prototype is initialized in place. Other receivers get a new instance. Reinitializing an owned receiver throws ERR_QAPLET_UNSUPPORTED. Destroy cancels a write waiting solely for readable demand. Explicit destroy() reports ERR_STREAM_DESTROYED for those writes, which the fixed Node release can leave pending after close.",
       "evidence": []
     },
     {
@@ -15462,9 +15506,11 @@
       "callable": true,
       "declaration": "PassThroughConstructor",
       "cases": [
-        "24-transform-flow"
+        "24-transform-flow",
+        "22-stream-constructors",
+        "22-stream-identity"
       ],
-      "difference": "Destroy cancels a write waiting solely for readable demand. Explicit destroy() reports ERR_STREAM_DESTROYED for those writes, which the fixed Node release can leave pending after close.",
+      "difference": "Supports new and direct calls. A fresh receiver inheriting the matching prototype is initialized in place. Other receivers get a new instance. Reinitializing an owned receiver throws ERR_QAPLET_UNSUPPORTED. Destroy cancels a write waiting solely for readable demand. Explicit destroy() reports ERR_STREAM_DESTROYED for those writes, which the fixed Node release can leave pending after close.",
       "evidence": []
     },
     {

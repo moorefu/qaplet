@@ -46,6 +46,12 @@ declare module "node:stream" {
     new <Chunk extends WritableByteChunk = WritableByteChunk>(
       options?: WritableOptions | null
     ): Writable<Chunk, WritableByteChunk>;
+    <Chunk extends WritableObjectChunk = WritableObjectChunk>(
+      options: WritableOptions<Chunk, true> & {objectMode: true}
+    ): Writable<Chunk>;
+    <Chunk extends WritableByteChunk = WritableByteChunk>(
+      options?: WritableOptions | null
+    ): Writable<Chunk, WritableByteChunk>;
     readonly prototype: Writable;
   }
   export type ReadableByteChunk = string | ArrayBufferView | undefined;

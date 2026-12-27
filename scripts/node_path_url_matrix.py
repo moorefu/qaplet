@@ -45,6 +45,9 @@ def main():
         else:
             cases=['08-params','08-url-errors'] if name.startswith('URLSearchParams.prototype.') else ['08-url-mutators','08-url-representative'] if name.startswith('URL.prototype.') else ['08-file-conversion','08-file-errors','08-file-getters'] if name in ('fileURLToPath','pathToFileURL') else ['08-identity','08-identity-cjs','08-url-construction']
             difference=url_difference
+            if name=='format':
+                cases=['08-identity','08-url-format','m45-url-parse-budget']
+                difference='Common legacy request fields, strings via the bounded legacy parser and unmodified WHATWG URLs. No query-object conversion or WHATWG formatting options. Output subject to path_bytes.'
             if name=='parse':
                 cases=list(legacy_cases)
                 difference='Common legacy decomposition fields are provided for absolute and relative URLs, including protocol-relative, opaque-scheme, authentication, empty-query and empty-fragment cases. The current runtime path_bytes input bound is a single total input budget for the complete legacy URL text, without independent component caps. Query-string object conversion and the broader deprecated url module surface remain unsupported.'
