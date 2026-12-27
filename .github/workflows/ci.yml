@@ -24,6 +24,8 @@
     "plan": {
       "runs-on": "ubuntu-24.04",
       "outputs": {
+        "c2_preflight": "${{ steps.c2_push.outputs.preflight_only }}",
+        "c2_receipt": "${{ steps.c2.outputs.receipt }}",
         "feedback_owner": "${{ steps.plan.outputs.feedback_owner }}",
         "artifacts": "${{ steps.plan.outputs.artifacts }}",
         "plan_id": "${{ steps.plan.outputs.plan_id }}",
@@ -38,18 +40,22 @@
       "steps": [
         {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "fetch-depth": 0}},
         {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
-        {"id": "plan", "env": {"GITHUB_TOKEN": "${{ github.token }}"}, "name": "Create semantic verification plan", "run": "python scripts/verification_plan.py plan --event-name \"$GITHUB_EVENT_NAME\" --event-json \"$GITHUB_EVENT_PATH\" --ref \"$GITHUB_REF\" --github-output \"$GITHUB_OUTPUT\" --report out/verification/plan.json"},
-        {"id": "matrix", "name": "Export target contract matrix", "run": "python scripts/verification_plan.py matrix --plan out/verification/plan.json --github-output \"$GITHUB_OUTPUT\" --report out/verification/matrix.json"},
+        {"id": "c2", "name": "Verify the independent QuickJS C2 qualification dispatch", "if": "github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/codex/c2-r9-')", "run": "python -I -B scripts/quickjs_qualification.py", "env": {"GITHUB_TOKEN": "${{ github.token }}"}},
+        {"id": "c2_push", "name": "Route the exact QuickJS C2 Push", "if": "github.event_name == 'push' && github.repository == 'moorefu/qaplet' && github.actor == 'moorefu' && github.ref == format('refs/heads/codex/c2-r9-82f50a93f6bd11da6335287102e7c337bf737713-35cceacc486d6a292d39d3f9f17dc1ec6cb4861f91d6c97565773a693d7238cb-{0}', github.sha)", "run": "python -I -B scripts/quickjs_qualification.py route-push"},
+        {"name": "Verify the QuickJS C2 Push without product approval", "if": "steps.c2_push.outputs.preflight_only == 'true'", "run": "python -I -B scripts/quickjs_qualification.py preflight"},
+        {"id": "plan", "if": "steps.c2_push.outputs.preflight_only != 'true'", "env": {"GITHUB_TOKEN": "${{ github.token }}"}, "name": "Create semantic verification plan", "run": "python scripts/verification_plan.py plan --event-name \"$GITHUB_EVENT_NAME\" --event-json \"$GITHUB_EVENT_PATH\" --ref \"$GITHUB_REF\" --github-output \"$GITHUB_OUTPUT\" --report out/verification/plan.json"},
+        {"id": "matrix", "if": "steps.c2_push.outputs.preflight_only != 'true'", "name": "Export target contract matrix", "run": "python scripts/verification_plan.py matrix --plan out/verification/plan.json --github-output \"$GITHUB_OUTPUT\" --report out/verification/matrix.json"},
         {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "verification-plan-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/", "if-no-files-found": "error", "retention-days": 7}}
       ]
     },
     "checks": {
       "needs": "plan",
-      "if": "${{ !needs.plan.outputs.feedback_owner }}",
+      "if": "${{ !(github.event_name == 'push' && needs.plan.outputs.c2_preflight == 'true') && !needs.plan.outputs.feedback_owner }}",
       "runs-on": "ubuntu-24.04",
       "steps": [
-        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false}},
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "fetch-depth": 3}},
         {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"id": "c2", "name": "Verify the independent QuickJS C2 qualification dispatch", "if": "github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/codex/c2-r9-')", "run": "python -I -B scripts/quickjs_qualification.py", "env": {"C2_RECEIPT": "${{ needs.plan.outputs.c2_receipt }}"}},
         {"name": "Run engineering checks once", "run": "make check OUT=out/engineering", "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'evidence_bundle') }}"},
         {"name": "Check feedback contracts and locked inputs", "run": "python -m unittest discover -s tests/contracts -p test_verification_semantics.py\npython scripts/input_lock.py audit --report out/engineering/input-lock.json", "if": "${{ !contains(fromJSON(needs.plan.outputs.artifacts), 'evidence_bundle') }}"},
         {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "verification-contracts-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/engineering/*.json", "if-no-files-found": "error", "retention-days": 7}}
@@ -58,13 +64,14 @@
     "producer": {
       "outputs": {"sdk_id": "${{ steps.upload-sdk.outputs.artifact-id }}", "manifest": "${{ steps.seal.outputs.digest }}", "offline": "${{ steps.clients.outputs.offline-sha256 }}", "network": "${{ steps.clients.outputs.network-sha256 }}", "compiler_cache": "${{ steps.compiler-cache.outputs.sha256 }}"},
       "needs": "plan",
-      "if": "${{ !needs.plan.outputs.feedback_owner && needs.plan.outputs.needs_producer == 'true' }}",
+      "if": "${{ !(github.event_name == 'push' && needs.plan.outputs.c2_preflight == 'true') && !needs.plan.outputs.feedback_owner && needs.plan.outputs.needs_producer == 'true' }}",
       "runs-on": "ubuntu-24.04",
       "env": {"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TZ": "UTC", "SUPPLY": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'evidence_bundle') && 'out/m3-ci/supply' || 'out/verification/portable_supply' }}"},
       "steps": [
-        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false}},
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "fetch-depth": 3}},
         {"uses": "actions/download-artifact@v7", "with": {"name": "verification-plan-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification"}},
         {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"id": "c2", "name": "Verify the independent QuickJS C2 qualification dispatch", "if": "github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/codex/c2-r9-')", "run": "python -I -B scripts/quickjs_qualification.py", "env": {"C2_RECEIPT": "${{ needs.plan.outputs.c2_receipt }}"}},
         {"name": "Audit locked inputs", "run": "python scripts/input_lock.py audit --report $SUPPLY/input-lock.json"},
         {"id": "archives", "name": "Select original archives by locked digest", "run": "python scripts/verification_public_c.py --supply out/inputs keys --plan out/verification/plan.json >> \"$GITHUB_OUTPUT\""},
         {"uses": "actions/cache/restore@v4", "id": "raw-cosmocc", "if": "${{ steps.archives.outputs.cosmocc != '' }}", "continue-on-error": true, "with": {"path": ".cache/downloads/cosmocc.zip", "key": "${{ steps.archives.outputs.cosmocc }}"}},
@@ -106,11 +113,11 @@
     },
     "consumers": {
       "needs": ["plan", "producer"],
-      "if": "${{ !needs.plan.outputs.feedback_owner && needs.plan.outputs.matrix != '[]' && needs.producer.result == 'success' && !cancelled() }}",
+      "if": "${{ !(github.event_name == 'push' && needs.plan.outputs.c2_preflight == 'true') && !needs.plan.outputs.feedback_owner && needs.plan.outputs.matrix != '[]' && needs.producer.result == 'success' && !cancelled() }}",
       "runs-on": "${{ matrix.runner }}",
       "strategy": {"fail-fast": false, "matrix": {"include": "${{ fromJSON(needs.plan.outputs.matrix) }}"}},
       "steps": [
-        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false}},
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "fetch-depth": 3}},
         {"uses": "actions/download-artifact@v7", "with": {"name": "verification-plan-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification"}},
         {"uses": "actions/download-artifact@v7", "with": {"name": "m3-ubuntu-supply-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply"}, "if": "${{ contains(matrix.required_artifacts, 'm3-ubuntu-supply') }}"},
         {"uses": "actions/download-artifact@v7", "with": {"name": "m3-ubuntu-sdk-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply/sdk"}, "if": "${{ contains(matrix.required_artifacts, 'm3-ubuntu-sdk') }}"},
@@ -119,6 +126,7 @@
         {"if": "${{ contains(matrix.required_artifacts, 'canonical-clients') }}", "uses": "actions/download-artifact@v7", "with": {"name": "canonical-clients-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply"}},
         {"uses": "actions/download-artifact@v7", "with": {"name": "tools-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply${{ startsWith(matrix.target, 'darwin-') && '/' || '/oracle/cache' }}"}, "if": "${{ contains(matrix.required_artifacts, format('tools-{0}', matrix.target)) }}"},
         {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"id": "c2", "name": "Verify the independent QuickJS C2 qualification dispatch", "if": "github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/codex/c2-r9-')", "run": "python -I -B scripts/quickjs_qualification.py", "env": {"C2_RECEIPT": "${{ needs.plan.outputs.c2_receipt }}"}},
         {"if": "${{ contains(matrix.required_artifacts, 'compiler-cache') }}", "uses": "actions/download-artifact@v7", "with": {"name": "compiler-cache-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply"}},
         {"if": "${{ contains(matrix.required_artifacts, 'compiler-cache') }}", "name": "Restore locked producer caches for consumers", "run": "set -eu\ntest -n \"$CACHE_SHA256\"\nprintf '%s  %s\\n' \"$CACHE_SHA256\" out/verification/portable_supply/verification-cache.tar.zst | sha256sum -c -\nmkdir -p .cache\ntar --zstd -xf out/verification/portable_supply/verification-cache.tar.zst -C .cache downloads/cosmocc.zip\npython scripts/ape_helpers.py fetch --report out/inputs/ape-helpers.json\nmake quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/compiler-inputs\npython scripts/build_ape.py prepare-toolchain --report out/compiler-inputs/native-toolchain.json", "env": {"CACHE_SHA256": "${{ needs.producer.outputs.compiler_cache }}"}},
         {"name": "Record producer manifest for independent review", "run": "mkdir -p out/verification/hosted && cp out/verification/portable_supply/manifest.json out/verification/hosted/manifest.json", "if": "${{ matrix.target == 'linux-x64' }}"},
@@ -143,12 +151,13 @@
     },
     "variant-consumers": {
       "needs": ["plan", "producer"],
-      "if": "${{ !needs.plan.outputs.feedback_owner && needs.producer.result == 'success' && needs.plan.outputs.variants != '[]' && !cancelled() }}",
+      "if": "${{ !(github.event_name == 'push' && needs.plan.outputs.c2_preflight == 'true') && !needs.plan.outputs.feedback_owner && needs.producer.result == 'success' && needs.plan.outputs.variants != '[]' && !cancelled() }}",
       "runs-on": "${{ matrix.runner }}",
       "strategy": {"fail-fast": false, "matrix": {"include": "${{ fromJSON(needs.plan.outputs.variants) }}"}},
       "steps": [
         {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "fetch-depth": 0}},
         {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"id": "c2", "name": "Verify the independent QuickJS C2 qualification dispatch", "if": "github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/codex/c2-r9-')", "run": "python -I -B scripts/quickjs_qualification.py", "env": {"C2_RECEIPT": "${{ needs.plan.outputs.c2_receipt }}"}},
         {"uses": "actions/download-artifact@v7", "with": {"name": "verification-plan-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification"}},
         {"uses": "actions/download-artifact@v7", "with": {"name": "page-supply-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/portable_supply"}, "if": "${{ contains(matrix.required_artifacts, 'page-supply') }}"},
         {"name": "Stage unchanged startup, loader, I/O and page originals", "run": "python scripts/qualification_guest.py --verify-page-supply --page-size 4096 --supply \"$SUPPLY\" --plan out/verification/plan.json --producer-manifest \"${{ needs.producer.outputs.manifest }}\"\nmkdir -p out/platform-supply\ncp -R \"$SUPPLY/core/.\" out/platform-supply/\ncp -R \"$SUPPLY/io\" \"$SUPPLY/loaders\" out/platform-supply/", "if": "${{ matrix.page_size == 4096 }}", "env": {"SUPPLY": "out/verification/portable_supply"}},
@@ -180,12 +189,13 @@
     "offline-rebuild": {
       "name": "Independent Core and SDK reproducibility",
       "needs": ["plan", "producer"],
-      "if": "${{ contains(fromJSON(needs.plan.outputs.artifacts), 'reproducibility') }}",
+      "if": "${{ !(github.event_name == 'push' && needs.plan.outputs.c2_preflight == 'true') && contains(fromJSON(needs.plan.outputs.artifacts), 'reproducibility') }}",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 30,
       "steps": [
-        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false}},
+        {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "fetch-depth": 3}},
         {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"id": "c2", "name": "Verify the independent QuickJS C2 qualification dispatch", "if": "github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/codex/c2-r9-')", "run": "python -I -B scripts/quickjs_qualification.py", "env": {"C2_RECEIPT": "${{ needs.plan.outputs.c2_receipt }}"}},
         {"uses": "actions/download-artifact@v7", "with": {"name": "compiler-cache-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/offline-inputs"}},
         {"name": "Verify the current compiler cache and its locked inputs", "run": "set -eu\ntest -n \"$CACHE_SHA256\"\nprintf '%s  %s\\n' \"$CACHE_SHA256\" out/offline-inputs/verification-cache.tar.zst | sha256sum -c -\nmkdir -p .cache\ntar --zstd -xf out/offline-inputs/verification-cache.tar.zst -C .cache downloads/cosmocc.zip\npython scripts/ape_helpers.py fetch --report out/inputs/ape-helpers.json\nmake quickjs-fetch toolchain-fetch TOOLCHAIN_ARCHIVE=.cache/downloads/cosmocc.zip OUT=out/full-offline/inputs", "env": {"CACHE_SHA256": "${{ needs.producer.outputs.compiler_cache }}"}},
         {"name": "Prepare verified native compiler view", "run": "python scripts/build_ape.py prepare-toolchain --report out/full-offline/inputs/native-toolchain.json"},
@@ -209,11 +219,12 @@
     "build": {
       "name": "${{ github.event_name == 'pull_request' && 'build' || needs.plan.outputs.feedback_owner && 'push-observation' || format('{0} evidence', github.event_name) }}",
       "needs": ["plan", "checks", "producer", "consumers", "variant-consumers", "offline-rebuild"],
-      "if": "${{ always() && (github.event_name != 'push' || needs.plan.result != 'success' || !needs.plan.outputs.feedback_owner) }}",
+      "if": "${{ !(github.event_name == 'push' && needs.plan.outputs.c2_preflight == 'true') && always() && (github.event_name != 'push' || needs.plan.result != 'success' || !needs.plan.outputs.feedback_owner) }}",
       "runs-on": "ubuntu-24.04",
       "steps": [
         {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "fetch-depth": 0}},
         {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
+        {"id": "c2", "name": "Verify the independent QuickJS C2 qualification dispatch", "if": "github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/codex/c2-r9-')", "run": "python -I -B scripts/quickjs_qualification.py", "env": {"C2_RECEIPT": "${{ needs.plan.outputs.c2_receipt }}"}},
         {"uses": "actions/download-artifact@v7", "with": {"name": "verification-plan-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification"}, "if": "${{ always() }}"},
         {"if": "${{ always() && needs.plan.outputs.matrix != '[]' && fromJSON(needs.plan.outputs.targets)[1] == null }}", "uses": "actions/download-artifact@v7", "with": {"name": "verification-results-${{ fromJSON(needs.plan.outputs.targets)[0] }}-${{ github.sha }}-${{ github.run_attempt }}", "path": "out/verification/incoming/verification-results-${{ fromJSON(needs.plan.outputs.targets)[0] }}-${{ github.sha }}-${{ github.run_attempt }}"}},
         {"if": "${{ always() && needs.plan.outputs.matrix != '[]' && fromJSON(needs.plan.outputs.targets)[1] != null }}", "uses": "actions/download-artifact@v7", "with": {"pattern": "verification-results-*-${{ github.sha }}-${{ github.run_attempt }}", "merge-multiple": false, "path": "out/verification/incoming"}},

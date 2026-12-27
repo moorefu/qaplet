@@ -274,7 +274,7 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
             proof.parent.mkdir(parents=True, exist_ok=True)
             invocation = ["sudo", "--preserve-env=GITHUB_ACTIONS,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_WORKFLOW,"
                           "GITHUB_SHA,RUNNER_OS,RUNNER_ARCH,RUNNER_NAME,ImageOS,ImageVersion,LANG,LC_ALL,TZ,"
-                          "SOURCE_DATE_EPOCH,QAPLET_VALIDATION_LOCK_SHA256,QAPLET_VALIDATION_REF",
+                          "GITHUB_REF,GITHUB_EVENT_NAME,SOURCE_DATE_EPOCH,QAPLET_VALIDATION_LOCK_SHA256,QAPLET_VALIDATION_REF",
                           sys.executable, "scripts/offline_integrity.py", "external-sdk", "--uid", str(os.getuid()),
                           "--gid", str(os.getgid()), "--report", str(proof), "--consumer", *command[2:]]
         completed = subprocess.run(invocation, cwd=ROOT, text=True, capture_output=True, check=False)
