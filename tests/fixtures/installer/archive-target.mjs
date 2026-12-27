@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {extractSync, inspectSync} from 'qaplet:archive';
 import {symlinkSync, readlinkSync} from 'qaplet:fs';
-import {mkdirSync, existsSync, readFileSync, writeFileSync, rmSync, unlinkSync} from 'node:fs';
+import {openSync, closeSync, mkdirSync, existsSync, readFileSync, writeFileSync, rmSync, unlinkSync} from 'node:fs';
 
 function check(ok, label) {
   if (!ok) throw Error(label);
@@ -46,6 +46,8 @@ check(inspectSync('simple.tar', {allowSymlinks:true}).entries === 2, 'portable s
 both('relative.tar', 'ERR_ARCHIVE_LINK_POLICY', alias, {policy:'portable'});
 both('case.tar', 'ERR_ARCHIVE_CASE_CONFLICT', 'pkg/a/Item', {policy:'portable'});
 both('relative.tar', 'ERR_ARCHIVE_LINK_POLICY', alias, {allowSymlinks:false});
+both('simple.tar', 'ERR_ARCHIVE_LINK_POLICY', 'pkg/a/alias', {allowSymlinks:undefined});
+both('simple.tar', 'ERR_ARCHIVE_LINK_POLICY', 'pkg/a/alias', {policy:'portable', allowSymlinks:undefined});
 both('duplicate.tar', 'ERR_ARCHIVE_CONFLICT', item);
 both('traversal.tar', 'ERR_ARCHIVE_PATH', 'pkg/../escape');
 both('absolute.tar', 'ERR_ARCHIVE_PATH', '/escape');
@@ -60,6 +62,32 @@ both('case.tar', 'ABORT_ERR', null, {signal:{aborted:true}});
 const signal = {aborted:false};
 refuse(() => extractSync('case.tar', dest, {...options('case.tar'), signal,
   onEntry() { signal.aborted = true; }}), 'ABORT_ERR', item);
+// Exhaust only the runtime's file budget, then release slots for the
+// input, destination, case probe and parent directory one at a time.
+const held = [];
+try {
+  let exhausted = false;
+  try {
+    while (held.length < 512) held.push(openSync('ok.tar', 'r'));
+  } catch (error) {
+    if (error.code !== 'ERR_QAPLET_LIMIT') throw error;
+    exhausted = true;
+  }
+  check(exhausted && held.length >= 4, 'expected a bounded file budget');
+  refuse(() => inspectSync('ok.tar'), 'ERR_ARCHIVE_LIMIT', null);
+  both('ok.tar', 'ERR_ARCHIVE_LIMIT', null);
+  closeSync(held.pop());
+  both('ok.tar', 'ERR_ARCHIVE_LIMIT', null);
+  closeSync(held.pop());
+  if (linux) both('ok.tar', 'ERR_ARCHIVE_LIMIT', null);
+  else refuse(() => extractSync('ok.tar', dest, options('ok.tar')), 'ERR_ARCHIVE_LIMIT', 'a');
+  closeSync(held.pop());
+  refuse(() => extractSync('case.tar', dest, options('case.tar')), 'ERR_ARCHIVE_LIMIT', item);
+  closeSync(held.pop());
+  accept('ok.tar', r => check(r.files === 2, 'descriptor reuse'));
+} finally {
+  while (held.length) closeSync(held.pop());
+}
 mkdirSync('existing');
 writeFileSync('existing/marker', 'keep');
 for (const action of [
@@ -98,6 +126,19 @@ if (linux) {
 
   mkdirSync('outside');
   writeFileSync('outside/marker', 'keep');
+  // A colon and a backslash are ordinary bytes in Linux path components.
+  mkdirSync('link');
+  for (const name of ['a:', 'link\\']) {
+    symlinkSync('outside', name);
+    const destination = name + '/new';
+    refuse(() => inspectSync('ok.tar', {...options('ok.tar'), destination}),
+      'ERR_ARCHIVE_DESTINATION', null);
+    refuse(() => extractSync('ok.tar', destination, options('ok.tar')),
+      'ERR_ARCHIVE_DESTINATION', null);
+    check(!existsSync('outside/new'), 'ambiguous destination parent');
+    unlinkSync(name);
+  }
+  rmSync('link', {recursive:true});
   symlinkSync('outside', 'indirect');
   refuse(() => extractSync('relative.tar', 'indirect/new', options('relative.tar')),
     'ERR_ARCHIVE_DESTINATION', null);

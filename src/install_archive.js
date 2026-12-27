@@ -35,10 +35,11 @@
       throw new TypeError('Expected a host file path');
     return file;
   }
-  function checkParents(dest) {
+  function checkParents(dest, windows) {
+    function separator(c) { return c === '/' || (windows && c === '\\'); }
     for (let i = 1; i < dest.length; i++) {
-      if (dest[i] !== '/' && dest[i] !== '\\') continue;
-      if (dest[i-1] === '/' || dest[i-1] === '\\' || (i === 2 && dest[1] === ':')) continue;
+      if (!separator(dest[i]) || separator(dest[i-1])) continue;
+      if (windows && i === 2 && test(/^[a-z]:/i, dest)) continue;
       if (!isDirectory(lstatSync(slice(dest, 0, i))))
         reject('ERR_ARCHIVE_DESTINATION', null, 'Expected real destination parents');
     }
@@ -51,7 +52,8 @@
     const extended = policy === 'target';
     if (extended && inspect) dest = hostPath(options.destination);
     const {sha256, maxEntries, maxBytes, maxFileBytes, onEntry, signal} = options;
-    const allowSymlinks = hasOwn(options, 'allowSymlinks') ? options.allowSymlinks : false;
+    const linksOption = hasOwn(options, 'allowSymlinks') ? options.allowSymlinks : undefined;
+    const allowSymlinks = linksOption === undefined ? false : linksOption;
     hostPath(input);
     if ((dest !== null || sha256 !== undefined) &&
         (typeof sha256 !== 'string' || !test(/^[a-f0-9]{64}$/, sha256)))
@@ -155,20 +157,31 @@
       if (!isDirectory(current) || current.dev !== owner.dev || current.ino !== owner.ino)
         reject('ERR_ARCHIVE_DESTINATION', null, 'Archive destination replaced');
     }
-    if (dest !== null) {
-      if (test(/(^|[\\/])\.\.([\\/]|$)/, dest))
+    // Opening and authenticating the input first leaves at least its slot
+    // available to remove a new, empty directory after a quota refusal.
+    let created = false;
+    function createDestination(windows) {
+      const parent = windows ? /(^|[\\/])\.\.([\\/]|$)/ : /(^|\/)\.\.(\/|$)/;
+      if (test(parent, dest))
         reject('ERR_ARCHIVE_DESTINATION', null, 'Archive destination cannot traverse a parent', TypeError);
-      if (extended) checkParents(dest);
-      mkdirSync(dest, {__proto__:null, mode:0o700});
-    }
-    try {
-      if (dest !== null) {
+      try {
+        if (extended) checkParents(dest, windows);
+        mkdirSync(dest, {__proto__:null, mode:0o700});
+        created = true;
         owner = lstatSync(dest);
         const canonical = realpathSync(dest);
         verifyOwner(canonical);
         dest = canonical;
+        return canonical;
+      } catch (error) {
+        if (error.code === 'ERR_QAPLET_LIMIT')
+          reject('ERR_ARCHIVE_LIMIT', null, 'Archive destination resource limit');
+        throw error;
       }
-      const actual = walk(input, dest, allowSymlinks, accept, sha256, validateLinks, extended, inspect);
+    }
+    try {
+      const actual = walk(input, dest === null ? null : createDestination, allowSymlinks,
+                          accept, sha256, validateLinks, extended, inspect);
       if (sha256 !== undefined && actual !== sha256)
         reject('ERR_ARCHIVE_DIGEST', null, 'Archive SHA-256 mismatch');
       if (dest !== null) verifyOwner(dest);
@@ -187,7 +200,7 @@
       if (extended && inspect) rmSync(dest, {__proto__:null, recursive:true});
       return report;
     } catch (error) {
-      if (dest !== null) {
+      if (created) {
         // Before the very first stat there has been no callback.
         if (owner) verifyOwner(dest);
         rmSync(dest, {__proto__:null, recursive:true});

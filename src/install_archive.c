@@ -49,10 +49,20 @@ static const char *reject(reader *s, const char *code, const char *message) {
   return message;
 }
 
+static const char *descriptor_limit(reader *s) {
+  return reject(s, "ERR_ARCHIVE_LIMIT", "Archive descriptor limit");
+}
+
 static void remember(reader *s, const char *path) {
   size_t n = path ? strnlen(path, MAX_NAME) : 0;
   if (n) memcpy(s->entry, path, n);
   s->entry[n] = 0;
+}
+
+static int error_field(JSContext *c, JSValueConst e, const char *key, const char *text) {
+  JSValue value = text ? JS_NewString(c, text) : JS_NULL;
+  if (JS_IsException(value)) return -1;
+  return JS_DefinePropertyValueStr(c, e, key, value, JS_PROP_C_W_E);
 }
 
 /* Preserve the offending name across parser cleanup. Never replace an
@@ -61,10 +71,9 @@ static void archive_error(JSContext *c, reader *s, const char *message) {
   JSValue e = JS_NewError(c);
   if (JS_IsException(e)) return;
   const char *code = s && s->code ? s->code : "ERR_ARCHIVE_FORMAT";
-  if (JS_DefinePropertyValueStr(c, e, "message", JS_NewString(c, message), JS_PROP_C_W_E) < 0 ||
-      JS_DefinePropertyValueStr(c, e, "code", JS_NewString(c, code), JS_PROP_C_W_E) < 0 ||
-      JS_DefinePropertyValueStr(c, e, "entry", s && *s->entry ? JS_NewString(c, s->entry) : JS_NULL,
-                                JS_PROP_C_W_E) < 0) {
+  if (error_field(c, e, "message", message) < 0 ||
+      error_field(c, e, "code", code) < 0 ||
+      error_field(c, e, "entry", s && *s->entry ? s->entry : NULL) < 0) {
     JS_FreeValue(c, e);
     return;
   }
@@ -229,7 +238,7 @@ static const char *prepare(reader *s, struct archive *a, const char *input, cons
   struct stat st;
   if (lstat(input,&st)) return input_error();
   if (!S_ISREG(st.st_mode)) return "Unsupported archive input type";
-  if (!temporary_file_reserve(s->runtime)) return reject(s, "ERR_ARCHIVE_LIMIT", "Archive descriptor limit");
+  if (!temporary_file_reserve(s->runtime)) return descriptor_limit(s);
   s->input = open(input, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   const char *failure = s->input < 0 ? input_error() : NULL;
   temporary_file_open_complete(s->runtime, s->input != -1);
@@ -317,8 +326,11 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
       p->target = memcpy(p->path+n+1, link, len);
       p->next = s->links;
       s->links = p;
-    } else if (root != -1 && materialize(s->runtime,root,name,dir,mode & 0111,NULL,&file,&remaining))
-      return reject(s, "ERR_ARCHIVE_OUTPUT", "Cannot create archive entry");
+    } else if (root != -1) {
+      int result = materialize(s->runtime,root,name,dir,mode & 0111,NULL,&file,&remaining);
+      if (result == OUTPUT_DESCRIPTOR_LIMIT) return descriptor_limit(s);
+      if (result) return reject(s, "ERR_ARCHIVE_OUTPUT", "Cannot create archive entry");
+    }
     int64_t actual=0;
     const char *error=NULL;
     for (;;) {
@@ -360,8 +372,9 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
     output_handle file = -1;
     if (qaplet_execution_check(s->runtime)) return "Archive interrupted";
     remember(s, p->path);
-    if (materialize(s->runtime,root,p->path,0,0,p->target,&file,&remaining))
-      return reject(s, "ERR_ARCHIVE_OUTPUT", "Cannot create archive link");
+    int status = materialize(s->runtime,root,p->path,0,0,p->target,&file,&remaining);
+    if (status == OUTPUT_DESCRIPTOR_LIMIT) return descriptor_limit(s);
+    if (status) return reject(s, "ERR_ARCHIVE_OUTPUT", "Cannot create archive link");
     s->entry[0] = 0;
   }
   return NULL;
@@ -375,7 +388,10 @@ static int probe_case(qaplet_runtime *r, output_handle root) {
   struct stat st[2];
   int created = 0, result = -1;
   for (int i = 0; i < 2; i++) {
-    if (!temporary_file_reserve(r)) break;
+    if (!temporary_file_reserve(r)) {
+      result = OUTPUT_DESCRIPTOR_LIMIT;
+      break;
+    }
     int fd = openat(root, names[i], O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0600);
     int error = errno;
     temporary_file_open_complete(r, fd != -1);
@@ -396,7 +412,7 @@ static int probe_case(qaplet_runtime *r, output_handle root) {
  * Charge input, root, parent and child separately as they become live. */
 JSValue install_archive_walk(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
   qaplet_runtime *r = JS_GetContextOpaque(c);
-  if (argc != 8 || !JS_IsString(argv[0]) || (!JS_IsNull(argv[1]) && !JS_IsString(argv[1])) ||
+  if (argc != 8 || !JS_IsString(argv[0]) || (!JS_IsNull(argv[1]) && !JS_IsFunction(c,argv[1])) ||
       !JS_IsBool(argv[2]) || !JS_IsFunction(c,argv[3]) ||
       (!JS_IsUndefined(argv[4]) && !JS_IsString(argv[4])) || !JS_IsFunction(c,argv[5]) ||
       !JS_IsBool(argv[6]) || !JS_IsBool(argv[7]))
@@ -407,8 +423,7 @@ JSValue install_archive_walk(JSContext *c, JSValueConst self, int argc, JSValueC
     return JS_ThrowTypeError(c,"Invalid archive destination or digest");
   char *input = install_local_path(c,argv[0],0,0);
   if (!input) return JS_EXCEPTION;
-  char *dest = destination ? install_local_path(c,argv[1],0,0) : NULL;
-  if (destination && !dest) { js_free(c,input); return JS_EXCEPTION; }
+  char *dest = NULL;
   int room = !r->archive_busy && install_memory_enter(r) == 0;
   if (room) r->archive_busy = 1;
   JSValue result=JS_EXCEPTION;
@@ -426,10 +441,22 @@ JSValue install_archive_walk(JSContext *c, JSValueConst self, int argc, JSValueC
       int pinned = !JS_IsUndefined(argv[4]);
       const char *expected = pinned ? JS_ToCString(c,argv[4]) : NULL;
       if (a && (!pinned || expected)) error = prepare(s,a,input,expected);
-      if (!error && destination && (!temporary_file_reserve(r) ||
-          (root=opened(r,open_root(dest),1))==-1)) error=reject(s, "ERR_ARCHIVE_OUTPUT", "Cannot open extraction directory");
-      if (!error && target && IsLinux() && (s->sensitive=probe_case(r, root)) < 0)
-        error=reject(s, "ERR_ARCHIVE_PROBE", "Cannot probe destination case sensitivity");
+      if (!error && destination) {
+        JSValue windows = JS_NewBool(c, IsWindows());
+        JSValue directory = JS_Call(c, argv[1], JS_UNDEFINED, 1, &windows);
+        if (!JS_IsException(directory)) dest = install_local_path(c, directory, 0, 0);
+        JS_FreeValue(c, directory);
+        if (!dest) error = "Cannot prepare extraction directory";
+        else if (!temporary_file_reserve(r)) error = descriptor_limit(s);
+        else if ((root = opened(r,open_root(dest),1)) == -1)
+          error = reject(s, "ERR_ARCHIVE_OUTPUT", "Cannot open extraction directory");
+      }
+      if (!error && target && IsLinux()) {
+        s->sensitive = probe_case(r, root);
+        if (s->sensitive == OUTPUT_DESCRIPTOR_LIMIT) error = descriptor_limit(s);
+        else if (s->sensitive < 0)
+          error = reject(s, "ERR_ARCHIVE_PROBE", "Cannot probe destination case sensitivity");
+      }
       if (!error) error = walk(s,a,inspect ? -1 : root,JS_ToBool(c,argv[2]),argv[3],argv[5],expected,hash);
       if (expected) JS_FreeCString(c,expected);
       while (s->links) {
