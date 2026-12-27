@@ -15,6 +15,136 @@ function readBody(req, limit) {
   });
 }
 
+// ServerResponse bounds one write independently of the total stream. Socket
+// admission snapshots the visible range, so the producer may reuse it only
+// after this adapter requests the next chunk.
+const WRITE_BYTES = 64 * 1024;
+const RESPONSE_BYTES = 256 * 1024 * 1024;
+
+function source(body) {
+  if (body == null || body instanceof Uint8Array) return null;
+  if (typeof body.getReader === 'function') {
+    const reader = body.getReader();
+    return {next: () => reader.read(), cancel: () => reader.cancel(), release: () => reader.releaseLock()};
+  }
+  const iterator = body[Symbol.asyncIterator]();
+  return {next: () => iterator.next(), cancel: () => iterator.return?.()};
+}
+
+function discard(stream) {
+  if (!stream) return;
+  // A custom iterator may block in next(). Signal cancellation and observe
+  // return() without delaying transport shutdown indefinitely.
+  try { Promise.resolve(stream.cancel()).catch(() => {}); } catch {}
+  stream.release?.();
+}
+
+async function respond(req, res, fetch, body, active) {
+  const controller = new AbortController();
+  const {signal} = controller;
+  let pending, stream, response, complete = false;
+  function abort() {
+    if (signal.aborted) return;
+    pending?.(new Error('Desktop response interrupted'));
+    controller.abort();
+  }
+
+  // At most one fetch, read or drain is outstanding. Racing every read
+  // against the same Promise would retain all its reactions until close.
+  async function wait(operation) {
+    try {
+      const result = await new Promise((resolve, reject) => {
+        pending = reject;
+        Promise.resolve(operation).then(resolve, reject);
+        if (signal.aborted) reject(new Error('Desktop response interrupted'));
+      });
+      if (signal.aborted) throw new Error('Desktop response interrupted');
+      return result;
+    } finally { pending = undefined; }
+  }
+
+  async function open(request) {
+    response = await fetch(request);
+    if (response.bodyUsed) throw new TypeError('Body already used');
+    const reader = source(response.body);
+    // A handler that ignored request.signal may resolve after disconnect.
+    if (signal.aborted) discard(reader);
+    else stream = reader;
+  }
+
+  async function drain() {
+    let resume;
+    try {
+      await wait(new Promise(resolve => {
+        resume = resolve;
+        res.once('drain', resume);
+      }));
+    } finally { res.off('drain', resume); }
+  }
+
+  active.add(abort);
+  res.once('close', abort);
+  res.once('error', abort);
+  try {
+    const request = new Request('http://' + req.headers.host + req.url,
+      {method: req.method, headers: req.headers, body, signal});
+    await wait(open(request));
+    const data = response.body;
+    const status = response.status;
+    // Only representation type and validated length cross this boundary.
+    // Desktop owns policy and session headers, HTTP owns transfer framing.
+    if (!Number.isInteger(status) || status < 200 || status > 599 ||
+        (status >= 300 && status < 400)) throw new TypeError('Invalid desktop status');
+    const headers = response.headers instanceof Headers ? response.headers : new Headers(response.headers);
+    const length = headers.get('content-length');
+    if (length !== null && (!/^\d+$/.test(length) || status === 204 ||
+        (status === 205 && +length !== 0))) throw new TypeError('Invalid length');
+    if (+length > RESPONSE_BYTES) throw new RangeError('Response too large');
+    res.statusCode = status;
+    res.setHeader('content-type', headers.get('content-type') || 'text/plain');
+    if (length !== null) res.setHeader('content-length', length);
+    if (req.method === 'HEAD' || status === 204 || status === 205) return res.end();
+    let sent = 0;
+    for (;;) {
+      const part = stream ? await wait(stream.next()) : {value: data, done: data == null};
+      if (part.done) break;
+      const bytes = part.value;
+      if (!(bytes instanceof Uint8Array)) throw new TypeError('Expected response bytes');
+      sent += bytes.byteLength;
+      if (sent > RESPONSE_BYTES) throw new RangeError('Response too large');
+      if (length !== null && sent > +length) throw new TypeError('Length mismatch');
+      for (let i = 0; i < bytes.byteLength; i += WRITE_BYTES) {
+        const chunk = bytes.byteLength <= WRITE_BYTES ? bytes : bytes.subarray(i, i + WRITE_BYTES);
+        if (!res.write(chunk)) await drain();
+        if (signal.aborted) return;
+      }
+      if (!stream) break;
+    }
+    if (length !== null && sent !== +length) throw new TypeError('Length mismatch');
+    complete = true;
+    res.end();
+  } catch (error) {
+    // A partial response must never receive a successful chunk terminator
+    // or a second status line. Close the transport to expose truncation.
+    if (res.closed) return;
+    if (signal.aborted || res.headersSent) {
+      res.socket.destroy();
+      return;
+    }
+    if (!response) throw error; // Desktop handles application failures.
+    res.removeHeader('content-length');
+    res.statusCode = 502;
+    res.setHeader('content-type', 'text/plain');
+    res.end(error instanceof RangeError ? 'Desktop response exceeds a limit' : 'Invalid desktop response');
+  } finally {
+    active.delete(abort);
+    res.off('close', abort);
+    res.off('error', abort);
+    if (complete) stream?.release?.();
+    else discard(stream);
+  }
+}
+
 // Mount inside createDesktop, after its token, authority and origin checks.
 // fetch accepts a Web Request, e.g. request => app.fetch(request) with Hono.
 export function createDesktopHandler({fetch, snapshot, interval = () => 15000, maxBodyBytes = 512, onClose}) {
@@ -24,6 +154,7 @@ export function createDesktopHandler({fetch, snapshot, interval = () => 15000, m
   if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 0 || maxBodyBytes > 65536)
     throw new RangeError('Expected a request limit up to 64 KiB');
   const streams = new Set();
+  const active = new Set();
   let closing = false;
 
   // A slow subscriber has at most one pending write. On drain, send the
@@ -65,7 +196,7 @@ export function createDesktopHandler({fetch, snapshot, interval = () => 15000, m
   }
 
   async function handle(req, res) {
-    const {method, headers} = req;
+    const {method} = req;
     const body = await readBody(req, maxBodyBytes);
     if (res.closed) return;
     if (closing || body === null || (body && (method === 'GET' || method === 'HEAD'))) {
@@ -73,19 +204,7 @@ export function createDesktopHandler({fetch, snapshot, interval = () => 15000, m
       return res.end();
     }
     if (snapshot && method === 'GET' && req.url === '/events') return subscribe(res);
-    const response = await fetch(new Request('http://' + headers.host + req.url, {method, headers, body}));
-    if (res.closed) return;
-    // Keep the desktop security headers. No cookies, redirects or CORS
-    // permissions from a framework response cross this boundary.
-    if (response.status >= 300 && response.status < 400) {
-      res.statusCode = 502;
-      return res.end();
-    }
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (res.closed) return;
-    res.statusCode = response.status;
-    res.setHeader('content-type', response.headers.get('content-type') || 'text/plain');
-    res.end(bytes);
+    return respond(req, res, fetch, body, active);
   }
 
   function publish() {
@@ -95,6 +214,7 @@ export function createDesktopHandler({fetch, snapshot, interval = () => 15000, m
   async function close(reason) {
     closing = true;
     const errors = [];
+    for (const abort of active) abort();
     for (const stream of streams) {
       try { stream.end(); }
       catch (error) { errors.push(error); }
