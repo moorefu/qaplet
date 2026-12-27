@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Fixed stream fixture graphs and comparison for the native matrix."""
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from m3_checkpoint_c import bound_leaf, selected_file
 from workflow_support import identity, write_json
