@@ -33,8 +33,8 @@ def verify_clone(target):
 
 def fixture_clone(target):
     """Use an empty local seed even when a test has written files before Git setup."""
-    if any(k.upper().startswith("GIT_") and k.upper() not in
-           {"GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT"} for k in os.environ):
+    settings = {k.upper(): v for k, v in os.environ.items() if k.upper().startswith("GIT_")}
+    if settings != {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}:
         raise ValueError("Git fixture environment has not been isolated")
     target.mkdir(parents=True, exist_ok=True)
     if target.is_symlink() or (target / ".git").exists():

@@ -250,7 +250,9 @@ def main():
 if __name__ == "__main__":
     from dev_execution import git_environment
 
-    # Resolve --repo before launching any test or build, even under a parent Git hook.
-    for key in os.environ.keys() - git_environment(os.environ).keys():
+    # Clean process-local Git settings before resolving the checkout.
+    clean = git_environment(os.environ)
+    for key in os.environ.keys() - clean.keys():
         del os.environ[key]
+    os.environ.update({k: v for k, v in clean.items() if k.startswith("GIT_")})
     raise SystemExit(main())

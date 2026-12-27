@@ -14,7 +14,7 @@ from git_fixture import fixture_clone, isolated_git_module as setUpModule, verif
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "scripts"))
-from dev_execution import child_environment
+from dev_execution import child_environment, record_command
 
 
 def snapshot(repo):
@@ -57,6 +57,39 @@ class GitIsolation(unittest.TestCase):
                 self.assertIn("Ran 1 test", child.stderr)
                 self.assertNotIn("skipped", child.stderr)
             self.assertEqual(snapshot(outside), before)
+
+    def test_subprocesses_ignore_global_hooks_and_trace_destinations(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = Path(home)
+            repo = root / "clone"
+            fixture_clone(repo)
+            hooks = root / "hooks"
+            hooks.mkdir()
+            hook = hooks / "pre-commit"
+            hook.write_bytes(b"#!/bin/sh\necho ran >../unexpected-hook\nexit 1\n")
+            hook.chmod(0o700)
+            (root / ".gitconfig").write_text("[core]\n\thooksPath = ../hooks\n", encoding="utf-8")
+            trace = root / "unexpected-trace"
+            poisoned = dict(HOME=home, USERPROFILE=home, XDG_CONFIG_HOME=home,
+                            GIT_TRACE=str(trace), GIT_TRACE2_EVENT=str(trace))
+            # The disposable home really does supply a hook setting without isolation.
+            control = dict(os.environ, HOME=home, USERPROFILE=home, XDG_CONFIG_HOME=home)
+            del control["GIT_CONFIG_GLOBAL"]
+            self.assertEqual(subprocess.check_output(["git", "config", "--get", "core.hooksPath"],
+                                                     cwd=repo, env=control, text=True).strip(), "../hooks")
+            with patch.dict(os.environ, poisoned):
+                subprocess.run([sys.executable, "-B", str(HERE.parents[1] / "scripts/dev.py"), "context",
+                                "--repo", str(repo), "--report", str(root / "info.json")],
+                               check=True, capture_output=True, timeout=30)
+                self.assertFalse(trace.exists())
+                env = child_environment(root)
+                self.assertEqual(env["GIT_CONFIG_GLOBAL"], os.devnull)
+                self.assertEqual(env["GIT_CONFIG_NOSYSTEM"], "1")
+                record_command({"commands": []}, root, "write",
+                               ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                "commit", "--allow-empty", "-qm", "check"], 15, repo, env)
+            self.assertFalse((root / "unexpected-hook").exists())
+            self.assertFalse(trace.exists())
 
     def test_alternate_store_is_not_an_independent_clone(self):
         with tempfile.TemporaryDirectory() as temp:

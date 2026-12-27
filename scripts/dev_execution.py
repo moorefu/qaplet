@@ -15,13 +15,10 @@ from workflow_support import git_read, write_json
 
 def git_environment(environment):
     """Use the explicit checkout even when launched from a Git hook or linked shell."""
-    fixed = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_NAMESPACE",
-             "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
-             "GIT_REPLACE_REF_BASE", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_CEILING_DIRECTORIES",
-             "GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_QUARANTINE_PATH",
-             "GIT_IMPLICIT_WORK_TREE", "GIT_TEMPLATE_DIR", "GIT_EXEC_PATH", "GIT_DEFAULT_HASH"}
-    return {k: v for k, v in environment.items() if k.upper() not in fixed
-            and not k.upper().startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
+    # Repository selectors, config injection, hooks and trace destinations can
+    # all redirect reads or writes to the caller. Keep subprocesses local.
+    clean = {k: v for k, v in environment.items() if not k.upper().startswith("GIT_")}
+    return dict(clean, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
 
 
 def temporary_root(path, minimum):
