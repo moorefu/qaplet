@@ -372,12 +372,13 @@
         }
       }
       function close() {
-        // Publish the unique promise before a FileHandle method can reenter.
-        return closing ??= Promise.resolve().then(async () => {
+        return closing ??= (async () => {
+          // Publish closing before invoking any replaceable JS method.
+          await 0;
           if (active) await new Promise(resolve => { drained = resolve; });
           cache.clear();
           await releaseFile(file);
-        });
+        })();
       }
       const info = Object.freeze({name, size, sha256, offset: base, fileSize: stat.size, method: 'STORE',
         block, maxReaders, external, backend: mapped ? 'FILEMAP' : windows ? 'ReadFile-at' : 'pread'});

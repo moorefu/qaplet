@@ -46,7 +46,7 @@ qaplet inspect viewer.com --assets --json
 qaplet verify viewer.com --assets
 ```
 
-The CLI stages the bounded embedded QJB in a new temporary directory, checks it with the existing QJB inspector and recompiles the host for an exact byte comparison. Neither command launches the application. Inspection checks framing only and reports no payload digest. Verification also checks the STORE bytes against the unsigned index. A mismatched builder, changed host or damaged index is rejected. For the external executable, retain and verify the original QJB alongside its matching sidecar. Reserve the `.qjb` suffix and `assets.qap` name for their respective inputs.
+The CLI stages the bounded embedded QJB in a new temporary directory, checks it with the existing QJB verifier and recompiles the host for an exact byte comparison. Neither command launches the application. Inspection checks framing only and reports no payload digest. Verification also checks the STORE bytes against the unsigned index. A mismatched builder, changed host or damaged index is rejected. For the external executable, retain and verify the original QJB alongside its matching sidecar. Reserve the `.qjb` suffix and `assets.qap` name for their respective inputs.
 
 Verify the trusted application and data pair before launch. Standalone `qaplet pack readings.csv --assets -o assets.qap` reconstructs the external data, without creating or updating its trusted index. A new dataset requires a fresh application index. At runtime use the data directory as working directory. Stop the running app before replacing the pair.
 
@@ -71,5 +71,7 @@ Verify the trusted application and data pair before launch. Standalone `qaplet p
 Windows uses the existing FILEMAP implementation or explicit `{positional:true}` reads. Linux uses pread because an independently truncated mapping can fault even before digest verification. There is no silent fallback after a failed mapping. The STORE layout aligns the data start to 64 KiB. A boundary test on a 4 KiB host cannot establish native 64 KiB page support.
 
 `inspect --assets` checks framing and index shape. `verify assets.qap --assets` reads the data and checks CRC only. Use `verify viewer.qjb --assets` for hash comparison against a separately trusted QJB. None of these commands authenticates the publisher. DEFLATE data cannot be addressed directly by uncompressed offset.
+
+The worker collects a compact `verify --portable` receipt before reading bounded metadata from a stable QJB. The normal `inspect --json` command remains available for full descriptions. Descriptions larger than child stdout quotas need no larger budget in the worker. Run `python3 scripts/m7_many_files.py PATH_TO_INSTALLER_CLI` to exercise 2,200 long-name files.
 
 Exercise the invariants with `python3 scripts/m7_window_test.py PATH_TO_INSTALLER_CLI` and `python3 scripts/m7_index_test.py PATH_TO_INSTALLER_CLI`. These opt-in probes use temporary inputs. See [ADR 0024](../adr/0024-large-resource-windows.md) for the ownership and layout decisions.

@@ -11,7 +11,7 @@ import {copy, extract, hostLayout, plan, read, requireValue, scan, validate, val
 
 function invoke(...args) {
   return new Promise((resolve, reject) => {
-    execFile(process.execPath, args, {encoding: 'utf8', maxBuffer: 4 * 1024 ** 2}, (error, stdout, stderr) => {
+    execFile(process.execPath, args, {encoding: 'utf8', maxBuffer: 1024 ** 2}, (error, stdout, stderr) => {
       if (error) reject(new Error(stderr || error.message));
       else resolve(stdout);
     });
@@ -66,6 +66,33 @@ function buildSidecar(input, dest) {
   return layout.index;
 }
 
+// Let the ordinary QJB reader validate the entire file. Its full JSON
+// description can exceed child stdout limits. Only read the requested
+// canonical STORE member from a stable application in the private workspace.
+async function metadata(path, name, limit) {
+  const report = await invoke('verify', path, '--portable');
+  requireValue(report.startsWith("verified 'app/"), 'Missing QJB verification receipt');
+  const wanted = Buffer.from(name);
+  return withFile(path, (fd, length) => {
+    let at = 0;
+    for (let i = 0; i < 8192 && at + 30 <= length; i++) {
+      const local = read(fd, at, 30);
+      if (local.readUInt32LE(0) !== 0x04034b50) break;
+      const size = local.readUInt32LE(18);
+      const n = local.readUInt16LE(26);
+      const start = at + 30 + n;
+      requireValue(n && n <= 512 && local.readUInt16LE(8) === 0 && !local.readUInt16LE(28) &&
+        size === local.readUInt32LE(22) && start + size <= length, 'Invalid QJB member');
+      if (n === wanted.length && read(fd, at + 30, n).equals(wanted)) {
+        requireValue(size <= limit, 'Oversized QJB metadata');
+        return read(fd, start, size);
+      }
+      at = start + size;
+    }
+    throw new Error('Missing QJB metadata: ' + name);
+  });
+}
+
 async function build(command, source, asset, destination, entry) {
   const compile = command === 'compile';
   requireValue(lstatSync(source).isDirectory(), 'Expected an application directory');
@@ -85,8 +112,8 @@ async function build(command, source, asset, destination, entry) {
     const original = join(scratch, 'original.qjb');
     const choice = entry === undefined ? [] : ['--entry', entry];
     await invoke('pack', app, ...choice, '-o', original);
-    const description = JSON.parse(await invoke('inspect', original, '--json'));
-    const selected = description.manifest.entry;
+    const manifest = await metadata(original, '.qaplet/app.json', 1024);
+    const selected = JSON.parse(manifest.toString('utf8')).entry;
     requireValue(selected.startsWith('app/'), 'Expected an application entry');
     unlinkSync(original);
     const generated = join(app, 'asset-index.mjs');
@@ -128,10 +155,7 @@ async function build(command, source, asset, destination, entry) {
 }
 
 async function packageIndex(input) {
-  const app = JSON.parse(await invoke('inspect', input, '--json'));
-  const entry = app.members.find(member => member.path === 'app/asset-index.mjs');
-  requireValue(entry && entry.size <= 4 * 1024 ** 2, 'Missing or oversized asset index');
-  const data = withFile(input, fd => read(fd, entry.dataOffset, entry.size));
+  const data = await metadata(input, 'app/asset-index.mjs', 4 * 1024 ** 2);
   const raw = data.toString('utf8');
   requireValue(raw.startsWith('export default ') && raw.endsWith(';\n'), 'Invalid asset index');
   const claimed = JSON.parse(raw.slice(15, -2));

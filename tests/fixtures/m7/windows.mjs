@@ -18,6 +18,38 @@ async function release(reader) {
   check(!u.active && !u.cachedBytes && !u.inFlightBytes && u.closing, 'Incomplete release');
 }
 
+// A mutable global may synchronously call close again before the first
+// invocation gets to the FileHandle. Count real releases, even on failure.
+async function closeWithReentry(methods) {
+  const reader = await open();
+  const {resolve} = Promise;
+  const {close} = methods;
+  let nested, wasClosing, releases = 0;
+  methods.close = function () {
+    releases++;
+    return close.call(this);
+  };
+  Promise.resolve = function (value) {
+    Promise.resolve = resolve;
+    wasClosing = reader.resourceUsage().closing;
+    nested = reader.close();
+    return resolve.call(this, value);
+  };
+  try {
+    const closing = reader.close();
+    Promise.resolve = resolve;
+    const repeat = reader.close();
+    await Promise.allSettled([closing, nested, repeat]);
+    const identical = closing === repeat && (!nested || nested === closing);
+    check(wasClosing !== false && identical && releases === 1,
+      JSON.stringify({wasClosing, identical, releases}));
+    await closing;
+  } finally {
+    Promise.resolve = resolve;
+    methods.close = close;
+  }
+}
+
 // A FileHandle method can synchronously call back into its owner. Exercise
 // a real close and a one-byte physical transfer, replacing only the timing.
 async function boundaries() {
@@ -25,6 +57,7 @@ async function boundaries() {
   const methods = Object.getPrototypeOf(probe);
   const {read, close} = methods;
   await probe.close();
+  await closeWithReentry(methods);
   const reader = await open();
   let nested, attempt, calls = 0, state;
   methods.close = function () {
