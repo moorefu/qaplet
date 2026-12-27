@@ -3,6 +3,7 @@
   const integer=Number.isSafeInteger, number=Number, isNaN=Number.isNaN;
   const Type=TypeError, Range=RangeError;
   const define=Object.defineProperty;
+  define(globalThis, 'global', {value:globalThis, writable:true, enumerable:true, configurable:true});
   const apply=Reflect.apply, slice=String.prototype.slice;
   class UnhandledPromiseRejection extends Error {
     constructor(reason) {

@@ -1,6 +1,24 @@
 /* SPDX-License-Identifier: MIT */
 /// <reference path="../../../types/node-stream.d.ts" />
-import {Writable, type WritableOptions} from 'node:stream';
+import {Readable, Stream, Writable, type WritableOptions} from 'node:stream';
+import {EventEmitter} from 'node:events';
+
+const legacy = new Stream();
+const destination = Object.assign(new EventEmitter(), {
+  writable: true, write: (_chunk: string) => false, end: () => {},
+});
+const exact: typeof destination = legacy.pipe(destination);
+Stream.prototype.pipe(destination, {end: false});
+const modern = Object.assign(new EventEmitter(), {write: (_chunk: string) => true, end: () => {}});
+const input = new Readable();
+input.pipe(modern);
+input.unpipe(modern);
+// @ts-expect-error Legacy Stream checks writable before forwarding a chunk.
+legacy.pipe(modern);
+// @ts-expect-error Legacy Stream observes drain, close and error events.
+legacy.pipe({writable: true, write: () => true, end: () => {}});
+// @ts-expect-error A legacy sink must support end.
+legacy.pipe(Object.assign(new EventEmitter(), {writable: true, write: () => true}));
 
 new Writable({objectMode: true}).write({id: 1});
 const objects = new Writable<{id: number}>({objectMode: true});
@@ -20,6 +38,10 @@ text.write('typed text');
 text.write(new Uint8Array(1));
 
 const bytes = new Writable();
+const noDestination: void = bytes.pipe(destination);
+// @ts-expect-error A writable-only source reports ERR_STREAM_CANNOT_PIPE.
+const notPiped: typeof destination = bytes.pipe(destination);
+const readableDestination: typeof destination = input.pipe(destination);
 bytes.write('text');
 bytes.write(new DataView(new ArrayBuffer(2)));
 // @ts-expect-error Default mode accepts only strings and views.

@@ -53,6 +53,18 @@ await new Promise((resolve, reject) => {
 try {
   const listening = snapshot();
   const base = 'http://127.0.0.1:' + server.address().port;
+  // A cancelled body must retire an unfinished default response without a late write.
+  check(server.httpAllowHalfOpen === false, 'unexpected half-open default');
+  reader = (await fetch(base + '/held', {timeout:4000})).body.getReader();
+  check((await reader.read()).value?.[0] === 65, 'missing default response byte');
+  const closed = new Promise(resolve => held.once('close', resolve));
+  await bounded(reader.cancel());
+  await bounded(closed);
+  check(held.closed && !held.socket.writable && !held.writableFinished, 'default response not retired');
+  reader.releaseLock();
+
+  // Only a half-open server retains the write side after observing the peer FIN.
+  server.httpAllowHalfOpen = true;
   reader = (await fetch(base + '/held', {timeout:4000})).body.getReader();
   const first = await reader.read();
   check(!first.done && first.value.length === 1, 'first byte');
@@ -79,7 +91,9 @@ try {
   await bounded(reader.cancel());
   // Do not release the response until the peer actually observes cancellation.
   await bounded(eof);
+  check(held.socket.writable && !held.closed, 'half-open response not writable');
   held.end('late');
+  check(held.writableEnded, 'late response not submitted');
   for (const item of await bounded(Promise.all(reads)))
     check(item.done && item.value === undefined, 'pending read survived cancel');
   reader.releaseLock();
@@ -87,7 +101,7 @@ try {
   live.end('B');
   check(await bounded(other) === 'B' && first.value[0] === 65, 'peer or retained byte');
 } catch (error) {
-  // Server close waits for unfinished responses, even after the client cancels.
+  // A half-open server waits for unfinished responses even after cancellation.
   failed = true;
   failure = error;
   stop();

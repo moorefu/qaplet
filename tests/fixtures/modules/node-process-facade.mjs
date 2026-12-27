@@ -1,3 +1,11 @@
+const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'global');
+if (global !== globalThis || descriptor.value !== globalThis || !descriptor.enumerable ||
+    !descriptor.writable || !descriptor.configurable) throw new Error('Node global alias');
+const replacement = {};
+try {
+  globalThis.global = replacement;
+  if (global !== replacement || globalThis === replacement) throw new Error('Node global assignment');
+} finally { Object.defineProperty(globalThis, 'global', descriptor); }
 const original=process;
 process.env={BEFORE:'first'};process.argv=['facade before'];
 const namespace=await import('node:process');

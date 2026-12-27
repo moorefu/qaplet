@@ -85,3 +85,4 @@ declare module "node:process" {
   export default defaultExport;
 }
 declare var process: import("node:process").Process;
+declare var global: typeof globalThis;

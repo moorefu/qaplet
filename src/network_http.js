@@ -384,6 +384,7 @@
     #upgrading = false;
     #unlisten;
     get socket() { return this.#socket; }
+    get writable() { return !this.destroyed && !this.writableEnded; }
     constructor(o, callback) {
       super();
       this._options = o;
@@ -728,7 +729,7 @@
   // Reflect only the request methods accepted by the local server parser.
   http.METHODS = serverMethods.slice();
   // Public reason phrases are lookup data. Never interpolate a mutable export on the wire.
-  http.STATUS_CODES = {
+  const reasons = {
     100:'Continue', 101:'Switching Protocols', 102:'Processing', 103:'Early Hints',
     200:'OK', 201:'Created', 202:'Accepted', 203:'Non-Authoritative Information',
     204:'No Content', 205:'Reset Content', 206:'Partial Content', 207:'Multi-Status',
@@ -749,9 +750,20 @@
     510:'Not Extended', 511:'Network Authentication Required'
   };
 
+  http.STATUS_CODES = {...reasons};
+
+  function responseHeader(headers, name, value) {
+    name = nameOf(name);
+    check(!['connection','transfer-encoding','upgrade'].includes(name), 'Framing managed by server');
+    headers.set(name, value);
+  }
+
   // Local service subset. One in-flight request per socket, no pipelining.
   class ServerResponse extends EventEmitter {
     #headers = new Headers();
+    #starting = false;
+    #headersSent = false;
+    #headFailed = false;
     #sent = 0;
     #length;
     #done;
@@ -762,44 +774,96 @@
       this.#empty = request.method === 'HEAD';
       this.#done = done;
       this.statusCode = 200;
-      this.headersSent = this.writableEnded = false;
+      this.writableEnded = false;
       this.close = /(?:^|,)\s*close\s*(?:,|$)/i.test(request.headers.connection || '');
+    }
+    get writable() { return !this.#headFailed && !this.closed && !this.writableEnded; }
+    get headersSent() { return this.#headersSent; }
+    #checkHeaders() {
+      if (this.#starting || this.#headersSent) throw failure('Headers sent', 'ERR_HTTP_HEADERS_SENT');
     }
     getHeader(name) { return this.#headers.get(name) ?? undefined; }
     getHeaders() { return Object.assign(Object.create(null), Object.fromEntries(this.#headers)); }
     hasHeader(name) { return this.#headers.has(name); }
     removeHeader(name) {
-      if (this.headersSent) throw failure('Headers sent', 'ERR_HTTP_HEADERS_SENT');
+      this.#checkHeaders();
       this.#headers.delete(name);
     }
     setHeader(name, value) {
-      name = nameOf(name);
-      check(!this.headersSent && !['connection','transfer-encoding','upgrade'].includes(name),
-            'Framing managed by server');
-      this.#headers.set(name, value);
+      this.#checkHeaders();
+      responseHeader(this.#headers, name, value);
       return this;
     }
-    #start() {
-      if (this.headersSent) return;
-      const code = this.statusCode;
-      check(Number.isInteger(code) && code >= 200 && code < 600, 'Invalid status');
-      this.#empty ||= emptyStatus(code);
-      const length = this.getHeader('content-length');
-      if (length !== undefined) {
+    writeHead(code, message, fields) {
+      this.#start(true, code, message, fields);
+      return this;
+    }
+    #start(explicit = false, code, message, fields) {
+      if (!explicit && this.#headersSent && !this.#starting) return;
+      this.#checkHeaders();
+      this.#starting = true;
+      try {
+        if (!explicit) code = this.statusCode;
+        if (typeof message !== 'string') {
+          fields = message;
+          message = this.statusMessage;
+        }
+        // Stage the object form so rejected fields leave existing headers intact.
+        let headers = this.#headers;
+        if (fields !== undefined) {
+          if (!fields || typeof fields !== 'object' || Array.isArray(fields))
+            throw new TypeError('Expected response header object');
+          headers = new Headers(headers);
+          for (const key of Object.keys(fields)) responseHeader(headers, key, fields[key]);
+        }
+        this.#sendHead(code, message, headers);
+      } finally { this.#starting = false; }
+    }
+    #sendHead(code, reason, headers) {
+      if (!Number.isInteger(code) || code < 200 || code >= 600)
+        throw Object.assign(new RangeError('Invalid status code'), {code:'ERR_HTTP_INVALID_STATUS_CODE'});
+      reason ??= Object.hasOwn(reasons, code) ? reasons[code] : 'unknown';
+      if (typeof reason !== 'string' || invalidValue.test(reason))
+        throw Object.assign(new TypeError('Invalid status message'), {code:'ERR_INVALID_CHAR'});
+      const empty = this.#empty || emptyStatus(code);
+      const length = headers.get('content-length');
+      let size;
+      if (length !== null) {
         check(/^\d+$/.test(length) && code !== 204 && (code !== 205 || +length === 0));
-        this.#length = limit(+length, STREAM_LIMIT, 'response length');
+        size = limit(+length, STREAM_LIMIT, 'response length');
       }
-      let text = 'HTTP/1.1 ' + code + (code === 200 ? ' OK' : ' ') + '\r\n';
-      for (const [k,v] of this.#headers) text += k + ': ' + v + '\r\n';
-      if (!this.#empty && this.#length === undefined) text += 'Transfer-Encoding: chunked\r\n';
-      else if (code === 205 && this.#length === undefined) text += 'Content-Length: 0\r\n';
+      let text = 'HTTP/1.1 ' + code + ' ' + reason + '\r\n';
+      for (const [k,v] of headers) text += k + ': ' + v + '\r\n';
+      if (!empty && size === undefined) text += 'Transfer-Encoding: chunked\r\n';
+      else if (code === 205 && size === undefined) text += 'Content-Length: 0\r\n';
       text += 'Connection: ' + (this.close ? 'close' : 'keep-alive') + '\r\n\r\n';
       limit(text.length, HEADER_LIMIT, 'response header');
-      this.socket.write(Buffer.from(text, 'latin1'));
-      this.headersSent = true;
+      // Public setters can throw or re-enter. Finish them before committing
+      // framing or handing a single byte to the transport.
+      const bytes = Buffer.from(text, 'latin1');
+      // Node assigns the reason first. A rejected reason must not change
+      // the code used by a subsequent implicit end().
+      this.statusMessage = reason;
+      this.statusCode = code;
+      const socket = this.socket;
+      this.#empty = empty;
+      this.#length = size;
+      this.#headers = headers;
+      this.#headersSent = true;
+      try { socket.write(bytes); }
+      catch (error) {
+        // A transport may have accepted part of the head before throwing.
+        // Retire the connection rather than retry an ambiguous write.
+        this.#headFailed = true;
+        // Public accessors and cleanup hooks must not mask the write error
+        // or reopen the response while the transport is being retired.
+        try { socket.destroy(); } catch {}
+        try { this.writableEnded = true; } catch {}
+        throw error;
+      }
     }
     write(data) {
-      check(!this.writableEnded, 'Response ended');
+      check(!this.#headFailed && !this.writableEnded, 'Response ended');
       const chunk = bytes(data);
       limit(chunk.length, 65536, 'server chunk');
       this.#start();
@@ -820,7 +884,7 @@
       throw failure('Response length mismatch', 'ERR_HTTP_CONTENT_LENGTH_MISMATCH');
     }
     end(data) {
-      check(!this.writableEnded, 'Response ended');
+      check(!this.#headFailed && !this.writableEnded, 'Response ended');
       if (data != null) this.write(data);
       this.#start();
       this.writableEnded = true;
@@ -918,8 +982,13 @@
     function onDrain() { current.response?.emit('drain'); }
     function onError(err) { server.emit('clientError', err, socket); }
     function onEnd() {
-      if (idle || !current.message?.complete) socket.destroy();
-      else if (!current.destroyed) current.response.close = true;
+      if (idle || !current.message?.complete) return socket.destroy();
+      if (current.destroyed) return;
+      // FIN cannot distinguish cancellation from a reader waiting for a
+      // delayed reply. HTTP defaults to closing, but let an accepted end
+      // flush and let explicit half-open servers own their response lifetime.
+      if (!server.httpAllowHalfOpen && !current.response.writableEnded) return endSocket(socket);
+      current.response.close = true;
     }
     socket.on('data', onData);
     socket.on('drain', onDrain);
@@ -948,6 +1017,7 @@
   http.createServer = listener => {
     const connections = new Set();
     const server = net.createServer({allowHalfOpen:true}, socket => serve(server, socket, connections));
+    server.httpAllowHalfOpen = false;
     if (listener) server.on('request', listener);
     const close = server.close.bind(server);
     server.close = cb => {

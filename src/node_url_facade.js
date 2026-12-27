@@ -236,6 +236,74 @@
     result.hash=hashAt===-1?null:apply(stringSlice,text,[hashAt]);result.search=queryAt===-1?null:'?'+query;result.query=query;
     result.pathname=pathname||null;result.path=(pathname||'')+(result.search||'')||null;return result;
   }
+  function escapeDelimiters(text, path) {
+    let output = '', start = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] !== '#' && !(path && text[i] === '?')) continue;
+      output += apply(stringSlice, text, [start, i]) + (text[i] === '#' ? '%23' : '%3F');
+      start = i + 1;
+    }
+    return start ? output + apply(stringSlice, text, [start]) : text;
+  }
+
+  function formatField(value) {
+    const text = usv(value || '');
+    // Bound expansion before encoding. The whole result is checked again.
+    bounded(text);
+    return text;
+  }
+
+  function urlFormat(input, options) {
+    if (typeof input === 'string') input = legacyParse(input);
+    if (input === null || typeof input !== 'object') throw error('ERR_INVALID_ARG_TYPE');
+    if (input instanceof URL) {
+      if (options !== undefined) throw error('ERR_QAPLET_UNSUPPORTED');
+      const href = apply(urlDescriptors.href.get, urlState(input), []);
+      bounded(href);
+      return href;
+    }
+    // A legacy request object serializes pathname and search separately.
+    // Its path, href and query string are not substitutes for those fields.
+    const auth = formatField(input.auth);
+    let protocol = formatField(input.protocol);
+    let pathname = formatField(input.pathname);
+    let hash = formatField(input.hash);
+    let host = formatField(input.host);
+    if (!host) {
+      host = formatField(input.hostname);
+      if (host) {
+        if (host[0] !== '[' && apply(indexOf, host, [':']) !== -1) host = '[' + host + ']';
+        const port = formatField(input.port);
+        if (port) host += ':' + port;
+      }
+    }
+    if (host && auth) {
+      let encoded = '', start = 0;
+      for (let i = 0; i < auth.length; i++) {
+        if (auth[i] !== ':') continue;
+        encoded += encode(apply(stringSlice, auth, [start, i])) + ':';
+        start = i + 1;
+      }
+      host = encoded + encode(apply(stringSlice, auth, [start])) + '@' + host;
+    }
+    let search = formatField(input.search);
+    const query = input.query;
+    if (!search && query != null && typeof query === 'object')
+      throw error('ERR_QAPLET_UNSUPPORTED');
+    if (protocol && protocol[protocol.length - 1] !== ':') protocol += ':';
+    pathname = escapeDelimiters(pathname, true);
+    if (input.slashes || (host && (protocol === 'http:' || protocol === 'https:' ||
+        protocol === 'ws:' || protocol === 'wss:' || protocol === 'file:' ||
+        protocol === 'ftp:' || protocol === 'gopher:'))) {
+      host = '//' + host;
+      if (pathname && pathname[0] !== '/') pathname = '/' + pathname;
+    } else if (protocol === 'file:') host = '//' + host;
+    if (search && search[0] !== '?') search = '?' + search;
+    if (hash && hash[0] !== '#') hash = '#' + hash;
+    const result = protocol + host + pathname + escapeDelimiters(search, false) + hash;
+    bounded(result);
+    return result;
+  }
   setModuleService(input=>URLImpl.canParse(usv(input)));
-  return {URL,URLSearchParams,fileURLToPath,pathToFileURL,parse:legacyParse};
+  return {URL,URLSearchParams,fileURLToPath,pathToFileURL,parse:legacyParse,format:urlFormat};
 })

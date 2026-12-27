@@ -21,6 +21,7 @@ PARAM_FIELDS={'size':('number','number'),'append':('function','(name: string, va
 URL_EXPORTS={'URL':('function','URLConstructor'),'URLSearchParams':('function','URLSearchParamsConstructor'),'default':('object','URLModule')}
 PARAM_FIELDS['[Symbol.iterator]']=('function','() => IterableIterator<[string, string]>')
 URL_EXPORTS.update({'fileURLToPath':('function','(url: string | URL, options?: { windows?: boolean }) => string'),'pathToFileURL':('function','(path: string, options?: { windows?: boolean }) => URL'),'parse':('function','(url: string, parseQueryString?: boolean, slashesDenoteHost?: boolean) => LegacyUrl')})
+URL_EXPORTS['format']=('function','(url: string | URL | UrlFormatInput) => string')
 IMPLEMENTED.update({('node:url',k):v for k,v in URL_EXPORTS.items()})
 IMPLEMENTED.update({('global',k):v for k,v in URL_EXPORTS.items() if k in ('URL','URLSearchParams')})
 IMPLEMENTED.update({('node:url',ctor+'.prototype.'+k):v for ctor,fields in [('URL',URL_FIELDS),('URLSearchParams',PARAM_FIELDS)] for k,v in fields.items()})
@@ -52,10 +53,12 @@ def url_declarations():
     lines+=['  }','  export interface URLConstructor { new(input: string | URL, base?: string | URL): URL; readonly prototype: URL; }',
       '  export interface URLSearchParamsConstructor { new(init?: string | Record<string, string> | Iterable<readonly [string, string]> | URLSearchParams): URLSearchParams; readonly prototype: URLSearchParams; }',
       '  export interface LegacyUrl { protocol: string | null; slashes: boolean | null; auth: string | null; host: string | null; port: string | null; hostname: string | null; hash: string | null; search: string | null; query: string | null; pathname: string | null; path: string | null; href: string; }',
-      '  export interface URLModule { URL: URLConstructor; URLSearchParams: URLSearchParamsConstructor; fileURLToPath: typeof fileURLToPath; pathToFileURL: typeof pathToFileURL; parse: typeof parse; }',
+      '  export type UrlFormatInput = Partial<Omit<LegacyUrl, "port">> & { port?: number | string | null };',
+      '  export interface URLModule { URL: URLConstructor; URLSearchParams: URLSearchParamsConstructor; fileURLToPath: typeof fileURLToPath; pathToFileURL: typeof pathToFileURL; parse: typeof parse; format: typeof format; }',
       '  export const URL: URLConstructor;','  export const URLSearchParams: URLSearchParamsConstructor;',
       '  export const fileURLToPath: (url: string | URL, options?: { windows?: boolean }) => string;',
       '  export const pathToFileURL: (path: string, options?: { windows?: boolean }) => URL;',
+      '  export const format: '+URL_EXPORTS['format'][1]+';',
       '  export const parse: (url: string, parseQueryString?: boolean, slashesDenoteHost?: boolean) => LegacyUrl;',
       '  const _default: URLModule;','  export default _default;','}',
       'declare module "url" { export * from "node:url"; export { default } from "node:url"; }',

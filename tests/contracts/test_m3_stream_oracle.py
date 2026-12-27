@@ -2,6 +2,7 @@
 """Contracts for native Stream Oracle routing."""
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -31,3 +32,40 @@ class StreamOracleCatalogTests(unittest.TestCase):
             self.assertEqual(set(cases[case_id]["applicable"]), set(TARGETS))
         for case_id in ("22-writable-budget", "23-readable-budget", "23-readable-default-limits"):
             self.assertIsNone(cases[case_id]["route"])
+
+    def test_identity_requires_both_successes_and_the_exact_receiver_policies(self):
+        from m3_stream_oracle import comparison, IDENTITY
+        from workflow_support import identity
+
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            log = directory / "log"
+            log.write_bytes(b"")
+
+            def receipt(name, body):
+                path = directory / name
+                path.write_bytes(body)
+                return {"command": {"exit_code": 0, "stdout_log": str(log), "stderr_log": str(log)},
+                        "files": {"result.txt": identity(path)}}
+
+            node = receipt("node", b"22-stream-identity:reinitialized\n")
+            product = receipt("product", b"22-stream-identity\n")
+
+            def status():
+                return comparison({"id": IDENTITY}, node, product, "linux-x64",
+                                  lambda item: Path(item["path"]))["status"]
+
+            self.assertEqual(status(), "expected_difference")
+            for side in (node, product):
+                side["command"]["exit_code"] = 1
+                self.assertEqual(status(), "mismatch")
+                side["command"]["exit_code"] = 0
+                original = side["files"]["result.txt"]
+                side["files"]["result.txt"] = {"exists": False}
+                self.assertEqual(status(), "mismatch")
+                side["files"]["result.txt"] = original
+            log.write_bytes(b"diagnostic")
+            self.assertEqual(status(), "mismatch")
+            log.write_bytes(b"")
+            product["files"] = node["files"]
+            self.assertEqual(status(), "mismatch")
