@@ -19,7 +19,7 @@ class PackagedIdentity(unittest.TestCase):
         matrix = json.loads((ROOT / "compat/matrix.json").read_bytes())
         qjb_preview.add_network_capabilities(matrix)
         version = matrix["identity"]["version"]
-        self.assertEqual(version, "0.3.0-alpha.2")
+        self.assertEqual(version, "0.3.0-alpha.3")
         self.assertEqual(ci_network.VERSION, f"qaplet {version} (Embed SDK ABI 1)")
         windows = (ROOT / ci_network.WINDOWS_TRIAL).read_text(encoding="utf-8")
         self.assertIn(f"$trial.version -cne '{ci_network.VERSION}'", windows)
