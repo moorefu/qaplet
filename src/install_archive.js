@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 ((walk, fs) => {
   const {mkdirSync, rmSync, lstatSync, realpathSync} = fs;
+  const {Error, RangeError, TypeError} = globalThis;
+  const {hasOwn} = Object;
   const {isSafeInteger} = Number;
   const lower = Function.prototype.call.bind(String.prototype.toLowerCase);
   const MapClass = Map;
@@ -8,29 +10,52 @@
   const set = Function.prototype.call.bind(Map.prototype.set);
   const count = Function.prototype.call.bind(Object.getOwnPropertyDescriptor(Map.prototype, 'size').get);
   const indexOf = Function.prototype.call.bind(String.prototype.indexOf);
-  const lastIndexOf = Function.prototype.call.bind(String.prototype.lastIndexOf);
+  const each = Function.prototype.call.bind(Map.prototype.forEach);
   const slice = Function.prototype.call.bind(String.prototype.slice);
   const push = Function.prototype.call.bind(Array.prototype.push);
-  const test = Function.prototype.call.bind(RegExp.prototype.test);
+  const test = Function.prototype.call.bind(RegExp.prototype.exec);
   const isDirectory = Function.prototype.call.bind(fs.Stats.prototype.isDirectory);
+  const isFile = Function.prototype.call.bind(fs.Stats.prototype.isFile);
+  const isLink = Function.prototype.call.bind(fs.Stats.prototype.isSymbolicLink);
+  function reject(code, entry, message, Kind = Error) {
+    const error = new Kind(message);
+    error.code = code;
+    error.entry = entry;
+    throw error;
+  }
   function limit(value, ceiling) {
     if (value === undefined) return ceiling;
     if (!isSafeInteger(value) || value < 0 || value > ceiling)
-      throw new RangeError('Invalid archive limit');
+      reject('ERR_ARCHIVE_LIMIT', null, 'Invalid archive limit', RangeError);
     return value;
   }
   function hostPath(file) {
-    if (typeof file !== 'string' || !file || /^(qjb:|qaplet:|file:)/i.test(file) || /^\/zip(?:\/|$)/i.test(file) || file.includes('\0'))
+    if (typeof file !== 'string' || !file || test(/^(qjb:|qaplet:|file:)/i, file) ||
+        test(/^\/zip(?:\/|$)/i, file) || indexOf(file, '\0') >= 0)
       throw new TypeError('Expected a host file path');
     return file;
   }
+  function checkParents(dest) {
+    for (let i = 1; i < dest.length; i++) {
+      if (dest[i] !== '/' && dest[i] !== '\\') continue;
+      if (dest[i-1] === '/' || dest[i-1] === '\\' || (i === 2 && dest[1] === ':')) continue;
+      if (!isDirectory(lstatSync(slice(dest, 0, i))))
+        reject('ERR_ARCHIVE_DESTINATION', null, 'Expected real destination parents');
+    }
+  }
   function apply(input, dest, options) {
-    const {sha256, allowSymlinks = false, maxEntries, maxBytes, maxFileBytes,
-           onEntry, signal} = options;
+    const inspect = dest === null;
+    const policy = hasOwn(options, 'policy') ? options.policy : 'portable';
+    if (policy !== 'portable' && policy !== 'target')
+      reject('ERR_ARCHIVE_POLICY', null, 'Unknown archive policy', TypeError);
+    const extended = policy === 'target';
+    if (extended && inspect) dest = hostPath(options.destination);
+    const {sha256, maxEntries, maxBytes, maxFileBytes, onEntry, signal} = options;
+    const allowSymlinks = hasOwn(options, 'allowSymlinks') ? options.allowSymlinks : false;
     hostPath(input);
     if ((dest !== null || sha256 !== undefined) &&
-        (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)))
-      throw new TypeError('Expected a trusted SHA-256 digest');
+        (typeof sha256 !== 'string' || !test(/^[a-f0-9]{64}$/, sha256)))
+      reject('ERR_ARCHIVE_DIGEST', null, 'Expected a trusted SHA-256 digest', TypeError);
     if (typeof allowSymlinks !== 'boolean' ||
         (onEntry !== undefined && typeof onEntry !== 'function'))
       throw new TypeError('Invalid archive options');
@@ -39,50 +64,87 @@
     const fileLimit = limit(maxFileBytes, 64 * 1024 * 1024);
     const paths = new MapClass();
     const links = [];
+    const root = {name:'', type:'dir'};
+    let sensitive = false;
+    function key(path) { return sensitive ? path : lower(path); }
     let entries = 0, bytes = 0, files = 0, directories = 0;
-    function checkSignal() {
+    function checkSignal(entry = null) {
       if (signal?.aborted) {
         const error = new Error('Archive cancelled');
         error.name = 'AbortError';
         error.code = 'ABORT_ERR';
+        error.entry = entry;
         throw error;
       }
     }
-    function accept(name, type, size, target, mode) {
+    function accept(name, type, size, target, mode, caseSensitive) {
+      sensitive = caseSensitive;
       if (++entries > countLimit || size > fileLimit || (bytes += size) > sizeLimit)
-        throw new RangeError('Archive quota exceeded');
-      let index = -1;
+        reject('ERR_ARCHIVE_LIMIT', name, 'Archive quota exceeded', RangeError);
+      let index = -1, parent = root;
       do {
         index = indexOf(name, '/', index + 1);
         const path = index < 0 ? name : slice(name, 0, index);
-        const key = lower(path);
-        const prior = get(paths, key);
-        if (prior && (prior.name !== path || (index < 0
-            ? prior.type !== 'parent' || type !== 'dir'
-            : prior.type !== 'dir' && prior.type !== 'parent')))
-          throw new Error('Conflicting archive path');
-        if (!prior && count(paths) >= 12000) throw new RangeError('Archive tree limit exceeded');
-        if (!prior || index < 0) set(paths, key, {name:path, type:index < 0 ? type : 'parent'});
+        const id = key(path);
+        let node = get(paths, id);
+        if (node && node.name !== path)
+          reject('ERR_ARCHIVE_CASE_CONFLICT', name, 'Case collision with ' + node.name);
+        if (node && (index < 0 ? node.type !== 'parent' || type !== 'dir'
+                                : node.type !== 'dir' && node.type !== 'parent'))
+          reject('ERR_ARCHIVE_CONFLICT', name, 'Duplicate or conflicting archive path');
+        if (!node) {
+          if (count(paths) >= 12000)
+            reject('ERR_ARCHIVE_LIMIT', name, 'Archive tree limit exceeded', RangeError);
+          node = {__proto__:null, name:path, parent, type:'parent'};
+          set(paths, id, node);
+        }
+        if (index < 0) node.type = type;
+        parent = node;
       } while (index >= 0);
       if (type === 'symlink') {
-        const entry = get(paths, lower(name));
-        entry.to = slice(name, 0, lastIndexOf(name, '/') + 1) + target;
-        push(links, entry);
+        parent.target = target;
+        push(links, parent);
       } else if (type === 'dir') directories++;
       else files++;
       if (onEntry) onEntry({name, type, size, target, mode});
-      checkSignal();
+      checkSignal(name);
+    }
+
+    // Resolve every prefix before interpreting the following '..'. In
+    // particular, a directory link can change the effective parent.
+    function follow(link, budget) {
+      if (link.visiting)
+        reject('ERR_ARCHIVE_LINK_CYCLE', link.name, 'Cyclic archive link');
+      if (++budget.used > 32)
+        reject('ERR_ARCHIVE_LIMIT', link.name, 'Archive link expansion limit', RangeError);
+      link.visiting = true;
+      let node = link.parent, offset = 0;
+      for (;;) {
+        if (node.type === 'file')
+          reject('ERR_ARCHIVE_LINK_TARGET', link.name, 'Non-directory in archive link');
+        const end = indexOf(link.target, '/', offset);
+        const part = end < 0 ? slice(link.target, offset) : slice(link.target, offset, end);
+        if (part === '..') {
+          if (node === root)
+            reject('ERR_ARCHIVE_LINK_ESCAPE', link.name, 'Archive link escapes the root');
+          node = node.parent;
+        } else if (part !== '.') {
+          const path = node === root ? part : node.name + '/' + part;
+          node = get(paths, key(path));
+          if (!node || node.name !== path)
+            reject('ERR_ARCHIVE_LINK_MISSING', link.name, 'Missing archive link target');
+          if (node.type === 'symlink') node = follow(node, budget);
+        }
+        if (end < 0) break;
+        offset = end + 1;
+      }
+      if (node === root)
+        reject('ERR_ARCHIVE_LINK_TARGET', link.name, 'Archive root is not an entry');
+      link.visiting = false;
+      return node;
     }
     function validateLinks() {
-      for (let i = 0; i < links.length; ++i) {
-        let link = links[i];
-        for (let depth = 0; link.type === 'symlink'; depth++) {
-          const next = get(paths, lower(link.to));
-          if (depth >= 32 || !next || next.name !== link.to)
-            throw new Error('Unresolved archive link');
-          link = next;
-        }
-      }
+      for (let i = 0; i < links.length; ++i) follow(links[i], {used:0});
       checkSignal();
       if (dest !== null) verifyOwner(dest);
     }
@@ -91,12 +153,13 @@
     function verifyOwner(path) {
       const current = lstatSync(path);
       if (!isDirectory(current) || current.dev !== owner.dev || current.ino !== owner.ino)
-        throw new Error('Archive destination replaced');
+        reject('ERR_ARCHIVE_DESTINATION', null, 'Archive destination replaced');
     }
     if (dest !== null) {
       if (test(/(^|[\\/])\.\.([\\/]|$)/, dest))
-        throw new TypeError('Archive destination cannot traverse a parent');
-      mkdirSync(dest, {mode:0o700});
+        reject('ERR_ARCHIVE_DESTINATION', null, 'Archive destination cannot traverse a parent', TypeError);
+      if (extended) checkParents(dest);
+      mkdirSync(dest, {__proto__:null, mode:0o700});
     }
     try {
       if (dest !== null) {
@@ -105,15 +168,29 @@
         verifyOwner(canonical);
         dest = canonical;
       }
-      const actual = walk(input, dest, allowSymlinks, accept, sha256, validateLinks);
-      if (sha256 !== undefined && actual !== sha256) throw new Error('Archive SHA-256 mismatch');
+      const actual = walk(input, dest, allowSymlinks, accept, sha256, validateLinks, extended, inspect);
+      if (sha256 !== undefined && actual !== sha256)
+        reject('ERR_ARCHIVE_DIGEST', null, 'Archive SHA-256 mismatch');
       if (dest !== null) verifyOwner(dest);
-      return {entries, bytes, files, directories, links:links.length, sha256:actual};
+      if (extended && !inspect) {
+        // Parent nodes were inserted first. Check them before looking up a
+        // child, so a callback cannot substitute a link for a declared node.
+        each(paths, node => {
+          const st = lstatSync(dest + '/' + node.name, {__proto__:null, throwIfNoEntry:false});
+          if (!st || !(node.type === 'file' ? isFile(st) :
+                       node.type === 'symlink' ? isLink(st) : isDirectory(st)))
+            reject('ERR_ARCHIVE_OUTPUT', node.name, 'Archive output replaced');
+        });
+      }
+      const report = {entries, bytes, files, directories, links:links.length, sha256:actual};
+      if (extended) report.caseSensitive = sensitive;
+      if (extended && inspect) rmSync(dest, {__proto__:null, recursive:true});
+      return report;
     } catch (error) {
       if (dest !== null) {
         // Before the very first stat there has been no callback.
         if (owner) verifyOwner(dest);
-        rmSync(dest, {recursive:true});
+        rmSync(dest, {__proto__:null, recursive:true});
       }
       throw error;
     }
