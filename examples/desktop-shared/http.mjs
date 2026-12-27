@@ -39,14 +39,23 @@ function discard(stream) {
   stream.release?.();
 }
 
-function representation(response, res) {
+function representation(response, data, res) {
   const status = response.status;
   // Only representation type and validated length cross this boundary.
   // Desktop owns policy and session headers, HTTP owns transfer framing.
   if (!Number.isInteger(status) || status < 200 || status > 599 ||
       (status >= 300 && status < 400)) throw new TypeError('Invalid desktop status');
   const headers = response.headers instanceof Headers ? response.headers : new Headers(response.headers);
-  const length = headers.get('content-length');
+  if ((status === 204 || status === 205) && data != null &&
+      !(data instanceof Uint8Array && data.byteLength === 0))
+    throw new TypeError('Unexpected response body');
+  const encoding = headers.get('content-encoding');
+  // Fetch exposes decoded bytes with the original gzip wire headers.
+  // Other producers must supply an identity representation.
+  const decoded = response instanceof Response && response.url && /^gzip$/i.test(encoding);
+  if (encoding && !decoded && !/^identity$/i.test(encoding))
+    throw new TypeError('Unsupported desktop encoding');
+  const length = decoded ? null : headers.get('content-length');
   if (length !== null && (!/^\d+$/.test(length) || status === 204 ||
       (status === 205 && +length !== 0))) throw new TypeError('Invalid length');
   if (+length > RESPONSE_BYTES) throw new RangeError('Response too large');
@@ -59,9 +68,9 @@ function representation(response, res) {
 async function respond(req, res, fetch, body, active) {
   const controller = new AbortController();
   const {signal} = controller;
-  let pending, stream, response, data, complete = false;
+  let pending, stream, response, data, length, complete = false;
   function abort() {
-    if (signal.aborted) return;
+    if (signal.aborted || res.writableFinished) return;
     pending?.(new Error('Desktop response interrupted'));
     controller.abort();
   }
@@ -81,24 +90,37 @@ async function respond(req, res, fetch, body, active) {
   }
 
   async function open(request) {
-    response = await fetch(request);
+    const value = fetch(request);
+    response = typeof value?.then === 'function' ? await value : value;
     if (response.bodyUsed) throw new TypeError('Body already used');
     data = response.body;
     const reader = source(data);
     // A handler that ignored request.signal may resolve after disconnect.
-    if (signal.aborted) discard(reader);
-    else stream = reader;
+    if (signal.aborted) return discard(reader);
+    stream = reader;
+    length = representation(response, data, res);
+    if (data instanceof Uint8Array && req.method !== 'HEAD') {
+      if (data.byteLength > RESPONSE_BYTES) throw new RangeError('Response too large');
+      if (length !== null && length !== data.byteLength) throw new TypeError('Length mismatch');
+      // Unlike a stream there is no next() handshake for producer reuse.
+      data = new Uint8Array(data);
+    }
   }
 
-  async function drain() {
+  async function until(event, start) {
     let resume;
     try {
       await wait(new Promise(resolve => {
         resume = resolve;
-        res.once('drain', resume);
+        res.once(event, resume);
+        start?.();
       }));
-    } finally { res.off('drain', resume); }
+    } finally { res.off(event, resume); }
   }
+
+  // end() only queues the final write. ServerResponse sets writableFinished
+  // before finish, then emits close even on a successful transport.
+  const finish = data => until('finish', () => res.end(data));
 
   active.add(abort);
   res.once('close', abort);
@@ -107,8 +129,10 @@ async function respond(req, res, fetch, body, active) {
     const request = new Request('http://' + req.headers.host + req.url,
       {method: req.method, headers: req.headers, body, signal});
     await wait(open(request));
-    const length = representation(response, res);
-    if (req.method === 'HEAD' || res.statusCode === 204 || res.statusCode === 205) return res.end();
+    if (req.method === 'HEAD' || res.statusCode === 204 || res.statusCode === 205) {
+      await finish();
+      return;
+    }
     let sent = 0, last;
     for (;;) {
       const part = stream ? await wait(stream.next()) : {value: data, done: data == null};
@@ -124,15 +148,15 @@ async function respond(req, res, fetch, body, active) {
         // arrives. Confirm EOF first. The producer may reuse its view.
         if (stream && sent === length && i + WRITE_BYTES >= bytes.byteLength) {
           last = new Uint8Array(chunk);
-        } else if (!res.write(chunk)) await drain();
+        } else if (!res.write(chunk)) await until('drain');
         if (signal.aborted) return;
       }
       if (!stream) break;
     }
     if (length !== null && sent !== length) throw new TypeError('Length mismatch');
-    if (last && !res.write(last)) await drain();
+    if (last && !res.write(last)) await until('drain');
+    await finish();
     complete = true;
-    res.end();
   } catch (error) {
     // A partial response must never receive a successful chunk terminator
     // or a second status line. Close the transport to expose truncation.
@@ -145,7 +169,7 @@ async function respond(req, res, fetch, body, active) {
     res.removeHeader('content-length');
     res.statusCode = 502;
     res.setHeader('content-type', 'text/plain');
-    res.end(error instanceof RangeError ? 'Desktop response exceeds a limit' : 'Invalid desktop response');
+    await finish(error instanceof RangeError ? 'Desktop response exceeds a limit' : 'Invalid desktop response');
   } finally {
     active.delete(abort);
     res.off('close', abort);

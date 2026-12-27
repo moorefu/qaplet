@@ -145,6 +145,9 @@ def exercise(client, proc, pool):
         check(time.monotonic() < deadline, 'socket retirement')
         time.sleep(.02)
     check(stats['aborted'] >= 2 and stats['returned'] == 2 and not stats['leaked'], 'cancellation')
+    # During this two-client test even the aggregate sampled at each
+    # blocked write should stay below the 1 MiB per-socket hard limit.
+    check(0 < stats['queuePeak'] <= MIB, 'saturated write queue')
     rss = peak_rss(proc)
     # Leave a read pending to exercise cancellation during application shutdown.
     with closing(HTTPConnection(*client.address, timeout=5)) as pending:
@@ -209,8 +212,13 @@ if __name__ == '__main__':
     mode.add_argument('--trial', type=Path, help='Check a trusted Harbor Station build')
     args = parser.parse_args()
     if args.tool:
+        command = ([] if os.name == 'nt' else ['/bin/bash']) + [
+            args.tool.resolve(), 'run', '--compat=node', 'tests/fixtures/network/desktop-transfer.mjs']
+        regression = subprocess.run(command, cwd=ROOT, timeout=15, capture_output=True)
+        check(regression.returncode == 0 and not regression.stderr, 'transfer regression')
         result = run([args.tool.resolve(), 'run', '--compat=node',
                       'tests/fixtures/network/desktop-large.mjs', '--'], ROOT)
+        result['transfer'] = json.loads(regression.stdout)
     else:
         result = trial_runs(args.trial.resolve())
     print(json.dumps(result, indent=2))
