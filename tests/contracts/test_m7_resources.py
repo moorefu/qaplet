@@ -5,18 +5,29 @@ import json
 from pathlib import Path
 import re
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import capabilities
 import m7_assets as assets
+import m7_test
 
 
 class ResourceContract(unittest.TestCase):
+    def test_hung_reader_is_not_a_successful_teardown(self):
+        script = ("import sys,time; print('qaplet: code=7 Abandoned reader', file=sys.stderr, flush=True); "
+                  "time.sleep(60)")
+        with patch.object(m7_test, 'command', return_value=[sys.executable, '-c', script]):
+            with self.assertRaises(subprocess.TimeoutExpired) as result:
+                m7_test.trial(ROOT / 'unused', ROOT / 'assets.qap', False, 'abandon', timeout_seconds=1)
+            self.assertIn('Abandoned reader', result.exception.stderr)
+
     def test_optional_declaration_matches_the_installer(self):
         declarations = (ROOT / 'types/installer/qaplet-fs.d.ts').read_text(encoding='utf-8')
         compact = re.sub(r'\s+', '', re.sub(r'/\*\*.*?\*/', '', declarations, flags=re.S))

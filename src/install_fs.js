@@ -230,6 +230,21 @@
       view.getBigUint64(at + 12, true) === BigInt(size);
   }
 
+  async function releaseFile(file) {
+    try {
+      await file.close();
+    } catch (error) {
+      // This handle is private and drained. FileHandle keeps the descriptor
+      // when submission fails, before native close takes ownership. Only then
+      // can we retire it without another work slot. Never retry an OS close.
+      if (file.fd >= 0) {
+        try { closeSync(file.fd); }
+        catch (cleanup) { error.cause = cleanup; }
+      }
+      throw error;
+    }
+  }
+
   async function openResource(index, name, options = {}) {
     if (!options || typeof options !== 'object' || Array.isArray(options))
       fail('ERR_INVALID_ARG_TYPE', 'Expected resource options', TypeError);
@@ -257,12 +272,16 @@
 
       let active = 0, peak = 0, closing, drained, loaded = 0;
       const cache = new Map();
+      function verifyBlock(bytes, start) {
+        if (digest(bytes) !== hashes[start / block])
+          fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Resource integrity mismatch at ' + start);
+        loaded += bytes.length;
+      }
       async function windowAt(i) {
         if (cache.has(i)) return cache.get(i);
         const start = i * block;
         const bytes = await exact(file, base + BigInt(start), Math.min(block, size - start), transfer);
-        if (digest(bytes) !== hashes[i]) fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Resource integrity mismatch at ' + start);
-        loaded += bytes.length;
+        verifyBlock(bytes, start);
         if (cache.size === maxReaders) cache.delete(cache.keys().next().value);
         cache.set(i, bytes);
         return bytes;
@@ -279,11 +298,8 @@
           // windows in one private result to bound work and Promise dispatches.
           if (contiguous) {
             const bytes = await exact(file, base + BigInt(start), length, transfer);
-            for (let pos = 0; pos < length; pos += block) {
-              if (digest(bytes.subarray(pos, pos + block)) !== hashes[(start + pos) / block])
-                fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Resource integrity mismatch at ' + (start + pos));
-            }
-            loaded += length;
+            for (let pos = 0; pos < length; pos += block)
+              verifyBlock(bytes.subarray(pos, pos + block), start + pos);
             return bytes;
           }
           const result = allocate(length);
@@ -319,7 +335,7 @@
         return closing ??= (async () => {
           if (active) await new Promise(resolve => { drained = resolve; });
           cache.clear();
-          await file.close();
+          await releaseFile(file);
         })();
       }
       const info = Object.freeze({name, size, sha256, offset: base, fileSize: stat.size,
@@ -329,7 +345,8 @@
       }
       return Object.freeze({info, read: (start, length) => read(start, length), stream, close, stats});
     } catch (error) {
-      await file.close();
+      try { await releaseFile(file); }
+      catch (cleanup) { error.cause = cleanup; }
       throw error;
     }
   }

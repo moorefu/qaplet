@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import subprocess
+import tempfile
 import threading
 import time
 import zipfile
@@ -97,35 +98,54 @@ def launch(exe):
     return (time.perf_counter() - start) * 1000
 
 
-def trial(exe, path, positional, abandoned=False):
-    mode = 'abandon' if abandoned else 'read'
+def trial(exe, path, positional, mode='read', timeout_seconds=240):
     args = command(exe, mode) + (['--positional'] if positional else [])
+    stages = ['before'] if mode == 'abandon' else ['before', 'open', 'closed']
     snapshots = {}
-    with subprocess.Popen(args, cwd=path.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
-        # Collect at the fixture's explicit barriers, not by guessing process start time.
-        timeout = threading.Timer(240, child.kill)
-        timeout.start()
-        try:
-            result = None
-            for line in child.stdout:
-                item = json.loads(line)
-                if 'stage' in item:
-                    snapshots[item['stage']] = snapshot(child, path)
-                else:
-                    result = item
-            stderr = child.stderr.read().decode(errors='replace')
-            code = child.wait()
-        finally:
-            timeout.cancel()
-    if abandoned:
-        require(code != 0 and 'Abandoned reader' in stderr, (code, stderr))
-        return dict(exit=code, reason=stderr)
+    timed_out = threading.Event()
+    with tempfile.TemporaryDirectory() as folder:
+        args.append('--ack-dir=' + folder)
+        with subprocess.Popen(args, cwd=path.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+            def stop():
+                if child.poll() is None:
+                    timed_out.set()
+                    child.kill()
+
+            timer = threading.Timer(timeout_seconds, stop)
+            timer.start()
+            try:
+                result = None
+                for line in child.stdout:
+                    item = json.loads(line)
+                    if 'stage' in item:
+                        stage = item['stage']
+                        require([*snapshots, stage] == stages[:len(snapshots) + 1], stage)
+                        snapshots[stage] = snapshot(child, path)
+                        (Path(folder) / stage).touch(exist_ok=False)
+                    else:
+                        require(result is None, 'Duplicate result')
+                        result = item
+                stderr = child.stderr.read().decode(errors='replace')
+                code = child.wait()
+            except BaseException:
+                child.kill()
+                raise
+            finally:
+                timer.cancel()
+                timer.join()
+    if timed_out.is_set():
+        raise subprocess.TimeoutExpired(args, timeout_seconds, stderr=stderr)
+    require(list(snapshots) == stages, snapshots)
+    if mode == 'abandon':
+        require(code == 1 and stderr.strip() == 'qaplet: code=7 Abandoned reader' and result is None,
+                (code, stderr, result))
+        return dict(exit=code, reason=stderr, timed_out=False)
     require(code == 0 and not stderr and result, (code, stderr))
-    require(list(snapshots) == ['before', 'open', 'closed'], snapshots)
     if path.name == 'assets.qap':
         key = 'exclusive_error' if WINDOWS else 'target_fds'
         require([s[key] for s in snapshots.values()] == [0, 32 if WINDOWS else 1, 0], snapshots)
     result['memory'] = snapshots
+    result['timed_out'] = False
     return result
 
 
@@ -228,7 +248,9 @@ def measure(exe, positional, sidecar=None):
         require(digest.hexdigest() == row['sequential'] == info['sha256'], 'sequential digest')
     if evidence['allocation']['kind'] == 'allocated':
         row['verified_mib_s'] = size * 1000 / (1 << 20) / row['sequentialMs']
-    evidence.update(scan=row, abandoned=trial(exe, path, positional, True))
+    pressure = trial(exe, path, positional, 'pressure')
+    require(pressure['slots'] == [128, 128], pressure)
+    evidence.update(scan=row, pressure=pressure, abandoned=trial(exe, path, positional, 'abandon'))
     return evidence
 
 
@@ -251,7 +273,12 @@ if __name__ == '__main__':
         print(build(args.cli, args.directory, 'check', {'data': args.input}, args.external,
                     ROOT / 'tests/fixtures/m7/read.mjs'))
     else:
-        data = measure(args.exe, args.positional, args.sidecar)
+        try:
+            data = measure(args.exe, args.positional, args.sidecar)
+        except subprocess.TimeoutExpired as error:
+            with args.report.open('x', encoding='utf-8') as report:
+                print(json.dumps(dict(timed_out=True, error=str(error), stderr=str(error.stderr))), file=report)
+            raise
         with args.report.open('x', encoding='utf-8') as report:
             print(json.dumps(data, indent=2), file=report)
         print(args.report, data['allocation']['kind'], data['scan'].get('verified_mib_s'), 'MiB/s')

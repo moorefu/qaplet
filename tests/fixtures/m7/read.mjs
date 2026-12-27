@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {performance} from 'node:perf_hooks';
 import process from 'node:process';
 import {openResource} from 'qaplet:fs';
+import {existsSync, promises, readSync} from 'node:fs';
 import {Buffer} from 'node:buffer';
 import index from './index.mjs';
 
@@ -17,18 +18,83 @@ async function reject(pending, text) {
 const log = record => console.log(JSON.stringify(record, (_, v) => typeof v === 'bigint' ? String(v) : v));
 const now = () => performance.now();
 const pause = async stage => {
+  const directory = process.argv.find(arg => arg.startsWith('--ack-dir='))?.slice(10);
+  check(directory, 'Missing sample directory');
   log({stage});
-  await new Promise(resolve => setTimeout(resolve, 400));
+  const start = now();
+  while (!existsSync(directory + '/' + stage)) {
+    check(now() - start < 15000, 'Unacknowledged sample: ' + stage);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
 };
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+
+async function rejected(result, code) {
+  try { await result; }
+  catch (error) { check(error.code === code, error); return error; }
+  throw new Error('Missing rejection ' + code);
+}
+
+// Isolate quota pressure from measurement. The private handle is observed only
+// here, in this short-lived fixture. Fill the real pool before close submits.
+async function pressure(positional) {
+  const spare = await promises.open(index.external ? 'assets.qap' : process.execPath, 'r');
+  const prototype = Object.getPrototypeOf(spare);
+  const close = prototype.close;
+  const slots = [];
+  let work, fd;
+  prototype.close = function () {
+    fd = this.fd;
+    work = Promise.all(Array.from({length: 128}, () => spare.stat()));
+    return close.call(this);
+  };
+  async function verifyRetired() {
+    slots.push((await work).length);
+    try { readSync(fd, new Uint8Array(1), 0, 1, 0); }
+    catch (error) { check(error.code === 'EBADF', error); return; }
+    throw new Error('Resource descriptor still readable');
+  }
+  try {
+    await pause('open');
+    const reader = await openResource(index, 'data', {positional});
+    const closing = reader.close();
+    await rejected(closing, 'ERR_QAPLET_LIMIT');
+    check(closing === reader.close(), 'Repeated close');
+    await rejected(reader.read(0, 1), 'ERR_QAPLET_RESOURCE_CLOSED');
+    await verifyRetired();
+    const trailer = (index.trailer[0] === '0' ? '1' : '0') + index.trailer.slice(1);
+    const rollback = await rejected(openResource({...index, trailer}, 'data', {positional}),
+                                    'ERR_QAPLET_RESOURCE_INTEGRITY');
+    check(rollback.cause?.code === 'ERR_QAPLET_LIMIT', 'Missing cleanup failure');
+    await verifyRetired();
+
+    // Model an error reported after ownership transfer. A second close would
+    // return EBADF and attach it to the sentinel as a spurious cleanup error.
+    const sentinel = new Error('Post-submit failure');
+    prototype.close = async function () {
+      await close.call(this);
+      check(this.fd === -1, 'Expected transfer');
+      throw sentinel;
+    };
+    const accepted = await openResource(index, 'data', {positional});
+    const failure = await accepted.close().catch(error => error);
+    check(failure === sentinel && !failure.cause, 'OS close retried');
+  } finally {
+    prototype.close = close;
+    await spare.close();
+  }
+  await pause('closed');
+  log({slots, postSubmit: 'simulated'});
+}
 
 async function test() {
   const mode = process.argv[2];
   if (mode === 'launch') return log({launched: true});
-  check(['read', 'abandon'].includes(mode), 'Select a measurement mode');
+  check(['read', 'abandon', 'pressure'].includes(mode), 'Select a measurement mode');
   await pause('before');
   const start = now();
   const positional = process.argv[3] === '--positional';
+  if (mode === 'pressure') return pressure(positional);
   const reader = await openResource(index, 'data', {positional});
   const openedMs = now() - start;
   const {info} = reader;
@@ -111,18 +177,23 @@ async function test() {
     check(sha(retained) === protectedDigest, 'Shared result storage');
     await reject(reader.read(0, 0), 'closed');
     const fresh = await openResource(index, 'data', {positional});
-    const before = fresh.stats();
-    check(before.windows === 0 && before.loaded === 0, 'Unexpected cache hit');
-    const pending = fresh.read(65, 8);
-    check(fresh.stats().active === 1, 'No pending request');
-    const closing = fresh.close();
-    await reject(fresh.read(0, 1), 'closed');
-    const pendingHash = sha(await pending);
-    await closing;
-    check(closing === fresh.close(), 'Close was not idempotent');
-    const after = fresh.stats();
-    check(after.windows === 0 && after.active === 0 &&
-          after.readBytes - before.readBytes === info.block, 'Missing underlying read');
+    let before, pendingHash, after;
+    try {
+      before = fresh.stats();
+      check(before.windows === 0 && before.loaded === 0, 'Unexpected cache hit');
+      const pending = fresh.read(65, 8);
+      check(fresh.stats().active === 1, 'No pending request');
+      const closing = fresh.close();
+      await reject(fresh.read(0, 1), 'closed');
+      pendingHash = sha(await pending);
+      await closing;
+      check(closing === fresh.close(), 'Close was not idempotent');
+      after = fresh.stats();
+      check(after.windows === 0 && after.active === 0 &&
+            after.readBytes - before.readBytes === info.block, 'Missing underlying read');
+    } finally {
+      await fresh.close();
+    }
     const stats = reader.stats();
     check(stats.windows === 0 && stats.active === 0 && stats.peak === 2, 'Retirement');
     await pause('closed');
