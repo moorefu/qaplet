@@ -53,6 +53,12 @@ def embed(ape, package, output):
     _attach(ape, package, output, RESOURCE, zipfile.ZIP_STORED)
 
 
+def embed_builder(cli, worker, output):
+    """Install a private CLI-only QJB without occupying the app-host namespace."""
+    qjb.check_portable(qjb.verify(worker))
+    _attach(cli, worker, output, "tools/resource-cli.qjb", zipfile.ZIP_STORED)
+
+
 def embed_tool(cli, host, output):
     """Build the optional self-contained tool using the same ZIP layout checks."""
     _attach(cli, host, output, "qaplet/app-host.com", zipfile.ZIP_DEFLATED)

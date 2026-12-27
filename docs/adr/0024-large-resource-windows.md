@@ -29,3 +29,13 @@
 - `read(start, length, {signal?})` 保持严格范围。`readAt` 签名相同，允许在末尾截短，起点等于 EOF 时返回空 Buffer。起点过界或请求超过 256 KiB 始终拒绝。物理短读不会被当成正常 EOF。只交付完成校验的副本。
 - `stream(start?, length?, {signal?})` 仍要求范围完全合法。中止信号对单次操作生效，按打开阶段、读取与交付边界检查。已提交的 I/O 会先完成，取消不交付其结果。中止产生 AbortError 和 ABORT_ERR，原因为 cause。关闭立即拒绝新工作，等待已接受的工作，首次结果和 Promise 保留。调用者在 finally 中关闭；异常销毁由 Runtime 文件所有者回收。
 - `resourceUsage()` 返回每个读取器的冻结快照。cachedBytes 统计当前持有的缓存副本，cacheBudget 为 512 KiB，inFlightBytes 和 peakInFlightBytes 统计请求的输出空间，returnedBytes 统计累计交付量。closing 从开始关闭起保持为真。计数不含原生开销、映射、JS 引擎和调用方保留的结果，不代表进程 RSS。之前的 stats() 保持可用。
+
+## 可移植 CLI
+
+Installer 构建工具在独立的 tools/resource-cli.qjb 中携带受信脚本。显式 --store 或 --assets 才进入该工具。脚本只以固定参数调用同一 CLI 的普通打包、编译、检查和验证入口。旧 QJB 仍为 v1、16 MiB 上限，新增的 asset-index.mjs 是普通应用模块，外层 APE 使用 STORE，独立 assets.qap 使用 ZIP64。没有新增可执行字节码格式。旧版无 --store 的应用和工具仍走原入口。旧版 Runtime 不提供 openResource，依赖它的新应用必须使用相应的 Installer 版本。撤销工具只需移除私有入口与打包步骤。
+
+1. `qaplet compile app --store input.csv -o demo.com` 默认将一个名为 data 的 STORE 成员编入 APE。两轮固定字段宽度的 QJB 布局必须稳定。单文件大小必须小于 2 GiB，Windows 超大 APE 未准入。
+2. `qaplet pack app --store input.csv -o demo.qjb` 产出普通 demo.qjb 与同目录的 assets.qap。普通 `qaplet compile demo.qjb -o external.com` 也可保留外包。运行时从当前工作目录定位外包，分发时把外包与同一应用配对。独立重建可执行 `qaplet pack input.csv --assets -o assets.qap`。
+3. `qaplet inspect demo.qjb --assets` 校验 QJB 并检查 STORE 和 ZIP64 的规范布局，报告大小、偏移和可读能力，不执行应用代码。`qaplet verify demo.qjb --assets` 还逐块检查数据摘要并比对受信索引。直接检查 assets.qap 不提供来源认证，verify 单独只验证布局和 CRC，输出实测 SHA-256。外包必需且固定名，缺失、截断或错配时不能静默回退。
+
+本轮限制为单个外层资源，普通 app 目录内的小资源保持原机制。asset-index.mjs 必须预留，数据源放在 app 目录外。构建必须使用私有、静态、本地、可信的输入和独立输出目录，不覆盖同名目标。写入异常尽力清理本次创建的输出。两个外包文件不构成原子发布单元，收到中断后应清点输出并重新核验。应用与外包应共同冻结、更新或回退。脚本限制按块读取与复制字节，生成时不把完整资源交给 JS。

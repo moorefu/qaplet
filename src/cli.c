@@ -966,6 +966,12 @@ static int run_cli(int argc, char **argv, int embedded) {
           "       qaplet pack <directory> [--entry file] -o <file.qjb>\n"
           "       qaplet compile <directory|file.qjb> [--entry file] -o <app.com>\n"
           "       For directories: [--npm name --npm-cache dir] [--tgz locked-archive]\n"
+#ifdef QAPLET_RESOURCE_COMMANDS
+          "       qaplet pack <directory> --store <file> -o <file.qjb> (also writes assets.qap)\n"
+          "       qaplet compile <directory> --store <file> -o <app.com>\n"
+          "       qaplet pack <file> --assets -o assets.qap\n"
+          "       qaplet inspect|verify <file.qjb|assets.qap> --assets\n"
+#endif
 #endif
           "       qaplet inspect <file.qjb> [--json]\n"
           "       qaplet verify <file.qjb> [--portable]\n"
@@ -1159,6 +1165,18 @@ int main(int argc, char **argv) {
   for(int i=1;i<argc;++i)args[3+i]=argv[i];
   return run_cli(argc+3,args,1);
 #else
+#ifdef QAPLET_RESOURCE_COMMANDS
+  /* An explicit builder flag routes to a private, embedded QJB. Pass the
+   * original command line as data, just as the standalone application does. */
+  if(argc>3 && (!strcmp(argv[3],"--store") || !strcmp(argv[3],"--assets")) &&
+     (!strcmp(argv[1],"pack") || !strcmp(argv[1],"compile") ||
+      !strcmp(argv[1],"inspect") || !strcmp(argv[1],"verify"))){
+    if(argc>255)return invalid_arguments();
+    char *args[259]={argv[0],"run","/zip/tools/resource-cli.qjb","--"};
+    for(int i=1;i<argc;++i)args[3+i]=argv[i];
+    return run_cli(argc+3,args,1);
+  }
+#endif
   return run_cli(argc,argv,0);
 #endif
 }

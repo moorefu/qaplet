@@ -341,6 +341,8 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, m
             if name == "qaplet":
                 template_header(output / "app-host.com", work / "qjb_template.h")
                 options.append("-I" + str(work))
+                if installer:
+                    options.append("-DQAPLET_RESOURCE_COMMANDS")
             obj = work / (name + ".o")
             binary = work / (name + ".com")
             ape.run(report, logs, "cli-" + name,
@@ -358,8 +360,14 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, m
                 if len(maps) != 1:
                     raise ape.BuildError(f"Expected one {arch} link map, got {list(link_tmp.iterdir())}")
                 shutil.copyfile(maps[0], logs / f"{name}.{arch}.map")
-            shutil.copy(binary, output / binary.name)
-            print(ape.sha256(binary), binary.name)
+            destination = output / binary.name
+            if name == "qaplet" and installer:
+                worker = work / "resource-cli.qjb"
+                qjb.pack(ROOT / "scripts/resource_cli", worker, "main.mjs")
+                qjb_embed.embed_builder(binary, worker, destination)
+            else:
+                shutil.copy(binary, destination)
+            print(ape.sha256(destination), binary.name)
         if m4:
             m4_provider.inventory(output, logs)
         qjb_embed.embed_tool(output / "qaplet.com", output / "app-host.com", output / "qaplet-one.com")
