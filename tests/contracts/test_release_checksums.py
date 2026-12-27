@@ -3,7 +3,6 @@
 import hashlib
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,9 +13,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from input_lock import InputLock
 
 if __package__:
-    from .runtime_preview_fixture import MATRIX_SHA256, runtime_preview_tree
+    from .runtime_preview_fixture import MATRIX_SHA256, preview_environment, runtime_preview_tree
 else:
-    from runtime_preview_fixture import MATRIX_SHA256, runtime_preview_tree
+    from runtime_preview_fixture import MATRIX_SHA256, preview_environment, runtime_preview_tree
 
 COMMIT = "ab" * 20
 NAMES = ("qaplet.com", "qaplet-sdk.zip", "ape-aarch64.elf")
@@ -32,9 +31,7 @@ class ReleaseChecksums(unittest.TestCase):
         checkout = tempfile.TemporaryDirectory()
         cls.addClassCleanup(checkout.cleanup)
         root = Path(checkout.name)
-        shutil.copytree(ROOT / "scripts", root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
-        (root / "tests/fixtures/node-exceptions").mkdir(parents=True)
-        runtime_preview_tree(root)
+        cls.historical = runtime_preview_tree(root)
         cls.script = root / "scripts/release_checksums.py"
 
     def setUp(self):
@@ -47,7 +44,7 @@ class ReleaseChecksums(unittest.TestCase):
         self.supply = dict(scope="alpha-sdk-supply", source_commit=COMMIT, status="pass", supply_status="pass",
                            version="0.1.0-alpha.1", target_version="0.1.0-alpha.1", sdk_abi=1,
                            cli_version_contract="qaplet 0.1.0-alpha.1 (Embed SDK ABI 1)\n",
-                           input_lock=InputLock().identity(), producer_ci=None,
+                           input_lock=self.historical.identity(), producer_ci=None,
                            matrix_sha256=MATRIX_SHA256,
                            preview_ready=False, release_ready=False, signed_attestation=False,
                            producer_depfiles="unproven", libc_source="unproven",
@@ -74,7 +71,7 @@ class ReleaseChecksums(unittest.TestCase):
                 "--supply-sha256", pin or self.pin, "--source-commit", source, *files]
         if check:
             args.extend(["--check", self.sums.name])
-        result = subprocess.run(args, cwd=self.root, capture_output=True, timeout=30)
+        result = subprocess.run(args, cwd=self.root, env=preview_environment(), capture_output=True, timeout=30)
         self.assertEqual(result.returncode, code, result.stderr or result.stdout)
         if code:
             self.assertTrue(result.stderr)
@@ -125,6 +122,15 @@ class ReleaseChecksums(unittest.TestCase):
         self.invoke(check=True)
         self.assertEqual({p.name: p.read_bytes() for p in self.root.iterdir()},
                          {**before, "SHA256SUMS": self.expected})
+
+    def test_current_product_cannot_replace_the_pinned_alpha_inputs(self):
+        # Reading the current identity for a refusal requires no build approval.
+        current = InputLock(purpose="probe").identity()
+        self.assertNotEqual(current, self.supply["input_lock"])
+        pin = self.fixture(dict(self.supply, input_lock=current))
+        self.invoke(pin=pin, code=1)
+        self.sums.write_bytes(self.expected)
+        self.invoke(pin=pin, check=True, code=1)
 
     def test_report_is_pinned_as_bytes_for_both_operations(self):
         self.sums.write_bytes(self.expected)
