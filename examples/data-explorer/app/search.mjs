@@ -1,10 +1,89 @@
 // SPDX-License-Identifier: MIT
-// JSONL pages are bounded independently of the size of the file.
-import {Buffer} from 'node:buffer';
-
+// The Desktop service and the browser's local picker share a bounded reader.
 const page = 10;
-const maxLine = 8192;
-const window = 65536;
+const maxRecord = 8192;
+const windowBytes = 65536;
+const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
+
+function csvFields(raw, at) {
+  const fields = [];
+  const fail = () => { throw Error('Check CSV quotes at byte ' + at + '.'); };
+  let start = 0;
+  for (;;) {
+    let value;
+    if (raw[start] === '"') {
+      let end = ++start;
+      for (;;) {
+        end = raw.indexOf('"', end);
+        if (end < 0) fail();
+        if (raw[end + 1] !== '"') break;
+        end += 2;
+      }
+      value = raw.slice(start, end).replace(/""/g, '"');
+      start = end + 1;
+      if (start !== raw.length && raw[start] !== ',') fail();
+    } else {
+      let end = raw.indexOf(',', start);
+      if (end === -1) end = raw.length;
+      value = raw.slice(start, end);
+      if (/["\r\n]/.test(value)) fail();
+      start = end;
+    }
+    fields.push(value);
+    if (fields.length > 128) throw Error('CSV exceeds 128 fields per record.');
+    if (start === raw.length) return fields;
+    ++start;
+  }
+}
+
+// Doubled quotes toggle twice, including across block boundaries. Validate
+// the actual field syntax separately, once the complete record is available.
+function recordEnd(bytes, start, csv) {
+  if (!csv) return bytes.indexOf(10, start);
+  let quoted = false;
+  for (let i = start; i < bytes.length; i++) {
+    if (bytes[i] === 34) quoted = !quoted;
+    if (bytes[i] === 10 && !quoted) return i;
+  }
+  return -1;
+}
+
+async function* records(file, start, options) {
+  let carry = new Uint8Array(0);
+  for (let position = start; position < file.size;) {
+    if (options.signal.aborted) return;
+    const block = await file.readAt(position, windowBytes, options);
+    if (!block.length) throw Error('File changed while reading. Open it again.');
+    const base = position - carry.length;
+    position += block.length;
+    let bytes = block;
+    if (carry.length) {
+      bytes = new Uint8Array(carry.length + block.length);
+      bytes.set(carry);
+      bytes.set(block, carry.length);
+    }
+    let at = 0;
+    while (at < bytes.length) {
+      let end = recordEnd(bytes, at, file.csv);
+      if (end === -1) {
+        if (position < file.size) break;
+        end = bytes.length;
+      }
+      if (end - at > maxRecord) throw Error('Record exceeds 8 KiB at byte ' + (base + at) + '.');
+      let raw;
+      try { raw = decoder.decode(bytes.subarray(at, end)); }
+      catch { throw Error('Invalid UTF-8 at record starting at byte ' + (base + at) + '.'); }
+      if (base + at === 0 && raw.startsWith('\uFEFF')) raw = raw.slice(1);
+      const begin = base + at;
+      at = Math.min(end + 1, bytes.length);
+      yield {raw, begin, next: base + at};
+    }
+    if (bytes.length - at > maxRecord) throw Error('Record exceeds 8 KiB at byte ' + (base + at) + '.');
+    carry = bytes.subarray(at);
+    // Keep the event loop available for cancellation and desktop heartbeats.
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+}
 
 export async function search(file, job) {
   const {signal} = job.cancel;
@@ -14,38 +93,42 @@ export async function search(file, job) {
   if (!Number.isSafeInteger(start) || start < 0 || start >= file.size ||
       (start && (await file.readAt(start - 1, 1, options))[0] !== 10))
     throw Error('Select a valid row boundary.');
-  const decoder = new TextDecoder('utf-8', {fatal: true});
-  let carry = Buffer.alloc(0);
-  for (let position = start; position < file.size;) {
-    const block = await file.readAt(position, window, options);
-    const chunk = carry.length ? Buffer.concat([carry, block]) : block;
-    const base = position - carry.length;
-    position += block.length;
-    let at = 0;
-    while (at < chunk.length) {
-      let end = chunk.indexOf(10, at);
-      if (end === -1) {
-        if (chunk.length - at > maxLine) throw Error('Row exceeds 8 KiB.');
-        if (position < file.size) break;
-        end = chunk.length;
-      }
-      if (end - at > maxLine) throw Error('Row exceeds 8 KiB.');
-      const raw = decoder.decode(chunk.subarray(at, end));
-      at = Math.min(end + 1, chunk.length);
-      job.position = base + at;
-      if (!raw.trim() || (query && !raw.toLowerCase().includes(query))) continue;
+  let cursor = start;
+  let fields;
+  if (file.csv) {
+    let header;
+    for await (const item of records(file, 0, options)) { header = item; break; }
+    if (!header || header.next > 1024) throw Error('Expected a CSV header of at most 1 KiB.');
+    fields = csvFields(header.raw.replace(/\r$/, ''), 0);
+    if (fields.some(key => !key.trim()) || new Set(fields).size !== fields.length)
+      throw Error('CSV needs a unique, non-empty heading for each column.');
+    cursor = Math.max(cursor, header.next);
+  }
+  for await (const {raw, begin, next} of records(file, cursor, options)) {
+    job.position = next;
+    if (signal.aborted) return;
+    if (!raw.trim()) continue;
+    if (fields) {
+      const values = csvFields(raw.replace(/\r$/, ''), begin);
+      if (fields.length !== values.length) throw Error('Wrong field count at byte ' + begin + '.');
+      if (query && !values.some(value => value.toLowerCase().includes(query))) continue;
+      const obj = Object.create(null);
+      fields.forEach((key, i) => { obj[key] = values[i]; });
+      const line = JSON.stringify(obj);
+      if (new TextEncoder().encode(line).length > 12288)
+        throw Error('CSV record expands beyond 12 KiB at byte ' + begin + '.');
+      job.rows.push(line);
+    } else {
+      if (query && !raw.toLowerCase().includes(query)) continue;
       let value;
       try { value = JSON.parse(raw); }
-      catch { throw Error('Expected one JSON object per line. Check byte ' + (base + end) + '.'); }
+      catch { throw Error('Expected one JSON object per line. Check byte ' + begin + '.'); }
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Expected JSON objects.');
       job.rows.push(raw);
-      if (job.rows.length === page) return;
     }
-    carry = chunk.subarray(at);
-    // Yield to cancellation, heartbeat and other connections, even on a cache hit.
-    if ((position - start) % (4 * window) === 0) await new Promise(resolve => setTimeout(resolve, 1));
+    if (job.rows.length === page) return;
   }
-  job.position = file.size;
+  if (!signal.aborted) job.position = file.size;
 }
 
 export function begin(file, start, filter, id) {
@@ -55,7 +138,7 @@ export function begin(file, start, filter, id) {
     else job.state = 'ready';
   }, error => {
     job.rows = [];
-    job.state = error.code === 'ABORT_ERR' ? 'cancelled' : 'error';
+    job.state = job.cancel.signal.aborted || error.code === 'ABORT_ERR' ? 'cancelled' : 'error';
     if (job.state === 'error') job.error = error.message;
   });
   return job;

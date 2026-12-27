@@ -1,0 +1,13 @@
+station,state,notes,pressure_kpa,reviews
+North Pier,Normal,"Harbor, west",100.32,2
+Hillside,Review,"Near ""Ridge"" road",101.23,10
+Lakeside,Normal,"Dock B
+western sensor",99.24,3
+East Gate,Review,Meter offline,100,24
+Old Mill,Review,Molinos,101.5,82
+Ash Grove,Normal,Café path,103.4,18
+West Fork,Normal,Lane 9,101.4,5
+Silver Bay,Normal,Repaired,102.31,9
+Aurora,Normal,North,101.44,14
+South Yard,Normal,Route A,100.28,8
+Hillside,Review,Third test,99.65,1

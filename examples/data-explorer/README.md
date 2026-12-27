@@ -1,14 +1,30 @@
 # Qaplet Data Explorer
 
-Browse UTF-8 JSON Lines on the local machine. Launch `explorer.com` in a writable private folder on Windows, or run `bash ./explorer.com` on Linux. The embedded edition contains the complete sample. The external edition runs with the matching `assets.qap` in the working directory. No Node.js, npm, compiler, Python or internet service is required.
+Browse UTF-8 CSV and JSON Lines files locally without loading the entire dataset. Launch `explorer.com` in a writable private folder on Windows or run `bash ./explorer.com` on Linux. The embedded edition includes the complete sample. Keep `external.com` and its matching `assets.qap` in the working directory for the external edition. No Node.js, npm, compiler, Python or internet service is required.
+
+## 快速使用
+
+解压到私有、可写的目录。在 Windows 双击 `explorer.com`，Linux 在该目录运行 `bash ./explorer.com`。选择 **Open file** 打开自己的 CSV 或 JSONL。浏览器只分块读取选中的本地文件，应用不会上传数据。**Original** 返回启动时的数据集。也可运行 `bash ./explorer.com --file=stations.csv` 让 Runtime 直接分块读取示例文件。Windows PowerShell 使用 `.\explorer.com --file=stations.csv`。
+
+点击行查看全部字段，**Next** 和 **Previous** 翻页。输入文字后按回车筛选，**Cancel** 取消扫描，**Clear** 回到第一页。**Export page** 只导出当前页，最多十条 JSONL。**Close** 退出应用。
+
+文件必须是 UTF-8。CSV 用逗号分隔，第一行是非空且唯一的列名。JSONL 每个非空行是一个对象。每条记录最多 8 KiB。出现错误时按提示检查文件的字节位置。读取期间不要修改文件。外包版本必须同时更新或回退程序和 `assets.qap`。外包资源上限与单文件应用不同，Windows 超大单文件应用仍待验证。
+
+## Choose the data source
+
+- Select **Open file** for a browser-local slice reader. The file stays in the browser. **Original** returns to the startup dataset.
+- Use `explorer.com --file=stations.csv` for the runtime’s local file reader. Only the command line accepts paths. Keep the file unchanged until closing. A shortened file can interrupt reads, and edits of the same size may go undetected.
+- Without `--file`, read packaged blocks through `qaplet:fs.openResource`. CSV paths use the CSV parser. Use `--format=csv` for packaged CSV or to override the path extension. Otherwise the runtime assumes JSONL. Only packaged data has a block index.
 
 ## Work with rows
 
-Use Filter to match a literal, case-insensitive substring of each JSON line, including property names. Each page contains up to ten matches. Previous and Next use byte positions. Cancel stops an active search at a reading boundary. Clear resets to the first page. Export page downloads the original matching lines with LF separators. Use Close to end the local session.
+Select a row to see all its fields. The table shows the first 16 keys per page. **Filter** matches a case-insensitive literal substring in CSV values or raw JSON lines, including JSON property names. A page contains up to ten matches. **Previous** and **Next** use byte positions. **Cancel** stops an active search at a reading boundary. **Clear** resets to the first page. **Close** ends the local session.
 
-The first 16 keys on each page become columns. Display values use JavaScript JSON conversion. Integers beyond the safe range may round on screen, while export uses the unparsed lines. Each nonblank line must be a JSON object no longer than 8 KiB, including an optional trailing CR. Invalid UTF-8, overlong rows and malformed matching objects stop the page. A text search can pass over malformed objects that do not match the text. This viewer is not a schema validator.
+**Export page** saves JSON Lines for the current page. CSV values remain strings. JSON rows preserve original number text even when a large integer rounds on screen. A text search can pass over malformed JSON that does not match. The viewer checks matching objects before showing them.
 
-The progress indicator tracks file position. Reader cache shows retained authenticated blocks, bounded to 512 KiB per reader. Verified counts bytes checked across reads, including repeated windows. These counters exclude the browser, operating system, JavaScript heap and application copies. A complete filter may read the entire payload, one bounded window at a time.
+Use UTF-8 with LF or CRLF separators. A record can occupy up to 8 KiB, including a trailing CR. A CSV header must fit in 1 KiB and contain up to 128 distinct nonblank names. Commas, embedded newlines and doubled quotes are allowed inside double-quoted fields. Every record must have the same field count. A converted CSV object may occupy up to 12 KiB of JSON. Correct the source and reopen it if a scan reports invalid UTF-8, an oversized record, an unexpected field count or broken quoting.
+
+Progress tracks the byte position. A filter without matches may scan every byte. Reader cache measures retained packaged blocks, bounded to 512 KiB per reader. Verified counts bytes checked across reads, including repeated windows. For unindexed inputs the reader reports bytes read. Runtime shows current engine and native allocations. For browser-local input the browser may provide a shared JS heap estimate. These figures exclude process RSS, filesystem caches and other untracked allocations.
 
 ## Offline build
 
@@ -26,6 +42,8 @@ qaplet run explorer.qjb -- --mode=cli --filter=Review
 qaplet compile explorer.qjb -o external.com
 ```
 
+The STORE builder starts the same executable again to create and check the QJB. In a WSL session that dispatches MZ files to Windows, invoking the parent with Bash alone may leave these children on the wrong platform. If packaging reports `File operation failed`, check that the nested CLI runs on Linux and actually wrote the expected files. Use native Ubuntu or a Windows workspace with the Windows CLI for local development. Leave system interop settings unchanged.
+
 The sample generator creates 524,288 synthetic weather readings totaling 64 MiB. For a quick test use 1 instead of 64. Supply another compatible JSONL file in place of readings.jsonl when building your own application. The generator needs the extended time budget for the 64 MiB sample. The application itself reads 64 KiB slices and checks 256 KiB blocks.
 
 The pack command also creates `assets.qap`. In a **separate, empty** directory, you can reproduce that sidecar from the original bytes using `qaplet pack ../readings.jsonl --assets -o assets.qap`. Standalone `qaplet verify assets.qap --assets` checks layout and CRC and reports the measured SHA-256. Verification against the matching, independently trusted QJB checks the block index as well. Pair updates and rollbacks. Do not modify a mapped file in place or use a sidecar from a different build. Neither CRC nor an unsigned QJB authenticates a publisher.
@@ -34,7 +52,8 @@ The pack command also creates `assets.qap`. In a **separate, empty** directory, 
 
 - Default Desktop uses a discovered compatible browser in an isolated profile. Installed browser and enterprise policies affect App Mode. Browser traffic outside the application is governed by that browser.
 - `--mode=browser` requests a browser window. `--mode=headless` prints a single-use local URL. Treat this URL as private.
-- `--mode=cli` reads one page and prints JSON. Optional `--start=1280` must select a line boundary and `--filter=review` filters matches. `--positional` selects explicit positional I/O instead of FILEMAP on Windows.
-- The single-file build is limited to less than 2 GiB, and very large Windows executables are not qualified. External resources up to 8 GiB are subject to existing Runtime limits. Desktop and M7 are development candidates.
+- `--mode=cli` reads one page and prints JSON. Use the previous `position` as `--start` at a record boundary before EOF. Never split a quoted CSV record. Use `--filter=review` to filter matches. `--positional` selects explicit positional I/O instead of FILEMAP on Windows.
+- The single-file build is limited to less than 2 GiB, and very large Windows executables are not qualified. External resources up to 8 GiB are subject to existing Runtime limits. The M7 reader and this application are development candidates.
 
 The acceptance driver `scripts/m7_explorer.py` belongs to the source checkout. It exercises both APE forms and QJB against the generated 64 MiB sample, including cancellation, late rows, a ten-line export and server shutdown.
+`scripts/m7_explorer_rows.py` checks custom CSV and JSONL inputs, split quoted records, error handling and pagination.

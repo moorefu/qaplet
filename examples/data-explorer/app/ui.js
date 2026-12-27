@@ -1,11 +1,32 @@
 // SPDX-License-Identifier: MIT
+import {begin} from './search.mjs';
+
 const el = selector => document.querySelector(selector);
 const text = (selector, value) => { el(selector).textContent = value; };
 const count = number => number.toLocaleString('en-US');
-const size = n => n >= 1048576 ? +(n / 1048576).toFixed(2) + ' MiB' : +(n / 1024).toFixed(1) + ' KiB';
+const size = n => n < 1024 ? count(n) + ' B' : n >= 1048576 ? +(n / 1048576).toFixed(2) + ' MiB' : +(n / 1024).toFixed(1) + ' KiB';
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const heartbeat = setInterval(() => fetch('__qaplet/heartbeat', {method: 'POST'}).catch(() => {}), 15000);
 let generation = 0, job, busy = false, closing = false, historyPages = [0], filter = '';
+
+let local, scan, download;
+
+// Files chosen inside the window remain browser-owned. The application
+// receives no path or file contents through an HTTP endpoint.
+function fromPicker(file) {
+  if (!/\.(csv|jsonl|ndjson)$/i.test(file.name)) throw Error('Choose a CSV or JSON Lines file.');
+  if (!Number.isSafeInteger(file.size) || !file.size) throw Error('Choose a non-empty file.');
+  const usage = {reads: 0, readBytes: 0, loaded: null, cachedBytes: 0, cacheBudget: 0};
+  return {
+    csv: /\.csv$/i.test(file.name), size: file.size, label: file.name, usage,
+    async readAt(start, length) {
+      const bytes = new Uint8Array(await file.slice(start, start + length).arrayBuffer());
+      usage.reads++;
+      usage.readBytes += bytes.length;
+      return bytes;
+    }
+  };
+}
 
 function buttons() {
   const ready = job?.state === 'ready';
@@ -15,9 +36,20 @@ function buttons() {
   el('#reset').disabled = busy;
   el('#cancel').hidden = !busy;
   el('#cancel').disabled = !job || job.state !== 'reading';
+  el('#open').disabled = el('#original').disabled = busy;
+  el('#original').hidden = !local;
   const link = el('#export');
+  if (download) {
+    URL.revokeObjectURL(download);
+    download = undefined;
+  }
   if (ready && job.rows.length && !busy) {
-    link.href = 'export/' + job.id;
+    if (local) {
+      const page = new Blob([job.rows.join('\n') + '\n'], {type: 'application/x-ndjson'});
+      download = URL.createObjectURL(page);
+    }
+    link.href = download || 'export/' + job.id;
+    link.download = 'page-' + job.start + '.jsonl';
     link.setAttribute('aria-disabled', 'false');
   } else {
     link.removeAttribute('href');
@@ -33,24 +65,57 @@ function message(value, error = false) {
   text('#message', value);
 }
 
+function labelFor(value) {
+  if (value == null) return '—';
+  if (typeof value !== 'object') return String(value);
+  try { return JSON.stringify(value); }
+  catch { return 'Nested value too deep to display'; }
+}
+
+function inspect(record, number) {
+  const list = el('dl');
+  list.replaceChildren();
+  for (const [key, value] of Object.entries(record)) {
+    const term = document.createElement('dt');
+    term.textContent = key;
+    const entry = document.createElement('dd');
+    entry.textContent = labelFor(value);
+    list.append(term, entry);
+  }
+  text('#record', 'Row ' + number + ' · ' + Object.keys(record).length + ' fields');
+  el('#detail').showModal();
+}
+
 function table(lines) {
   if (!lines.length) return message('No matching rows. Clear the filter to view all records.');
   const rows = lines.map(line => JSON.parse(line));
-  const names = [...new Set(rows.flatMap(Object.keys))].slice(0, 16);
+  const keys = [...new Set(rows.flatMap(Object.keys))];
+  const names = keys.slice(0, 16);
+  text('#hint', 'Showing ' + names.length + ' of ' + keys.length +
+    ' columns. Select a row for all fields. Export saves up to ten matches as JSON Lines.');
   el('#message').hidden = true;
   const header = el('thead').insertRow();
+  const rowHeading = document.createElement('th');
+  rowHeading.scope = 'col';
+  rowHeading.textContent = '#';
+  header.append(rowHeading);
   for (const name of names) {
     const cell = document.createElement('th');
     cell.scope = 'col';
     cell.textContent = name;
     header.append(cell);
   }
-  for (const item of rows) {
+  for (const [idx, item] of rows.entries()) {
     const row = el('tbody').insertRow();
+    const button = document.createElement('button');
+    button.textContent = idx + 1;
+    button.setAttribute('aria-label', 'Inspect row ' + (idx + 1));
+    row.insertCell().append(button);
+    row.onclick = () => inspect(item, idx + 1);
     for (const name of names) {
       const cell = row.insertCell();
       const value = Object.hasOwn(item, name) ? item[name] : null;
-      const label = value == null ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+      const label = labelFor(value);
       if (name === 'state' && ['Normal', 'Review'].includes(label)) {
         const badge = document.createElement('span');
         badge.textContent = label;
@@ -65,10 +130,19 @@ function table(lines) {
 
 function display() {
   text('#size', size(job.size));
-  text('#storage', job.storage + ' · STORE');
-  text('#verified', size(job.usage.loaded));
+  const verified = job.usage.loaded !== null;
+  text('#source', job.storage);
+  el('#source').title = job.storage;
+  text('#format', job.format === 'CSV' ? 'CSV' : 'JSON LINES');
+  text('#storage', verified ? 'Packaged · STORE' : 'Local · ' + job.format);
+  text('#readLabel', verified ? 'VERIFIED' : 'BYTES READ');
+  text('#verified', size(verified ? job.usage.loaded : job.usage.readBytes));
+  text('#memoryLabel', local ? 'BROWSER HEAP' : 'RUNTIME');
+  text('#memory', job.memory ? size(job.memory.engine + job.memory.native)
+    : performance.memory ? size(performance.memory.usedJSHeapSize) : 'Unavailable');
+  text('#memoryHint', local ? 'Shared JS estimate' : 'Engine + native');
   text('#backend', job.backend + ' · ' + count(job.usage.reads) + ' reads');
-  text('#cache', size(job.usage.cachedBytes) + ' / ' + size(job.usage.cacheBudget));
+  text('#cache', verified ? size(job.usage.cachedBytes) + ' / ' + size(job.usage.cacheBudget) : 'Uncached');
   text('#position', 'Bytes ' + count(job.start) + ' – ' + count(Math.max(job.start, job.position - 1)));
   text('#page', 'Page ' + count(historyPages.length));
   el('progress').value = job.position / job.size;
@@ -90,9 +164,24 @@ async function query() {
   busy = true;
   job = undefined;
   buttons();
-  message('Reading verified windows…');
+  message('Reading records…');
+  text('#hint', 'Open local CSV or JSONL files without uploading them.');
   try {
     const body = JSON.stringify({filter, start: historyPages.at(-1)});
+    if (local) {
+      scan = begin(local, historyPages.at(-1), filter, current);
+      while (current === generation) {
+        job = {storage: local.label, size: local.size, usage: local.usage,
+          format: local.csv ? 'CSV' : 'JSONL', backend: 'File API', ...scan};
+        display();
+        if (scan.state !== 'reading') break;
+        buttons();
+        // Keep only one timer per scan. Racing the same unresolved promise
+        // for each refresh retains every handler until the entire scan ends.
+        await delay(120);
+      }
+      return;
+    }
     let response = await fetch('search', {method: 'POST', body});
     while (current === generation) {
       if (!response.ok) throw Error('Search request failed.');
@@ -108,6 +197,7 @@ async function query() {
     }
   } catch (error) {
     if (current === generation) {
+      job = undefined;
       message(error.message + ' Please retry.', true);
       text('#status', 'Request failed');
     }
@@ -119,6 +209,24 @@ async function query() {
   }
 }
 
+el('#back').onclick = () => el('#detail').close();
+el('#open').onclick = () => el('#picker').click();
+el('#picker').onchange = () => {
+  const file = el('#picker').files[0];
+  el('#picker').value = '';
+  if (!file || busy || closing) return;
+  try { local = fromPicker(file); }
+  catch (error) {
+    text('#status', error.message);
+    return;
+  }
+  el('#reset').click();
+};
+el('#original').onclick = () => {
+  local = undefined;
+  scan = undefined;
+  el('#reset').click();
+};
 el('#search').onsubmit = event => {
   event.preventDefault();
   if (busy || closing) return;
@@ -133,6 +241,7 @@ el('#reset').onclick = () => {
 el('#next').onclick = () => { historyPages.push(job.position); query(); };
 el('#prev').onclick = () => { historyPages.pop(); query(); };
 el('#cancel').onclick = async () => {
+  if (local) return scan.cancel.abort();
   const current = generation;
   try {
     const response = await fetch('cancel/' + job.id, {method: 'POST'});
@@ -144,6 +253,7 @@ el('#cancel').onclick = async () => {
 el('#quit').onclick = async () => {
   if (closing) return;
   closing = true;
+  scan?.cancel.abort();
   generation++;
   el('#quit').disabled = true;
   try {

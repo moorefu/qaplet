@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
-import {readFileSync} from 'node:fs';
+import {readFileSync, lstatSync, promises} from 'node:fs';
 import {Buffer} from 'node:buffer';
 import process from 'node:process';
+import {basename} from 'node:path';
+import {resourceUsage} from 'qaplet:runtime';
 import {URL} from 'node:url';
 import {createDesktop} from 'qaplet:desktop';
 import {openResource} from 'qaplet:fs';
@@ -11,6 +13,7 @@ import {begin} from './search.mjs';
 const flag = key => process.argv.find(arg => arg.startsWith('--' + key + '='))?.slice(key.length + 3);
 const files = new Map();
 for (const [route, name, mime] of [['/', 'index.html', 'text/html'], ['/ui.css', 'ui.css', 'text/css'],
+                                  ['/search.mjs', 'search.mjs', 'text/javascript'],
                                   ['/ui.js', 'ui.js', 'text/javascript']]) {
   files.set(route, [readFileSync(new URL('./' + name, import.meta.url)), mime + '; charset=utf-8']);
 }
@@ -31,20 +34,69 @@ function requestBody(req) {
   });
 }
 
-const file = await openResource(index, 'data', {positional: process.argv.includes('--positional')});
+// Host paths are accepted only from the process command line. No browser
+// request can ask the service to open a path or enumerate a directory.
+async function localFile(path, format) {
+  if (!lstatSync(path).isFile()) throw Error('Choose a local regular file.');
+  const handle = await promises.open(path, 'r');
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || !Number.isSafeInteger(stat.size) || !stat.size)
+      throw Error('Choose a non-empty local file with a safe integer size.');
+    const size = stat.size;
+    let reads = 0, readBytes = 0;
+    return {
+      size, csv: format === 'csv', label: basename(path), backend: 'Local file',
+      async readAt(start, length, {signal}) {
+        const bytes = Buffer.alloc(Math.min(size - start, length));
+        for (let pos = 0; pos < bytes.length;) {
+          if (signal.aborted) return bytes.subarray(0, 0);
+          const result = await handle.read(bytes, pos, bytes.length - pos, BigInt(start + pos));
+          if (!result.bytesRead) throw Error('File changed during the scan. Reopen it.');
+          reads++;
+          readBytes += result.bytesRead;
+          pos += result.bytesRead;
+        }
+        return bytes;
+      },
+      resourceUsage: () => ({reads, readBytes, loaded: null, cachedBytes: 0, cacheBudget: 0}),
+      close: () => handle.close()
+    };
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}
+
+async function openInput() {
+  const path = flag('file');
+  const format = flag('format') ?? (/\.csv$/i.test(path) ? 'csv' : 'jsonl');
+  if (!['csv', 'jsonl'].includes(format)) throw Error('Expected --format=csv or --format=jsonl.');
+  if (path !== undefined) return localFile(path, format);
+  const data = await openResource(index, 'data', {positional: process.argv.includes('--positional')});
+  return {...data, csv: format === 'csv', label: data.info.external ? 'assets.qap' : 'Embedded',
+    backend: data.info.backend};
+}
+
+const file = await openInput();
 let job, session, closing = false;
 function snapshot() {
-  return {size: file.size, storage: file.info.external ? 'assets.qap' : 'Embedded',
-    backend: file.info.backend, offset: String(file.info.offset), usage: file.resourceUsage(),
+  const {engineBytes, nativeBytes} = resourceUsage();
+  return {size: file.size, storage: file.label, format: file.csv ? 'CSV' : 'JSONL',
+    memory: {engine: Number(engineBytes), native: Number(nativeBytes)},
+    backend: file.backend, offset: String(file.info?.offset ?? 0), usage: file.resourceUsage(),
     id: job.id, start: job.start, position: job.position, state: job.state, error: job.error,
     rows: job.state === 'ready' ? job.rows : []};
 }
 
-async function finish() {
-  closing = true;
-  job?.cancel.abort();
-  try { await job?.done; }
-  finally { await file.close(); }
+let shutdown;
+function finish() {
+  return shutdown ??= (async () => {
+    closing = true;
+    job?.cancel.abort();
+    try { await job?.done; }
+    finally { await file.close(); }
+  })();
 }
 
 async function handle(req, res) {
