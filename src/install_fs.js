@@ -313,12 +313,12 @@
         cache.set(i, bytes);
         return bytes;
       }
-      async function read(start, length, options = {}, partial = false, contiguous = false) {
+      async function read(start, length, options = {}, mode = 'read') {
         const signal = operationSignal(options);
         if (closing) fail('ERR_QAPLET_RESOURCE_CLOSED', 'Resource closed');
         start = range(start, size);
-        const limit = contiguous ? batch : block;
-        length = partial ? Math.min(range(length, limit), size - start)
+        const limit = mode === 'batch' ? batch : block;
+        length = mode === 'readAt' ? Math.min(range(length, limit), size - start)
                          : range(length, Math.min(limit, size - start));
         if (active >= maxReaders) fail('ERR_QAPLET_LIMIT', 'Resource window budget exhausted', RangeError);
         active++;
@@ -328,12 +328,11 @@
         try {
           // Sequential reads need no cache. Batch four adjacent verification
           // windows in one private result to bound work and Promise dispatches.
-          if (contiguous) {
+          if (mode === 'batch') {
             const bytes = await exact(file, base + BigInt(start), length, transfer);
             checkSignal(signal);
             for (let pos = 0; pos < length; pos += block)
               verifyBlock(bytes.subarray(pos, pos + block), start + pos);
-            returnedBytes += length;
             return bytes;
           }
           const result = allocate(length);
@@ -346,7 +345,7 @@
             result.set(bytes.subarray(offset, offset + take), done);
             done += take;
           }
-          returnedBytes += length;
+          if (mode !== 'stream') returnedBytes += length;
           return result;
         } finally {
           inFlightBytes -= length;
@@ -363,10 +362,11 @@
           const full = Math.min(batch, start + length === size
             ? remaining : Math.floor(remaining / block) * block);
           const bytes = pos % block === 0 && full
-            ? await read(pos, full, {signal}, false, true)
-            : await read(pos, Math.min(block - pos % block, remaining), {signal});
+            ? await read(pos, full, {signal}, 'batch')
+            : await read(pos, Math.min(block - pos % block, remaining), {signal}, 'stream');
           checkSignal(signal);
           pos += bytes.length;
+          returnedBytes += bytes.length;
           yield bytes;
         }
       }
@@ -390,10 +390,14 @@
       }
       return Object.freeze({info, size, stat: () => info, resourceUsage, stream, close, stats,
         read: (start, length, options) => read(start, length, options),
-        readAt: (start, length, options) => read(start, length, options, true)});
+        readAt: (start, length, options) => read(start, length, options, 'readAt')});
     } catch (error) {
       try { await releaseFile(file); }
-      catch (cleanup) { error.cause = cleanup; }
+      catch (cleanup) {
+        // An abort already owns its cause, even when the reason is undefined.
+        if (error.code === 'ABORT_ERR') error.cleanupError = cleanup;
+        else error.cause = cleanup;
+      }
       throw error;
     }
   }

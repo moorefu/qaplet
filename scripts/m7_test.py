@@ -249,7 +249,7 @@ def measure(exe, positional, sidecar=None):
     if evidence['allocation']['kind'] == 'allocated':
         row['verified_mib_s'] = size * 1000 / (1 << 20) / row['sequentialMs']
     pressure = trial(exe, path, positional, 'pressure')
-    require(pressure['slots'] == [128, 128], pressure)
+    require(pressure['slots'] == [128, 128, 128], pressure)
     evidence.update(scan=row, pressure=pressure, abandoned=trial(exe, path, positional, 'abandon'))
     return evidence
 

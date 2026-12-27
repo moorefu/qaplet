@@ -69,7 +69,21 @@ export function hostLayout(fd, size) {
   return {prefix: start, directory: read(fd, start, length), count};
 }
 
+function digest(value) {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+}
+
+// An application index must provide exactly one digest per window.
 export function plan(record, host) {
+  const layout = layoutPlan(record, host);
+  const {hashes, sha256, size} = record;
+  requireValue(digest(sha256) && Array.isArray(hashes) &&
+    hashes.length === Math.ceil(size / block) && hashes.every(digest), 'Invalid STORE digest table');
+  return layout;
+}
+
+// Framing-only inspection derives size and CRC from the physical file.
+function layoutPlan(record, host) {
   const {prefix, directory, count} = host || {prefix: 0, directory: Buffer.alloc(0), count: 0};
   const external = !host;
   const {size, crc} = record;
@@ -78,6 +92,7 @@ export function plan(record, host) {
   const at = offset - local.length;
   const start = offset + size;
   requireValue(Number.isSafeInteger(size) && size > 0 && size <= 8 * 1024 ** 3, 'Invalid STORE extent');
+
   requireValue(external || start + directory.length + 79 < 2 ** 31, 'Use external assets.qap');
   local.writeUInt32LE(0x04034b50, 0);
   local.writeUInt16LE(external ? 45 : 20, 4);
@@ -150,7 +165,7 @@ export function validate(fd, length, verify) {
   const local = read(fd, 0, align);
   const size = length - align - 183;
   const crc = local.readUInt32LE(align - 61 + 14);
-  const layout = plan({size, crc});
+  const layout = layoutPlan({size, crc});
   requireValue(local.equals(layout.lead) && read(fd, align + size, 183).equals(layout.trailer),
     'Invalid STORE framing or ZIP64 extent');
   if (!verify) return layout.index;

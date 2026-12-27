@@ -129,9 +129,12 @@ async function inspect(input, verify) {
       const raw = data.toString('utf8');
       requireValue(raw.startsWith('export default ') && raw.endsWith(';\n'), 'Invalid asset index');
       const claimed = JSON.parse(raw.slice(15, -2));
-      const {hashes, sha256, ...partial} = claimed.entries[0];
-      requireValue(render(claimed).equals(data) && claimed.entries.length === 1 &&
-        render({...claimed, entries: [partial]}).equals(render(index)), 'Inconsistent STORE index');
+      requireValue(Array.isArray(claimed?.entries) && claimed.entries.length === 1 &&
+        claimed.entries[0], 'Invalid STORE entry');
+      const {size, crc} = index.entries[0];
+      const {hashes, sha256} = claimed.entries[0];
+      const expected = plan({size, crc, hashes, sha256}).index;
+      requireValue(render(expected).equals(data), 'Inconsistent STORE index');
     }
   }
   return index;

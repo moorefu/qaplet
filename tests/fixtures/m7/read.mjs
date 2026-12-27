@@ -68,6 +68,16 @@ async function pressure(positional) {
     check(rollback.cause?.code === 'ERR_QAPLET_LIMIT', 'Missing cleanup failure');
     await verifyRetired();
 
+    const controller = new AbortController();
+    const reason = new Error('Cancelled while opening');
+    const opening = openResource(index, 'data', {positional, signal: controller.signal});
+    controller.abort(reason);
+    const aborted = await rejected(opening, 'ABORT_ERR');
+    check(aborted.cause === reason, 'Lost abort reason');
+    check(aborted.cleanupError?.code === 'ERR_QAPLET_LIMIT', 'Lost close failure');
+    check(!aborted.cleanupError.cause, 'Fallback close failed');
+    await verifyRetired();
+
     // Model an error reported after ownership transfer. A second close would
     // return EBADF and attach it to the sentinel as a spurious cleanup error.
     const sentinel = new Error('Post-submit failure');
@@ -87,7 +97,34 @@ async function pressure(positional) {
   log({slots, postSubmit: 'simulated'});
 }
 
+// Advance an actual AbortSignal at the final stream checkpoint, after the
+// underlying read has retired. No timer or scheduling assumption is needed.
+async function lateAbort(reader) {
+  for (const [start, length] of [[0, reader.info.block], [1, 17]]) {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const aborted = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(signal), 'aborted').get;
+    let started = false;
+    Object.defineProperty(signal, 'aborted', {get() {
+      if (reader.resourceUsage().active) started = true;
+      else if (started && !aborted.call(signal)) controller.abort('before yield');
+      return aborted.call(signal);
+    }});
+    const before = reader.resourceUsage().returnedBytes;
+    const error = await rejected(reader.stream(start, length, {signal}).next(), 'ABORT_ERR');
+    check(error.cause === 'before yield', 'Missed final delivery check');
+    check(reader.resourceUsage().returnedBytes === before, 'Counted an undelivered stream chunk');
+    const iter = reader.stream(start, length);
+    try {
+      const chunk = await iter.next();
+      check(!chunk.done && chunk.value.length === length, 'Expected delivered bytes');
+      check(reader.resourceUsage().returnedBytes === before + length, 'Incorrect delivery count');
+    } finally { await iter.return(); }
+  }
+}
+
 async function api(reader, positional) {
+  await lateAbort(reader);
   const {info, size} = reader;
   check(reader.stat() === info && size === info.size && info.method === 'STORE', 'Opening metadata');
   check((await reader.readAt(BigInt(size), 128)).length === 0, 'Partial EOF');

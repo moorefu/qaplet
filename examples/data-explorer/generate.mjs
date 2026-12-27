@@ -11,9 +11,9 @@ const mib = Number(process.argv[3] || 64);
 if (!process.argv[2] || !Number.isInteger(mib) || mib < 1 || mib > 64)
   throw Error('Usage: run --compat=node generate.mjs -- <new.jsonl> [1-64 MiB]');
 const fd = openSync(process.argv[2], 'wx');
-let complete = false;
+const count = mib * 8192;
+let written = false;
 try {
-  const count = mib * 8192;
   for (let base = 0; base < count; base += 512) {
     const rows = [];
     for (let i = base; i < base + 512; ++i) {
@@ -34,9 +34,9 @@ try {
       at += n;
     }
   }
-  complete = true;
-  console.log(JSON.stringify({rows: count, bytes: count * 128}));
+  written = true;
 } finally {
   try { closeSync(fd); }
-  finally { if (!complete) unlinkSync(process.argv[2]); }
+  finally { if (!written) unlinkSync(process.argv[2]); }
 }
+console.log(JSON.stringify({rows: count, bytes: count * 128}));

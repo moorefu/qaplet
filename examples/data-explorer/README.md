@@ -12,7 +12,9 @@ The progress indicator tracks file position. Reader cache shows retained authent
 
 ## Offline build
 
-Use the matching Installer-enabled builder as `qaplet` below. On Linux substitute `bash ./qaplet-one.com` and keep the executable bit on the tool so it can invoke its own packaging commands. On Windows use `.\\qaplet-one.com`. Run in this directory with a trusted, private workspace. All outputs must be fresh. Keep input data outside `app/` and reserve `app/asset-index.mjs` for the builder.
+The app statically imports both `qaplet:desktop` and `qaplet:fs`. Use the matching Network + Installer builder as `qaplet` below, including for CLI and headless modes. When building the tool on Ubuntu from the repository root, select both profiles with `python3 scripts/qjb_preview.py build --m4-provider --installer --check-builtins -o out/data-explorer` and use the resulting `qaplet-one.com`.
+
+On Linux substitute `bash ./qaplet-one.com` and keep the executable bit on the tool so it can invoke its own packaging commands. On Windows use `.\\qaplet-one.com`. Run in this directory with a trusted, private workspace. All outputs must be fresh. Keep input data outside `app/` and reserve `app/asset-index.mjs` for the builder.
 
 ```sh
 qaplet --timeout-ms 180000 run --compat=node generate.mjs -- readings.jsonl 64
