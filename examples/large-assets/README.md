@@ -46,6 +46,7 @@ and validates every byte. Neither operation decodes an image into memory.
 
 ## Read an indexed resource
 
+Opt into the [Installer declarations](../../types/installer/qaplet-fs.d.ts) only with a matching CLI.
 The generated `index.mjs` travels inside the trusted application. The name
 selects an indexed member and never names an arbitrary host path.
 

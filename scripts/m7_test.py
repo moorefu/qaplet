@@ -31,15 +31,14 @@ def snapshot(child, path):
         values = (ctypes.c_size_t * 11)()
         width = ctypes.sizeof(values)
         ctypes.cast(values, ctypes.POINTER(ctypes.c_ulong))[0] = width
-        psapi = ctypes.WinDLL('psapi', use_last_error=True)
         handles = ctypes.c_ulong()
-        if not (psapi.GetProcessMemoryInfo(process, values, width) and
+        if not (kernel.K32GetProcessMemoryInfo(process, values, width) and
                 kernel.GetProcessHandleCount(process, ctypes.byref(handles))):
             raise ctypes.WinError(ctypes.get_last_error())
         # Read access with share mode zero must fail until the child releases
         # its external file. An executable itself remains in use until exit.
         result = dict(peak_kib=values[1] // 1024, rss_kib=values[2] // 1024, handles=handles.value,
-                      private_commit_kib=values[10] // 1024)
+                      private_commit_kib=values[10] // 1024 or None)
         # Virtual commitment by kind at this barrier. Neither residency nor
         # the transient peak of a mapped view can be inferred from this.
         class Region(ctypes.Structure):
