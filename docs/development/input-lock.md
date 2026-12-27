@@ -6,9 +6,94 @@
 
 组件清单分别记录 `bin/ape-aarch64.elf` 的链接文本和 `bin/ape-arm64.elf` 的文件内容。分发时保留 aarch64 文件名，按目标文件核验原版加载器。64 KiB 路径继续绑定另行构建的加载器。Apple Silicon 的 SYSLIB 11、四项 pthread TLS 接口与源码绑定独立于 ZIP 权限策略。
 
-本分支的唯一当前入口仍为 `toolchains/qaplet.lock.json`。当前 C 已 `pinned`，固定 QuickJS `1cbb32a0b5d235b04cfffb55889958b4ea147fed`。B 在 `ebf883f3` 保留。锁内 `selection.cosmocc` 只取两种来源之一。历史 Actions 使用 `run`，含仓库、工作流、Run、Artifact 和 HEAD。正式发行包使用 `release`，含仓库、tag、commit、Release ID、asset ID、名称、字节数和 SHA-256。两者都绑定原始 ZIP、组件清单和 acquisition 原件。tag、Workflow HEAD、GitHub digest 各有其证明范围。两组的完整 libc 源码映射均为 unproven，签名证明均为 false。
+统一入口为 `toolchains/qaplet.lock.json`。主线 `a751acd9` 的基线 C 已 `pinned`，固定 QuickJS `1cbb32a0b5d235b04cfffb55889958b4ea147fed`。B 在 `ebf883f3` 保留。锁内 `selection.cosmocc` 只取两种来源之一。历史 Actions 使用 `run`，含仓库、工作流、Run、Artifact 和 HEAD。正式发行包使用 `release`，含仓库、tag、commit、Release ID、asset ID、名称、字节数和 SHA-256。两者都绑定原始 ZIP、组件清单和 acquisition 原件。tag、Workflow HEAD、GitHub digest 各有其证明范围。两组的完整 libc 源码映射均为 unproven，签名证明均为 false。
 
 依照[固定来源决策](../adr/0013-cosmocc-release-candidates.md)，后续优先选明确批准的 Release。Nightly 只用于定向调查，不能自动晋级或回退。新 Release 在 Ubuntu 上用 `nightly_toolchain.py select-release` 显式传入原件、元数据、独立批准的 SHA 和 tag commit，仅向 `out/` 新路径写候选。重新检查 loader 和 helper 绑定、必要配方后使用原迁移入口。旧锁、回滚提交和实测见[升级记录](../reviews/qaplet-cosmopolitan-5.1.0-upgrade.md)。
+
+### 本分支 QuickJS C2 候选校验
+
+[C2 候选锁](../../toolchains/quickjs-05ea3cca-c2.lock.json) 与本分支的 [v3 输入锁](../../toolchains/qaplet.lock.json) 字节一致。状态为 `selected_pending_validation`，选用 Bellard QuickJS `05ea3cca30c3219fa6fa279ddddad37bb1b6c40f`，VERSION 仍为 `2026-06-04`。按[清单](../../third_party/quickjs/patches.json)应用 16 个补丁，其中第 16 个保留 Proxy 拒绝严格赋值时的 TypeError。旧的 `quickjs-05ea3cca.lock.json` 仅含前 15 个补丁。
+
+仅在准备好锁定 cosmocc 归档与物理缓存的 Ubuntu 候选检出执行。授权摘要限下列子进程使用，不能从待验锁动态取值。更换任何锁定输入需重新核准。使用新的输出目录，WSL 下以 Bash 启动 APE。
+
+```sh
+(
+  set -e
+  cmp toolchains/qaplet.lock.json toolchains/quickjs-05ea3cca-c2.lock.json
+  export QAPLET_VALIDATION_LOCK_SHA256=35cceacc486d6a292d39d3f9f17dc1ec6cb4861f91d6c97565773a693d7238cb
+  python3 scripts/input_lock.py audit --purpose build --report out/c2-audit.json
+  python3 scripts/quickjs_source.py fetch --report out/c2-quickjs.json
+  python3 scripts/ape_helpers.py fetch --report out/c2-helpers.json
+  python3 scripts/dev.py check-fast --profile engine
+  python3 scripts/dev.py check
+  python3 scripts/dev.py build-sdk --source-ref "$(git rev-parse HEAD)" --output-dir out/c2-sdk
+  bash out/c2-sdk/artifacts/qaplet.com run --compat=node tests/fixtures/quickjs-refresh.mjs
+)
+```
+
+以上验证的范围为 `validation_scope=candidate`。跨平台资格与发行校验仍须另行执行。主线 C 的普通构建和发行流程不得传入候选授权。九个现有工作流均不设置授权变量。离线步骤只转交既有环境。若在 Actions 中执行，`InputLock` 还要求独立批准的完整分支引用与事件逐字匹配。历史 cosmocc 分支不提供本候选的授权。
+
+### 05ea3cca 补丁核查
+
+按清单顺序审查。两个以 `0010` 开头的文件用途不同，不能按文件名重新排序。
+已对照候选上游的 `quickjs.c`、`quickjs.h` 和 Qaplet 调用点核查原有 15 项。
+本次没有可整体撤下的补丁。下表列出下一次升级时需要上游实现或替代的行为。
+
+| 顺序 | 清单项 | 保留依据 |
+|---|---|---|
+| 1 | 0001 | 上游在 Apple ARM64 仍用 47 位装箱。APE 同一 ARM64 切片须统一 JSValue 布局，保留完整指针 |
+| 2 | 0002 | 静态、动态模块名在转 C 字符串前检查 NUL。一般 JS 字符串和属性名仍可含 NUL |
+| 3 | 0003 | `node_buffer.c` 需要引擎在调整大小、转移和释放存储时通知所有者 |
+| 4 | 0004 | `node_module_store.c` 需要 FunctionBody 原生语法和独立编译结果，`modules.c` 还需要可选的 Node 加载策略 |
+| 5 | 0005 | 后续拒绝事件使用 Promise 内的候选队列。只有拒绝回调不能提供同等持有与回收时机 |
+| 6 | 0006 | `execution.c` 与 `node_process.c` 区分普通异常、应用退出和不可逆的 Runtime 终止 |
+| 7 | 0007 | 在上项增加的轮询点读取已有终止标志，保持原中断频率，避免每次都调用宿主 |
+| 8 | 0008 | 实际调用宿主中断后须立即检查终止原因，包含直接返回路径 |
+| 9 | 0009 | `modules.c` 在查找模块缓存前校验导入属性，需要扩展的规范化入口 |
+| 10 | 0010 guarded-sync-module | 同步求值先检查完整静态依赖图、顶层 await 和重入，不能抢跑作业队列 |
+| 11 | 0011 | `require` 命名空间保留活绑定、缓存身份和合成标志，不改变普通 import |
+| 12 | 0010 node-rejection-events | `execution.c` 需要取出真实 Promise 与原因，迟到处理器不能延长已报告对象寿命 |
+| 13 | 0012 | `node_checkpoints.c` 需要固定批次边界，监听器抛错后仅丢弃当前批次余项 |
+| 14 | 0013 | `runtime.c` 按 Node 模式安装栈捕获，依据当前帧和函数身份截断 |
+| 15 | 0014 | `modules.c` 按 atom 设置 CJS 命名导出，避免嵌入 NUL 的属性名截断 |
+| 16 | 0015 新增 | Proxy 拒绝严格赋值须抛 TypeError。非严格赋值和 Reflect.set 保持原语义，由 quickjs-refresh.mjs 验证 |
+
+本次上游的 Promise、Iterator、TypedArray 变化另由
+[引擎回归](../../tests/fixtures/quickjs-refresh.mjs) 验证。
+每次重选都需用锁中原始清单逐字验证输入，依次应用补丁并核验补后清单。
+旧 QJB 回放只覆盖经过实测的应用及模块格式，不能推导跨版本 QuickJS 私有字节码兼容。
+
+### v0.1.0-alpha.1 读取回归
+
+两个历史回归在一次性目录内运行校验和与预览读取器。子进程不继承候选授权。它们使用 v0.1.0-alpha.1 实际发布树的 `pinned` 锁，SHA-256 为 `d5a03e5fd7f716d68c83ce3ac3ad2a02fe6117fd30ff2c81c5bd3f584932ac16`。原矩阵和声明的冻结摘要保留。原锁逐项校验从当前检出复用的相同输入。测试仍使用合成收据和文件，不证明发行资格，也不改变 v0.3.0-alpha.1。
+
+[历史归档](../../tests/fixtures/runtime-preview-alpha1/inputs.zip) 包含 10 个有差异的原件，即锁、7 个绑定输入及 2 个旧声明生成模块。使用 Git 从标签对应的提交独立重建，核对 ZIP 和各成员。不得将当前清单改写为历史锁。
+
+```sh
+mkdir -p out
+git archive --format=zip -9 --output=out/alpha1-inputs.zip \
+  f2b9896f3e3cde7f19ecba5392b320e6e784e74a -- \
+  toolchains/qaplet.lock.json third_party/quickjs/patches.json third_party/quickjs/source.lock.json \
+  scripts/ape_helpers.py scripts/evidence.py scripts/quickjs_source.py scripts/startup_loaders.py \
+  scripts/workflow_support.py scripts/capabilities.py scripts/node_files_types.py
+echo 'ff2f3eee372123125adc02fa8b6f9333081be9552b2229c199b15481be0061e2  out/alpha1-inputs.zip' | sha256sum -c -
+cmp out/alpha1-inputs.zip tests/fixtures/runtime-preview-alpha1/inputs.zip
+```
+
+M4.5 已扩展当前 URL 导出和 Buffer。预览读取器仍执行原始能力生成器。
+[声明输入](../../tests/fixtures/runtime-preview-alpha1/declaration-inputs.zip)
+补齐该生成器引用的其余声明模块、Buffer 生成脚本、JS 源码及对应头文件。
+这两份只读归档分别固定摘要。当前能力验证继续读取当前流程的源码和声明。
+
+```sh
+git archive --format=zip -9 --output=out/alpha1-declarations.zip \
+  f2b9896f3e3cde7f19ecba5392b320e6e784e74a -- \
+  scripts/node_abort_types.py scripts/node_buffer_types.py scripts/node_path_url_types.py \
+  scripts/node_readline_types.py scripts/node_stream_types.py scripts/node_timers_types.py \
+  scripts/node_util_types.py scripts/node_buffer_source.py src/node_buffer.js src/node_buffer_js.h
+echo 'fa919adbbd876ef2e020ad5edcc31f643792ce1678095d1b38b3a123b23331e5  out/alpha1-declarations.zip' | sha256sum -c -
+cmp out/alpha1-declarations.zip tests/fixtures/runtime-preview-alpha1/declaration-inputs.zip
+```
 
 ### C1 候选校验
 
@@ -150,7 +235,7 @@ input ID 为 `a8e91c45d818d294b96cabfd852ea43814a233de9606a6ecb4bb33ab8566f8ef`�
 
 | 字段 | 合同 |
 | --- | --- |
-| `lock_state` | `pinned` 或 `selected_pending_validation`；普通构建只接受前者 |
+| `lock_state` | 主线 C 使用 `pinned`。本分支 C2 为 `selected_pending_validation`，仅接受与上文候选锁摘要匹配的显式构建授权 |
 | `manifests` | QuickJS、cosmocc、APE helper 源码、startup loader/Zig 四份旧清单的路径、原始字节长度、SHA-256；旧文件不再独立选版本 |
 | `selection.quickjs` | repository、Commit、原始 Git Tree、VERSION、upstream/source 内容清单摘要和有序 patchset 摘要，分别保留 |
 | `selection.cosmocc` | 原始 ZIP 长度/SHA、完整组件清单摘要、Release/asset 或 Run/Artifact 关联、`libc_source: unproven`、无独立签名 attestation |

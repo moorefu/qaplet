@@ -1,0 +1,13 @@
+diff --git a/quickjs.c b/quickjs.c
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -54837,7 +54837,8 @@
+         return -1;
+     ret = JS_ToBoolFree(ctx, ret1);
+     if (!ret) {
+-        if (flags & JS_PROP_THROW) {
++        if ((flags & JS_PROP_THROW) ||
++            ((flags & JS_PROP_THROW_STRICT) && is_strict_mode(ctx))) {
+             JS_ThrowTypeError(ctx, "proxy: defineProperty exception");
+             return -1;
+         } else {

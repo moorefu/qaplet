@@ -14,32 +14,54 @@ ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/ci_tiers.py"
 
 
+APPROVAL = {"QAPLET_VALIDATION_LOCK_SHA256", "QAPLET_VALIDATION_REF"}
+
+
+def offline_transport(line):
+    sudo = shlex.split(line)
+    names = sudo[1].removeprefix("--preserve-env=").split(",")
+    required = APPROVAL | {"GITHUB_ACTIONS", "GITHUB_REF", "GITHUB_EVENT_NAME"}
+    if (not sudo[1].startswith("--preserve-env=") or not required.issubset(names)
+            or not all(name.isidentifier() for name in names)
+            or any(line.count(key) != 1 or key in " ".join(sudo[2:]) for key in APPROVAL)):
+        raise ValueError("Candidate approval may appear only in sudo's preserved environment list")
+    return sudo[sudo.index("scripts/offline_integrity.py") + 1]
+
+
 class CITiersContract(unittest.TestCase):
-    def test_candidate_validation_only_on_exact_branch_and_exact_lock(self):
-        lock = ROOT / "toolchains/qaplet.lock.json"
-        digest = hashlib.sha256(lock.read_bytes()).hexdigest()
-        expected = ("${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') "
-                    "&& github.ref == 'refs/heads/codex/m3.1-cosmocc-5.1.0' && '" + digest + "' || '' }}")
-        state = json.loads(lock.read_bytes())["lock_state"]
-        self.assertIn(state, ("selected_pending_validation", "pinned"))
-        key = "QAPLET_VALIDATION_LOCK_SHA256"
-        ref_key = "QAPLET_VALIDATION_REF"
-        for name in ("foundation", "acquire-nightly", "m0", "m3-acceptance", "svc-scm", "svc-job"):
+    def test_workflows_transport_but_never_grant_candidate_validation(self):
+        # A local candidate never grants CI an approval. InputLock owns the
+        # exact digest, ref and event checks, including subprocesses under sudo.
+        transports = []
+        for name in ("ci", "foundation", "acquire-nightly", "m0", "m3-acceptance",
+                     "svc-scm", "svc-job", "portable-preview", "release"):
             workflow = json.loads((ROOT / ".github/workflows" / (name + ".yml")).read_bytes())
             with self.subTest(workflow=name):
-                if state == "pinned":
-                    self.assertFalse({key, ref_key}.intersection(workflow.get("env", {})))
-                else:
-                    self.assertEqual(workflow["env"][key], expected)
-                    self.assertEqual(workflow["env"][ref_key], "refs/heads/codex/m3.1-cosmocc-5.1.0")
+                self.assertFalse(APPROVAL.intersection(workflow.get("env", {})))
                 for job in workflow["jobs"].values():
-                    self.assertFalse({key, ref_key}.intersection(job.get("env", {})))
+                    self.assertFalse(APPROVAL.intersection(job.get("env", {})))
                     for step in job.get("steps", []):
-                        self.assertFalse({key, ref_key}.intersection(step.get("env", {})))
-                        if "scripts/offline_integrity.py run" in step.get("run", ""):
-                            sudo = shlex.split(step["run"].splitlines()[-1])
-                            self.assertTrue({key, ref_key, "GITHUB_ACTIONS", "GITHUB_REF", "GITHUB_EVENT_NAME"}
-                                            .issubset(sudo[1].removeprefix("--preserve-env=").split(",")))
+                        self.assertFalse(APPROVAL.intersection(step.get("env", {})))
+                        for line in step.get("run", "").splitlines():
+                            if line.startswith("sudo ") and "scripts/offline_integrity.py " in line:
+                                transports.append((name, offline_transport(line)))
+                            else:
+                                for key in APPROVAL:
+                                    self.assertNotIn(key, line)
+        self.assertCountEqual(transports, [("m0", "run"), ("ci", "produce"), ("ci", "sdk-repeat"), ("ci", "run")])
+
+    def test_sudo_cannot_reassign_candidate_approval(self):
+        workflow = json.loads((ROOT / ".github/workflows/m0.yml").read_bytes())
+        steps = workflow["jobs"]["offline-rebuild"]["steps"]
+        command = next(line for step in steps for line in step.get("run", "").splitlines()
+                       if line.startswith("sudo ") and "scripts/offline_integrity.py run" in line)
+        self.assertEqual(offline_transport(command), "run")
+        for key in APPROVAL:
+            for changed in (command.replace(" python ", f" {key}=invalid python ", 1),
+                           command + f" && export {key}=invalid",
+                           command.replace("--preserve-env=", f"--preserve-env={key}=invalid,", 1)):
+                with self.subTest(command=changed), self.assertRaisesRegex(ValueError, "Candidate approval"):
+                    offline_transport(changed)
 
     def test_only_intel_native_startup_gets_the_longer_job_allowance(self):
         original = (ROOT / ".github/workflows/m0.yml").read_text(encoding="utf-8")

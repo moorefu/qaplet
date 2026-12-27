@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/input_lock.py"
+C2_SHA256 = "35cceacc486d6a292d39d3f9f17dc1ec6cb4861f91d6c97565773a693d7238cb"
 
 
 class InputLockContract(unittest.TestCase):
@@ -80,11 +81,34 @@ class InputLockContract(unittest.TestCase):
             self.assertTrue(report.is_file(), result.stdout + result.stderr)
             return result, json.loads(report.read_text(encoding="utf-8"))
 
+    def test_current_candidate_requires_exact_approval_and_remains_unreleased(self):
+        raw = (ROOT / "toolchains/qaplet.lock.json").read_bytes()
+        self.assertEqual(raw, (ROOT / "toolchains/quickjs-05ea3cca-c2.lock.json").read_bytes())
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), C2_SHA256)
+        key = "QAPLET_VALIDATION_LOCK_SHA256"
+        with patch.dict(os.environ):
+            for variable in (key, "QAPLET_VALIDATION_REF", "GITHUB_ACTIONS", "GITHUB_REF", "GITHUB_EVENT_NAME"):
+                os.environ.pop(variable, None)
+            result, refused = self.run_cli()
+            self.assertEqual(result.returncode, 1, refused)
+            self.assertIn("selected_pending_validation", refused["reason"])
+            os.environ[key] = C2_SHA256
+            result, checked = self.run_cli()
+            self.assertEqual(result.returncode, 0, checked)
+            self.assertEqual(checked["input_lock"]["lock_state"], "selected_pending_validation")
+            self.assertEqual(checked["input_lock"]["validation_scope"], "candidate")
+            self.assertFalse(checked["release_ready"])
+            os.environ.update(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="push",
+                              GITHUB_REF="refs/heads/codex/m3.1-cosmocc-5.1.0")
+            result, refused = self.run_cli()
+            self.assertEqual(result.returncode, 1, refused)
+            self.assertIn("exact approved branch and event", refused["reason"])
+
     def test_current_target_resolves_exact_identities_without_touching_cache(self):
         result, report = self.run_cli("--purpose", "probe")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(report["selection"]["quickjs"]["commit"],
-                         "1cbb32a0b5d235b04cfffb55889958b4ea147fed")
+                         "05ea3cca30c3219fa6fa279ddddad37bb1b6c40f")
         self.assertEqual(report["selection"]["cosmocc"]["archive"]["sha256"],
                          "5b315854a1700760dbb9bd4b0278e924b55cbc368d233cce429c7e6d0ea2ca69")
         cosmocc = report["selection"]["cosmocc"]
@@ -95,7 +119,7 @@ class InputLockContract(unittest.TestCase):
         self.assertFalse(cosmocc["signed_attestation"])
         self.assertEqual(cosmocc["libc_source"]["status"], "unproven")
         self.assertEqual(report["selection"]["quickjs"]["git_tree_oid"],
-                         "d08f3db052d423cc263fb5509a2c78b7fe03920f")
+                         "7baf1d9afa32d709ef6b3b01aca0af750cdcea69")
         self.assertFalse(report["release_ready"])
         self.assertEqual(report["commands"], [])
 
@@ -107,14 +131,11 @@ class InputLockContract(unittest.TestCase):
             value = json.loads(path.read_text(encoding="utf-8"))
             value["archive"]["sha256"] = "1234567890abcdef" * 4
             path.write_text(json.dumps(value), encoding="utf-8")
-            # Exercise the manifest guard beyond the earlier state guard. This
-            # isolated fixture already has an invalid manifest and no cache.
-            fixture = repo / "toolchains/qaplet.lock.json"
-            invalid = json.loads(fixture.read_bytes())
-            invalid["lock_state"] = "pinned"
-            fixture.write_text(json.dumps(invalid), encoding="utf-8")
-            ordinary = dict(os.environ)
-            ordinary.pop("QAPLET_VALIDATION_LOCK_SHA256", None)
+            # Pass the approved digest for the unchanged candidate. The
+            # corrupted component must fail its own manifest binding.
+            ordinary = dict(os.environ, QAPLET_VALIDATION_LOCK_SHA256=C2_SHA256)
+            for variable in ("GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_REF", "QAPLET_VALIDATION_REF"):
+                ordinary.pop(variable, None)
             commands = [("quickjs_source.py", "verify"), ("nightly_toolchain.py", "verify"),
                         ("ape_helpers.py", "verify"), ("startup_loaders.py", "verify"),
                         ("build_ape.py", "build"), ("native_io.py", "build"),

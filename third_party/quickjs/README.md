@@ -7,7 +7,7 @@ the original license digest, and the ordered patch manifest digest. The official
 [upstream repository](https://github.com/bellard/quickjs).
 
 `upstream/` contains the original 109 files of Bellard commit
-`1cbb32a0b5d235b04cfffb55889958b4ea147fed` (VERSION `2026-06-04`).
+`05ea3cca30c3219fa6fa279ddddad37bb1b6c40f` (VERSION `2026-06-04`).
 `upstream.commit` contains the raw commit object payload from `git cat-file commit`.
 The unified v3 lock binds the original Git tree, both source inventories, the
 original license and the ordered patch set. All these repository inputs are
@@ -79,7 +79,7 @@ identical filesystem permissions or build output. Production v3 verification als
 checks the actual Git Tree and VERSION using Git; it never fetches, pulls, or
 repairs a cache.
 
-`patches.json` records all 15 patches in application order. To introduce a patch, put it
+`patches.json` records all 16 patches in application order. To introduce a patch, put it
 below `patches/`, add an entry in application order, and explicitly select a new
 isolated candidate before generating and validating its v3 lock:
 

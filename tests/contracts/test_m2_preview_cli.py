@@ -16,7 +16,6 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import m2_native_matrix as matrix
 import sdk
 from core_gate import Evidence
-from input_lock import InputLock
 from workflow_support import identity
 
 OLD = b"qaplet 0.1.0 (Embed SDK ABI 1)\n"
@@ -407,20 +406,33 @@ class PreviewCLI(unittest.TestCase):
                     current["cli_artifact"]["sha256"] = digest(OLD)["sha256"]
                 self.validate(current)
 
+    def test_preview_rejects_changed_declaration_archive_before_extraction(self):
+        if __package__:
+            from . import runtime_preview_fixture as preview
+        else:
+            import runtime_preview_fixture as preview
+
+        frozen = preview.HISTORICAL_ROOT
+        (self.root / "inputs.zip").write_bytes((frozen / "inputs.zip").read_bytes())
+        raw = (frozen / "declaration-inputs.zip").read_bytes()
+        (self.root / "declaration-inputs.zip").write_bytes(raw + b"changed")
+        checkout = self.root / "runtime-preview"
+        with patch.object(preview, "HISTORICAL_ROOT", self.root):
+            with self.assertRaisesRegex(ValueError, "historical declaration inputs mismatch"):
+                preview.runtime_preview_tree(checkout)
+        self.assertFalse(checkout.exists())
+
     def test_preview_joins_pinned_supply_build_and_physical_files(self):
         from types import SimpleNamespace
 
-        import capabilities
-        import release_version
         if __package__:
-            from .runtime_preview_fixture import MATRIX_SHA256, runtime_preview_tree
+            from . import runtime_preview_fixture as preview
         else:
-            from runtime_preview_fixture import MATRIX_SHA256, runtime_preview_tree
+            import runtime_preview_fixture as preview
         checkout = self.root / "runtime-preview"
-        check_headers = runtime_preview_tree(checkout)
+        locked = preview.runtime_preview_tree(checkout)
 
         # Synthetic identities exercise the real receipt readers without claiming a native run.
-        locked = InputLock()
         sdk_zip = self.root / "qaplet-sdk.zip"
         loader = self.root / "ape-aarch64.elf"
         sdk_zip.write_bytes(b"fixture SDK")
@@ -438,7 +450,7 @@ class PreviewCLI(unittest.TestCase):
         supply = dict(scope="alpha-sdk-supply", source_commit=COMMIT, status="pass", supply_status="pass",
                       version="0.1.0-alpha.1", target_version="0.1.0-alpha.1", sdk_abi=1,
                       cli_version_contract=PREVIEW.decode(), input_lock=locked.identity(), producer_ci=None,
-                      matrix_sha256=MATRIX_SHA256,
+                      matrix_sha256=preview.MATRIX_SHA256,
                       preview_ready=False, release_ready=False, signed_attestation=False,
                       producer_depfiles="unproven", libc_source=locked.component("cosmocc")["libc_source"]["status"],
                       required_helper_inputs={"basis": "locked-recipe-depfiles"}, recipe_sha256="12" * 32,
@@ -451,12 +463,13 @@ class PreviewCLI(unittest.TestCase):
             raw = json.dumps(dict(supply, **changes)).encode()
             Path(args.preview_supply_report).write_bytes(raw)
             args.preview_supply_sha256 = digest(raw)["sha256"]
-            # A previous selected_catalog run may have materialized the current
-            # checkout's CLI_CASES. Derive the full catalog from the R1 tree.
-            with (patch.object(sdk, "ROOT", checkout), patch.object(release_version, "ROOT", checkout),
-                  patch.object(sdk, "CLI_CASES", sdk.producer_cli_cases()),
-                  patch.object(capabilities, "generate", check_headers)):
-                return matrix.preview_contract(args, producer, build, self.root, {})
+            result = subprocess.run([sys.executable, "-B", preview.__file__, str(build), json.dumps(vars(args))],
+                                    cwd=checkout, env=preview.preview_environment(),
+                                    capture_output=True, timeout=30)
+            if result.returncode == 2:
+                raise ValueError(result.stderr.decode())
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
 
         self.assertEqual(verify(), PREVIEW)
         for field, value in (("source_commit", "cd" * 20), ("sdk_abi", True), ("sdk_abi", 2),
