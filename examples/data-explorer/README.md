@@ -18,7 +18,7 @@ Browse UTF-8 CSV and JSON Lines files locally without loading the entire dataset
 
 ## Work with rows
 
-Select a row to see all its fields. The table shows the first 16 keys per page. **Filter** matches a case-insensitive literal substring in CSV values or raw JSON lines, including JSON property names. A page contains up to ten matches. **Previous** and **Next** use byte positions. **Cancel** stops an active search at a reading boundary. **Clear** resets to the first page. **Close** ends the local session.
+Select a row to see all its fields. The table shows the first 16 keys per page. **Filter** matches a case-insensitive literal substring in CSV values or raw JSON lines, including JSON property names. A page contains up to ten matches. **Previous** and **Next** use byte positions. **Cancel** stops an active search at a reading boundary. **Clear** resets to the first page. Refreshing a server-backed table restores the current query and its page offsets when the browser retains its history state. **Close** ends the local session.
 
 **Export page** saves JSON Lines for the current page. CSV values remain strings. A whitespace-only record is data in a single-column CSV and a field-count error in a multi-column CSV. JSON rows preserve original number text even when a large integer rounds on screen. A text search can pass over malformed JSON that does not match. The viewer checks matching objects before showing them.
 
@@ -54,7 +54,7 @@ The pack command also creates `assets.qap`. In a **separate, empty** directory, 
 
 ## Mixed desktop edition
 
-Keep the table in an external ZIP64 sidecar and include a separate binary reference in the executable. The viewer uses the same paging, literal filters, cancellation and ten-row export. The **Reference** download uses the shared streaming adapter from `examples/desktop-shared/http.mjs`. It needs the adapter version that accepts async iterables. From this example directory, stage the adapter alongside the application in a fresh workspace. Use the Network + Installer tool above and place a trusted static file named `reference.bin` and the generated `readings.jsonl` outside the source directory.
+Keep the table in an external ZIP64 sidecar and include a separate binary reference in the executable. The viewer uses the same paging, literal filters, cancellation and ten-row export. The **Reference** download uses the shared streaming adapter from `examples/desktop-shared/http.mjs`. It needs the adapter version that calls the reader’s releaseLock after HTTP finish and cancels the reader on failure. From this example directory, stage the adapter alongside the application in a fresh workspace. Use the Network + Installer tool above and place a trusted static file named `reference.bin` and the generated `readings.jsonl` outside the source directory.
 
 ```sh
 mkdir mixed
@@ -68,9 +68,9 @@ bash ./explorer-mixed.com
 
 Keep both `explorer-mixed.com` and `assets.qap` in the working directory. Replace or roll back both together. The app accepts a reference of up to 256 MiB, the HTTP server’s per-response limit. The table uses its own reader. Neither a URL nor the browser file picker selects a server-side file path.
 
-The download is a full GET without range support. Cancel it through the browser’s downloads panel. An interrupted transfer can restart from the beginning. The session admits one reference download at a time and returns 409 for a competing request. Each pull requests at most 64 KiB from the packaged reader, which checks 256 KiB blocks and retains up to 512 KiB. Queued transport bytes and browser buffers have separate accounting. The session closes both readers even if one fails. A completed producer count means the HTTP adapter consumed all blocks. It cannot confirm that the browser saved them.
+The download is a full GET without range support. Cancel it through the browser’s downloads panel. An interrupted transfer can restart from the beginning. The session admits one reference download at a time and returns 409 for a competing request. Each pull requests at most 64 KiB from the packaged reader, which checks 256 KiB blocks and retains up to 512 KiB. Queued transport bytes and browser buffers have separate accounting. The session closes both readers even if one fails. The completed count advances after HTTP finish. It cannot confirm that the browser saved the file. A rejected header, interrupted read or failed write releases the download slot after any active read settles.
 
-To run the loopback acceptance probe from the checkout, use the generated 64 MiB table and a reference of at least 32 MiB. Supply the SHA-256 of the original reference from an independent source. Run `python3 scripts/m7_desktop_stream.py /path/to/explorer-mixed.com REFERENCE_SHA256`. The probe checks a slow client, disconnect, retry, digest, simultaneous table access, close with a pending download, and wide records crossing a 64 KiB write. Passing only an executable path checks the wide page on any edition.
+To run the loopback acceptance probe from the checkout, use the generated 64 MiB table and a reference of at least 32 MiB. Supply the SHA-256 of the original reference from an independent source. Run `python3 scripts/m7_desktop_stream.py /path/to/explorer-mixed.com REFERENCE_SHA256`. The probe checks a slow client, disconnect, retry, digest, simultaneous table access, close with a pending download, and wide records crossing a 64 KiB write. Passing only an executable path checks the wide page on any edition. Run `qaplet run --compat=node tests/fixtures/m7/reference-lifecycle.mjs` from the combined checkout to test retry after a failed header and competing requests during the last write and before finish.
 
 ## Launch modes
 

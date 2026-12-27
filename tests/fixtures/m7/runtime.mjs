@@ -9,13 +9,15 @@ const first = await reader.read(65535n, 2n);
 // Suspend a real reference download at its first pull in both Runtimes.
 const download = referenceDownload(reader);
 const firstClient = new AbortController();
-const unused = download.response(firstClient.signal);
+const unused = download.response(firstClient.signal).body.getReader();
 firstClient.abort();
-if (download.stats().busy || download.stats().stopped !== 1 || !(await unused.body.next()).done)
+unused.cancel();
+unused.releaseLock();
+if (download.stats().busy || download.stats().stopped !== 1 || !(await unused.read()).done)
   throw Error('Disconnect before first pull retained a download');
 const client = new AbortController();
-const body = download.response(client.signal).body;
-const chunk = await body.next();
+const body = download.response(client.signal).body.getReader();
+const chunk = await body.read();
 if (chunk.done || chunk.value.length !== 65536 || chunk.value[65535] !== 255 ||
     !download.stats().busy || download.response(client.signal).status !== 409)
   throw new Error('Unbounded download');
@@ -33,8 +35,13 @@ try {
   if (action === 'cancel') {
     first.fill(0);
     chunk.value.fill(0);
+    const pending = body.read();
     client.abort();
-    await body.return();
+    body.cancel();
+    body.releaseLock();
+    if (!download.stats().busy || download.response(new AbortController().signal).status !== 409)
+      throw Error('A pending read lost its download slot');
+    await pending.catch(error => { if (error.code !== 'ABORT_ERR') throw error; });
     if (download.stats().busy || download.stats().stopped !== 2) throw Error('Download did not retire');
     const signal = new AbortController();
     const request = reader.read(262144n, 2n, {signal: signal.signal});
@@ -43,11 +50,12 @@ try {
     if (error.code !== 'ABORT_ERR' || error.cause !== 'stop' || reader.resourceUsage().active)
       throw new Error('Missing cancellation');
   } else if (action === 'continue') {
-    const next = await body.next();
+    const next = await body.read();
     if (next.done || chunk.value[65535] !== 255 || next.value[0] !== 0 || next.value[65535] !== 255 ||
         download.stats().sent !== 131072 || download.stats().stopped !== 1)
       throw Error('Lost peer download');
-    await body.return();
+    body.cancel();
+    body.releaseLock();
     const cached = await reader.read(65535n, 2n);
     const fresh = await reader.read(262399n, 2n);
     if (cached[0] !== 255 || fresh[0] !== 255 || fresh[1] !== 0 ||

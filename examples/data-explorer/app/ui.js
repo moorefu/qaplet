@@ -160,7 +160,7 @@ function display() {
   }
 }
 
-async function query() {
+async function query(restore = false) {
   if (busy || closing) return;
   const current = ++generation;
   busy = true;
@@ -184,18 +184,33 @@ async function query() {
       }
       return;
     }
-    let response = await fetch('search', {method: 'POST', body});
-    // A previous page can leave a server-owned scan running after reload.
-    // Recover its id and literal query before offering cancellation.
-    const resume = response.status === 409;
-    if (resume) response = await fetch('status');
+    // On reload recover the server-owned scan without repeating it. Older
+    // pages can still discover a pending job from a search conflict.
+    const saved = globalThis.history?.state?.starts;
+    let resume = restore && Array.isArray(saved);
+    let response = resume ? await fetch('status') : await fetch('search', {method: 'POST', body});
+    if (resume && response.status === 404) {
+      resume = false;
+      response = await fetch('search', {method: 'POST', body});
+    }
+    if (response.status === 409) {
+      resume = true;
+      response = await fetch('status');
+    }
     while (current === generation) {
       if (!response.ok) throw Error('Search request failed.');
       const data = await response.json();
       if (current !== generation) return;
       if (resume && !job) {
         el('#term').value = filter = data.filter;
-        historyPages = data.start ? [0, data.start] : [0];
+        historyPages = Array.isArray(saved) && saved[0] === 0 && saved.at(-1) === data.start &&
+          saved.every((at, i) => Number.isSafeInteger(at) && (!i || at > saved[i - 1]))
+          ? saved.slice() : [data.start];
+      }
+      if (!job) {
+        // Browser history holds only byte offsets. Restrictions on history
+        // writes should not prevent viewing or cancelling the current page.
+        try { globalThis.history?.replaceState({starts: historyPages}, ''); } catch {}
       }
       job = data;
       display();
@@ -279,4 +294,4 @@ el('#quit').onclick = async () => {
     text('#status', 'Could not close. Retry.');
   }
 };
-query();
+query(true);
