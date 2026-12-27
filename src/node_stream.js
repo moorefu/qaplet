@@ -61,6 +61,78 @@
   }
 
   class Stream extends EventEmitter {
+    // Legacy sources inherit the prototype without running the Stream
+    // constructor. Keep these listeners independent of Readable's queue.
+    pipe(destination, options) {
+      const source = this;
+      const end = options?.end !== false && !destination._isStdio;
+      let active = true;
+      const listeners = [];
+      function disconnect() {
+        if (!active) return;
+        active = false;
+        let first;
+        for (const [target, event, fn] of listeners) {
+          try { target.removeListener(event, fn); }
+          catch (error) { first ??= error; }
+        }
+        if (first) throw first;
+      }
+      function subscribe(target, event, fn) {
+        if (!active) return;
+        apply(push, listeners, [[target, event, fn]]);
+        if (event === 'error' && typeof target.prependListener === 'function')
+          target.prependListener(event, fn);
+        else target.on(event, fn);
+        // A synchronous registration hook may have closed either side.
+        if (!active) target.removeListener(event, fn);
+      }
+      function failed(error) {
+        disconnect();
+        if (!this.listenerCount('error')) throw error;
+      }
+      function terminate(close) {
+        if (!active) return;
+        disconnect();
+        if (end) {
+          if (close) destination.destroy?.();
+          else destination.end();
+        }
+      }
+      function forward(chunk) {
+        if (!active) return;
+        try {
+          if (destination.writable && destination.write(chunk) === false && active)
+            source.pause?.();
+        } catch (error) {
+          disconnect();
+          throw error;
+        }
+      }
+      try {
+        subscribe(source, 'error', failed);
+        subscribe(destination, 'error', failed);
+        subscribe(destination, 'close', disconnect);
+        subscribe(source, 'close', () => terminate(true));
+        subscribe(source, 'end', () => terminate(false));
+        subscribe(destination, 'drain', () => {
+          try {
+            if (!active || !source.readable) return;
+            if (active) source.resume?.();
+          } catch (error) {
+            disconnect();
+            throw error;
+          }
+        });
+        subscribe(source, 'data', forward);
+        if (active) destination.emit('pipe', source);
+      } catch (error) {
+        disconnect();
+        throw error;
+      }
+      return destination;
+    }
+
     constructor(key, record = undefined, target, duplexWrite) {
       if (key !== streamConstruction) {
         target = undefined;
@@ -86,6 +158,10 @@
   });
 
   class WritableStream extends Stream {
+    pipe() {
+      this.#fail(failure('ERR_STREAM_CANNOT_PIPE', 'Cannot pipe, not readable'), true);
+    }
+
     #state;
     #duplex;
     #prepareWrite;
@@ -1985,6 +2061,7 @@
       (terminal ? new WriteStream(processTerminal, output, prepareWrite) :
         new Writable(output, standardOutput, prepareWrite));
     endpoint = open && open();
+    if (stream !== 0) defineProperty(value, '_isStdio', {value:true, configurable:true});
     if (terminal && stream !== 0) observeTerminalSize(value, endpoint);
     return value;
   }

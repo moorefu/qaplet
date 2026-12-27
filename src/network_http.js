@@ -384,6 +384,7 @@
     #upgrading = false;
     #unlisten;
     get socket() { return this.#socket; }
+    get writable() { return !this.destroyed && !this.writableEnded; }
     constructor(o, callback) {
       super();
       this._options = o;
@@ -775,6 +776,7 @@
       this.writableEnded = false;
       this.close = /(?:^|,)\s*close\s*(?:,|$)/i.test(request.headers.connection || '');
     }
+    get writable() { return !this.closed && !this.writableEnded; }
     get headersSent() { return this.#headersSent; }
     #checkHeaders() {
       if (this.#starting || this.#headersSent) throw failure('Headers sent', 'ERR_HTTP_HEADERS_SENT');

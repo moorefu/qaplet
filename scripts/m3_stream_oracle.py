@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Fixed stream fixture graphs and comparison for the native matrix."""
 import json
-from pathlib import Path, PurePosixPath, PureWindowsPath
-from urllib.parse import unquote_to_bytes
+from pathlib import Path
 
 from m3_checkpoint_c import bound_leaf, selected_file
 from workflow_support import identity, write_json
@@ -27,7 +26,6 @@ GROUPS = (
 LIMIT = 1 << 20
 PROFILE_LIMIT = 8 << 20
 PROFILE_INPUTS = {"addons.cjs", "fallback.cjs", "sync.mjs", "package.json"}
-IDENTITY_STDERR_LIMIT = 16 << 10
 
 
 def cases():
@@ -217,9 +215,8 @@ def preflight_rows(originals, report_path, raw, target, oracle, rows, cases):
             command = side["command"]
             cwd, local_cwd = command_at(name, role, command, limit=LIMIT, complete=complete)
             if row["status"] in ("match", "expected_difference"):
-                stderr_limit = IDENTITY_STDERR_LIMIT if name == IDENTITY and role == "oracle" else 0
                 require(command["logs"]["stdout"]["size_bytes"] == 0
-                        and command["logs"]["stderr"]["size_bytes"] <= stderr_limit,
+                        and command["logs"]["stderr"]["size_bytes"] == 0,
                         "Stream raw stdio differs from the declared contract")
             fixture = recorded_path(case["fixture"]).name
             case_file(originals, side["fixture"], cwd / fixture, local_cwd / fixture, limit=LIMIT)
@@ -237,61 +234,26 @@ def preflight_rows(originals, report_path, raw, target, oracle, rows, cases):
     return errors
 
 
-NODE_PIPE_ERROR = b"Error: legacy base pipe stays absent"
-CHECK_SOURCE = b"const check = (condition, property) => { if (!condition) throw Error(property); };"
-IDENTITY_DIFFERENCE = "The legacy base pipe is absent from Qaplet Stream.prototype"
-
-
-def identity_diagnostic(side, target):
-    from node_oracle import LOCK, load
-
-    path = Path(side["command"]["stderr_log"])
-    with path.open("rb") as stream:
-        data = stream.read(IDENTITY_STDERR_LIMIT + 1)
-    if len(data) > IDENTITY_STDERR_LIMIT:
-        return False
-    path_type = PureWindowsPath if target == "win-x64" else PurePosixPath
-    uri = path_type(side["fixture"]["path"]).as_uri().encode("ascii")
-    version = load(LOCK)["version"].encode("ascii")
-    # Bind the fixed assertion and its local file URL. The locked Node release
-    # supplies the finite ESM stack, with no additional logged diagnostic lines.
-    lines = data.replace(b"\r\n", b"\n").split(b"\n")
-    expected = [
-        uri + b":8", CHECK_SOURCE, b" " * 63 + b"^", b"", NODE_PIPE_ERROR,
-        b"    at check (" + uri + b":8:64)", b"    at " + uri + b":16:1",
-        b"    at ModuleJob.run (node:internal/modules/esm/module_job:561:25)",
-        b"    at async node:internal/modules/esm/loader:647:26",
-        b"    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)",
-        b"", b"Node.js " + version, b"",
-    ]
-    if len(lines) != len(expected):
-        return False
-    for i in (0, 5, 6):
-        lines[i] = unquote_to_bytes(lines[i])
-        expected[i] = unquote_to_bytes(expected[i])
-    return lines == expected
-
-
 def comparison(case, left, right, target, read_file):
     from node_oracle import compare
 
     if case["id"] == IDENTITY:
-        oracle = left["command"]
-        product = right["command"]
-        result_file = "result.txt"
-        if (type(oracle["exit_code"]) is int and oracle["exit_code"] == 1
-                and type(product["exit_code"]) is int and product["exit_code"] == 0
-                and identity_diagnostic(left, target)
-                and left["files"][result_file] == {"exists": False}
-                and not any(Path(command[name]).read_bytes() for command, name in (
-                    (oracle, "stdout_log"), (product, "stdout_log"), (product, "stderr_log")))
-                and read_file(right["files"][result_file]).read_bytes() == b"22-stream-identity\n"):
-            return {
-                "status": "expected_difference", "differences": ["Stream.prototype.pipe"],
-                "known_difference": IDENTITY_DIFFERENCE,
-                "expected_difference": {"oracle": "defined", "product": "undefined"},
-            }
-        return {"status": "mismatch", "differences": ["stream-identity:public-assertion"], "known_difference": None}
+        # Both runtimes must execute the complete pipe fixture. A receiver
+        # already owning a queue may be reset by Node, but not by Qaplet.
+        expected = (b"22-stream-identity:reinitialized\n", b"22-stream-identity\n")
+        for role, side, marker in zip(("oracle", "product"), (left, right), expected):
+            command = side["command"]
+            result = side["files"]["result.txt"]
+            if (type(command["exit_code"]) is not int or command["exit_code"] != 0
+                    or any(Path(command[name]).read_bytes() for name in ("stdout_log", "stderr_log"))
+                    or result == {"exists": False} or read_file(result).read_bytes() != marker):
+                return {"status": "mismatch", "differences": [role + ":stream-identity:public-assertion"],
+                        "known_difference": None}
+        return {
+            "status": "expected_difference", "differences": ["Stream receiver reinitialization"],
+            "known_difference": "Qaplet preserves the existing queue and rejects repeated initialization",
+            "expected_difference": {"oracle": "reinitialized", "product": "rejected"},
+        }
 
     differences = set(compare(case, left, right, target=target))
     group = case["arguments"][0] if case["inputs"] else None

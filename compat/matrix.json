@@ -13834,7 +13834,7 @@
       "cases": [
         "22-stream-identity"
       ],
-      "difference": "EventEmitter base constructor and Stream class exports. The legacy base pipe is absent.",
+      "difference": "EventEmitter base constructor and Stream class exports. Legacy pipe uses public events without the Readable queue.",
       "evidence": []
     },
     {
@@ -13859,7 +13859,32 @@
       "cases": [
         "22-stream-identity"
       ],
-      "difference": "EventEmitter base constructor and Stream class exports. The legacy base pipe is absent.",
+      "difference": "EventEmitter base constructor and Stream class exports. Legacy pipe uses public events without the Readable queue.",
+      "evidence": []
+    },
+    {
+      "id": "22-stream-Stream.prototype.pipe",
+      "module": "node:stream",
+      "dimension": "method",
+      "path": "Stream.prototype.pipe",
+      "modes": [
+        "node"
+      ],
+      "profiles": [
+        "qaplet-node-initial"
+      ],
+      "platforms": [
+        "all"
+      ],
+      "status": "partial",
+      "execution": "not_run",
+      "shape": "function",
+      "callable": true,
+      "declaration": "<Destination extends EventEmitter & {readonly writable: boolean; write: (...args: any[]) => boolean; end: (...args: any[]) => any}>(destination: Destination, options?: PipeOptions) => Destination",
+      "cases": [
+        "22-stream-identity"
+      ],
+      "difference": "Legacy EventEmitter piping supports writable destinations, pause and drain, terminal cleanup and end:false. Readable retains its own queue. Writable-only sources fail with ERR_STREAM_CANNOT_PIPE.",
       "evidence": []
     },
     {
@@ -15531,7 +15556,7 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "<Destination extends Stream & {write: (...args: any[]) => boolean; end: (...args: any[]) => any}>(destination: Destination, options?: PipeOptions) => Destination",
+      "declaration": "<Destination extends EventEmitter & {write: (...args: any[]) => boolean; end: (...args: any[]) => any}>(destination: Destination, options?: PipeOptions) => Destination",
       "cases": [
         "24-pipe-flow",
         "24-duplex-budget"
@@ -15557,7 +15582,7 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "(destination?: Stream) => this",
+      "declaration": "(destination?: EventEmitter) => this",
       "cases": [
         "24-pipe-flow"
       ],

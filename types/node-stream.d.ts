@@ -4,7 +4,9 @@
 declare module "node:stream" {
   import type {EventEmitter} from "node:events";
   export type StreamCallback = (error?: Error | null) => void;
-  export interface Stream extends EventEmitter {}
+  export interface Stream extends EventEmitter {
+    pipe: <Destination extends EventEmitter & {readonly writable: boolean; write: (...args: any[]) => boolean; end: (...args: any[]) => any}>(destination: Destination, options?: PipeOptions) => Destination;
+  }
   export type WritableByteChunk = string | ArrayBufferView;
   export type WritableObjectChunk = {} | undefined;
   export interface Writable<Chunk = WritableByteChunk, HookChunk = Chunk> extends Stream {
@@ -66,8 +68,8 @@ declare module "node:stream" {
     pause: () => this;
     resume: () => this;
     isPaused: () => boolean;
-    pipe: <Destination extends Stream & {write: (...args: any[]) => boolean; end: (...args: any[]) => any}>(destination: Destination, options?: PipeOptions) => Destination;
-    unpipe: (destination?: Stream) => this;
+    pipe: <Destination extends EventEmitter & {write: (...args: any[]) => boolean; end: (...args: any[]) => any}>(destination: Destination, options?: PipeOptions) => Destination;
+    unpipe: (destination?: EventEmitter) => this;
     setEncoding: (encoding?: string | null) => Readable<Input, string>;
     destroy: (error?: Error | null) => this;
     iterator: (options?: ReadableIteratorOptions) => ReadableIterator<Input, Output>;
@@ -274,6 +276,7 @@ declare module "node:stream" {
       callback: StreamCallback): () => void;
   }
   export interface StreamConstructor {
+    readonly prototype: Stream;
     new (): Stream;
     Stream: StreamConstructor;
     Writable: WritableConstructor;

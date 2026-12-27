@@ -82,8 +82,8 @@ READABLE_METHODS = {
     'pause': '() => this',
     'resume': '() => this',
     'isPaused': '() => boolean',
-    'pipe': '<Destination extends Stream & {write: (...args: any[]) => boolean; end: (...args: any[]) => any}>(destination: Destination, options?: PipeOptions) => Destination',
-    'unpipe': '(destination?: Stream) => this',
+    'pipe': '<Destination extends EventEmitter & {write: (...args: any[]) => boolean; end: (...args: any[]) => any}>(destination: Destination, options?: PipeOptions) => Destination',
+    'unpipe': '(destination?: EventEmitter) => this',
     'setEncoding': '(encoding?: string | null) => Readable<Input, string>',
     'destroy': '(error?: Error | null) => this',
     'iterator': '(options?: ReadableIteratorOptions) => ReadableIterator<Input, Output>',
@@ -180,6 +180,7 @@ for path, options in (
     IMPLEMENTED.update({(MODULE, path + '.' + name): ('profile', declaration)
                         for name, declaration in options.items()})
 IMPLEMENTED.update({
+    (MODULE, 'Stream.prototype.pipe'): ('function', '<Destination extends EventEmitter & {readonly writable: boolean; write: (...args: any[]) => boolean; end: (...args: any[]) => any}>(destination: Destination, options?: PipeOptions) => Destination'),
     (MODULE, 'Duplex.prototype.allowHalfOpen'): ('boolean', 'boolean'),
     (MODULE, 'Transform.prototype._transform'): ('function', TRANSFORM_METHOD),
 })
@@ -221,7 +222,9 @@ def declarations(matrix):
         'declare module "node:stream" {',
         '  import type {EventEmitter} from "node:events";',
         '  export type StreamCallback = (error?: Error | null) => void;',
-        '  export interface Stream extends EventEmitter {}',
+        '  export interface Stream extends EventEmitter {',
+        f"    pipe: {entries['Stream.prototype.pipe']};",
+        '  }',
         '  export type WritableByteChunk = string | ArrayBufferView;',
         '  export type WritableObjectChunk = {} | undefined;',
         '  export interface Writable<Chunk = WritableByteChunk, HookChunk = Chunk> extends Stream {',
@@ -348,6 +351,7 @@ def declarations(matrix):
         '      callback: StreamCallback): () => void;',
         '  }',
         '  export interface StreamConstructor {',
+        '    readonly prototype: Stream;',
         '    new (): Stream;',
         '    Stream: StreamConstructor;',
         '    Writable: WritableConstructor;',
