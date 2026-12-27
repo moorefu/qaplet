@@ -199,7 +199,7 @@
 
   // Keep physical positions as BigInt through FileHandle.read. A mapped view is
   // copied and released by the existing file owner before read() settles.
-  async function exact(handle, position, length, transfer) {
+  async function exact(handle, position, length, transfer, signal) {
     if (position < 0n || position > maxPosition - BigInt(length))
       throw new RangeError('Invalid file position');
     const bytes = allocate(length);
@@ -209,6 +209,7 @@
       done += bytesRead;
       transfer.bytes += bytesRead;
       transfer.calls++;
+      checkSignal(signal);
     }
     return bytes;
   }
@@ -289,10 +290,10 @@
       if (!stat.isFile() || !Number.isSafeInteger(stat.size) ||
           BigInt(stat.size) !== total)
         fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Resource file identity mismatch');
-      const local = await exact(file, base - BigInt(headerBytes), headerBytes, transfer);
+      const local = await exact(file, base - BigInt(headerBytes), headerBytes, transfer, signal);
       checkSignal(signal);
       if (!isStored(local, name, size, external) || digest(local) !== header ||
-          digest(await exact(file, total - BigInt(trailerBytes), trailerBytes, transfer)) !== trailer)
+          digest(await exact(file, total - BigInt(trailerBytes), trailerBytes, transfer, signal)) !== trailer)
         fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Resource framing mismatch');
 
       checkSignal(signal);
@@ -304,10 +305,10 @@
           fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Resource integrity mismatch at ' + start);
         loaded += bytes.length;
       }
-      async function windowAt(i) {
+      async function windowAt(i, signal) {
         if (cache.has(i)) return cache.get(i);
         const start = i * block;
-        const bytes = await exact(file, base + BigInt(start), Math.min(block, size - start), transfer);
+        const bytes = await exact(file, base + BigInt(start), Math.min(block, size - start), transfer, signal);
         verifyBlock(bytes, start);
         if (cache.size === maxReaders) cache.delete(cache.keys().next().value);
         cache.set(i, bytes);
@@ -329,7 +330,7 @@
           // Sequential reads need no cache. Batch four adjacent verification
           // windows in one private result to bound work and Promise dispatches.
           if (mode === 'batch') {
-            const bytes = await exact(file, base + BigInt(start), length, transfer);
+            const bytes = await exact(file, base + BigInt(start), length, transfer, signal);
             checkSignal(signal);
             for (let pos = 0; pos < length; pos += block)
               verifyBlock(bytes.subarray(pos, pos + block), start + pos);
@@ -338,7 +339,7 @@
           const result = allocate(length);
           for (let done = 0; done < length;) {
             const pos = start + done;
-            const bytes = await windowAt(Math.floor(pos / block));
+            const bytes = await windowAt(Math.floor(pos / block), signal);
             checkSignal(signal);
             const offset = pos % block;
             const take = Math.min(length - done, bytes.length - offset);
@@ -371,11 +372,12 @@
         }
       }
       function close() {
-        return closing ??= (async () => {
+        // Publish the unique promise before a FileHandle method can reenter.
+        return closing ??= Promise.resolve().then(async () => {
           if (active) await new Promise(resolve => { drained = resolve; });
           cache.clear();
           await releaseFile(file);
-        })();
+        });
       }
       const info = Object.freeze({name, size, sha256, offset: base, fileSize: stat.size, method: 'STORE',
         block, maxReaders, external, backend: mapped ? 'FILEMAP' : windows ? 'ReadFile-at' : 'pread'});

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import {promises} from 'node:fs';
 import process from 'node:process';
 import {openResource} from 'qaplet:fs';
 import index from './asset-index.mjs';
@@ -17,7 +18,61 @@ async function release(reader) {
   check(!u.active && !u.cachedBytes && !u.inFlightBytes && u.closing, 'Incomplete release');
 }
 
+// A FileHandle method can synchronously call back into its owner. Exercise
+// a real close and a one-byte physical transfer, replacing only the timing.
+async function boundaries() {
+  const probe = await promises.open('assets.qap', 'r');
+  const methods = Object.getPrototypeOf(probe);
+  const {read, close} = methods;
+  await probe.close();
+  const reader = await open();
+  let nested, attempt, calls = 0, state;
+  methods.close = function () {
+    if (++calls === 1) {
+      state = reader.resourceUsage().closing;
+      nested = reader.close();
+      attempt = reader.readAt(0, 0).catch(error => error);
+    }
+    return close.call(this);
+  };
+  try {
+    const closing = reader.close();
+    await closing;
+    check(state && closing === nested && calls === 1, 'Unpublished close');
+    check((await attempt).code === 'ERR_QAPLET_RESOURCE_CLOSED', 'Admission while closing');
+  } finally { methods.close = close; }
+
+  for (const mode of ['open', 'window', 'stream']) {
+    const current = mode === 'open' ? undefined : await open();
+    const control = new AbortController();
+    const options = {signal: control.signal, positional};
+    let n = 0;
+    methods.read = async function (buffer, offset, length, position) {
+      if (++n > 1) return {bytesRead: 0, buffer};
+      const short = await read.call(this, buffer, offset, 1, position);
+      check(short.bytesRead === 1 && length > 1, 'Expected a short transfer');
+      control.abort(mode);
+      return short;
+    };
+    try {
+      const op = mode === 'open' ? openResource(index, 'data', options) :
+        mode === 'window' ? current.readAt(0, 1, {signal: control.signal}) :
+        current.stream(0, 262144, {signal: control.signal}).next();
+      const error = await op.catch(e => e);
+      check(n === 1 && error.code === 'ABORT_ERR' && error.cause === mode, 'Lost abort at ' + mode);
+      if (current) {
+        const u = current.resourceUsage();
+        check(!u.returnedBytes && !u.inFlightBytes && !u.active && !u.cachedBytes, 'Partial delivery');
+      }
+    } finally {
+      methods.read = read;
+      if (current) await release(current);
+    }
+  }
+}
+
 async function exercise() {
+  await boundaries();
   const first = await open();
   let second;
   try {

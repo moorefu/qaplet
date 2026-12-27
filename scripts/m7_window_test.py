@@ -45,6 +45,31 @@ def probe(cli):
         with zipfile.ZipFile(root / 'resource.qjb') as qjb:
             if any(n.endswith('records.bin') for n in qjb.namelist()):
                 raise ValueError('Unexpected copy of the resource')
+        # Generated index must not alter ordinary entry-point selection.
+        source = app / 'main.mjs'
+        source.unlink()
+        run('compile', 'app', '--store', 'data.bin', '-o', 'empty.com', fail=True)
+        (app / 'start.mjs').write_text("throw Error('Never execute this app during inspection');\n")
+        single = run('compile', 'app', '--store', 'data.bin', '-o', 'single.com')
+        (app / 'alternate.mjs').write_text('export {};\n')
+        run('compile', 'app', '--store', 'data.bin', '-o', 'ambiguous.com', fail=True)
+        run('compile', 'app', '--store', 'data.bin', '--entry', 'start.mjs', '-o', 'chosen.com')
+        for file in ('single.com', 'chosen.com'):
+            inspected = run('inspect', file, '--assets', '--json')
+            verified = run('verify', file, '--assets')
+            if (inspected['integrity'] != 'framing-only' or 'sha256' in inspected or
+                    verified['integrity'] != 'matches-unsigned-qjb' or verified['sha256'] != bundle['sha256']):
+                raise ValueError('Incorrect APE identity')
+        exe = root / 'single.com'
+        original_ape = exe.read_bytes()
+        for position in (0, int(single['offset']) - 1, int(single['offset']) + 1, len(original_ape) - 1):
+            bad = bytearray(original_ape)
+            bad[position] ^= 1
+            exe.write_bytes(bad)
+            run('verify', 'single.com', '--assets', fail=True)
+            run('inspect', 'single.com', '--assets', fail=position != int(single['offset']) + 1)
+        if list(root.glob('.qaplet-inspect-*')):
+            raise ValueError('Leftover inspection directory')
         original = sidecar.read_bytes()
         sidecar.rename(root / 'saved.qap')
         run('run', 'resource.qjb', fail=True)

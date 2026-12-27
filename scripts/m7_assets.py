@@ -101,8 +101,18 @@ def layout(host, inputs, external):
 
 
 def emit(output, plan, package):
+    # Acquisition is outside the handler so a preexisting path is never removed.
+    target = output.open('xb')
+    try:
+        write_and_verify(target, output, plan, package)
+    except BaseException:
+        output.unlink(missing_ok=True)
+        raise
+
+
+def write_and_verify(target, output, plan, package):
     index, prefix, segments, tail = plan
-    with output.open('xb') as f:
+    with target as f:
         f.write(prefix)
         for header, path, record in segments:
             f.write(header)

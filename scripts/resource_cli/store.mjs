@@ -173,3 +173,40 @@ export function validate(fd, length, verify) {
   requireValue(record.crc === crc, 'Invalid STORE CRC');
   return plan(record).index;
 }
+
+// The compiler appends qaplet/app.qjb immediately before assets/data.
+// Only take a bounded copy of the alleged QJB. The ordinary CLI must
+// validate it, then regenerate the exact host before trusting any layout.
+export function extract(fd, size, dest) {
+  const {directory} = hostLayout(fd, size);
+  const name = Buffer.from('qaplet/app.qjb');
+  const at = directory.length - (46 + signature.length) - (46 + name.length);
+  requireValue(at >= 0 && directory.readUInt32LE(at) === 0x02014b50 &&
+    directory.subarray(at + 46, at + 46 + name.length).equals(name), 'Expected embedded STORE application');
+  const start = directory.readUInt32LE(at + 42) + 30 + name.length;
+  const length = directory.readUInt32LE(at + 24);
+  requireValue(length > 0 && length <= 16 * 1024 ** 2 && start + length <= size,
+    'Invalid embedded QJB extent');
+  for (let pos = 0; pos < length; pos += block)
+    write(dest, read(fd, start + pos, Math.min(block, length - pos)));
+}
+
+// Require the matching builder. This also catches duplicate ZIP names,
+// stale templates, alternate headers and gaps, without executing the input.
+export function validateEmbedded(fd, size, template, length, claims, verify) {
+  const host = hostLayout(template, length);
+  const {prefix, directory} = host;
+  const record = {size: claims.size, crc: claims.crc, hashes: claims.hashes, sha256: claims.sha256};
+  const {index, lead, trailer} = plan(record, host);
+  const offset = prefix + lead.length;
+  const tail = offset + record.size;
+  requireValue(Number.isInteger(record.crc) && record.crc >= 0 && record.crc <= u32 &&
+    size === Number(index.length) && read(fd, prefix, lead.length).equals(lead) &&
+    read(fd, tail, directory.length).equals(directory) &&
+    read(fd, tail + directory.length, trailer.length).equals(trailer), 'Invalid APE STORE framing');
+  for (let pos = 0; pos < prefix; pos += block) {
+    const n = Math.min(block, prefix - pos);
+    requireValue(read(fd, pos, n).equals(read(template, pos, n)), 'Expected matching APE host');
+  }
+  return verify ? plan(scan(fd, offset, record.size), host).index : index;
+}

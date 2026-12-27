@@ -86,3 +86,19 @@ class ResourceContract(unittest.TestCase):
             path.write_bytes(b'wxyz')
             with self.assertRaisesRegex(ValueError, 'changed'):
                 assets.emit(path.with_suffix('.qap'), plan, None)
+            self.assertFalse(path.with_suffix('.qap').exists())
+
+    def test_output_cleanup_owns_only_new_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'pixels'
+            path.write_bytes(b'abcd')
+            plan = assets.layout(None, {'data': (path, assets.scan(path))}, True)
+            output = path.with_suffix('.qap')
+            with patch.object(assets.zipfile, 'ZipFile', side_effect=ValueError('validation')):
+                with self.assertRaisesRegex(ValueError, 'validation'):
+                    assets.emit(output, plan, None)
+            self.assertFalse(output.exists())
+            output.write_bytes(b'preserve')
+            with self.assertRaises(FileExistsError):
+                assets.emit(output, plan, None)
+            self.assertEqual(output.read_bytes(), b'preserve')

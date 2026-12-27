@@ -7,7 +7,7 @@ import {closeSync, lstatSync, openSync, realpathSync, rmSync, unlinkSync} from '
 import {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
 import process from 'node:process';
 import {chmodSync, cpSync, mkdtempSync} from 'qaplet:fs';
-import {copy, hostLayout, plan, read, requireValue, scan, validate, write} from './store.mjs';
+import {copy, extract, hostLayout, plan, read, requireValue, scan, validate, validateEmbedded, write} from './store.mjs';
 
 function invoke(...args) {
   return new Promise((resolve, reject) => {
@@ -66,7 +66,7 @@ function buildSidecar(input, dest) {
   return layout.index;
 }
 
-async function build(command, source, asset, destination) {
+async function build(command, source, asset, destination, entry) {
   const compile = command === 'compile';
   requireValue(lstatSync(source).isDirectory(), 'Expected an application directory');
   requireValue(compile || destination.endsWith('.qjb'), 'Expected .qjb output');
@@ -80,11 +80,20 @@ async function build(command, source, asset, destination) {
   try {
     const app = join(scratch, 'source');
     cpSync(source, app, {recursive: true});
+    // Resolve the entry on the original file set. A generated module must
+    // neither become the only candidate nor turn a sole start.mjs ambiguous.
+    const original = join(scratch, 'original.qjb');
+    const choice = entry === undefined ? [] : ['--entry', entry];
+    await invoke('pack', app, ...choice, '-o', original);
+    const description = JSON.parse(await invoke('inspect', original, '--json'));
+    const selected = description.manifest.entry;
+    requireValue(selected.startsWith('app/'), 'Expected an application entry');
+    unlinkSync(original);
     const generated = join(app, 'asset-index.mjs');
     async function stage(stem, index) {
       const qjb = join(scratch, stem + '.qjb');
       output(generated, fd => write(fd, render(index)));
-      await invoke('pack', app, '-o', qjb);
+      await invoke('pack', app, '--entry', selected.slice(4), '-o', qjb);
       await invoke('verify', qjb, '--portable');
       if (!compile) return qjb;
       const host = join(scratch, stem + '.com');
@@ -118,29 +127,47 @@ async function build(command, source, asset, destination) {
   }
 }
 
+async function packageIndex(input) {
+  const app = JSON.parse(await invoke('inspect', input, '--json'));
+  const entry = app.members.find(member => member.path === 'app/asset-index.mjs');
+  requireValue(entry && entry.size <= 4 * 1024 ** 2, 'Missing or oversized asset index');
+  const data = withFile(input, fd => read(fd, entry.dataOffset, entry.size));
+  const raw = data.toString('utf8');
+  requireValue(raw.startsWith('export default ') && raw.endsWith(';\n'), 'Invalid asset index');
+  const claimed = JSON.parse(raw.slice(15, -2));
+  requireValue(Array.isArray(claimed?.entries) && claimed.entries.length === 1 &&
+    claimed.entries[0], 'Invalid STORE entry');
+  return {data, record: claimed.entries[0]};
+}
+
+async function inspectApp(input, verify) {
+  const scratch = mkdtempSync('.qaplet-inspect-');
+  try {
+    const qjb = join(scratch, 'app.qjb');
+    const host = join(scratch, 'host.com');
+    withFile(input, (fd, size) => output(qjb, dest => extract(fd, size, dest)));
+    const {data, record} = await packageIndex(qjb);
+    await invoke('compile', qjb, '-o', host);
+    const index = withFile(input, (fd, size) => withFile(host, (template, length) =>
+      validateEmbedded(fd, size, template, length, record, verify)));
+    requireValue(render(index).equals(data), 'Asset digest or index mismatch');
+    return index;
+  } finally {
+    rmSync(scratch, {recursive: true, force: true});
+  }
+}
+
 async function inspect(input, verify) {
   const packaged = input.endsWith('.qjb');
+  if (!packaged && basename(input) !== 'assets.qap') return inspectApp(input, verify);
   const sidecar = packaged ? join(dirname(input), 'assets.qap') : input;
-  requireValue(basename(sidecar) === 'assets.qap', 'Expected assets.qap or a .qjb');
   const index = withFile(sidecar, (fd, size) => validate(fd, size, verify));
   if (packaged) {
-    // Never import the application's JavaScript when inspecting a package.
-    const app = JSON.parse(await invoke('inspect', input, '--json'));
-    const entry = app.members.find(member => member.path === 'app/asset-index.mjs');
-    requireValue(entry && entry.size <= 4 * 1024 ** 2, 'Missing or oversized asset index');
-    const data = withFile(input, fd => read(fd, entry.dataOffset, entry.size));
-    if (verify) requireValue(render(index).equals(data), 'Asset digest or index mismatch');
-    else {
-      const raw = data.toString('utf8');
-      requireValue(raw.startsWith('export default ') && raw.endsWith(';\n'), 'Invalid asset index');
-      const claimed = JSON.parse(raw.slice(15, -2));
-      requireValue(Array.isArray(claimed?.entries) && claimed.entries.length === 1 &&
-        claimed.entries[0], 'Invalid STORE entry');
-      const {size, crc} = index.entries[0];
-      const {hashes, sha256} = claimed.entries[0];
-      const expected = plan({size, crc, hashes, sha256}).index;
-      requireValue(render(expected).equals(data), 'Inconsistent STORE index');
-    }
+    const {data, record} = await packageIndex(input);
+    const {size, crc} = index.entries[0];
+    const {hashes, sha256} = record;
+    const expected = verify ? index : plan({size, crc, hashes, sha256}).index;
+    requireValue(render(expected).equals(data), 'Asset digest or index mismatch');
   }
   return index;
 }
@@ -157,16 +184,18 @@ async function main() {
     requireValue(cmd === 'pack' && args.length === 2 && args[0] === '-o', 'Expected -o assets.qap');
     index = buildSidecar(input, args[1]);
   } else {
-    requireValue(option === '--store' && args.length === 3 && args[1] === '-o', 'Expected --store file -o output');
-    index = await build(cmd, input, args[0], args[2]);
+    const entry = args.length === 5 && args[1] === '--entry';
+    requireValue(option === '--store' && (entry || args.length === 3) && args.at(-2) === '-o',
+      'Expected --store file [--entry script] -o output');
+    index = await build(cmd, input, args[0], args.at(-1), entry ? args[2] : undefined);
   }
   const [record] = index.entries;
   console.log(JSON.stringify({command: cmd, name: record.name, size: record.size,
     offset: record.offset, store: index.external ? 'assets.qap' : 'APE', zip64: index.external,
     compression: 'STORE', readAt: true, stream: true, block: 262144,
     integrity: cmd === 'inspect' ? 'framing-only' : cmd !== 'verify' ? 'written'
-      : input.endsWith('.qjb') ? 'matches-unsigned-qjb' : 'crc-only',
-    sha256: record.sha256}));
+      : basename(input) === 'assets.qap' ? 'crc-only' : 'matches-unsigned-qjb',
+    sha256: cmd === 'inspect' ? undefined : record.sha256}));
 }
 
 try { await main(); }

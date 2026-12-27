@@ -13,6 +13,8 @@ Keep application code in `app/`, your data outside it and build outputs in a fre
 | Independent data | `qaplet pack app --store readings.csv -o viewer.qjb` | viewer.qjb and the generated assets.qap |
 | Independent executable | `qaplet compile viewer.qjb -o external.com` | external.com and the same assets.qap |
 
+Use `qaplet pack app --store readings.csv --entry start.mjs -o viewer.qjb` for an explicit entry, or place the same options after `compile app`. Without `--entry`, the ordinary packer resolves the original application before the generated module is added. Empty and ambiguous input directories fail.
+
 The input must be a regular file from 1 byte to 8 GiB. The STORE builder reserves `app/asset-index.mjs` and a single member named `data`. For the ordinary layout omit this import and use existing small resource APIs. ZIP64 support for external data does not expand the single-file limit. The original QJB cap of 16 MiB still includes the trusted index.
 
 ```js
@@ -37,6 +39,15 @@ qaplet verify viewer.qjb --assets
 qaplet run viewer.qjb
 ```
 
+For a single-file STORE application, use the same builder in a private, writable directory.
+
+```sh
+qaplet inspect viewer.com --assets --json
+qaplet verify viewer.com --assets
+```
+
+The CLI stages the bounded embedded QJB in a new temporary directory, checks it with the existing QJB inspector and recompiles the host for an exact byte comparison. Neither command launches the application. Inspection checks framing only and reports no payload digest. Verification also checks the STORE bytes against the unsigned index. A mismatched builder, changed host or damaged index is rejected. For the external executable, retain and verify the original QJB alongside its matching sidecar. Reserve the `.qjb` suffix and `assets.qap` name for their respective inputs.
+
 Verify the trusted application and data pair before launch. Standalone `qaplet pack readings.csv --assets -o assets.qap` reconstructs the external data, without creating or updating its trusted index. A new dataset requires a fresh application index. At runtime use the data directory as working directory. Stop the running app before replacing the pair.
 
 ## Errors and recovery
@@ -52,8 +63,8 @@ Verify the trusted application and data pair before launch. Standalone `qaplet p
 | `ERR_QAPLET_RESOURCE_INTEGRITY`, invalid CRC, truncated data, digest mismatch | Discard the current read and close the reader. Restore the complete known-good pair. |
 | `ERR_OUT_OF_RANGE` | Use nonnegative safe integers or valid BigInt. Check end position and the 256 KiB per-call limit. |
 | `ERR_QAPLET_LIMIT` | Drain existing work. One reader allows two concurrent operations and two cached 256 KiB windows. |
-| `ABORT_ERR` | The requested operation was cancelled. The original reason is in cause. Check cleanupError if rollback failed. |
-| `ERR_QAPLET_RESOURCE_CLOSED` | Reopen explicitly. Closing stops new reads and drains accepted operations. Repeated close returns the original promise. |
+| `ABORT_ERR` | The requested operation was cancelled. A positive short read checks for cancellation before resubmitting. The original reason is in cause. Check cleanupError if rollback failed. |
+| `ERR_QAPLET_RESOURCE_CLOSED` | Reopen explicitly. Closing stops new reads and drains accepted operations. Repeated close returns the original promise, including synchronous reentry from FileHandle.close. |
 
 `read` requires an exact range. `readAt` permits a short logical read and returns an empty buffer at EOF. Truncation of physical input is an error. The same open file handle remains in use through replacement. Already authenticated cached copies remain valid until eviction or close. Streams iterate in bounded chunks up to 1 MiB. Buffer results are owned copies and remain usable after release. `resourceUsage()` counts reader storage and I/O separately from native allocations, mappings, engine heap and application buffers.
 
