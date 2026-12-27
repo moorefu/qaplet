@@ -48,6 +48,19 @@ function recordEnd(bytes, start, csv) {
   return -1;
 }
 
+// ASCII bytes and UTF-16 indices agree. Decode once per window in bounded
+// calls. Any high bit requires the strict record decoder below, including
+// when a multibyte sequence spans reads or an invalid record follows a page.
+function asciiWindow(bytes) {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 4096) {
+    const chunk = String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
+    if (/[\x80-\xff]/.test(chunk)) return;
+    text += chunk;
+  }
+  return text;
+}
+
 // Await per block. An async yield for every row exhausts the runtime's
 // dispatch budget long before reaching the end of a normal dataset.
 async function records(file, start, options, visit) {
@@ -64,6 +77,7 @@ async function records(file, start, options, visit) {
       bytes.set(carry);
       bytes.set(block, carry.length);
     }
+    const ascii = asciiWindow(bytes);
     let at = 0;
     while (at < bytes.length) {
       let end = recordEnd(bytes, at, file.csv);
@@ -73,7 +87,7 @@ async function records(file, start, options, visit) {
       }
       if (end - at > maxRecord) throw Error('Record exceeds 8 KiB at byte ' + (base + at) + '.');
       let raw;
-      try { raw = decoder.decode(bytes.subarray(at, end)); }
+      try { raw = ascii === undefined ? decoder.decode(bytes.subarray(at, end)) : ascii.slice(at, end); }
       catch { throw Error('Invalid UTF-8 at record starting at byte ' + (base + at) + '.'); }
       if (base + at === 0 && raw.startsWith('\uFEFF')) raw = raw.slice(1);
       const begin = base + at;

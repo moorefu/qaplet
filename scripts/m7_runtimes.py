@@ -22,7 +22,12 @@ def probe(cli, factory):
         with zipfile.ZipFile(root / 'reader.qjb') as archive:
             (root / 'asset-index.mjs').write_bytes(archive.read('app/asset-index.mjs'))
             (root / 'runtime.mjs').write_bytes(archive.read('app/main.mjs'))
-        receipt = subprocess.run([*shell, factory.resolve(strict=True), '--resource-runtimes'],
+        # The builder copies the probe without its executable bit. The APE
+        # loader needs execute permission, even when invoked through Bash.
+        probe_exe = root / 'builtin-factory.com'
+        shutil.copyfile(factory.resolve(strict=True), probe_exe)
+        probe_exe.chmod(0o700)
+        receipt = subprocess.run([*shell, probe_exe, '--resource-runtimes'],
                                  cwd=root, stdout=subprocess.PIPE, timeout=45, check=True, text=True)
         expected = [f'{name} returned {code}, peer read after GC, both quiescent'
                     for name, code in [('cancel', 0), ('abandon', 7), ('exhaust', 11)]]

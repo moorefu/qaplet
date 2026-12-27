@@ -51,6 +51,12 @@ def exercise(exe):
         one = run('objects.jsonl', b'\xef\xbb\xbf{"name":"first"}\r\n{"name":"last"}')
         check(json.loads(one['rows'][1])['name'] == 'last', 'Unterminated final line')
         check(not run('none.ndjson', b'{"line":1}\n', '--filter=absent')['rows'], 'Empty result')
+        # First page is ASCII. Strict decoding of the next record is deferred
+        # until that page is requested, even in a single physical read.
+        invalid = b'{"id":1}\n' * 10 + b'{"last":"\xff"}\n'
+        cursor = run('deferred.jsonl', invalid)['position']
+        check(cursor == 90, 'ASCII byte cursor')
+        run('deferred.jsonl', invalid, '--start=90', error='UTF-8')
         blank = run('space.csv', b'text\r\n   \r\n\r\n')
         check([json.loads(line)['text'] for line in blank['rows']] == ['   ', ''], 'Whitespace data')
         run('two.csv', b'k,v\n   \n', error='field count')
