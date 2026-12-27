@@ -48,10 +48,12 @@ function recordEnd(bytes, start, csv) {
   return -1;
 }
 
-async function* records(file, start, options) {
+// Await per block. An async yield for every row exhausts the runtime's
+// dispatch budget long before reaching the end of a normal dataset.
+async function records(file, start, options, visit) {
   let carry = new Uint8Array(0);
   for (let position = start; position < file.size;) {
-    if (options.signal.aborted) return;
+    if (options.signal.aborted) return false;
     const block = await file.readAt(position, windowBytes, options);
     if (!block.length) throw Error('File changed while reading. Open it again.');
     const base = position - carry.length;
@@ -76,13 +78,14 @@ async function* records(file, start, options) {
       if (base + at === 0 && raw.startsWith('\uFEFF')) raw = raw.slice(1);
       const begin = base + at;
       at = Math.min(end + 1, bytes.length);
-      yield {raw, begin, next: base + at};
+      if (!visit(raw, begin, base + at)) return false;
     }
     if (bytes.length - at > maxRecord) throw Error('Record exceeds 8 KiB at byte ' + (base + at) + '.');
     carry = bytes.subarray(at);
     // Keep the event loop available for cancellation and desktop heartbeats.
     await new Promise(resolve => setTimeout(resolve, 1));
   }
+  return true;
 }
 
 export async function search(file, job) {
@@ -97,21 +100,21 @@ export async function search(file, job) {
   let fields;
   if (file.csv) {
     let header;
-    for await (const item of records(file, 0, options)) { header = item; break; }
+    await records(file, 0, options, (raw, _, next) => { header = {raw, next}; return false; });
+    if (signal.aborted) return;
     if (!header || header.next > 1024) throw Error('Expected a CSV header of at most 1 KiB.');
     fields = csvFields(header.raw.replace(/\r$/, ''), 0);
     if (fields.some(key => !key.trim()) || new Set(fields).size !== fields.length)
       throw Error('CSV needs a unique, non-empty heading for each column.');
     cursor = Math.max(cursor, header.next);
   }
-  for await (const {raw, begin, next} of records(file, cursor, options)) {
+  const eof = await records(file, cursor, options, (raw, begin, next) => {
     job.position = next;
-    if (signal.aborted) return;
-    if (!raw.trim()) continue;
+    if (signal.aborted) return false;
     if (fields) {
       const values = csvFields(raw.replace(/\r$/, ''), begin);
       if (fields.length !== values.length) throw Error('Wrong field count at byte ' + begin + '.');
-      if (query && !values.some(value => value.toLowerCase().includes(query))) continue;
+      if (query && !values.some(value => value.toLowerCase().includes(query))) return true;
       const obj = Object.create(null);
       fields.forEach((key, i) => { obj[key] = values[i]; });
       const line = JSON.stringify(obj);
@@ -119,16 +122,16 @@ export async function search(file, job) {
         throw Error('CSV record expands beyond 12 KiB at byte ' + begin + '.');
       job.rows.push(line);
     } else {
-      if (query && !raw.toLowerCase().includes(query)) continue;
+      if (!raw.trim() || (query && !raw.toLowerCase().includes(query))) return true;
       let value;
       try { value = JSON.parse(raw); }
       catch { throw Error('Expected one JSON object per line. Check byte ' + begin + '.'); }
       if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Expected JSON objects.');
       job.rows.push(raw);
     }
-    if (job.rows.length === page) return;
-  }
-  if (!signal.aborted) job.position = file.size;
+    return job.rows.length < page;
+  });
+  if (eof && !signal.aborted) job.position = file.size;
 }
 
 export function begin(file, start, filter, id) {

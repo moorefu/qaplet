@@ -33,7 +33,10 @@ def run(exe, host=None):
             if child.poll() is None:
                 timed_out.set()
                 child.kill()
-        timer = threading.Timer(50, kill)
+        # Add time only for the new full 64 MiB traversal. Keep the old
+        # deadlines on the startup, page, disconnect and cleanup checks.
+        full_scan = exe.name == 'explorer.com'
+        timer = threading.Timer(50 + (90 if full_scan else 0), kill)
         timer.start()
         try:
             ticket = urllib.parse.urlsplit(child.stdout.readline().decode().strip())
@@ -62,7 +65,7 @@ def run(exe, host=None):
             def status():
                 return json.loads(request('GET', prefix+'status'))
 
-            def page(at, query='', cancel=False):
+            def page(at, query='', cancel=False, full=False):
                 sent = time.perf_counter()
                 row=json.loads(request('POST',prefix+'search',json.dumps(dict(start=at,filter=query))))
                 if cancel:
@@ -75,10 +78,10 @@ def run(exe, host=None):
                     row=json.loads(request('POST',prefix+'cancel/'+str(row['id']),b''))
                     require(row['state']=='cancelled' and 0 < row['position'] < row['size'], row['state'])
                 else:
-                    for _ in range(100):
+                    for _ in range(750 if full else 100):
                         if row['state']!='reading':
                             break
-                        time.sleep(.01)
+                        time.sleep(.12 if full else .01)
                         row=status()
                     require(row['state']=='ready',row.get('error'))
                 require(row['usage']['cachedBytes']<=524288 and row['usage']['active']==0 and
@@ -102,6 +105,10 @@ def run(exe, host=None):
             record['cancelled']=page(0,'not-in-telemetry',True)
             require(not record['cancelled']['rows'], 'Cancelled export')
             request('GET',prefix+'export/'+str(filtered['id']),expected=404)
+            if full_scan:
+                empty=page(0, 'not-in-telemetry', full=True)
+                require(not empty['rows'] and empty['position'] == first['size'], 'Incomplete no-match scan')
+                record['empty']=empty
             last=page(first['size']-128)
             require(len(last['rows'])==1 and json.loads(last['rows'][0])['id']==524288,'Tail row')
             record['last']=last

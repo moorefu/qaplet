@@ -20,11 +20,11 @@ Browse UTF-8 CSV and JSON Lines files locally without loading the entire dataset
 
 Select a row to see all its fields. The table shows the first 16 keys per page. **Filter** matches a case-insensitive literal substring in CSV values or raw JSON lines, including JSON property names. A page contains up to ten matches. **Previous** and **Next** use byte positions. **Cancel** stops an active search at a reading boundary. **Clear** resets to the first page. **Close** ends the local session.
 
-**Export page** saves JSON Lines for the current page. CSV values remain strings. JSON rows preserve original number text even when a large integer rounds on screen. A text search can pass over malformed JSON that does not match. The viewer checks matching objects before showing them.
+**Export page** saves JSON Lines for the current page. CSV values remain strings. A whitespace-only record is data in a single-column CSV and a field-count error in a multi-column CSV. JSON rows preserve original number text even when a large integer rounds on screen. A text search can pass over malformed JSON that does not match. The viewer checks matching objects before showing them.
 
 Use UTF-8 with LF or CRLF separators. A record can occupy up to 8 KiB, including a trailing CR. A CSV header must fit in 1 KiB and contain up to 128 distinct nonblank names. Commas, embedded newlines and doubled quotes are allowed inside double-quoted fields. Every record must have the same field count. A converted CSV object may occupy up to 12 KiB of JSON. Correct the source and reopen it if a scan reports invalid UTF-8, an oversized record, an unexpected field count or broken quoting.
 
-Progress tracks the byte position. A filter without matches may scan every byte. Reader cache measures retained packaged blocks, bounded to 512 KiB per reader. Verified counts bytes checked across reads, including repeated windows. For unindexed inputs the reader reports bytes read. Runtime shows current engine and native allocations. For browser-local input the browser may provide a shared JS heap estimate. These figures exclude process RSS, filesystem caches and other untracked allocations.
+Progress tracks the byte position. A filter without matches may scan every byte. Scans yield to the event loop between blocks. Full scans on very large inputs or repeated searches in long-lived sessions still share finite runtime budgets. Reader cache measures retained packaged blocks, bounded to 512 KiB per reader. Verified counts bytes checked across reads, including repeated windows. For unindexed inputs the reader reports bytes read. Runtime shows current engine and native allocations. For browser-local input the browser may provide a shared JS heap estimate. These figures exclude process RSS, filesystem caches and other untracked allocations.
 
 ## Offline build
 
@@ -35,12 +35,16 @@ On Linux substitute `bash ./qaplet-one.com` and keep the executable bit on the t
 ```sh
 qaplet --timeout-ms 180000 run --compat=node generate.mjs -- readings.jsonl 64
 qaplet compile app --store readings.jsonl -o explorer.com
+qaplet inspect explorer.com --assets --json
+qaplet verify explorer.com --assets
 qaplet pack app --store readings.jsonl -o explorer.qjb
 qaplet inspect explorer.qjb --assets --json
 qaplet verify explorer.qjb --assets
 qaplet run explorer.qjb -- --mode=cli --filter=Review
 qaplet compile explorer.qjb -o external.com
 ```
+
+For a single-file STORE build, inspect or verify the executable with the matching builder from a private writable working directory. Verification checks the embedded index, reconstructed host and payload without launching the program. For the external edition, verify the original QJB and its sidecar together.
 
 The STORE builder starts the same executable again to create and check the QJB. In a WSL session that dispatches MZ files to Windows, invoking the parent with Bash alone may leave these children on the wrong platform. If packaging reports `File operation failed`, check that the nested CLI runs on Linux and actually wrote the expected files. Use native Ubuntu or a Windows workspace with the Windows CLI for local development. Leave system interop settings unchanged.
 
