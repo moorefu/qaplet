@@ -39,10 +39,27 @@ function discard(stream) {
   stream.release?.();
 }
 
+function representation(response, res) {
+  const status = response.status;
+  // Only representation type and validated length cross this boundary.
+  // Desktop owns policy and session headers, HTTP owns transfer framing.
+  if (!Number.isInteger(status) || status < 200 || status > 599 ||
+      (status >= 300 && status < 400)) throw new TypeError('Invalid desktop status');
+  const headers = response.headers instanceof Headers ? response.headers : new Headers(response.headers);
+  const length = headers.get('content-length');
+  if (length !== null && (!/^\d+$/.test(length) || status === 204 ||
+      (status === 205 && +length !== 0))) throw new TypeError('Invalid length');
+  if (+length > RESPONSE_BYTES) throw new RangeError('Response too large');
+  res.statusCode = status;
+  res.setHeader('content-type', headers.get('content-type') || 'text/plain');
+  if (length !== null) res.setHeader('content-length', length);
+  return length === null ? null : Number(length);
+}
+
 async function respond(req, res, fetch, body, active) {
   const controller = new AbortController();
   const {signal} = controller;
-  let pending, stream, response, complete = false;
+  let pending, stream, response, data, complete = false;
   function abort() {
     if (signal.aborted) return;
     pending?.(new Error('Desktop response interrupted'));
@@ -66,7 +83,8 @@ async function respond(req, res, fetch, body, active) {
   async function open(request) {
     response = await fetch(request);
     if (response.bodyUsed) throw new TypeError('Body already used');
-    const reader = source(response.body);
+    data = response.body;
+    const reader = source(data);
     // A handler that ignored request.signal may resolve after disconnect.
     if (signal.aborted) discard(reader);
     else stream = reader;
@@ -89,22 +107,9 @@ async function respond(req, res, fetch, body, active) {
     const request = new Request('http://' + req.headers.host + req.url,
       {method: req.method, headers: req.headers, body, signal});
     await wait(open(request));
-    const data = response.body;
-    const status = response.status;
-    // Only representation type and validated length cross this boundary.
-    // Desktop owns policy and session headers, HTTP owns transfer framing.
-    if (!Number.isInteger(status) || status < 200 || status > 599 ||
-        (status >= 300 && status < 400)) throw new TypeError('Invalid desktop status');
-    const headers = response.headers instanceof Headers ? response.headers : new Headers(response.headers);
-    const length = headers.get('content-length');
-    if (length !== null && (!/^\d+$/.test(length) || status === 204 ||
-        (status === 205 && +length !== 0))) throw new TypeError('Invalid length');
-    if (+length > RESPONSE_BYTES) throw new RangeError('Response too large');
-    res.statusCode = status;
-    res.setHeader('content-type', headers.get('content-type') || 'text/plain');
-    if (length !== null) res.setHeader('content-length', length);
-    if (req.method === 'HEAD' || status === 204 || status === 205) return res.end();
-    let sent = 0;
+    const length = representation(response, res);
+    if (req.method === 'HEAD' || res.statusCode === 204 || res.statusCode === 205) return res.end();
+    let sent = 0, last;
     for (;;) {
       const part = stream ? await wait(stream.next()) : {value: data, done: data == null};
       if (part.done) break;
@@ -112,15 +117,20 @@ async function respond(req, res, fetch, body, active) {
       if (!(bytes instanceof Uint8Array)) throw new TypeError('Expected response bytes');
       sent += bytes.byteLength;
       if (sent > RESPONSE_BYTES) throw new RangeError('Response too large');
-      if (length !== null && sent > +length) throw new TypeError('Length mismatch');
+      if (length !== null && sent > length) throw new TypeError('Length mismatch');
       for (let i = 0; i < bytes.byteLength; i += WRITE_BYTES) {
         const chunk = bytes.byteLength <= WRITE_BYTES ? bytes : bytes.subarray(i, i + WRITE_BYTES);
-        if (!res.write(chunk)) await drain();
+        // A fixed-size response looks complete as soon as its last byte
+        // arrives. Confirm EOF first. The producer may reuse its view.
+        if (stream && sent === length && i + WRITE_BYTES >= bytes.byteLength) {
+          last = new Uint8Array(chunk);
+        } else if (!res.write(chunk)) await drain();
         if (signal.aborted) return;
       }
       if (!stream) break;
     }
-    if (length !== null && sent !== +length) throw new TypeError('Length mismatch');
+    if (length !== null && sent !== length) throw new TypeError('Length mismatch');
+    if (last && !res.write(last)) await drain();
     complete = true;
     res.end();
   } catch (error) {
