@@ -3,8 +3,8 @@
 // ordinary QJB work to this very CLI without a shell, downloads or a compiler.
 import {execFile} from 'node:child_process';
 import {Buffer} from 'node:buffer';
-import {closeSync, lstatSync, openSync, rmSync, unlinkSync} from 'node:fs';
-import {basename, dirname, join} from 'node:path';
+import {closeSync, lstatSync, openSync, realpathSync, rmSync, unlinkSync} from 'node:fs';
+import {basename, dirname, isAbsolute, join, relative, sep} from 'node:path';
 import process from 'node:process';
 import {chmodSync, cpSync, mkdtempSync} from 'qaplet:fs';
 import {copy, hostLayout, plan, read, requireValue, scan, validate, write} from './store.mjs';
@@ -70,6 +70,11 @@ async function build(command, source, asset, destination) {
   const compile = command === 'compile';
   requireValue(lstatSync(source).isDirectory(), 'Expected an application directory');
   requireValue(compile || destination.endsWith('.qjb'), 'Expected .qjb output');
+  // Stage only application code. Otherwise the ordinary packer also embeds
+  // a second copy of the STORE input and can hit the legacy QJB size limit.
+  const local = relative(realpathSync(source), realpathSync(asset));
+  requireValue(isAbsolute(local) || local.startsWith('..' + sep),
+    'Keep the STORE input outside the application directory');
   const record = withFile(asset, (fd, length) => scan(fd, 0, length));
   const scratch = mkdtempSync(destination + '.work-');
   try {
