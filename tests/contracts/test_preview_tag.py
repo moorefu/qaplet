@@ -120,6 +120,12 @@ class PreviewTag(unittest.TestCase):
                 saved.write_text(json.dumps(wrong), encoding='utf-8')
                 self.assertFalse(_preview_command(wrong, target, path))
                 self.assertFalse(_preview_command(cmd, target, path))
+            if target == 'linux-x64':
+                for pos in (1, 4, 8):
+                    wrong = cmd.copy()
+                    wrong[pos] = wrong[pos].replace('/', chr(92))
+                    saved.write_text(json.dumps(wrong), encoding='utf-8')
+                    self.assertFalse(_preview_command(wrong, target, path))
             saved.unlink()
 
 

@@ -82,7 +82,7 @@ def _preview_command(command, target, raw_path):
     saved = raw_path.with_suffix(".command.json")
     if saved.is_symlink() or not saved.is_file() or parse_evidence_json(saved.read_bytes()) != list(command):
         return False
-    args = [v.replace("\\", "/") for v in command]
+    args = [v.replace("\\", "/") for v in command] if target == "win-x64" else list(command)
     return (args[:2] == ["python", "scripts/preview_tag.py"]
             and args[2:] == ["verify", "--plan", "out/verification/plan.json", "--target", target, "--report",
                              f"out/verification/results/{target}/_executions/packaging_release_manifest.json"])
