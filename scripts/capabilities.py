@@ -121,10 +121,10 @@ INSTALLER_EXPORTS = {
                           f'options?: {_CODEC_OPTIONS}) => number'),
     },
     'qaplet:archive': {
-        'configureLimits': f'(limits: {_ARCHIVE_LIMITS}) => Readonly<Required<{_ARCHIVE_LIMITS}>>',
         'inspectSync': f'(archive: string | {_RESOURCE_READER}, options?: {_ARCHIVE_OPTIONS} & {{ sha256?: string }}) => {_ARCHIVE_REPORT}',
         'extractSync': (f'(archive: string | {_RESOURCE_READER}, directory: string, options: {_ARCHIVE_OPTIONS} & '
                         f'{{ sha256: string }}) => {_ARCHIVE_REPORT}'),
+        'configureLimits': f'(limits: {_ARCHIVE_LIMITS}) => Readonly<Required<{_ARCHIVE_LIMITS}>>',
     },
 }
 

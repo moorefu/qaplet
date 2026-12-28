@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT
+import {configureLimits, inspectSync, extractSync} from 'qaplet:archive';
+import {existsSync, readFileSync, statSync} from 'node:fs';
+import process from 'node:process';
+
+function check(value, name) {
+  if (!value) throw Error(name);
+}
+function refuse(fn, code = 'ERR_ARCHIVE_LIMIT') {
+  try { fn(); } catch (error) {
+    check(!existsSync('partial') && error.code === code, code + ' vs ' + error.code + ' ' + error.message);
+    return;
+  }
+  throw Error('Expected ' + code);
+}
+const MiB = 1024 * 1024;
+const [mode, key, n] = process.argv.slice(2);
+const limits = {
+  maxInputBytes:1024 * MiB, maxDecodedBytes:2048 * MiB, maxFileBytes:512 * MiB,
+  maxEntries:32768, maxDepth:48, maxXzMemoryBytes:32 * MiB
+};
+const options = {sha256:JSON.parse(readFileSync('inputs.json','utf8'))['ok.tar.xz']};
+if (mode === 'forbidden') {
+  refuse(() => configureLimits({[key]:Number(n)}));
+  refuse(() => configureLimits({}));
+} else if (mode === 'reentry') {
+  configureLimits({get maxEntries() {
+    refuse(() => inspectSync('ok.tar'));
+    refuse(() => configureLimits({}));
+    return 1;
+  }});
+  refuse(() => inspectSync('ok.tar'));
+} else if (mode === 'large') {
+  const profile = configureLimits(limits);
+  check(Object.isFrozen(profile), 'mutable instance');
+  refuse(() => configureLimits({}));
+  for (const name of Object.keys(limits)) {
+    check(profile[name] === limits[name], name);
+    refuse(() => inspectSync('ok.tar', {[name]:limits[name] + 1}));
+  }
+  const total = 257 * MiB;
+  check(inspectSync('large.gz').bytes === total, 'large decoded file');
+  refuse(() => inspectSync('large.gz', {maxDecodedBytes:256 * MiB}));
+  refuse(() => inspectSync('large.gz', {maxFileBytes:total - 1}));
+  check(inspectSync('large.xz').bytes === 70002, 'larger XZ dictionary');
+  refuse(() => inspectSync('large.xz', {maxXzMemoryBytes:16 * MiB}));
+  check(inspectSync('many.tar').entries === 12004, 'large inventory');
+  check(inspectSync('deep.tar').files === 1, 'depth');
+  refuse(() => inspectSync('deep.tar', {maxDepth:32}));
+  // Roll back after more than the ordinary Installer fs cleanup quota.
+  const sha256 = readFileSync('many.sha','utf8');
+  refuse(() => extractSync('many.tar','partial',{sha256, maxEntries:12003}));
+} else if (mode === 'default') {
+  for (const file of ['large.gz','large.xz','many.tar','deep.tar'])
+    refuse(() => inspectSync(file));
+  refuse(() => configureLimits(limits));
+} else if (mode === 'operation') {
+  const small = configureLimits({maxEntries:2, maxFileBytes:70000});
+  check(small.maxDecodedBytes === 256 * MiB, 'missing strict defaults');
+  for (const bounds of [{maxEntries:1}, {maxEntries:3}, {maxFileBytes:70001},
+                        {maxInputBytes:statSync('ok.tar.xz').size - 1},
+                        {maxDecodedBytes:70002}, {maxDepth:1}, {maxXzMemoryBytes:1}])
+    refuse(() => extractSync('ok.tar.xz','partial',{...options, ...bounds}));
+  const report = inspectSync('ok.tar.xz', {...options, maxInputBytes:statSync('ok.tar.xz').size,
+    maxDecodedBytes:statSync('ok.tar').size, maxDepth:2, maxBytes:70002});
+  check(report.entries === 2 && report.bytes === 70002, 'exact inclusive limits');
+  check(inspectSync('ok.zip', {maxDecodedBytes:70002}).bytes === 70002, 'ZIP payload');
+  refuse(() => inspectSync('inner-zip64.zip'), 'ERR_ARCHIVE_FORMAT');
+  refuse(() => inspectSync('extra-zip64.zip'), 'ERR_ARCHIVE_FORMAT');
+} else throw Error('Unexpected mode');
+console.log('budget', mode, key ?? '', 'ok');

@@ -147,6 +147,9 @@
   // arbitrary ZIP entries. Metadata is copied before the first asynchronous I/O.
   const {open} = fs.promises;
   const Wait = Promise;
+  const floor = Math.floor;
+  const copyBytes = Function.prototype.call.bind(Uint8Array.prototype.set);
+  const sliceBytes = Function.prototype.call.bind(Uint8Array.prototype.subarray);
   const clearWindows = Function.prototype.call.bind(Map.prototype.clear);
   const {createHash} = resources.crypto;
   const sources = new WeakMap();
@@ -353,7 +356,7 @@
             checkSignal(signal);
             const offset = pos % block;
             const take = Math.min(length - done, bytes.length - offset);
-            result.set(bytes.subarray(offset, offset + take), done);
+            copyBytes(result, sliceBytes(bytes, offset, offset + take), done);
             done += take;
           }
           if (mode !== 'stream') returnedBytes += length;
@@ -413,7 +416,7 @@
           const result = new Bytes(length);
           for (let done = 0; done < length;) {
             const pos = position + done;
-            const i = Math.floor(pos / block);
+            const i = floor(pos / block);
             const start = i * block;
             let bytes = cache.get(i);
             if (!bytes) {
@@ -431,7 +434,7 @@
             }
             const offset = pos - start;
             const take = min(length - done, bytes.length - offset);
-            result.set(bytes.subarray(offset, offset + take), done);
+            copyBytes(result, sliceBytes(bytes, offset, offset + take), done);
             done += take;
           }
           returnedBytes += length;

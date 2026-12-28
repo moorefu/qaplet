@@ -9,16 +9,20 @@ from tempfile import TemporaryDirectory
 import zipfile
 
 
-def probe(cli, factory):
+def probe(cli, factory, *, archive=None):
     shell = [] if os.name == 'nt' else ['bash']
     with TemporaryDirectory() as folder:
         root = Path(folder)
         app = root / 'app'
         app.mkdir()
         repo = Path(__file__).resolve().parents[1]
-        shutil.copyfile(repo / 'tests/fixtures/m7/runtime.mjs', app / 'main.mjs')
+        fixture = 'installer/archive-runtime.mjs' if archive else 'm7/runtime.mjs'
+        shutil.copyfile(repo / 'tests/fixtures' / fixture, app / 'main.mjs')
         shutil.copyfile(repo / 'examples/data-explorer/app/reference.mjs', root / 'reference.mjs')
-        (root / 'input').write_bytes(bytes(range(256)) * 4096)
+        if archive:
+            shutil.copyfile(archive, root / 'input')
+        else:
+            (root / 'input').write_bytes(bytes(range(256)) * 4096)
         subprocess.run([*shell, cli.resolve(strict=True), 'pack', 'app', '--store', 'input', '-o', 'reader.qjb'],
                        cwd=root, timeout=45, check=True)
         with zipfile.ZipFile(root / 'reader.qjb') as archive:

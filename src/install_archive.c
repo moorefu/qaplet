@@ -151,12 +151,12 @@ static int refill(reader *s) {
   size_t length = s->expected - s->read;
   if (!length) {
     struct stat st;
-    if (s->input >= 0 && (fstat(s->input, &st) || st.st_size != s->expected)) return -1;
+    if (s->input >= 0 && (fstat(s->input, &st) || st.st_size != (off_t)s->expected)) return -1;
     return 0;
   }
   ssize_t n = read_at(s, s->raw, length < BLOCK ? length : BLOCK, s->read);
   if (n <= 0 || (size_t)n > length ||
-      (n && qaplet_sha256_update(&s->digest, s->raw, n))) return -1;
+      qaplet_sha256_update(&s->digest, s->raw, n)) return -1;
   s->read += n;
   s->length = n;
   s->offset = 0;
@@ -183,7 +183,7 @@ static la_ssize_t pump(struct archive *a, void *opaque, const void **span) {
       if (!used && !s->done) return -1;
       continue;
     }
-    if (n > s->limits[DECODED] - s->expanded) {
+    if (!s->zip && n > s->limits[DECODED] - s->expanded) {
       s->code = "ERR_ARCHIVE_LIMIT";
       return -1;
     }
@@ -231,6 +231,22 @@ static int safe_name(reader *s, const char *name, int relative) {
   return 0;
 }
 
+/* The STORE container may use ZIP64. The archive inside it remains
+ * ZIP32 only, including local headers forced to ZIP64 for small files. */
+static int zip_extra(reader *s, size_t pos, size_t remaining) {
+  unsigned char header[4];
+  while (remaining) {
+    if (remaining < sizeof header || interrupted(s) ||
+        read_at(s, header, sizeof header, pos) != sizeof header ||
+        u16(header) == 1) return -1;
+    size_t field = sizeof header + u16(header + 2);
+    if (field > remaining) return -1;
+    remaining -= field;
+    pos += field;
+  }
+  return 0;
+}
+
 /* ZIP streaming cannot infer UNIX symlinks from local headers. Restrict
  * the profile to single-disk STORE/Deflate without descriptors or ZIP64.
  * Bind central names and sizes to the physical sequence of local records. */
@@ -261,7 +277,9 @@ static int zip_directory(reader *s) {
     char first[MAX_NAME+1], second[MAX_NAME+1];
     if (!n || n > MAX_NAME || n != u16(local+26) ||
         read_at(s,first,n,cursor+46) != n || read_at(s,second,n,pos+30) != n ||
-        memcmp(first,second,n) || memchr(first,0,n)) return -1;
+        memcmp(first,second,n) || memchr(first,0,n) ||
+        zip_extra(s, cursor + 46 + n, u16(central+30)) ||
+        zip_extra(s, pos + 30 + n, u16(local+28))) return -1;
     first[n - (first[n-1]=='/')] = 0;
     if (!safe_name(s, first, 0) || u32(central+24) > s->limits[FILE_BYTES]) {
       remember(s, first);

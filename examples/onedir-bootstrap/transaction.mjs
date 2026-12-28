@@ -64,6 +64,7 @@ function activate(profile, state, request) {
 
   publish(root, { ...state, pending: version });
   let fresh;
+  const added = [];
   try {
     if (archive) {
       fresh = mkdtempSync(root + '/v-');
@@ -72,6 +73,15 @@ function activate(profile, state, request) {
         allowSymlinks: release.allowSymlinks === true,
         onEntry: profile.onEntry
       });
+      // Optional, separately authenticated components live beside the
+      // primary payload. Nothing is made active until all pass health.
+      for (const layer of request.layers ?? []) {
+        component(layer.name);
+        const path = fresh + '/' + layer.name;
+        const result = extractSync(layer.reader, path, layer.options);
+        added.push(path);
+        layer.check(result);
+      }
       record = { version, slot: fresh.slice(root.length + 1), entries, bytes, sha256 };
     }
     profile.health(profile.path(payload(root, record)), release);
@@ -79,6 +89,7 @@ function activate(profile, state, request) {
   } catch (error) {
     // This invocation still owns the unpublished directory. Never clean
     // up a reused version during a failed switch or rollback.
+    for (const path of added) rmSync(path, {recursive:true});
     if (fresh) rmSync(fresh, { recursive: true });
     verifyCommitted(profile, root, state);
     publish(root, state);
@@ -97,7 +108,8 @@ export function run(profile, request) {
     if (!profile.releases.some(r => r.version === request.version)) {
       throw new Error('Unknown release');
     }
-    checkArchive(archive);
+    if (typeof archive === 'string') checkArchive(archive);
+    else if (!archive) throw new Error('Expected an archive');
   }
   return withJournal(root, action, profile, (state, readOnly) => {
     const recovered = !readOnly && state.pending !== null;

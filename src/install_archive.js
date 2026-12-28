@@ -25,8 +25,8 @@
   }
   const {keys, freeze} = Object;
   const {borrow} = resources;
-  const build = budget(true);
-  let instance = budget(false);
+  const build = budget(true), defaults = budget(false);
+  let instance = defaults;
   let sealed = false;
   function configureLimits(options) {
     if (sealed) reject('ERR_ARCHIVE_LIMIT', null, 'Archive configuration is sealed');
@@ -250,7 +250,7 @@
         if (owner) verifyOwner(dest);
         // Only this unpublished, identity-checked tree can use the
         // matching rollback budget. Ordinary fs.rmSync keeps its limits.
-        if (limits.maxNodes > 12000) cleanup(dest, limits.maxNodes);
+        if (limits.maxNodes > defaults.maxEntries) cleanup(dest, limits.maxNodes);
         else rmSync(dest, {__proto__:null, recursive:true});
       }
       throw error;
