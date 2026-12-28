@@ -591,7 +591,7 @@ class M3WorkflowContract(unittest.TestCase):
                     duplicate = {'profiles': {'network': {'tcp_transport': {}}, 'combined': {}}}
                     with self.assertRaisesRegex(ValueError, 'Duplicate network execution'):
                         ci_network.check_receipt('win-x64', digest, duplicate, differential={})
-                    checked.assert_called_once_with({}, 'win-x64', {})
+                    checked.assert_called_once_with({}, 'win-x64', {}, version=ci_network.VERSION)
                 ident['attempt'] = '2'
                 with self.assertRaisesRegex(ValueError, 'run mismatch'):
                     ci_network.verify()
