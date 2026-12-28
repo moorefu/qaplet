@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harbor Station · Weather log</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="panel.js"></script>
+<header><strong>Harbor Station</strong><span>OFFLINE DEMO</span><button id="close">Close app</button></header>
+<main>
+  <p class="label">48-HOUR LOG &nbsp; / &nbsp; SYNTHETIC DATA</p>
+  <h1>Weather on the pier</h1>
+  <p>Each dot represents a six-second reading. Move the slider to inspect a sample.</p>
+  <figure>
+    <figcaption>Air temperature (°C)</figcaption>
+    <canvas width="1600" height="340" aria-label="Two days of air temperature"></canvas>
+    <input aria-label="Sample time" type="range" min="0" max="28799" value="7800">
+    <div class="axis"><span>Day 1</span><span>Day 2</span><span>48h</span></div>
+  </figure>
+  <section><div>Reading<output id="time"></output></div><div>Temperature<output id="air"></output></div>
+    <div>Humidity<output id="humidity"></output></div><div>Wind<output id="wind"></output></div></section>
+  <footer><button id="check">Compare with API</button><span id="status" role="status">Reading static page…</span></footer>
+</main>
+<template id="rows">SAMPLE_ROWS</template>
+</html>

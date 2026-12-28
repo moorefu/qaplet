@@ -205,11 +205,17 @@ def crypto_headers(work, *, installer=False, m4=False):
 def check_factory(report, logs, compiler, flags, archive, work, env, output, libraries):
     """Link the fault-injection fixture only into a separate test executable."""
     probe = work / "builtin-factory.com"
+    extra = []
+    if "-DQAPLET_INSTALLER" in flags:
+        import tarfile
+        with tarfile.open(work / "archive-error.tar", "w") as stream:
+            stream.addfile(tarfile.TarInfo("../bad"))
+        extra.append("-Wl,--wrap=JS_NewStringLen")
     ape.run(report, logs, "factory-test-link",
             [compiler, *flags, "-D_COSMO_SOURCE", "-include", "stdbool.h",
              ROOT / "tests/native/builtin_factory.c", archive,
              "-Wl,--wrap=js_mallocz", "-Wl,--wrap=js_free_rt",
-             "-Wl,--wrap=JS_NewArrayBufferCopy",
+             "-Wl,--wrap=JS_NewArrayBufferCopy", *extra,
              *libraries, "-lm", "-lpthread", "-o", probe], 90, work, env)
     ape.run(report, logs, "factory-test", ["/bin/bash", probe], 30, work, env)
     shutil.copyfile(probe, output / probe.name)
