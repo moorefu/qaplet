@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-((walk, fs) => {
+((walk, budget, cleanup, fs, resources) => {
   const {mkdirSync, rmSync, lstatSync, realpathSync} = fs;
   const {Error, RangeError, TypeError} = globalThis;
   const {hasOwn} = Object;
@@ -22,6 +22,38 @@
     error.code = code;
     error.entry = entry;
     throw error;
+  }
+  const {keys, freeze} = Object;
+  const {borrow} = resources;
+  const build = budget(true);
+  let instance = budget(false);
+  let sealed = false;
+  function configureLimits(options) {
+    if (sealed) reject('ERR_ARCHIVE_LIMIT', null, 'Archive configuration is sealed');
+    // Seal before accessing any getters. A reentrant operation must not run
+    // under the old budget and leave a pending increase behind it.
+    sealed = true;
+    configuring = true;
+    try {
+      if (!options || typeof options !== 'object' || Array.isArray(options))
+        throw new TypeError('Expected archive limits');
+      const next = {__proto__: null, ...instance};
+      const names = keys(options);
+      for (let i = 0; i < names.length; i++) {
+        const name = names[i];
+        if (!hasOwn(next, name)) throw new TypeError('Unknown archive limit');
+        const value = options[name];
+        if (value === undefined) throw new TypeError('Expected an explicit limit');
+        next[name] = limit(value, build[name]);
+      }
+      instance = freeze(next);
+      return instance;
+    } finally { configuring = false; }
+  }
+  let configuring = false;
+  function start() {
+    if (configuring) reject('ERR_ARCHIVE_LIMIT', null, 'Archive configuration in progress');
+    sealed = true;
   }
   function limit(value, ceiling) {
     if (value === undefined) return ceiling;
@@ -54,16 +86,23 @@
     const {sha256, maxEntries, maxBytes, maxFileBytes, onEntry, signal} = options;
     const linksOption = hasOwn(options, 'allowSymlinks') ? options.allowSymlinks : undefined;
     const allowSymlinks = linksOption === undefined ? false : linksOption;
-    hostPath(input);
+    if (typeof input === 'string') hostPath(input);
     if ((dest !== null || sha256 !== undefined) &&
         (typeof sha256 !== 'string' || !test(/^[a-f0-9]{64}$/, sha256)))
       reject('ERR_ARCHIVE_DIGEST', null, 'Expected a trusted SHA-256 digest', TypeError);
     if (typeof allowSymlinks !== 'boolean' ||
         (onEntry !== undefined && typeof onEntry !== 'function'))
       throw new TypeError('Invalid archive options');
-    const countLimit = limit(maxEntries, 12000);
-    const sizeLimit = limit(maxBytes, 256 * 1024 * 1024);
-    const fileLimit = limit(maxFileBytes, 64 * 1024 * 1024);
+    const limits = {__proto__: null,
+      maxInputBytes: limit(options.maxInputBytes, instance.maxInputBytes),
+      maxDecodedBytes: limit(options.maxDecodedBytes, instance.maxDecodedBytes),
+      maxFileBytes: limit(maxFileBytes, instance.maxFileBytes),
+      maxEntries: limit(maxEntries, instance.maxEntries),
+      maxDepth: limit(options.maxDepth, instance.maxDepth),
+      maxXzMemoryBytes: limit(options.maxXzMemoryBytes, instance.maxXzMemoryBytes),
+      maxNodes: instance.maxEntries
+    };
+    const sizeLimit = limit(maxBytes, instance.maxDecodedBytes);
     const paths = new MapClass();
     const links = [];
     const root = {name:'', type:'dir'};
@@ -81,7 +120,7 @@
     }
     function accept(name, type, size, target, mode, caseSensitive) {
       sensitive = caseSensitive;
-      if (++entries > countLimit || size > fileLimit || (bytes += size) > sizeLimit)
+      if (++entries > limits.maxEntries || size > limits.maxFileBytes || (bytes += size) > sizeLimit)
         reject('ERR_ARCHIVE_LIMIT', name, 'Archive quota exceeded', RangeError);
       let index = -1, parent = root;
       do {
@@ -95,7 +134,7 @@
                                 : node.type !== 'dir' && node.type !== 'parent'))
           reject('ERR_ARCHIVE_CONFLICT', name, 'Duplicate or conflicting archive path');
         if (!node) {
-          if (count(paths) >= 12000)
+          if (count(paths) >= limits.maxNodes)
             reject('ERR_ARCHIVE_LIMIT', name, 'Archive tree limit exceeded', RangeError);
           node = {__proto__:null, name:path, parent, type:'parent'};
           set(paths, id, node);
@@ -179,9 +218,15 @@
         throw error;
       }
     }
+    function consume(source, size, recorded) {
+      if (recorded !== undefined && sha256 !== undefined && sha256 !== recorded)
+        reject('ERR_ARCHIVE_DIGEST', null, 'Archive SHA-256 mismatch');
+      return walk(source, dest === null ? null : createDestination, allowSymlinks,
+                  accept, sha256 ?? recorded, validateLinks, extended, inspect, size, limits,
+                  signal === undefined ? null : checkSignal);
+    }
     try {
-      const actual = walk(input, dest === null ? null : createDestination, allowSymlinks,
-                          accept, sha256, validateLinks, extended, inspect);
+      const actual = typeof input === 'string' ? consume(input, 0) : borrow(input, consume);
       if (sha256 !== undefined && actual !== sha256)
         reject('ERR_ARCHIVE_DIGEST', null, 'Archive SHA-256 mismatch');
       if (dest !== null) verifyOwner(dest);
@@ -203,16 +248,21 @@
       if (created) {
         // Before the very first stat there has been no callback.
         if (owner) verifyOwner(dest);
-        rmSync(dest, {__proto__:null, recursive:true});
+        // Only this unpublished, identity-checked tree can use the
+        // matching rollback budget. Ordinary fs.rmSync keeps its limits.
+        if (limits.maxNodes > 12000) cleanup(dest, limits.maxNodes);
+        else rmSync(dest, {__proto__:null, recursive:true});
       }
       throw error;
     }
   }
   function inspectSync(archive, options = {}) {
+    start();
     return apply(archive, null, options);
   }
   function extractSync(archive, directory, options = {}) {
+    start();
     return apply(archive, hostPath(directory), options);
   }
-  return {inspectSync, extractSync};
+  return {inspectSync, extractSync, configureLimits};
 })

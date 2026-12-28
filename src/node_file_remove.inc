@@ -13,6 +13,7 @@ enum remove_option { REMOVE_FORCE = 1, REMOVE_RECURSIVE = 2 };
 typedef struct {
   remove_directory *failed_directory;
   size_t original_length;
+  uint64_t archive_items;
   qaplet_code code;
   int error, nonrecursive_directory;
 #ifdef QAPLET_M4_TLS
@@ -125,7 +126,7 @@ static void remove_tree(qaplet_runtime *runtime, qaplet_work_context *work, cons
       continue;
     }
     if (!strcmp(child->d_name, ".") || !strcmp(child->d_name, "..")) continue;
-    if (visited >= runtime->node_resource_limits.recursive_items ||
+    if (visited >= (result->archive_items ? result->archive_items : runtime->node_resource_limits.recursive_items) ||
         current->length + strlen(child->d_name) + 1 > runtime->node.limits.path_bytes) {
       code = QAPLET_RESOURCE_LIMIT;
       break;
@@ -221,18 +222,31 @@ static JSValue file_remove_value(JSContext *context, const file_remove_result *o
 }
 
 static JSValue file_rm(JSContext *context, qaplet_runtime *runtime, JSValueConst physical, JSValueConst display,
-                       int force, int recursive) {
+                       int force, int recursive, uint64_t archive_items) {
   if (!active(runtime)) return JS_EXCEPTION;
   file_paths paths;
   if (copy_file_paths(context, runtime, physical, JS_UNDEFINED, &paths)) return JS_EXCEPTION;
   unsigned options = (force ? REMOVE_FORCE : 0) | (recursive ? REMOVE_RECURSIVE : 0);
-  file_remove_result output = {0};
+  file_remove_result output = {.archive_items = archive_items};
   if (active(runtime)) read_file_remove(runtime, NULL, paths.path, options, &output);
   JSValue result = active(runtime) ? file_remove_value(context, &output, display) : JS_EXCEPTION;
   release_file_remove(runtime, &output);
   release_file_paths(runtime, paths);
   return result;
 }
+
+#ifdef QAPLET_INSTALLER
+#include "installer.h"
+/* Private rollback of an unpublished extraction root. Do not raise the
+ * filesystem quota for application requests or other temporary trees. */
+JSValue install_archive_cleanup(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
+  uint64_t items;
+  if (argc != 2 || !JS_IsString(argv[0]) || !JS_IsNumber(argv[1]) ||
+      JS_ToIndex(c, &items, argv[1]) || items > INSTALL_ARCHIVE_HARD_ENTRIES)
+    return JS_ThrowTypeError(c, "Invalid archive cleanup budget");
+  return file_rm(c, JS_GetContextOpaque(c), argv[0], argv[0], 0, 1, items + 1);
+}
+#endif
 
 #ifdef QAPLET_M4_TLS
 /* Owner-only temporary directories. A reservation spans mkdir, child use

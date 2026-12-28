@@ -154,7 +154,7 @@ INSTALLER = {
     "fs": ("fs", {"lock": 1, "unlock": 1, "syncDirectory": 1, "replace": 2,
                   "chmod": 2, "symlink": 2, "readlink": 1, "mkdtemp": 1}),
     "compression": ("codec", {"create": 3, "process": 4, "close": 1}),
-    "archive": ("archive", {"walk": 8}),
+    "archive": ("archive", {"walk": 11, "budget": 1, "cleanup": 2}),
 }
 
 
@@ -172,8 +172,8 @@ def installer_header(root, specs, *, codec_only=False):
         path = f"src/{stem}.js"
         params = spec["parameters"]
         names = spec["namedExports"]
-        imports = {"fs": ["fs", "Buffer", "process", "crypto"],
-                   "codec": ["fs", "Buffer"], "archive": ["fs"]}[suffix]
+        imports = {"fs": ["fs", "Buffer", "process", "resources"],
+                   "codec": ["fs", "Buffer"], "archive": ["fs", "resources"]}[suffix]
         if (len(params) > 12 or len(params) != len(set(params)) or
                 set(params) - set(imports) != services.keys() or
                 [p for p in params if p in imports] != imports):

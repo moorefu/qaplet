@@ -56,14 +56,15 @@ void install_decoder_close(install_decoder *s) {
   js_free_rt(s->runtime->engine, s);
 }
 
-static install_decoder *codec_open(qaplet_runtime *r, int mode, size_t limit, int window) {
+static install_decoder *codec_open(qaplet_runtime *r, int mode, size_t limit, int window,
+                                   size_t input, size_t memory) {
   JSRuntime *rt = r->engine;
-  if (limit > MAX_BYTES || qaplet_execution_check(r)) return NULL;
+  if (qaplet_execution_check(r)) return NULL;
   install_decoder *s = js_mallocz_rt(rt, sizeof(*s));
   if (!s) return NULL;
   s->runtime = r;
   s->mode = mode;
-  s->input_left = MAX_BYTES;
+  s->input_left = input;
   s->output_left = limit;
 #ifdef QAPLET_GZIP_ONLY
   if (mode == XZ) { js_free_rt(rt, s); return NULL; }
@@ -72,7 +73,7 @@ static install_decoder *codec_open(qaplet_runtime *r, int mode, size_t limit, in
     s->allocator = (lzma_allocator){.alloc = allocate, .free = deallocate, .opaque = rt};
     s->x = (lzma_stream)LZMA_STREAM_INIT;
     s->x.allocator = &s->allocator;
-    if (lzma_stream_decoder(&s->x, XZ_MEMORY, LZMA_TELL_UNSUPPORTED_CHECK) == LZMA_OK)
+    if (lzma_stream_decoder(&s->x, memory, LZMA_TELL_UNSUPPORTED_CHECK) == LZMA_OK)
       return s;
   } else
 #endif
@@ -91,8 +92,9 @@ static install_decoder *codec_open(qaplet_runtime *r, int mode, size_t limit, in
   return NULL;
 }
 
-install_decoder *install_decoder_open(qaplet_runtime *r, int xz, size_t max_output) {
-  return codec_open(r, xz ? XZ : GUNZIP, max_output, 15);
+install_decoder *install_decoder_open(qaplet_runtime *r, int xz, size_t max_output,
+                                      size_t input, size_t memory) {
+  return codec_open(r, xz ? XZ : GUNZIP, max_output, 15, input, memory);
 }
 
 /* Owner thread only. Return a borrowed span until next step or close.
@@ -207,7 +209,7 @@ JSValue install_codec_create(JSContext *c, JSValueConst self, int argc, JSValueC
     return JS_ThrowRangeError(c, "Invalid codec parameters");
   JSValue token = JS_NewObjectProtoClass(c, JS_NULL, codec_class);
   if (JS_IsException(token)) return token;
-  install_decoder *s = codec_open(JS_GetContextOpaque(c), mode, limit, window);
+  install_decoder *s = codec_open(JS_GetContextOpaque(c), mode, limit, window, MAX_BYTES, XZ_MEMORY);
   if (!s) {
     JS_FreeValue(c, token);
     return JS_ThrowInternalError(c, "Codec initialization failed");

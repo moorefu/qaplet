@@ -136,7 +136,7 @@ static void windows_remove_tree(qaplet_runtime *runtime, qaplet_work_context *wo
           break;
         }
         if (!strcmp(text, ".") || !strcmp(text, "..")) continue;
-        if (visited >= runtime->node_resource_limits.recursive_items) { code = QAPLET_RESOURCE_LIMIT; break; }
+        if (visited >= (result->archive_items ? result->archive_items : runtime->node_resource_limits.recursive_items)) { code = QAPLET_RESOURCE_LIMIT; break; }
         ++visited;
         struct NtUnicodeString name = {.Length = entry->FileNameLength,
           .MaxLength = entry->FileNameLength + sizeof(char16_t), .Data = wide};

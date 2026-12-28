@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-((fs, lock, unlock, syncDirectory, replace, chmod, symlink, readlink, mkdtemp, Buffer, process, crypto) => {
+((fs, lock, unlock, syncDirectory, replace, chmod, symlink, readlink, mkdtemp, Buffer, process, resources) => {
   const {openSync, closeSync, readSync, writeSync, lstatSync, mkdirSync,
          readdirSync, realpathSync, unlinkSync, rmSync} = fs;
   const {Error, RangeError, TypeError} = globalThis;
@@ -148,7 +148,15 @@
   const {open} = fs.promises;
   const Wait = Promise;
   const clearWindows = Function.prototype.call.bind(Map.prototype.clear);
-  const {createHash} = crypto;
+  const {createHash} = resources.crypto;
+  const sources = new WeakMap();
+  const register = Function.prototype.call.bind(WeakMap.prototype.set);
+  const lookup = Function.prototype.call.bind(WeakMap.prototype.get);
+  resources.borrow = (reader, consume) => {
+    const take = lookup(sources, reader);
+    if (!take) throw new TypeError('Expected an open Installer resource');
+    return take(consume);
+  };
   const allocate = Buffer.alloc.bind(Buffer);
   const block = 256 * 1024;
   const maxReaders = 2;
@@ -299,7 +307,7 @@
         fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Resource framing mismatch');
 
       checkSignal(signal);
-      let active = 0, peak = 0, closing, drained, loaded = 0;
+      let active = 0, peak = 0, closing, drained, loaded = 0, borrowed = false;
       let inFlightBytes = 0, peakInFlightBytes = 0, returnedBytes = 0;
       const cache = new Map();
       function verifyBlock(bytes, start) {
@@ -323,7 +331,7 @@
         const limit = mode === 'batch' ? batch : block;
         length = mode === 'readAt' ? Math.min(range(length, limit), size - start)
                          : range(length, Math.min(limit, size - start));
-        if (active >= maxReaders) fail('ERR_QAPLET_LIMIT', 'Resource window budget exhausted', RangeError);
+        if (borrowed || active >= maxReaders) fail('ERR_QAPLET_LIMIT', 'Resource window budget exhausted', RangeError);
         active++;
         inFlightBytes += length;
         try {
@@ -393,9 +401,61 @@
         return Object.freeze({...stats(), cachedBytes, cacheBudget: maxReaders * block, inFlightBytes,
           peakInFlightBytes, returnedBytes, closing: !!closing});
       }
-      return Object.freeze({info, size, stat: () => info, resourceUsage, stream, close, stats,
+      // Archive inspection and extraction are synchronous. Retain the same
+      // opened file, two verified windows and one active reservation for the
+      // entire walk. Never suspend a FileHandle with pending asynchronous I/O.
+      function archiveRead(position, length) {
+        if (!borrowed || length > block || position < 0 || length > size - position)
+          fail('ERR_OUT_OF_RANGE', 'Invalid archive read', RangeError);
+        inFlightBytes = length;
+        try {
+          peakInFlightBytes = Math.max(peakInFlightBytes, length);
+          const result = new Bytes(length);
+          for (let done = 0; done < length;) {
+            const pos = position + done;
+            const i = Math.floor(pos / block);
+            const start = i * block;
+            let bytes = cache.get(i);
+            if (!bytes) {
+              bytes = allocate(min(block, size - start));
+              for (let at = 0; at < bytes.length;) {
+                const n = readSync(file.fd, bytes, at, bytes.length - at, base + BigInt(start + at));
+                if (!n) fail('ERR_QAPLET_RESOURCE_INTEGRITY', 'Truncated resource');
+                transfer.calls++;
+                transfer.bytes += n;
+                at += n;
+              }
+              verifyBlock(bytes, start);
+              if (cache.size === maxReaders) cache.delete(cache.keys().next().value);
+              cache.set(i, bytes);
+            }
+            const offset = pos - start;
+            const take = min(length - done, bytes.length - offset);
+            result.set(bytes.subarray(offset, offset + take), done);
+            done += take;
+          }
+          returnedBytes += length;
+          return result.buffer;
+        } finally { inFlightBytes = 0; }
+      }
+      const reader = Object.freeze({info, size, stat: () => info, resourceUsage, stream, close, stats,
         read: (start, length, options) => read(start, length, options),
         readAt: (start, length, options) => read(start, length, options, 'readAt')});
+      register(sources, reader, consume => {
+        if (closing) fail('ERR_QAPLET_RESOURCE_CLOSED', 'Resource closed');
+        if (active) fail('ERR_QAPLET_LIMIT', 'Resource busy', RangeError);
+        borrowed = true;
+        active++;
+        try {
+          peak = Math.max(peak, active);
+          clearWindows(cache);
+          return consume(archiveRead, size, sha256);
+        } finally {
+          borrowed = false;
+          if (!--active) drained?.();
+        }
+      });
+      return reader;
     } catch (error) {
       try { await releaseFile(file); }
       catch (cleanup) {

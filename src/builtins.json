@@ -15,7 +15,7 @@
   "installer": [
     {
       "id": "qaplet:fs",
-      "parameters": ["fs", "lock", "unlock", "syncDirectory", "replace", "chmod", "symlink", "readlink", "mkdtemp", "Buffer", "process", "crypto"],
+      "parameters": ["fs", "lock", "unlock", "syncDirectory", "replace", "chmod", "symlink", "readlink", "mkdtemp", "Buffer", "process", "resources"],
       "namedExports": ["lockSync", "syncDirectorySync", "replaceSync", "chmodSync", "symlinkSync", "readlinkSync", "mkdtempSync", "copyFileSync", "cpSync", "openResource"]
     },
     {
@@ -25,8 +25,8 @@
     },
     {
       "id": "qaplet:archive",
-      "parameters": ["walk", "fs"],
-      "namedExports": ["inspectSync", "extractSync"]
+      "parameters": ["walk", "budget", "cleanup", "fs", "resources"],
+      "namedExports": ["inspectSync", "extractSync", "configureLimits"]
     }
   ],
   "network": [
