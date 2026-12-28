@@ -196,6 +196,11 @@
       if (!isDirectory(current) || current.dev !== owner.dev || current.ino !== owner.ino)
         reject('ERR_ARCHIVE_DESTINATION', null, 'Archive destination replaced');
     }
+    function destinationFailure(error) {
+      if (error.code === 'ERR_QAPLET_LIMIT')
+        reject('ERR_ARCHIVE_LIMIT', null, 'Archive destination resource limit');
+      throw error;
+    }
     function createDestination(windows) {
       const parent = windows ? /(^|[\\/])\.\.([\\/]|$)/ : /(^|\/)\.\.(\/|$)/;
       if (test(parent, dest))
@@ -203,21 +208,19 @@
       try {
         if (extended) checkParents(dest, windows);
         mkdirSync(dest, {__proto__:null, mode:0o700});
-      } catch (error) {
-        if (error.code === 'ERR_QAPLET_LIMIT')
-          reject('ERR_ARCHIVE_LIMIT', null, 'Archive destination resource limit');
-        throw error;
-      }
+      } catch (error) { destinationFailure(error); }
       // mkdir alone does not establish an identity for recursive cleanup.
       // Leave the path untouched if the first stat fails.
       const original = lstatSync(dest);
       if (!isDirectory(original))
         reject('ERR_ARCHIVE_DESTINATION', null, 'Archive destination replaced');
       owner = original;
-      const canonical = realpathSync(dest);
-      verifyOwner(canonical);
-      dest = canonical;
-      return canonical;
+      try {
+        const canonical = realpathSync(dest);
+        verifyOwner(canonical);
+        dest = canonical;
+        return canonical;
+      } catch (error) { destinationFailure(error); }
     }
     function consume(source, size, recorded) {
       if (recorded !== undefined && sha256 !== undefined && sha256 !== recorded)

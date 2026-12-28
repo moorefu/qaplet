@@ -4,6 +4,7 @@
 import factory from './factory.mjs';
 
 const reason = new Error('Original error');
+reason.code = 'ERR_QAPLET_LIMIT';
 const statFailure = new Error('Cannot recheck');
 const budget = large => ({
   maxInputBytes:128, maxDecodedBytes:256, maxFileBytes:64, maxEntries:large ? 32768 : 12000,
