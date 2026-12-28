@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 ((walk, budget, cleanup, fs, resources) => {
-  const {mkdirSync, rmSync, lstatSync, realpathSync} = fs;
+  const {mkdirSync, lstatSync, realpathSync} = fs;
   const {Error, RangeError, TypeError} = globalThis;
-  const {hasOwn} = Object;
+  const {hasOwn, defineProperty} = Object;
   const {isSafeInteger} = Number;
   const lower = Function.prototype.call.bind(String.prototype.toLowerCase);
   const MapClass = Map;
@@ -190,10 +190,10 @@
       if (dest !== null) verifyOwner(dest);
     }
     checkSignal();
-    let owner;
-    function verifyOwner(path) {
+    let owner, removeOwned;
+    function verifyOwner(path, expected = owner) {
       const current = lstatSync(path);
-      if (!isDirectory(current) || current.dev !== owner.dev || current.ino !== owner.ino)
+      if (!isDirectory(current) || current.dev !== expected.dev || current.ino !== expected.ino)
         reject('ERR_ARCHIVE_DESTINATION', null, 'Archive destination replaced');
     }
     function destinationFailure(error) {
@@ -214,10 +214,13 @@
       const original = lstatSync(dest);
       if (!isDirectory(original))
         reject('ERR_ARCHIVE_DESTINATION', null, 'Archive destination replaced');
-      owner = original;
       try {
         const canonical = realpathSync(dest);
-        verifyOwner(canonical);
+        verifyOwner(canonical, original);
+        // Bind the full native identity before any entry callback. A failed
+        // lookup or canonicalization never authorizes even partial cleanup.
+        removeOwned = cleanup(canonical, original.dev, original.ino);
+        owner = original;
         dest = canonical;
         return canonical;
       } catch (error) { destinationFailure(error); }
@@ -246,17 +249,28 @@
       }
       const report = {entries, bytes, files, directories, links:links.length, sha256:actual};
       if (extended) report.caseSensitive = sensitive;
-      if (extended && inspect) rmSync(dest, {__proto__:null, recursive:true});
+      if (extended && inspect) {
+        // A probe owns no children. Do not retry a failed empty-directory
+        // removal through the extraction rollback path.
+        owner = undefined;
+        removeOwned(0);
+      }
       return report;
     } catch (error) {
       if (owner) {
-        // Rechecking a missing or replaced directory must neither authorize
-        // recursive removal nor obscure the original extraction failure.
-        try { verifyOwner(dest); } catch { throw error; }
-        // Only this unpublished, identity-checked tree can use the
-        // matching rollback budget. Ordinary fs.rmSync keeps its limits.
-        if (limits.maxNodes > defaults.maxEntries) cleanup(dest, limits.maxNodes);
-        else rmSync(dest, {__proto__:null, recursive:true});
+        try {
+          verifyOwner(dest);
+          removeOwned(inspect ? 0 : limits.maxNodes);
+        } catch (cleanupError) {
+          try {
+            defineProperty(error, 'cleanupError', {__proto__:null, value:cleanupError, configurable:true});
+          } catch {
+            // Frozen objects and primitives can also be thrown by callbacks.
+            const failure = new Error('Archive operation and cleanup failed', {cause:error});
+            failure.cleanupError = cleanupError;
+            throw failure;
+          }
+        }
       }
       throw error;
     }

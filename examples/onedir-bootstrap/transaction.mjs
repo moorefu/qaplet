@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import process from 'node:process';
-import { lstatSync, rmSync } from 'node:fs';
+import { lstatSync, readdirSync, rmSync } from 'node:fs';
 import { mkdtempSync } from 'qaplet:fs';
 import { extractSync } from 'qaplet:archive';
 import { publish, withJournal } from './journal.mjs';
@@ -45,6 +45,18 @@ function verifyCommitted(profile, root, state) {
   }
 }
 
+function directory(path) {
+  const st = lstatSync(path);
+  if (!st.isDirectory()) throw new Error('Expected a fresh directory');
+  return { path, dev: st.dev, ino: st.ino };
+}
+
+function verifyDirectory(owner) {
+  const current = directory(owner.path);
+  if (owner.dev !== current.dev || owner.ino !== current.ino)
+    throw new Error('Staging directory replaced');
+}
+
 function activate(profile, state, request) {
   const { root, action, archive, interrupt, rejectHealth } = request;
   const [current, previous] = state.history;
@@ -65,10 +77,20 @@ function activate(profile, state, request) {
   publish(root, { ...state, pending: version });
   let fresh;
   const added = [];
+  function unpack(input, name, options) {
+    verifyDirectory(fresh);
+    const path = fresh.path + '/' + name;
+    const result = extractSync(input, path, options);
+    // On failure the extractor alone owns its partial output. Never adopt
+    // a path left by a failed extraction, including a failed first stat.
+    verifyDirectory(fresh);
+    added.push(directory(path));
+    return result;
+  }
   try {
     if (archive) {
-      fresh = mkdtempSync(root + '/v-');
-      const { entries, bytes, sha256 } = extractSync(archive, fresh + '/payload', {
+      fresh = directory(mkdtempSync(root + '/v-'));
+      const { entries, bytes, sha256 } = unpack(archive, 'payload', {
         sha256: release.sha256,
         allowSymlinks: release.allowSymlinks === true,
         onEntry: profile.onEntry
@@ -77,22 +99,49 @@ function activate(profile, state, request) {
       // primary payload. Nothing is made active until all pass health.
       for (const layer of request.layers ?? []) {
         component(layer.name);
-        const path = fresh + '/' + layer.name;
-        const result = extractSync(layer.reader, path, layer.options);
-        added.push(path);
-        layer.check(result);
+        layer.check(unpack(layer.reader, layer.name, layer.options));
       }
-      record = { version, slot: fresh.slice(root.length + 1), entries, bytes, sha256 };
+      record = { version, slot: fresh.path.slice(root.length + 1), entries, bytes, sha256 };
     }
     profile.health(profile.path(payload(root, record)), release);
     if (rejectHealth) throw new Error('Simulated health rejection');
+    if (fresh) {
+      verifyDirectory(fresh);
+      for (const owner of added) verifyDirectory(owner);
+    }
   } catch (error) {
-    // This invocation still owns the unpublished directory. Never clean
-    // up a reused version during a failed switch or rollback.
-    for (const path of added) rmSync(path, {recursive:true});
-    if (fresh) rmSync(fresh, { recursive: true });
-    verifyCommitted(profile, root, state);
-    publish(root, state);
+    const cleanupErrors = [];
+    function attempt(path, operation) {
+      try { operation(); }
+      catch (cause) { cleanupErrors.push({ path, cause }); }
+    }
+    // Only completed, identified layers are ours. The private staging
+    // parent may contain a failed layer or another unrecognized entry.
+    for (const owner of added) attempt(owner.path, () => {
+      verifyDirectory(fresh);
+      verifyDirectory(owner);
+      rmSync(owner.path, { recursive: true });
+    });
+    if (fresh) attempt(fresh.path, () => {
+      verifyDirectory(fresh);
+      if (readdirSync(fresh.path).length) throw new Error('Staging residue retained');
+      verifyDirectory(fresh);
+      rmSync(fresh.path, { recursive: true });
+    });
+    // A cleanup fault must not strand an otherwise healthy selection.
+    // Keep intent pending if health verification itself fails.
+    attempt(root, () => {
+      verifyCommitted(profile, root, state);
+      publish(root, state);
+    });
+    if (cleanupErrors.length) {
+      try { Object.defineProperty(error, 'cleanupErrors', { value: cleanupErrors }); }
+      catch {
+        const failure = new Error('Activation and cleanup failed', { cause: error });
+        failure.cleanupErrors = cleanupErrors;
+        throw failure;
+      }
+    }
     throw error;
   }
   if (interrupt) throw new Error('Simulated interruption before commit');

@@ -11,9 +11,18 @@ typedef struct remove_directory {
 enum remove_option { REMOVE_FORCE = 1, REMOVE_RECURSIVE = 2 };
 
 typedef struct {
+  uint64_t device, inode, items;
+} archive_owner;
+
+static int archive_matches(const archive_owner *owner, const struct stat *st) {
+  return S_ISDIR(st->st_mode) && (uint64_t)st->st_dev == owner->device &&
+      (uint64_t)st->st_ino == owner->inode;
+}
+
+typedef struct {
   remove_directory *failed_directory;
   size_t original_length;
-  uint64_t archive_items;
+  const archive_owner *archive;
   qaplet_code code;
   int error, nonrecursive_directory;
 #ifdef QAPLET_M4_TLS
@@ -103,9 +112,15 @@ static void remove_tree(qaplet_runtime *runtime, qaplet_work_context *work, cons
   int error = 0;
   file_error_origin close_origin = FILE_ERROR_NATIVE;
   qaplet_code code = remove_open_directory(runtime, NULL, path, &current, &error);
+  if (current && result->archive) {
+    struct stat st;
+    if (fstat(dirfd(current->handle), &st)) error = errno;
+    else if (!archive_matches(result->archive, &st)) error = EIO;
+  }
   while (current && !code && !error && remove_running(runtime, work, result)) {
     errno = 0;
-    struct dirent *child = readdir(current->handle);
+    int empty_only = result->archive && result->archive->items == 1;
+    struct dirent *child = empty_only ? NULL : readdir(current->handle);
     if (!child) {
       error = errno;
       error_name = NULL;
@@ -118,7 +133,10 @@ static void remove_tree(qaplet_runtime *runtime, qaplet_work_context *work, cons
       remove_directory *parent = current->parent;
       if (remove_running(runtime, work, result)) {
         int base = parent ? dirfd(parent->handle) : AT_FDCWD;
-        if (unlinkat(base, current->path + current->basename, AT_REMOVEDIR) && errno != ENOENT) error = errno;
+        struct stat st;
+        if (!parent && result->archive &&
+            (lstat(path, &st) || !archive_matches(result->archive, &st))) error = EIO;
+        else if (unlinkat(base, current->path + current->basename, AT_REMOVEDIR) && errno != ENOENT) error = errno;
       }
       if (error) break;
       file_data_free(runtime, current, current->bytes);
@@ -126,7 +144,7 @@ static void remove_tree(qaplet_runtime *runtime, qaplet_work_context *work, cons
       continue;
     }
     if (!strcmp(child->d_name, ".") || !strcmp(child->d_name, "..")) continue;
-    if (visited >= (result->archive_items ? result->archive_items : runtime->node_resource_limits.recursive_items) ||
+    if (visited >= (result->archive ? result->archive->items : runtime->node_resource_limits.recursive_items) ||
         current->length + strlen(child->d_name) + 1 > runtime->node.limits.path_bytes) {
       code = QAPLET_RESOURCE_LIMIT;
       break;
@@ -184,7 +202,8 @@ static void read_file_remove(qaplet_runtime *runtime, qaplet_work_context *work,
     if (IsWindows() && original_directory)
       result->code = windows_lstat_link(runtime, path, &status, &result->error, &result->origin);
     if (!result->error && !result->code && remove_running(runtime, work, result)) {
-      if (S_ISDIR(status.st_mode)) {
+      if (result->archive && !archive_matches(result->archive, &status)) result->error = EIO;
+      else if (S_ISDIR(status.st_mode)) {
         if (!(options & REMOVE_RECURSIVE)) result->nonrecursive_directory = 1;
         else if (IsWindows()) windows_remove_tree(runtime, work, path, result);
         else remove_tree(runtime, work, path, result);
@@ -222,12 +241,12 @@ static JSValue file_remove_value(JSContext *context, const file_remove_result *o
 }
 
 static JSValue file_rm(JSContext *context, qaplet_runtime *runtime, JSValueConst physical, JSValueConst display,
-                       int force, int recursive, uint64_t archive_items) {
+                       int force, int recursive, const archive_owner *archive) {
   if (!active(runtime)) return JS_EXCEPTION;
   file_paths paths;
   if (copy_file_paths(context, runtime, physical, JS_UNDEFINED, &paths)) return JS_EXCEPTION;
   unsigned options = (force ? REMOVE_FORCE : 0) | (recursive ? REMOVE_RECURSIVE : 0);
-  file_remove_result output = {.archive_items = archive_items};
+  file_remove_result output = {.archive = archive};
   if (active(runtime)) read_file_remove(runtime, NULL, paths.path, options, &output);
   JSValue result = active(runtime) ? file_remove_value(context, &output, display) : JS_EXCEPTION;
   release_file_remove(runtime, &output);
@@ -237,14 +256,46 @@ static JSValue file_rm(JSContext *context, qaplet_runtime *runtime, JSValueConst
 
 #ifdef QAPLET_INSTALLER
 #include "installer.h"
-/* Private rollback of an unpublished extraction root. Do not raise the
- * filesystem quota for application requests or other temporary trees. */
-JSValue install_archive_cleanup(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
+/* Keep the full native identity private across callbacks. Public Stats
+ * numbers can lose precision for large file indices, notably on NTFS. */
+static JSValue rollback_archive(JSContext *c, JSValueConst self, int argc, JSValueConst *argv,
+                                int magic, JSValue *data) {
+  int64_t device, inode;
   uint64_t items;
-  if (argc != 2 || !JS_IsString(argv[0]) || !JS_IsNumber(argv[1]) ||
-      JS_ToIndex(c, &items, argv[1]) || items > INSTALL_ARCHIVE_HARD_ENTRIES)
+  if (argc != 1 || !JS_IsNumber(argv[0]) || JS_ToIndex(c, &items, argv[0]) ||
+      items > INSTALL_ARCHIVE_HARD_ENTRIES)
     return JS_ThrowTypeError(c, "Invalid archive cleanup budget");
-  return file_rm(c, JS_GetContextOpaque(c), argv[0], argv[0], 0, 1, items + 1);
+  if (JS_ToBigInt64(c, &device, data[1]) || JS_ToBigInt64(c, &inode, data[2])) return JS_EXCEPTION;
+  const archive_owner owner = {(uint64_t)device, (uint64_t)inode, items + 1};
+  return file_rm(c, JS_GetContextOpaque(c), data[0], data[0], 0, 1, &owner);
+}
+
+JSValue install_archive_cleanup(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
+  qaplet_runtime *runtime = JS_GetContextOpaque(c);
+  double device, inode;
+  if (argc != 3 || !JS_IsString(argv[0]) || !JS_IsNumber(argv[1]) || !JS_IsNumber(argv[2]) ||
+      JS_ToFloat64(c, &device, argv[1]) || JS_ToFloat64(c, &inode, argv[2]))
+    return JS_ThrowTypeError(c, "Invalid archive cleanup identity");
+  if (!active(runtime)) return JS_EXCEPTION;
+  file_paths paths;
+  if (copy_file_paths(c, runtime, argv[0], JS_UNDEFINED, &paths)) return JS_EXCEPTION;
+  struct stat st;
+  int error = 0;
+  file_error_origin origin = FILE_ERROR_NATIVE;
+  qaplet_code code = read_file_stat(runtime, FILE_LSTAT, paths.path, &st, &error, &origin);
+  release_file_paths(runtime, paths);
+  if (!active(runtime)) return JS_EXCEPTION;
+  if (code) return qaplet_node_limit_error(c);
+  if (error) return os_error(c, error, "lstat", argv[0], origin);
+  if (!S_ISDIR(st.st_mode) || st.st_dev != device || st.st_ino != inode)
+    return os_error(c, EIO, "lstat", argv[0], FILE_ERROR_NATIVE);
+  JSValue data[] = {argv[0], JS_NewBigUint64(c, st.st_dev), JS_UNDEFINED};
+  if (JS_IsException(data[1])) return JS_EXCEPTION;
+  data[2] = JS_NewBigUint64(c, st.st_ino);
+  JSValue fn = JS_IsException(data[2]) ? JS_EXCEPTION : JS_NewCFunctionData(c, rollback_archive, 1, 0, 3, data);
+  JS_FreeValue(c, data[2]);
+  JS_FreeValue(c, data[1]);
+  return fn;
 }
 #endif
 

@@ -667,13 +667,13 @@ static const builtin_factory install_codec_factory = {
   "qaplet:compression", "<qaplet:compression>", install_codec_source, sizeof install_codec_source - 1,
   install_codec_args, 5, install_codec_exports, 2
 };
-/* src/install_archive.js | 12726 bytes | 2f415e05aa673f20e10dac360033ec8233e04a6ae121e14c121398c01273d8ce */
+/* src/install_archive.js | 13201 bytes | 2cd89ff1237e994abd5e62e7d007686d61caeeb269d35c293555bf75c498a4b9 */
 static const char install_archive_source[] =
   "// SPDX-License-Identifier: MIT\012"
   "((walk, budget, cleanup, fs, resources) => {\012"
-  "  const {mkdirSync, rmSync, lstatSync, realpathSync} = fs;\012"
+  "  const {mkdirSync, lstatSync, realpathSync} = fs;\012"
   "  const {Error, RangeError, TypeError} = globalThis;\012"
-  "  const {hasOwn} = Object;\012"
+  "  const {hasOwn, defineProperty} = Object;\012"
   "  const {isSafeInteger} = Number;\012"
   "  const lower = Function.prototype.call.bind(String.prototype.toLowerCase);\012"
   "  const MapClass = Map;\012"
@@ -861,10 +861,10 @@ static const char install_archive_source[] =
   "      if (dest !== null) verifyOwner(dest);\012"
   "    }\012"
   "    checkSignal();\012"
-  "    let owner;\012"
-  "    function verifyOwner(path) {\012"
+  "    let owner, removeOwned;\012"
+  "    function verifyOwner(path, expected = owner) {\012"
   "      const current = lstatSync(path);\012"
-  "      if (!isDirectory(current) || current.dev !== owner.dev || current.ino !== owner.ino)\012"
+  "      if (!isDirectory(current) || current.dev !== expected.dev || current.ino !== expected.ino)\012"
   "        reject('ERR_ARCHIVE_DESTINATION', null, 'Archive destination replaced');\012"
   "    }\012"
   "    function destinationFailure(error) {\012"
@@ -885,10 +885,13 @@ static const char install_archive_source[] =
   "      const original = lstatSync(dest);\012"
   "      if (!isDirectory(original))\012"
   "        reject('ERR_ARCHIVE_DESTINATION', null, 'Archive destination replaced');\012"
-  "      owner = original;\012"
   "      try {\012"
   "        const canonical = realpathSync(dest);\012"
-  "        verifyOwner(canonical);\012"
+  "        verifyOwner(canonical, original);\012"
+  "        // Bind the full native identity before any entry callback. A failed\012"
+  "        // lookup or canonicalization never authorizes even partial cleanup.\012"
+  "        removeOwned = cleanup(canonical, original.dev, original.ino);\012"
+  "        owner = original;\012"
   "        dest = canonical;\012"
   "        return canonical;\012"
   "      } catch (error) { destinationFailure(error); }\012"
@@ -917,17 +920,28 @@ static const char install_archive_source[] =
   "      }\012"
   "      const report = {entries, bytes, files, directories, links:links.length, sha256:actual};\012"
   "      if (extended) report.caseSensitive = sensitive;\012"
-  "      if (extended && inspect) rmSync(dest, {__proto__:null, recursive:true});\012"
+  "      if (extended && inspect) {\012"
+  "        // A probe owns no children. Do not retry a failed empty-directory\012"
+  "        // removal through the extraction rollback path.\012"
+  "        owner = undefined;\012"
+  "        removeOwned(0);\012"
+  "      }\012"
   "      return report;\012"
   "    } catch (error) {\012"
   "      if (owner) {\012"
-  "        // Rechecking a missing or replaced directory must neither authorize\012"
-  "        // recursive removal nor obscure the original extraction failure.\012"
-  "        try { verifyOwner(dest); } catch { throw error; }\012"
-  "        // Only this unpublished, identity-checked tree can use the\012"
-  "        // matching rollback budget. Ordinary fs.rmSync keeps its limits.\012"
-  "        if (limits.maxNodes > defaults.maxEntries) cleanup(dest, limits.maxNodes);\012"
-  "        else rmSync(dest, {__proto__:null, recursive:true});\012"
+  "        try {\012"
+  "          verifyOwner(dest);\012"
+  "          removeOwned(inspect \077 0 : limits.maxNodes);\012"
+  "        } catch (cleanupError) {\012"
+  "          try {\012"
+  "            defineProperty(error, 'cleanupError', {__proto__:null, value:cleanupError, configurable:true});\012"
+  "          } catch {\012"
+  "            // Frozen objects and primitives can also be thrown by callbacks.\012"
+  "            const failure = new Error('Archive operation and cleanup failed', {cause:error});\012"
+  "            failure.cleanupError = cleanupError;\012"
+  "            throw failure;\012"
+  "          }\012"
+  "        }\012"
   "      }\012"
   "      throw error;\012"
   "    }\012"
@@ -948,7 +962,7 @@ extern JSValue install_archive_cleanup(JSContext *, JSValueConst, int, JSValueCo
 static const builtin_argument install_archive_args[] = {
   {"walk", install_archive_walk, 11},
   {"budget", install_archive_budget, 1},
-  {"cleanup", install_archive_cleanup, 2},
+  {"cleanup", install_archive_cleanup, 3},
   {"fs", NULL, -1},
   {"resources", NULL, -1},
 };

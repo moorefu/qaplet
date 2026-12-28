@@ -6,7 +6,7 @@
 
 - QJB v1 的 [Reader](../../src/qjb_index.c) 和 [挂载](../../src/qjb_mount.h) 已支持成员内区间读取，接入 [模块提供者](../../src/qjb_app.c) 与 node:fs。启动验证仍检查整个包，偏移和大小按 ZIP32 表示，应用上限 16 MiB。扩大这个上限会改变既有内存及启动合同。保留 QJB、VFS、旧应用及 Embed SDK ABI 1 原样。
 - 默认交付一个 APE。保留现有 App Host、原 QJB 字节和 ZipOS 目录项，在外层 ZIP 增加 64 KiB 对齐的 STORE 成员。离线构建端记录真实物理位置。通过 process.execPath 打开宿主文件，避开 /zip 虚拟路径。独立更新及超大数据可以另选同一应用与 assets.qap，使用 ZIP64。新数据需要新的可信索引。两种模式互不回退。
-- 不新增内置模块、Buffer 类型、命令或原生操作。扩展现有 [qaplet:fs](../../src/install_fs.js)，由 JS Builtin 根据 QJB 内可信索引选择资源，组合元数据、定址读取、流式消费和显式关闭。索引仅从受信打包输入生成，不执行任意外包中的代码，不依赖 ZIP 目录提供目标路径。信任根是调用方验证过的完整应用。更新索引时重新打包。QJB CRC 和 ZIP CRC 都不提供发布者认证。
+- 沿用已有内置模块、Buffer 类型和 CLI 命令。扩展现有 [qaplet:fs](../../src/install_fs.js)，由 JS Builtin 根据 QJB 内可信索引选择资源，组合元数据、定址读取、流式消费和显式关闭。索引仅从受信打包输入生成，不执行任意外包中的代码，不依赖 ZIP 目录提供目标路径。信任根是调用方验证过的完整应用。更新索引时重新打包。QJB CRC 和 ZIP CRC 都不提供发布者认证。
 - [node:fs](../../src/node_files.js) 的 FileHandle 已支持对同一打开句柄执行 stat、带 BigInt 位置的 read 和幂等 close。偏移为有符号 64 位，统计大小超出 JS 安全整数即拒绝。逻辑 fd、短读、已提交工作、关闭和 Runtime 清理沿用 [原生文件所有者](../../src/node_files.c) 的限制。Windows 使用已有 [映射视图](../../src/node_files_windows.inc) 的只读 FILEMAP 标志。64 KiB 向下对齐，按页计费，复制后撤映，关闭文件时关闭 section。POSIX 直接采用 pread。之前原型的 mmap 要求输入不可截断，未取得跨平台证明前不引入暴露 SIGBUS 风险的通用原语。
 - 按窗口验证 SHA-256 后才能交付独立的 Buffer。单次小区间只验证涉及的窗口，完整验收必须顺序核验全部窗口。流按消费者速度读取，取消、异常和提前结束都不保留未完成的映射借用。每个读取器限制单次结果、并发请求和缓存数量，Buffer 或调用方保留的结果仍受 Runtime 原有内存限制。没有裸指针、可变的共享缓存或 JS 零拷贝保证。关闭先拒绝新工作，再等待在途文件操作。不能把进程映射地址空间等同于常驻内存。
 - [Installer](../../src/install_fs.js) 的普通文件复制有独立上限。[Onedir](../../examples/onedir-bootstrap/transaction.mjs) 保留受约束解包、平台摘要白名单、健康检查和事务发布。安装示例将目标平台的资源句柄直接借给归档读取器。只有同一 Runtime 的两个预加载工厂持有注册表。原生解析器通过私有同步回调按需取块，策略和缓存仍在 JS 层。清理只针对已核对的新目录，预算与撤销边界见[Installer 说明](../development/installer.md)。解包、任意主机文件访问和大资源读取不合并为一个新特权接口。
@@ -44,4 +44,4 @@ Installer 构建工具在独立的 tools/resource-cli.qjb 中携带受信脚本�
 
 `qaplet compile app --store legend.csv --external readings.csv -o mixed.com` 同时产生 Embedded 的图例和 External 的 ZIP64 数据。两者合计至多 8 GiB，单文件仍严格小于 2 GiB。复用 QJB v1 中的普通模块，默认导出是内嵌资源索引，附属的 `sidecar` 是独立外包索引。调用方分别调用 `openResource(index, 'data')` 与 `openResource(index.sidecar, 'data')`。CLI 对两份布局一起 inspect 或 verify。缺失、错配和篡改不会切换容器。应用按需打开时，只检查当前打开的资源和实际访问的窗口。需要完整验收时先执行配对 verify。
 
-每次创建资源读取器取得独立文件所有权。任意一端打开失败，应用都负责在 finally 中关闭先前取得的读取器。测试通过 Embed Host 事件分别驱动两个 Runtime，保持另一个读取器活动，验证取消、异常和引擎内存耗尽后的跨实例隔离。仅测试构建使用 QuickJS 强制 GC。资源代码沿用现有私有工厂，不增加原生操作或 ABI。回退时将混合程序和 assets.qap 一起撤回，原有单一布局不依赖 sidecar 属性。
+每次创建资源读取器取得独立文件所有权。任意一端打开失败，应用都负责在 finally 中关闭先前取得的读取器。测试通过 Embed Host 事件分别驱动两个 Runtime，保持另一个读取器活动，验证取消、异常和引擎内存耗尽后的跨实例隔离。仅测试构建使用 QuickJS 强制 GC。资源读取沿用现有私有工厂。Installer 归档工厂扩展私有原生 walk 以直接读取资源，新增 budget 和 cleanup 操作以约束额度、绑定并复核暂存目录身份。没有新增公开原生接口或 SDK ABI。回退时将混合程序和 assets.qap 一起撤回，原有单一布局不依赖 sidecar 属性。

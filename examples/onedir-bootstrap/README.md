@@ -94,8 +94,12 @@ file on the same filesystem. Linux also syncs the containing directory.
 Windows lacks directory sync. Recovery covers process interruption. It
 does not guarantee payload durability across power loss.
 
-Only fresh directories created by the running invocation are removed on
-ordinary rejection. Recovery never recursively deletes a persisted path.
+On ordinary rejection, rollback checks the fresh slot and each completed
+layer by device and inode. It removes the slot only after verifying it is
+empty. Unknown or replaced entries stay isolated in the unpublished slot.
+Cleanup failures are reported individually in `cleanupErrors` on the original
+error (or a wrapper with the original value as `cause`). Recovery never
+recursively deletes a persisted path.
 Interrupted operations, replacement of an already installed release or I/O
 errors can leave unreferenced directories consuming disk space. There is no
 automatic pruning. Never edit the lock, journal or managed release trees

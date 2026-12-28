@@ -116,6 +116,14 @@ static void windows_remove_tree(qaplet_runtime *runtime, qaplet_work_context *wo
   char16_t wide[256];
   char text[768];
   int child_failure = 0;
+  if (current && result->archive) {
+    struct NtByHandleFileInformation st;
+    if (!GetFileInformationByHandle(current->windows_handle, &st)) error = windows_error(&origin);
+    else if ((st.dwFileAttributes & (kNtFileAttributeDirectory | kNtFileAttributeReparsePoint)) !=
+                 kNtFileAttributeDirectory || st.dwVolumeSerialNumber != result->archive->device ||
+             ((uint64_t)st.nFileIndexHigh << 32 | st.nFileIndexLow) != result->archive->inode)
+      error = EIO;
+  }
   while (current && !code && !error && remove_running(runtime, work, result)) {
     unsigned attributes = current->windows_attributes;
     int directory = !!(attributes & kNtFileAttributeDirectory);
@@ -124,7 +132,7 @@ static void windows_remove_tree(qaplet_runtime *runtime, qaplet_work_context *wo
       code = QAPLET_RESOURCE_LIMIT;
       break;
     }
-    if (read_children) {
+    if (read_children && (!result->archive || result->archive->items > 1)) {
       struct NtIoStatusBlock io;
       syscall = "scandir";
       NtStatus native = NtQueryDirectoryFile(current->windows_handle, NULL, NULL, NULL, &io,
@@ -136,7 +144,7 @@ static void windows_remove_tree(qaplet_runtime *runtime, qaplet_work_context *wo
           break;
         }
         if (!strcmp(text, ".") || !strcmp(text, "..")) continue;
-        if (visited >= (result->archive_items ? result->archive_items : runtime->node_resource_limits.recursive_items)) { code = QAPLET_RESOURCE_LIMIT; break; }
+        if (visited >= (result->archive ? result->archive->items : runtime->node_resource_limits.recursive_items)) { code = QAPLET_RESOURCE_LIMIT; break; }
         ++visited;
         struct NtUnicodeString name = {.Length = entry->FileNameLength,
           .MaxLength = entry->FileNameLength + sizeof(char16_t), .Data = wide};

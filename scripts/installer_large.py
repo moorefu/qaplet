@@ -80,7 +80,19 @@ def run(binary, factory, large):
         (root / 'factory.mjs').write_text('export default ' + source.read_text(encoding='utf-8'),
                                           encoding='utf-8')
         shutil.copyfile(FIXTURES / 'archive-owner.mjs', root / 'owner.mjs')
+        (root / 'probe.json').write_text(json.dumps(large), encoding='ascii')
         invoke('run', '--compat=node', 'owner.mjs')
+        # Inject faults only at the transaction's imports. Use the actual
+        # journal, extractor and test archives for both installed versions.
+        example = FIXTURES.parents[2] / 'examples/onedir-bootstrap'
+        shutil.copyfile(example / 'journal.mjs', root / 'journal.mjs')
+        for name in ('transaction-owner.mjs', 'transaction-faults.mjs'):
+            shutil.copyfile(FIXTURES / name, root / name)
+        transaction = (example / 'transaction.mjs').read_text(encoding='utf-8')
+        for service in ('node:fs', 'qaplet:archive'):
+            transaction = transaction.replace(f"from '{service}'", "from './transaction-faults.mjs'")
+        (root / 'transaction.mjs').write_text(transaction, encoding='utf-8')
+        invoke('run', '--compat=node', 'transaction-owner.mjs')
         shutil.copyfile(FIXTURES / 'archive-budget.mjs', root / 'budget.mjs')
 
         def budget(*args):
