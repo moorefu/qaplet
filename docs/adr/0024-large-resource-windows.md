@@ -9,7 +9,7 @@
 - 不新增内置模块、Buffer 类型、命令或原生操作。扩展现有 [qaplet:fs](../../src/install_fs.js)，由 JS Builtin 根据 QJB 内可信索引选择资源，组合元数据、定址读取、流式消费和显式关闭。索引仅从受信打包输入生成，不执行任意外包中的代码，不依赖 ZIP 目录提供目标路径。信任根是调用方验证过的完整应用。更新索引时重新打包。QJB CRC 和 ZIP CRC 都不提供发布者认证。
 - [node:fs](../../src/node_files.js) 的 FileHandle 已支持对同一打开句柄执行 stat、带 BigInt 位置的 read 和幂等 close。偏移为有符号 64 位，统计大小超出 JS 安全整数即拒绝。逻辑 fd、短读、已提交工作、关闭和 Runtime 清理沿用 [原生文件所有者](../../src/node_files.c) 的限制。Windows 使用已有 [映射视图](../../src/node_files_windows.inc) 的只读 FILEMAP 标志。64 KiB 向下对齐，按页计费，复制后撤映，关闭文件时关闭 section。POSIX 直接采用 pread。之前原型的 mmap 要求输入不可截断，未取得跨平台证明前不引入暴露 SIGBUS 风险的通用原语。
 - 按窗口验证 SHA-256 后才能交付独立的 Buffer。单次小区间只验证涉及的窗口，完整验收必须顺序核验全部窗口。流按消费者速度读取，取消、异常和提前结束都不保留未完成的映射借用。每个读取器限制单次结果、并发请求和缓存数量，Buffer 或调用方保留的结果仍受 Runtime 原有内存限制。没有裸指针、可变的共享缓存或 JS 零拷贝保证。关闭先拒绝新工作，再等待在途文件操作。不能把进程映射地址空间等同于常驻内存。
-- [Installer](../../src/install_fs.js) 的普通文件复制有独立上限。[Onedir](../../examples/onedir-bootstrap/transaction.mjs) 保留受约束解包、平台摘要白名单、健康检查和事务发布。安装示例只将目标平台的已验证区间写入私有暂存文件。解包、任意主机文件访问和大资源读取不合并为一个新特权接口。
+- [Installer](../../src/install_fs.js) 的普通文件复制有独立上限。[Onedir](../../examples/onedir-bootstrap/transaction.mjs) 保留受约束解包、平台摘要白名单、健康检查和事务发布。安装示例将目标平台的资源句柄直接借给归档读取器。只有同一 Runtime 的两个预加载工厂持有注册表。原生解析器通过私有同步回调按需取块，策略和缓存仍在 JS 层。清理只针对已核对的新目录，预算与撤销边界见[Installer 说明](../development/installer.md)。解包、任意主机文件访问和大资源读取不合并为一个新特权接口。
 
 ## 接口与身份
 

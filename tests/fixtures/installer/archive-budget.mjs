@@ -55,9 +55,9 @@ if (mode === 'forbidden') {
     refuse(() => inspectSync(file));
   refuse(() => configureLimits(limits));
 } else if (mode === 'operation') {
-  const small = configureLimits({maxEntries:2, maxFileBytes:70000});
+  const small = configureLimits({maxEntries:3, maxFileBytes:70000});
   check(small.maxDecodedBytes === 256 * MiB, 'missing strict defaults');
-  for (const bounds of [{maxEntries:1}, {maxEntries:3}, {maxFileBytes:70001},
+  for (const bounds of [{maxEntries:1}, {maxEntries:4}, {maxFileBytes:70001},
                         {maxInputBytes:statSync('ok.tar.xz').size - 1},
                         {maxDecodedBytes:70002}, {maxDepth:1}, {maxXzMemoryBytes:1}])
     refuse(() => extractSync('ok.tar.xz','partial',{...options, ...bounds}));

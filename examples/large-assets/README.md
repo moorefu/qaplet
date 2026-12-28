@@ -86,12 +86,12 @@ your terminal. Select Close to end the session. Browser launch uses the
 
 Supply the original, unmodified `salt-3006.23-onedir-linux-x86_64.tar.xz`
 and `salt-3006.23-onedir-windows-amd64.zip`. Both are included in a local test
-application. Only the running platform's archive is staged and installed.
+application. Only the running platform's archive is read and installed.
 The [Onedir transaction and Salt profile](../onedir-bootstrap/README.md)
 still enforce the release digest, bounded extraction, path checks and health.
 This example does not download or execute Salt, change services or configure
-the system. Reserve space for a temporary platform archive and the unpacked
-tree. Check the upstream redistribution terms before sharing any package.
+the system. Reserve space for the unpacked tree. The Installer reads directly from the
+verified resource handle. Check the upstream redistribution terms before sharing any package.
 
 ```sh
 ./setup.com install box
@@ -157,3 +157,34 @@ during and after use. First and repeat launches include loader and shutdown.
 There is no assertion of a physically cold disk. Throughput includes SHA-256
 verification and bounded copies. Provide only real, fully written data for
 performance measurements.
+
+## Install, upgrade and roll back offline
+
+Use the Ubuntu-built Installer from [the developer guide](../../docs/development/installer.md).
+The producer accepts a local cache with the original Salt 3006.23 and 3008.6
+archives under `salt-VERSION/`. Linux also needs the matching public
+CPython 3.8.20 install_only archive from the 20240909 release. The app pins
+its digest and checks the actual destination's case sensitivity and relative
+links. Windows uses the Python included with Salt. The two overlay TARs
+contain only a release marker.
+
+```sh
+python3 -B scripts/offline_setup.py out/installer/qaplet-one.com out/offline \
+  --platform linux-x64 --salt .cache/sources \
+  --python .cache/sources/cpython-3.8.20+20240909-x86_64-unknown-linux-gnu-install_only.tar.gz
+cd out/offline
+bash ./setup.com install box
+printf 'theme=night\n' > box/config/local.txt
+bash ./setup.com upgrade box
+bash ./setup.com health box
+bash ./setup.com rollback box
+bash ./setup.com health box
+cat box/config/local.txt
+```
+
+For Windows use `--platform win32-x64`, omit `--python`, then run
+`.\setup.com` in a private directory beside its matching `assets.qap`.
+Verify both before use. The journal selects all components in a version
+slot together. The active version returns to 3006.23 and the local setting
+remains `theme=night`. Health checks inspect files. They never start Salt.
+Use a new destination and retain both version trees for rollback.
