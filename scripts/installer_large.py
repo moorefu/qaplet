@@ -93,6 +93,9 @@ def run(binary, factory, large):
             transaction = transaction.replace(f"from '{service}'", "from './transaction-faults.mjs'")
         (root / 'transaction.mjs').write_text(transaction, encoding='utf-8')
         invoke('run', '--compat=node', 'transaction-owner.mjs')
+        shutil.copyfile(example.parent / 'large-assets/readers.mjs', root / 'readers.mjs')
+        shutil.copyfile(FIXTURES / 'reader-close.mjs', root / 'reader-close.mjs')
+        invoke('run', '--compat=node', 'reader-close.mjs')
         shutil.copyfile(FIXTURES / 'archive-budget.mjs', root / 'budget.mjs')
 
         def budget(*args):

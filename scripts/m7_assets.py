@@ -149,6 +149,7 @@ def build(cli, output, kind, inputs, external=False, entry=None):
     else:
         shutil.copyfile(APP / 'output.mjs', src / 'output.mjs')
     if kind == 'setup':
+        shutil.copyfile(APP / 'readers.mjs', src / 'readers.mjs')
         for name in ['transaction.mjs', 'journal.mjs', 'salt.mjs']:
             shutil.copyfile(APP.parent / 'onedir-bootstrap' / name, src / name)
     shutil.copyfile(entry or APP / (kind + '.mjs'), src / 'main.mjs')

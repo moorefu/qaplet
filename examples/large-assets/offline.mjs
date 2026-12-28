@@ -6,6 +6,7 @@ import process from 'node:process';
 import {configureLimits} from 'qaplet:archive';
 import {openResource, readlinkSync} from 'qaplet:fs';
 import {run} from './transaction.mjs';
+import {withReaders, diagnostic} from './readers.mjs';
 import {salt} from './salt.mjs';
 import index from './index.mjs';
 
@@ -65,8 +66,7 @@ async function setup(args) {
     return reader;
   }
   const layers = [];
-  let report;
-  try {
+  const report = await withReaders(opened, async () => {
     const archive = await open('salt-' + release.version);
     const reader = await open('overlay-' + release.version);
     layers.push({
@@ -84,16 +84,14 @@ async function setup(args) {
         }
       });
     }
-    report = run(profile, {root, action, archive, version:release.version, layers});
-  } finally {
-    await Promise.all(opened.map(reader => reader.close()));
-  }
+    return run(profile, {root, action, archive, version:release.version, layers});
+  });
   report.resources = opened.map(reader => ({name:reader.info.name, ...reader.resourceUsage()}));
   return report;
 }
 
 try { console.log(JSON.stringify(await setup(process.argv.slice(2)))); }
 catch (error) {
-  console.error(JSON.stringify({reason:error.message, code:error.code, entry:error.entry}));
+  console.error(JSON.stringify(diagnostic(error)));
   process.exitCode = 1;
 }

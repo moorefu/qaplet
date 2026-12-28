@@ -3,6 +3,7 @@ import process from 'node:process';
 import {openResource} from 'qaplet:fs';
 import {salt} from './salt.mjs';
 import {run} from './transaction.mjs';
+import {withReaders, diagnostic} from './readers.mjs';
 import index from './index.mjs';
 
 async function bootstrap(args) {
@@ -16,14 +17,17 @@ async function bootstrap(args) {
   const release = salt.releases.find(item => item.version === '3006.23');
   const key = process.platform + '-' + process.arch;
   const source = await openResource(index, key, {positional});
-  try {
+  return withReaders([source], () => {
     if (!release?.sha256 || source.info.sha256 !== release.sha256)
       throw new Error('Unrecognized Salt archive');
     return run(salt, {action, root, archive: source, version: release.version});
-  } finally {
-    await source.close();
-  }
+  });
 }
 
 try { console.log(JSON.stringify(await bootstrap(process.argv.slice(2)))); }
-catch (error) { console.error(error.message); process.exitCode = 1; }
+catch (error) {
+  const {reason, closeErrors} = diagnostic(error);
+  console.error(reason);
+  for (const message of closeErrors ?? []) console.error('Reader close failed', message);
+  process.exitCode = 1;
+}

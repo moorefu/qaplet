@@ -101,9 +101,10 @@ verified resource handle. Check the upstream redistribution terms before sharing
 
 Use a new simple directory name for installation. Repeated installation is
 rejected. After an interruption use `./setup.com recover box` for the Onedir
-journal. Check for orphaned `archive-*` directories separately. Normal errors
-and success both retire the temporary archive. The example targets Linux and
-Windows x64.
+journal. The installer reads the verified resource directly and closes every
+opened reader on success or failure. A failed close is reported separately
+from the original failure. Check the journal and inspect any unpublished
+`v-*` directories before manual cleanup. The example targets Linux and Windows x64.
 
 ## Optional sidecar
 
