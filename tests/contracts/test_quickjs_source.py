@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from git_fixture import fixture_clone, isolated_git_module as setUpModule
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,7 +47,7 @@ class QuickJSSourceContract(unittest.TestCase):
 
     def seed(self):
         self.upstream.mkdir()
-        self.git("init", "-b", "master")
+        fixture_clone(self.upstream)
         self.git("config", "user.email", "source-test@example.invalid")
         self.git("config", "user.name", "Source contract")
         self.git("config", "core.autocrlf", "false")

@@ -15,6 +15,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
+from git_fixture import fixture_clone, isolated_git_module as setUpModule
 from unittest.mock import patch
 import zipfile
 
@@ -38,7 +39,7 @@ class EncodingPreflight(unittest.TestCase):
     def test_preflight_rejects_embedded_commonjs_lexer_without_source_lock(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp)
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            fixture_clone(repo)
             header = repo / "src/cjs_lexer_js.h"
             header.parent.mkdir()
             shutil.copyfile(ROOT / "src/cjs_lexer_js.h", header)
@@ -49,7 +50,7 @@ class EncodingPreflight(unittest.TestCase):
     def test_preflight_rejects_implicit_fixture_encoding_and_accepts_binary_and_explicit(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            fixture_clone(root)
             source = root / "tests/contracts/test_fixture.py"
             source.parent.mkdir(parents=True)
             for code, passed in [
@@ -318,7 +319,7 @@ class NativeArchiveStaging(unittest.TestCase):
     def test_native_staging_rejects_windows_output_and_report_path_aliases(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp).resolve()
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            fixture_clone(repo)
             manifest, lane = self.make_selection(repo)
             for suffix, label in ((".", "dot"), (" ", "space")):
                 for kind in ("report", "reservation", "report-parent", "report-leaf"):
@@ -355,7 +356,7 @@ class NativeArchiveStaging(unittest.TestCase):
     def test_concurrent_native_staging_preserves_the_successful_report(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp).resolve()
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            fixture_clone(repo)
             manifest, lane = self.make_selection(repo)
             destination = repo / "out/replay"
             report = destination.with_suffix(".json")
@@ -392,7 +393,7 @@ class NativeArchiveStaging(unittest.TestCase):
     def test_stages_original_native_partitions_without_overwriting_or_accepting_changed_zip(self):
         with tempfile.TemporaryDirectory() as temp:
             repo = Path(temp).resolve()
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            fixture_clone(repo)
             native, oracle = (repo / name for name in ("native.zip", "native-oracle.zip"))
             manifest = repo / "selection.json"
             original_path = "out/m3-ci/results/package-cache-files"
@@ -468,7 +469,7 @@ class FreshDownloads(unittest.TestCase):
     def test_reference_then_immediate_download_refresh_and_offline_cache(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            fixture_clone(root)
             stream = io.BytesIO()
             with zipfile.ZipFile(stream, "w") as z:
                 z.writestr("unicode.txt", "你好😀".encode("utf-8"))
