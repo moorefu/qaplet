@@ -80,7 +80,7 @@ static const char node_child_process_source[] =
   "          status => defer(() => {\n"
   "            child.signalCode = status.signal === 15 ? 'SIGTERM' : status.signal === 9 ? 'SIGKILL' : null;\n"
   "            if (group) {\n"
-  "              child.qapletSignalNumber = status.signal || null;\n"
+  "              child.qapletSignalNumber = windows ? null : status.signal || null;\n"
   "              child.qapletGroupCleanup = status.groupCleanup;\n"
   "            }\n"
   "            child.exitCode = child.signalCode || (group && status.signal) ? null : status.exitCode;\n"

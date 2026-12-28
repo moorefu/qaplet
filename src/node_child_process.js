@@ -78,7 +78,7 @@
           status => defer(() => {
             child.signalCode = status.signal === 15 ? 'SIGTERM' : status.signal === 9 ? 'SIGKILL' : null;
             if (group) {
-              child.qapletSignalNumber = status.signal || null;
+              child.qapletSignalNumber = windows ? null : status.signal || null;
               child.qapletGroupCleanup = status.groupCleanup;
             }
             child.exitCode = child.signalCode || (group && status.signal) ? null : status.exitCode;

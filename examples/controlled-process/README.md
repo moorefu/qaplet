@@ -133,8 +133,11 @@ startup and rolls back the child. One additional handle is charged against
 the existing native limit. At cleanup the existing wait helper terminates
 remaining Job members and checks active counts for up to 200 ten-millisecond
 intervals outside the Runtime mutex. Failure is reported as a cleanup error.
-Windows SIGTERM remains unsupported. An OS broker executing work outside
-the Job is beyond its scope.
+A Windows force request can report `SIGKILL` in `signalCode` and the task's
+`signal` field for Node compatibility. Windows supplies no native signal,
+so `qapletSignalNumber` and the task's `signalNumber` are null. Windows
+SIGTERM remains unsupported. An OS broker executing work outside the Job
+is beyond its scope.
 
 On Unix the child calls setpgid before exec. Group signals use its PGID
 only while the leader's identity is retained. The waiter requests SIGKILL

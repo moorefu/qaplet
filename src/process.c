@@ -147,14 +147,18 @@ static int start_job(qaplet_runtime *r,process_slot *s,int64_t thread) {
   int error=previous==UINT32_MAX ? GetLastError() : 13;
   return error ? error : 13;
 }
+static int job_failure(void) {
+  int error=GetLastError();
+  return error ? error : 31; /* ERROR_GEN_FAILURE */
+}
 /* On the existing wait helper, never the owner thread or under the mutex. */
 static int finish_job(int64_t job,int *terminated) {
   struct job_stats stats;
   for (int i=0;i<=200;++i) {
-    if (!query_job(job,1,&stats,sizeof(stats),NULL)) return GetLastError();
+    if (!query_job(job,1,&stats,sizeof(stats),NULL)) return job_failure();
     if (!stats.active) return 0;
     if (!i) {
-      if (!terminate_job(job,1)) return GetLastError();
+      if (!terminate_job(job,1)) return job_failure();
       *terminated=1;
     }
     if (i<200) usleep(10000);
@@ -894,7 +898,8 @@ int qaplet_process_node_signal(qaplet_runtime *r,const qaplet_process *token,con
   process_slot *s=lookup_locked(r,token);
   int signal=0;
   if(s && s->status.reaped){
-    if(s->group)*sweep=!IsWindows() ? "unix-sweep" :
+    /* A reaped leader can still have a failed group sweep. */
+    if(s->group && s->status.code==QAPLET_OK)*sweep=!IsWindows() ? "unix-sweep" :
       (s->job_terminated || s->windows_signal) ? "job-terminated" : "job-empty";
     signal=s->status.native_signal;
     if(IsWindows() && s->status.native_exit_code==(s->group ? 0xD00D : 1))signal=s->windows_signal;

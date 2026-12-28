@@ -8,6 +8,7 @@ const [action, python, worker, root] = process.argv.slice(2);
 const check = (ok, what) => { if (!ok) throw new Error(action + ': ' + what); };
 const delay = n => new Promise(resolve => setTimeout(resolve, n));
 const control = new AbortController();
+const nativeKill = process.platform === 'win32' ? null : 9;
 
 async function quota() {
   // Hold the real Runtime listener budget, then leave too little room for
@@ -89,6 +90,7 @@ async function graceEdges() {
       const rearmed = spawn.qapletGroupGrace(child, 250);
       await done;
       check(rearmed === false && child.signalCode === 'SIGKILL', 'new grace after accepted force');
+      check(child.qapletSignalNumber === nativeKill, 'native signal after forced termination');
       attempts++;
     }
     const elapsed = Math.round(performance.now() - start);
@@ -198,6 +200,7 @@ async function job() {
   if (['cancel', 'timeout', 'sink-failure', 'stalled'].includes(action)) {
     const why = { cancel: 'aborted', timeout: 'timeout', 'sink-failure': 'error', stalled: 'timeout' };
     check(live && r.reason === why[action] && r.forced && r.signal === 'SIGKILL', 'escalation');
+    check(r.signalNumber === nativeKill && r.code === null, 'native signal after escalation');
     if (action === 'sink-failure') check(r.error.message === 'output unavailable', 'sink error');
   } else if (cleanup) {
     check(live && r.reason === 'cancelled' && r.code === 0 && !r.forced, 'early leader exit');
@@ -206,7 +209,7 @@ async function job() {
       action === 'cleanup-blocked' ? 'job-terminated' : 'job-empty';
     check(r.groupCleanup === expected, 'group outcome ' + r.groupCleanup);
   } else if (action === 'term') {
-    check(live && r.reason === 'aborted' && !r.forced && r.signal === 'SIGTERM', 'group SIGTERM');
+    check(live && r.reason === 'aborted' && !r.forced && r.signal === 'SIGTERM' && r.signalNumber === 15, 'group SIGTERM');
   } else if (action === 'grace') {
     check(live && r.reason === 'cancelled' && !r.forced && r.code === 0, 'cooperative');
   } else if (action === 'root-exit') {
@@ -227,7 +230,7 @@ async function job() {
   } else {
     check(action === 'apply' && live && r.reason === 'exit' && r.code === 0, 'state applied');
   }
-  return { code: r.code, signal: r.signal, reason: r.reason, forced: r.forced, sweep: r.groupCleanup, graceElapsed, counts, peak, ticks };
+  return { code: r.code, signal: r.signal, signalNumber: r.signalNumber, reason: r.reason, forced: r.forced, sweep: r.groupCleanup, graceElapsed, counts, peak, ticks };
 }
 
 console.log(JSON.stringify(action.startsWith('quota') ? await quota() : action === 'serial' ? await serial() : await job()));

@@ -21,5 +21,5 @@ if (!file || !/^\d+$/.test(timeout) || !/^\d+$/.test(graceMs)) {
   console.error((partialLine ? '\n' : '') + JSON.stringify({ code, signal, signalNumber, reason, forced,
     groupCleanup, error: error?.message,
     stdoutBytes: stdout.bytes, stderrBytes: stderr.bytes }));
-  process.exitCode = reason === 'timeout' ? 124 : error || signalNumber ? 1 : code;
+  process.exitCode = reason === 'timeout' ? 124 : error || signal || signalNumber ? 1 : code;
 }
