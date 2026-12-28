@@ -157,6 +157,8 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
         if "download" in HOST_CASES[target]:
             extra.append(supply / "npm")
         command.extend([str(supply), target, str(report)])
+    elif script == "scripts/preview_tag.py":
+        command += ["--plan", str(context["plan_path"]), "--target", target, "--report", str(report)]
     elif script == "scripts/verification_plan.py":
         command += ["--plan", str(context["plan_path"]), "--report", str(report)]
     elif script == "scripts/input_lock.py":

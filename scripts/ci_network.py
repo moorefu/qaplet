@@ -226,7 +226,8 @@ PROBES = ('crypto_provider', 'dns_lookup', 'tcp_client', 'tcp_transport')
 SSE = 'SSE line, event, UTF-8, CRLF and callback close passed'
 
 
-def validate_files(files):
+def validate_files(files, *, kit=None, root=None):
+    kit, root = kit or KIT, root or ROOT
     required = {'isolation.com', *(f'combined/{app}.{suffix}' for app in APPS for suffix in ('qjb', 'com'))}
     for profile in PROFILES:
         names = ['qaplet-one.com', 'app-host.com', 'tls-client.com', 'matrix.json',
@@ -238,17 +239,17 @@ def validate_files(files):
         required.update(f'{profile}/{p}' for p in names)
     require(required <= files.keys(), 'Incomplete supply ' + str(sorted(required - files.keys())))
     require(files['network/qaplet-one.com'] != files['combined/qaplet-one.com'], 'Repeated CLI')
-    provider = ROOT / 'toolchains/m4-tls-candidate.lock.json'
+    provider = root / 'toolchains/m4-tls-candidate.lock.json'
     for profile in PROFILES:
         prefix = profile + '/m4-provider/'
         require(files[prefix + provider.name] == sha(provider), 'Provider lock mismatch')
         lock = json.loads(provider.read_bytes())
         require(files[prefix + 'sources/' + lock['archive']] == lock['sha256'], 'Provider archive mismatch')
-        tracked = json.loads((KIT / prefix / 'inventory.json').read_bytes())['sha256']
+        tracked = json.loads((kit / prefix / 'inventory.json').read_bytes())['sha256']
         require({prefix + name: digest for name, digest in tracked.items()} ==
                 {k: v for k, v in files.items() if k.startswith(prefix) and k != prefix + 'inventory.json'},
                 'Incomplete provider materials')
-        matrix = json.loads((KIT / profile / 'matrix.json').read_bytes())
+        matrix = json.loads((kit / profile / 'matrix.json').read_bytes())
         active = {x['id']: x['provider'] for x in matrix['builtins'] if x['registered']}
         for module in ('node:http', 'node:https', 'node:net', 'node:tls'):
             require(active.get(module) == 'network', 'Missing ' + module)
@@ -287,7 +288,7 @@ EXACT = {
 }
 
 
-def check_record(profile, key, record):
+def check_record(profile, key, record, *, kit=None):
     require(set(record) == {'exit', 'output'} and type(record['exit']) is int and
             isinstance(record['output'], str) and 0 < len(record['output']) <= 262144, 'Invalid record ' + key)
     absent = key.startswith('installer/') and profile == 'network'
@@ -296,7 +297,7 @@ def check_record(profile, key, record):
         expected = 'qaplet: code=6 UNSUPPORTED' if absent else EXACT[key]
         require(record['output'].strip() == expected, 'Unexpected ' + key)
     else:
-        check_suite(key, record['output'], KIT, profile)
+        check_suite(key, record['output'], kit or KIT, profile)
 
 
 def inputs(command, files):
@@ -312,7 +313,7 @@ def inputs(command, files):
 
 def check_records(folder, records, covered=()):
     require(set(records) == {key for key, _ in operations(folder)} - set(covered), 'Incomplete operation logs')
-    files = json.loads((KIT / 'manifest.json').read_bytes())['files']
+    files = json.loads((folder.parent / 'manifest.json').read_bytes())['files']
     for key, row in records.items():
         # Derive the expected image independently of the producer's command selection.
         image = 'qaplet-one.com'
@@ -323,7 +324,7 @@ def check_records(folder, records, covered=()):
         path = 'isolation.com' if key == 'isolation' else folder.name + '/' + image
         record = row.copy()
         require(record.pop('images', None) == {path: files[path]}, 'Wrong image for ' + key)
-        check_record(folder.name, key, record)
+        check_record(folder.name, key, record, kit=folder.parent)
 
 
 def trial_digest(host, digest, evidence=None):
@@ -335,12 +336,17 @@ def trial_digest(host, digest, evidence=None):
 
 
 def check_receipt(host, digest, data, *, differential=None, trial=None):
+    replay_receipt(host, digest, data, identity(), KIT, differential=differential, trial=trial)
+
+
+def replay_receipt(host, digest, data, origin, kit, *, differential, trial=None):
+    """Use a separately verified origin and kit for detached readback."""
     profiles = data['profiles']
     require(set(profiles) == set(PROFILES), 'Missing profile')
     if differential is not None:
-        files = json.loads((KIT / 'manifest.json').read_bytes())['files']
+        files = json.loads((kit / 'manifest.json').read_bytes())['files']
         replay_profile(differential, host, files)
-        covered = set(HOST_CASES[host]) & {key for key, _ in operations(KIT / 'network')}
+        covered = set(HOST_CASES[host]) & {key for key, _ in operations(kit / 'network')}
         require(not covered.intersection(profiles['network']), 'Duplicate network execution')
         profiles = {**profiles, 'network': dict(profiles['network'])}
         for key in covered:
@@ -348,8 +354,8 @@ def check_receipt(host, digest, data, *, differential=None, trial=None):
             profiles['network'][key] = dict(measured['record'], images={measured['image']: measured['sha256']})
     split = host == 'win-x64' and differential is not None and trial is None
     for name in PROFILES:
-        check_records(KIT / name, profiles[name], ('version',) if split and name == 'combined' else ())
-    require(data == dict(identity(), host=host, manifest=digest, profiles=data['profiles'],
+        check_records(kit / name, profiles[name], ('version',) if split and name == 'combined' else ())
+    require(data == dict(origin, host=host, manifest=digest, profiles=data['profiles'],
                          trial=None if split else trial_digest(host, digest, trial),
                          examples={} if split else {app: [output, output] for app, output in APPS.items()}),
             'Bad receipt ' + host)
