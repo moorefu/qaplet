@@ -41,6 +41,78 @@ class PreviewTag(unittest.TestCase):
         report = dict(status="observed", route="historical_replay", historical_gate="fail")
         self.assertNotEqual(report_status(report, 0, "packaging.release_manifest")[0], "pass")
 
+    def test_beta_packaging_choice_precedes_build(self):
+        policy = ROOT / 'scripts/catalog/preview-packaging.json'
+        for choice in (False, True):
+            raw = json.dumps(dict(json.loads(policy.read_bytes()), include_toolbox=choice)).encode()
+            pin = preview.sha(raw)
+            m = dict(release_version='v0.3.0-beta.1', release_commit='a'*40,
+                     build_recipe={'packaging_sha256': pin}, include_toolbox=choice)
+            a = dict(packaging_sha256=pin, include_toolbox=choice)
+            with patch.object(preview, 'git', return_value=raw) as show:
+                preview.packaging_policy(m, a)
+                show.assert_called_once_with('show', 'a'*40 + ':scripts/catalog/preview-packaging.json')
+                with self.assertRaises(ValueError):
+                    preview.packaging_policy(dict(m, include_toolbox=not choice), dict(a, include_toolbox=not choice))
+                with self.assertRaises(ValueError):
+                    preview.packaging_policy(m, dict(a, packaging_sha256='f'*64))
+                with self.assertRaises(ValueError):
+                    preview.packaging_policy(dict(m, build_recipe=dict(packaging_sha256='f'*64)), a)
+
+    def test_gui_input_bound_to_application_and_bytes(self):
+        names = {'desktop': 'qaplet', 'starter': 'desktop-starter', 'toolbox': 'toolbox'}
+        gui = {k: dict(application=k, attachment=f'{v}-0.3.0-beta.1.zip', sha256=preview.sha(k.encode()))
+               for k, v in names.items()}
+        hashes = {x['attachment']: x['sha256'] for x in gui.values()}
+        m = dict(release_version='v0.3.0-beta.1', release_commit='a'*40, attachments=hashes)
+        a = dict(external_windows_gui=gui, publication_inputs={k: dict(sha256=v) for k, v in hashes.items()})
+        preview.gui_inputs(m, a)
+        for wrong in (gui['toolbox'], dict(gui['starter'], sha256='1'*64), dict(gui['starter'], application='desktop')):
+            with self.assertRaises(ValueError):
+                preview.gui_inputs(m, dict(a, external_windows_gui=dict(gui, starter=wrong)))
+
+    def test_frozen_set_rejects_additional_internal_files(self):
+        m = dict(release_version='v0.3.0-beta.1', include_toolbox=False, sdk_version='0.2.0-alpha.3')
+        a = dict(m, publication_inputs={}, external_windows_gui={'desktop': {}, 'starter': {}})
+        expected = ('qaplet-0.3.0-beta.1.zip', 'desktop-starter-0.3.0-beta.1.zip', 'README.md', 'SBOM.json',
+                    'SOURCES.json', 'THIRD-PARTY-NOTICES.md', 'npm-compatibility.csv', 'CHANGELOG.md',
+                    'RELEASE-NOTES.md', 'qaplet-sdk-0.2.0-alpha.3.zip')
+        for stray in ('old.zip', 'SHA256SUMS'):
+            with self.assertRaisesRegex(ValueError, 'wrong frozen inventory'):
+                preview.inventory(dict(m, attachments=dict.fromkeys((*expected, stray), 'a'*64)), a, self.root)
+
+    def test_pinned_network_version_and_detached_beta_are_distinct(self):
+        import ci_network as network
+        beta = 'qaplet 0.3.0-beta.1 (Embed SDK ABI 1)'
+        for profile in ('combined', 'network'):
+            result = dict(exit=0, output=beta)
+            network.check_record(profile, 'version', result, version=beta)
+            with self.assertRaisesRegex(ValueError, 'Unexpected version'):
+                network.check_record(profile, 'version', dict(result, output=network.VERSION), version=beta)
+            with self.assertRaisesRegex(ValueError, 'Unexpected version'):
+                network.check_record(profile, 'version', result)
+
+    def test_command_matches_original_record_and_consumer_paths(self):
+        from verification_evidence import _preview_command
+        path = self.root / 'packaging_release_manifest.json'
+        saved = path.with_suffix('.command.json')
+        for target, sep in [('linux-x64', '/'), ('win-x64', chr(92))]:
+            cmd = ['python', 'scripts/preview_tag.py', 'verify', '--plan', 'out/verification/plan.json',
+                   '--target', target, '--report', f'out/verification/results/{target}/_executions/{path.name}']
+            cmd = [item.replace('/', sep) for item in cmd]
+            self.assertFalse(_preview_command(cmd, target, path))
+            saved.write_text(json.dumps(cmd))
+            self.assertTrue(_preview_command(cmd, target, path))
+            for pos in (4, 8):
+                wrong = cmd.copy()
+                wrong[pos] = wrong[pos].replace('verification', 'foreign')
+                self.assertFalse(_preview_command(wrong, target, path))
+                saved.write_text(json.dumps(wrong))
+                self.assertFalse(_preview_command(wrong, target, path))
+                self.assertFalse(_preview_command(cmd, target, path))
+            saved.unlink()
+
+
     def test_beta_toolbox_requires_agreement_in_both_inventories_and_gui(self):
         name = "toolbox-0.3.0-beta.1.zip"
         for include in (True, False):

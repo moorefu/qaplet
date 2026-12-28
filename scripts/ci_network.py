@@ -277,7 +277,7 @@ def operations(folder):
 EXACT = {
     'server': 'loopback server, chunked echo, keep-alive, event stream and close passed',
     'ws-lifecycle': 'ws lifecycle ok',
-    'version': VERSION, 'network/sse-bounds': SSE, 'installer/codec': 'codec ok',
+    'network/sse-bounds': SSE, 'installer/codec': 'codec ok',
     'installer/fs': 'fs registered', 'installer/archive': 'archive registered',
     'crypto_provider': 'crypto provider vectors passed',
     'dns_lookup': 'M4 DNS local lookup: pass',
@@ -288,12 +288,14 @@ EXACT = {
 }
 
 
-def check_record(profile, key, record, *, kit=None):
+def check_record(profile, key, record, *, kit=None, version=VERSION):
     require(set(record) == {'exit', 'output'} and type(record['exit']) is int and
             isinstance(record['output'], str) and 0 < len(record['output']) <= 262144, 'Invalid record ' + key)
     absent = key.startswith('installer/') and profile == 'network'
     require(record['exit'] == int(absent), 'Wrong result for ' + key)
-    if key in EXACT:
+    if key == 'version':
+        require(record['output'].strip() == version, 'Unexpected version')
+    elif key in EXACT:
         expected = 'qaplet: code=6 UNSUPPORTED' if absent else EXACT[key]
         require(record['output'].strip() == expected, 'Unexpected ' + key)
     else:
@@ -311,7 +313,7 @@ def inputs(command, files):
     return result
 
 
-def check_records(folder, records, covered=()):
+def check_records(folder, records, covered=(), *, version=VERSION):
     require(set(records) == {key for key, _ in operations(folder)} - set(covered), 'Incomplete operation logs')
     files = json.loads((folder.parent / 'manifest.json').read_bytes())['files']
     for key, row in records.items():
@@ -324,7 +326,7 @@ def check_records(folder, records, covered=()):
         path = 'isolation.com' if key == 'isolation' else folder.name + '/' + image
         record = row.copy()
         require(record.pop('images', None) == {path: files[path]}, 'Wrong image for ' + key)
-        check_record(folder.name, key, record, kit=folder.parent)
+        check_record(folder.name, key, record, kit=folder.parent, version=version)
 
 
 def trial_digest(host, digest, evidence=None):
@@ -339,13 +341,13 @@ def check_receipt(host, digest, data, *, differential=None, trial=None):
     replay_receipt(host, digest, data, identity(), KIT, differential=differential, trial=trial)
 
 
-def replay_receipt(host, digest, data, origin, kit, *, differential, trial=None):
+def replay_receipt(host, digest, data, origin, kit, *, differential, trial=None, version=VERSION):
     """Use a separately verified origin and kit for detached readback."""
     profiles = data['profiles']
     require(set(profiles) == set(PROFILES), 'Missing profile')
     if differential is not None:
         files = json.loads((kit / 'manifest.json').read_bytes())['files']
-        replay_profile(differential, host, files)
+        replay_profile(differential, host, files, version=version)
         covered = set(HOST_CASES[host]) & {key for key, _ in operations(kit / 'network')}
         require(not covered.intersection(profiles['network']), 'Duplicate network execution')
         profiles = {**profiles, 'network': dict(profiles['network'])}
@@ -354,7 +356,7 @@ def replay_receipt(host, digest, data, origin, kit, *, differential, trial=None)
             profiles['network'][key] = dict(measured['record'], images={measured['image']: measured['sha256']})
     split = host == 'win-x64' and differential is not None and trial is None
     for name in PROFILES:
-        check_records(kit / name, profiles[name], ('version',) if split and name == 'combined' else ())
+        check_records(kit / name, profiles[name], ('version',) if split and name == 'combined' else (), version=version)
     require(data == dict(origin, host=host, manifest=digest, profiles=data['profiles'],
                          trial=None if split else trial_digest(host, digest, trial),
                          examples={} if split else {app: [output, output] for app, output in APPS.items()}),
@@ -453,14 +455,14 @@ def check_windows(data, digest):
             require(result[kind + '_sha256'] == sha(folder / (name + suffix)), 'Windows rebuild mismatch')
 
 
-def check_trial_records(data, cli, *, root=None, trial_id=None):
+def check_trial_records(data, cli, *, root=None, trial_id=None, version=VERSION):
     require(set(data) == {'outbound-any', 'loopback-only'}, 'Missing Windows trial')
     cli_sha = sha(cli) if isinstance(cli, Path) else cli
     require(re.fullmatch('[a-f0-9]{64}', cli_sha), 'Invalid trial CLI digest')
     outside = ['0.0.0.0-126.255.255.255', '128.0.0.0-255.255.255.255',
                '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff']
     for mode, row in data.items():
-        require(row['version'] == VERSION and row['cli_sha256'] == cli_sha, 'Wrong trial CLI')
+        require(row['version'] == version and row['cli_sha256'] == cli_sha, 'Wrong trial CLI')
         offline = mode == 'outbound-any'
         expected = {'offline': ['offline ok']} if offline else APPS
         require(set(row['rules']) == {'cli', *expected} and set(row['examples']) == set(expected),
@@ -510,7 +512,7 @@ def windows_offline():
     write(root / 'offline.json', result)
 
 
-def replay_offline(root, source, plan_id, producer, digest):
+def replay_offline(root, source, plan_id, producer, digest, *, version=VERSION):
     """Reconstruct WO01–06 from the original logs, independent of any Windows summary."""
     from input_lock import exact_hash
     for value in (plan_id, producer, digest):
@@ -533,7 +535,7 @@ def replay_offline(root, source, plan_id, producer, digest):
             and runner['name'] and re.fullmatch(r'10\.0\.[0-9]+\.[0-9]+', trial['windows_version'])
             and sorted(trial['profiles']) == ['Domain', 'Private', 'Public'], 'Wrong Windows runner or firewall profiles')
     files = supply['files']
-    check_trial_records(trial['trials'], files['qaplet-one.com'], root=directory, trial_id=trial_id)
+    check_trial_records(trial['trials'], files['qaplet-one.com'], root=directory, trial_id=trial_id, version=version)
     outputs = {'offline': ['offline ok'], **APPS}
     actual, rules = {}, {}
     rows = iter(trial['processes'])
@@ -553,7 +555,7 @@ def replay_offline(root, source, plan_id, producer, digest):
     for mode, apps in (('outbound-any', ('offline',)), ('loopback-only', APPS)):
         row = trial['trials'][mode]
         rules.update({rule['name']: rule for rule in row['rules'].values()})
-        process('cli', ['--version'], [VERSION])
+        process('cli', ['--version'], [version])
         for app in apps:
             package, image = app + '.qjb', app + '.com'
             built = row['examples'][app]
@@ -676,7 +678,7 @@ def profile_image(key):
             'tls-client.com' if key in ('tls', 'download') else 'qaplet-one.com')
 
 
-def check_profile_case(key, record):
+def check_profile_case(key, record, *, version=VERSION):
     if key == 'download':
         from npm_inputs import LOCK, read_lock
         archive = read_lock(LOCK)['packages']['commander']['archive']
@@ -689,10 +691,10 @@ def check_profile_case(key, record):
             require(line.startswith("TLSv1_3 archive localhost issuer b'status=0 tls=0 verify=0 "),
                     'Wrong transfer verdict')
     else:
-        check_record('network', key, record)
+        check_record('network', key, record, version=version)
 
 
-def replay_profile(raw, target, digests):
+def replay_profile(raw, target, digests, *, version=VERSION):
     records = raw['observations']
     require(raw['target'] == target and set(records) == set(HOST_CASES[target]), 'Network selection mismatch')
     for key, row in records.items():
@@ -700,7 +702,7 @@ def replay_profile(raw, target, digests):
         require(row['image'] == image and row['sha256'] == digests[image], 'Network executable mismatch')
         if key == 'wait_boundary':
             require(row['argv'][-1] == '--wait-boundary', 'Wait observer was not selected')
-        check_profile_case(key, row['record'])
+        check_profile_case(key, row['record'], version=version)
     require(raw['cases'] == {PROTOCOLS[k]: 'pass' for k in HOST_CASES[target]}, 'Network case mismatch')
 
 

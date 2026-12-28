@@ -197,3 +197,20 @@ When false, omit all three. A missing flag, mismatched inventory, stray ZIP
 or incomplete GUI record blocks admission. Alpha desktop inputs keep their
 original required Toolbox coverage. The ecosystem Alpha.2 replay has its
 own frozen inventory. A replay cannot authorize a new release.
+
+Commit the Beta choice in `scripts/catalog/preview-packaging.json` before
+building. The initial Beta.1 policy keeps Toolbox separate. Changing it
+requires qualifying the new source tree. Hash the exact committed file
+bytes into `build_recipe.packaging_sha256` and the independent approval's
+`packaging_sha256`. Each new `external_windows_gui` record binds
+`application`, `attachment` and `sha256` to its own approved ZIP.
+The frozen inventory adds only the internal SDK and the product README
+to the approved payload set. The public checksum list is a separate
+output. The immutable Alpha.3 observation uses its original GUI digest.
+
+The detached reader checks both CLI profile matrices and all recorded
+version outputs against the approved product version. Ordinary builds
+continue to enforce the current Network version. A future version bump
+still requires its own product and Windows Offline validation. Aggregate
+readback compares the saved invocation with both exact workflow paths
+and the target receipt, allowing Windows path separators.

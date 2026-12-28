@@ -92,6 +92,37 @@ def desktop_inventory(manifest, admission):
     return {filename} if toolbox else set()
 
 
+def packaging_policy(manifest, admission):
+    """Read the attachment decision from the qualified source, before any artifact exists."""
+    version = manifest["release_version"]
+    if "-beta." not in version:
+        return
+    path = "scripts/catalog/preview-packaging.json"
+    raw = git("show", manifest["release_commit"] + ":" + path)
+    policy = parse_evidence_json(raw)
+    require(set(policy) == {"release_version", "include_toolbox"} and policy["release_version"] == version
+            and type(policy["include_toolbox"]) is bool
+            and policy["include_toolbox"] is manifest["include_toolbox"] is admission["include_toolbox"]
+            and sha(raw) == manifest["build_recipe"]["packaging_sha256"] == admission["packaging_sha256"],
+            "different pre-build packaging policy")
+
+
+def gui_inputs(manifest, admission):
+    version = manifest["release_version"][1:]
+    gui = admission["external_windows_gui"]
+    # Only the immutable Alpha.3 observation predates per-window artifact bindings.
+    if manifest["release_commit"] == "1a2dded2e07cc84502cd9ed6aa8c10b1025e2584" and version == "0.3.0-alpha.3":
+        require(sha(json.dumps(gui, sort_keys=True, separators=(",", ":")).encode()) ==
+                "4cc8c55df4d408fb1930a3bcd6470abc4f8192838471a7db79d5308221279c7e", "changed historical GUI")
+        return
+    names = {"desktop": "qaplet", "starter": "desktop-starter", "toolbox": "toolbox"}
+    for app, observation in gui.items():
+        name = f"{names[app]}-{version}.zip"
+        require(observation.get("application") == app and observation.get("attachment") == name
+                and observation.get("sha256") == manifest["attachments"][name]
+                == admission["publication_inputs"][name]["sha256"], "unbound GUI input")
+
+
 def tag_inputs(plan, admission, manifest, builder, *, before_tag=False):
     source = plan["source"]
     version = admission["release_version"]
@@ -141,6 +172,8 @@ def tag_inputs(plan, admission, manifest, builder, *, before_tag=False):
             and "third_party/quickjs/source.lock.json" in locks, "incomplete lock set")
     for path, digest in locks.items():
         require(sha(git("show", commits[0] + ":" + path)) == digest, "lock mismatch")
+    packaging_policy(manifest, admission)
+    gui_inputs(manifest, admission)
     recipe = manifest["build_recipe"]
     require(recipe["builder"] == file_digest(builder)
             and recipe["command"] == ["python3", "-B", "scripts/qjb_preview.py", "build",
@@ -212,7 +245,7 @@ def compare_product_sdk(product, qualified, source, manifest, replay, qualificat
                     "wrong qualification SDK comparison")
 
 
-def replay_network(archive, root, source, sealed):
+def replay_network(archive, root, source, sealed, version):
     """The network kit is an independent upload, not the SDK supplier."""
     import ci_network
     import sdk
@@ -228,6 +261,10 @@ def replay_network(archive, root, source, sealed):
                          for name in ci_network.PROFILE_LOCKS})
     require(parse_evidence_json(raw) == dict(origin, files=files), "wrong network supplier or inventory")
     ci_network.validate_files(files, kit=kit, root=sdk.ROOT)
+    for profile in ci_network.PROFILES:
+        matrix = parse_evidence_json((kit / profile / "matrix.json").read_bytes())
+        require(version == "qaplet " + matrix["identity"]["version"] + " (Embed SDK ABI 1)",
+                "different network profile version")
     for name, row in sealed.files.items():
         if name.startswith("network/"):
             require(files[name] == row["sha256"], "different network producer")
@@ -235,10 +272,10 @@ def replay_network(archive, root, source, sealed):
         receipt = parse_evidence_json((root / directory / "receipt.json").read_bytes())
         differential = root / "results" / host / "_executions/network_loopback.json"
         ci_network.replay_receipt(host, sha(raw), receipt, origin, kit,
-                                  differential=parse_evidence_json(differential.read_bytes()))
+                                  differential=parse_evidence_json(differential.read_bytes()), version=version)
 
 
-def supplements(root, plan, gate, sealed, paths, expected, replay):
+def supplements(root, plan, gate, sealed, paths, expected, replay, version):
     from ci_network import replay_offline
     from verification_evidence import check_negatives, check_variants, replay_pages
     from verification_release import check_originals
@@ -249,7 +286,7 @@ def supplements(root, plan, gate, sealed, paths, expected, replay):
         selected = dict(id=replay["originals"][name]["artifact_id"], name=sdk.stem,
                         archive=dict(sha256=file_digest(sdk), size_bytes=sdk.stat().st_size))
         check_originals(plan, gate, root, sealed, [selected], set(expected))
-        replay_network(paths["offline-trial"], root, plan["source"], sealed)
+        replay_network(paths["offline-trial"], root, plan["source"], sealed, version)
         return
     check_negatives(root, plan, sealed)
     check_variants(plan, root, sealed.file_sha)
@@ -259,7 +296,8 @@ def supplements(root, plan, gate, sealed, paths, expected, replay):
     if "windows_trial" in plan["artifacts"]:
         offline = root / "isolated"
         receipt = parse_evidence_json((offline / "variant.json").read_bytes())
-        trial = replay_offline(offline, plan["source"], plan["plan_id"], sealed.file_sha, receipt["input_digest"])
+        trial = replay_offline(offline, plan["source"], plan["plan_id"], sealed.file_sha,
+                               receipt["input_digest"], version=version)
         require(trial == parse_evidence_json((offline / "offline.json").read_bytes())
                 and trial["candidate_identity"]["profile"] == "network", "wrong main offline trial")
 
@@ -332,7 +370,8 @@ def original_payload(paths, plan, gate, replay, recipe, supply, expected, produc
                 seen.add(key)
         with tempfile.TemporaryDirectory() as scratch:
             replay_native(proof, Path(scratch), plan, sealed, rows, catalog)
-            supplements(Path(scratch), plan, gate, sealed, paths, expected, replay)
+            supplements(Path(scratch), plan, gate, sealed, paths, expected, replay,
+                        "qaplet " + manifest["release_version"][1:] + " (Embed SDK ABI 1)")
         require(seen == expected and len(seen) == replay["receipt_count"], "original receipt count differs")
     with zipfile.ZipFile(paths[supply]) as sdk:
         prefix = "sdk/" if supply == "portable-supply" else ""
@@ -452,7 +491,11 @@ def inventory(manifest, admission, directory):
     expected = {"CHANGELOG.md", "RELEASE-NOTES.md", "SBOM.json", "SOURCES.json",
                 "THIRD-PARTY-NOTICES.md", "npm-compatibility.csv", product,
                 "desktop-starter-" + version + ".zip"} | desktop_inventory(manifest, admission)
-    require(set(files) == expected and {p.name for p in directory.iterdir()} == expected | {"SHA256SUMS"},
+    sdk = "qaplet-sdk-" + manifest["sdk_version"] + ".zip"
+    require(set(manifest["attachments"]) == expected | {sdk, "README.md"}
+            and manifest["attachments"][sdk] == manifest["sdk_sha256"], "wrong frozen inventory")
+    require(set(files) == expected and {p.name for p in directory.iterdir()} == expected | {"SHA256SUMS"}
+            and all(p.is_file() and not p.is_symlink() for p in directory.iterdir()),
             "wrong preview attachment list")
     require(files[product]["sha256"] == manifest["artifact_sha256"], "wrong product")
     for name, item in files.items():
@@ -471,6 +514,7 @@ def inventory(manifest, admission, directory):
     with zipfile.ZipFile(directory / product) as package:
         require(len(set(package.namelist())) == len(package.namelist()) and package.testzip() is None,
                 "duplicate or corrupt product members")
+        require(sha(package.read("README.md")) == manifest["attachments"]["README.md"], "wrong product README")
         licenses = manifest["license_inventory"]
         require(licenses["LICENSE"] and licenses["THIRD-PARTY-NOTICES.md"] == files["THIRD-PARTY-NOTICES.md"]["sha256"],
                 "missing notices")

@@ -75,6 +75,19 @@ def _native_loader(target, raw, inputs):
             and raw["loader_manifest"]["sha256"] == inputs["loaders/helpers.json"])
 
 
+def _preview_command(command, target, raw_path):
+    # Paths belong to the consumer. The independent Linux reader also sees Windows separators.
+    if not isinstance(command, (list, tuple)) or len(command) != 9 or not all(isinstance(v, str) and v for v in command):
+        return False
+    saved = raw_path.with_suffix(".command.json")
+    if saved.is_symlink() or not saved.is_file() or parse_evidence_json(saved.read_bytes()) != list(command):
+        return False
+    args = [v.replace("\\", "/") for v in command]
+    return (args[1].split("/")[-2:] == ["scripts", "preview_tag.py"]
+            and args[2:] == ["verify", "--plan", "out/verification/plan.json", "--target", target, "--report",
+                             f"out/verification/results/{target}/_executions/packaging_release_manifest.json"])
+
+
 def _problem(plan, contract, target, receipt, manifest, directory):
     if receipt.get("source_commit") != plan["source"]["commit"]:
         return "receipt source commit differs from plan"
@@ -134,8 +147,7 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             if contract.id == "packaging.release_manifest":
                 from preview_tag import validate_receipt
                 command = receipt["command"]
-                if (len(command) != 9 or command[1].replace("\\", "/").split("/")[-2:] != ["scripts", "preview_tag.py"]
-                        or command[2:4] != ["verify", "--plan"] or command[5:8] != ["--target", target, "--report"]
+                if (not _preview_command(command, target, raw_path)
                         or lineage["raw_report"]["path"] != raw_path.relative_to(directory).as_posix()
                         or lineage["raw_report"]["size_bytes"] != raw_path.stat().st_size):
                     return "unbound release command or evidence path"
