@@ -108,7 +108,11 @@ def add_installer_capabilities(matrix):
                                     seam=limits))
         entry(module, "module", "", "module", "Installer only. Node-mode ESM import by exact name. " + limits)
     for module, name, shape, declaration in capabilities.installer_exports():
-        entry(module, "export", name, shape, modules[module][1], declaration=declaration)
+        limits = modules[module][1]
+        if module == "qaplet:fs" and name == "openResource":
+            limits = ("Trusted STORE index only. Bounded verified copies, two 256 KiB cache slots. "
+                      "External assets.qap or compiled application. Explicit close required.")
+        entry(module, "export", name, shape, limits, declaration=declaration)
     entry("qaplet:fs", "platform", "syncDirectorySync", "profile",
           "Windows directory sync throws ENOTSUP.", platform="win-x64", status="unsupported")
     entry("qaplet:fs", "platform", "symlinkSync", "profile",
@@ -343,6 +347,8 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, m
             if name == "qaplet":
                 template_header(output / "app-host.com", work / "qjb_template.h")
                 options.append("-I" + str(work))
+                if installer:
+                    options.append("-DQAPLET_RESOURCE_COMMANDS")
             obj = work / (name + ".o")
             binary = work / (name + ".com")
             ape.run(report, logs, "cli-" + name,
@@ -360,8 +366,14 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, m
                 if len(maps) != 1:
                     raise ape.BuildError(f"Expected one {arch} link map, got {list(link_tmp.iterdir())}")
                 shutil.copyfile(maps[0], logs / f"{name}.{arch}.map")
-            shutil.copy(binary, output / binary.name)
-            print(ape.sha256(binary), binary.name)
+            destination = output / binary.name
+            if name == "qaplet" and installer:
+                worker = work / "resource-cli.qjb"
+                qjb.pack(ROOT / "scripts/resource_cli", worker, "main.mjs")
+                qjb_embed.embed_builder(binary, worker, destination)
+            else:
+                shutil.copy(binary, destination)
+            print(ape.sha256(destination), binary.name)
         if m4:
             m4_provider.inventory(output, logs)
         qjb_embed.embed_tool(output / "qaplet.com", output / "app-host.com", output / "qaplet-one.com")

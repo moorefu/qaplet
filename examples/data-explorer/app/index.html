@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Data Explorer · Qaplet</title>
+<link rel="stylesheet" href="ui.css">
+<script src="ui.js" type="module"></script>
+<header>
+  <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3z"/><path d="M13 13h8v8h-8z" fill="#80e2bb"/></svg></span>
+  <b>Qaplet</b><span class="divider">/</span>Data Explorer
+  <span class="local">Local session</span>
+  <button id="quit">Close</button>
+</header>
+<main>
+  <section class="title">
+    <div class="identity"><small id="format">JSON LINES</small><h1>Record browser</h1>
+      <p id="source">Opening dataset…</p></div>
+    <div class="actions">
+    <a class="button" id="reference" href="reference" download="reference.bin" hidden>Reference</a>
+    <input id="picker" type="file" accept=".jsonl,.ndjson,.csv" hidden>
+    <button type="button" id="original" hidden>Original</button>
+    <button type="button" id="open" title="Open CSV or JSONL locally. No upload.">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7h9l2-3h8v14H2zM2 10h19"/></svg>
+      Open file
+    </button>
+    <a class="button" id="export" role="button" aria-disabled="true" download>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+      Export page
+    </a>
+    </div>
+  </section>
+  <section class="panel">
+    <form id="search">
+      <label>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input id="term" type="search" maxlength="96" autocomplete="off" placeholder="Filter rows by text" aria-label="Filter rows by text">
+      </label>
+      <button type="submit" id="apply">Filter</button>
+      <button type="button" id="reset">Clear</button>
+      <button type="button" id="cancel" hidden>Cancel</button>
+      <span id="status" role="status">Opening…</span>
+    </form>
+    <progress max="1" value="0" aria-label="Position in file"></progress>
+    <div id="grid" tabindex="0" aria-label="Record table">
+      <table><thead></thead><tbody></tbody></table>
+      <p id="message">Loading rows…</p>
+    </div>
+    <footer>
+      <span id="position"></span>
+      <button id="prev" disabled>Previous</button>
+      <strong id="page"></strong>
+      <button id="next" disabled>Next</button>
+    </footer>
+  </section>
+  <aside>
+    <div><small>RESOURCE</small><b id="size">—</b><span id="storage"></span></div>
+    <div><small>READER CACHE</small><b id="cache">—</b><span>Reader memory only</span></div>
+    <div><small id="readLabel">VERIFIED</small><b id="verified">—</b><span id="backend"></span></div>
+    <div><small id="memoryLabel">RUNTIME</small><b id="memory">—</b><span id="memoryHint">Engine + native</span></div>
+  </aside>
+  <p class="hint" id="hint">Select a row to see all fields. Open a local CSV or JSONL file without uploading it.</p>
+  <dialog id="detail" aria-labelledby="record">
+    <div class="bar"><h2 id="record">Fields</h2><button id="back">Done</button></div>
+    <dl></dl>
+  </dialog>
+</main>
+</html>

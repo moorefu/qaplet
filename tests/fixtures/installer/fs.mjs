@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {lockSync, syncDirectorySync, replaceSync, chmodSync, symlinkSync, readlinkSync,
-        mkdtempSync, copyFileSync, cpSync} from 'qaplet:fs';
+        mkdtempSync, copyFileSync, cpSync, openResource} from 'qaplet:fs';
 import {mkdirSync, writeFileSync, readFileSync, existsSync, lstatSync, rmSync} from 'node:fs';
 
 function check(value, message) {
@@ -12,6 +12,13 @@ function throws(code, action) {
     throw error;
   }
   throw Error('Expected ' + code);
+}
+
+try {
+  await openResource({}, 'data');
+  throw Error('Expected a trusted resource index');
+} catch (error) {
+  check(error.code === 'ERR_QAPLET_RESOURCE_INDEX', 'resource index');
 }
 
 const root = mkdtempSync('qaplet-fs-');

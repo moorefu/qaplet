@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "installer.h"
 #include "node_files.h"
+#include "node_crypto.h"
 #include <string.h>
 #include "installer_source.h"
 
@@ -36,6 +37,10 @@ qaplet_code installer_init(qaplet_runtime *r) {
   if (JS_IsException(fs) || JS_SetPropertyStr(c, imports, "fs", fs) < 0) goto fail;
   JSValue buffer = JS_GetPropertyStr(c, r->node_buffer_exports, "Buffer");
   if (JS_IsException(buffer) || JS_SetPropertyStr(c, imports, "Buffer", buffer) < 0) goto fail;
+  if (JS_SetPropertyStr(c, imports, "process", JS_DupValue(c, r->node_process_value)) < 0)
+    goto fail;
+  JSValue crypto = qaplet_node_crypto_value(r);
+  if (JS_IsException(crypto) || JS_SetPropertyStr(c, imports, "crypto", crypto) < 0) goto fail;
   for (int i = 0; i < COUNT; ++i) {
     JSValue v = builtin_acquire(c, &r->installer[i], installer_factories[i], imports);
     if (JS_IsException(v)) goto fail;
