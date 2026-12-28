@@ -17379,7 +17379,7 @@
       "cases": [
         "36-spawn-signal"
       ],
-      "difference": "POSIX uses the actual SIGTERM and SIGKILL. Windows SIGKILL requests forceful termination with Win32 TerminateProcess and SIGTERM is unsupported. Final Runtime cancellation uses independent native cleanup.",
+      "difference": "POSIX uses the actual SIGTERM and SIGKILL. Windows SIGKILL requests forceful termination with TerminateProcess or TerminateJobObject for a controlled group and SIGTERM is unsupported. Final Runtime cancellation uses independent native cleanup.",
       "evidence": []
     },
     {
@@ -17405,7 +17405,7 @@
         "36-spawn-flood",
         "40-commander-original-imports"
       ],
-      "difference": "Direct children are managed by the Runtime. Finite native and Stream quotas apply. Detached processes, IPC and shell invocation are outside the supported surface.",
+      "difference": "Direct children are managed by the Runtime. With qapletProcessGroup enabled, qapletSignalNumber records the native exit signal or null. Finite native and Stream quotas apply. Detached processes, IPC and shell invocation are outside the supported surface.",
       "evidence": []
     },
     {
@@ -17426,7 +17426,7 @@
       "execution": "not_run",
       "shape": "function",
       "callable": true,
-      "declaration": "(file: string, args?: readonly string[] | SpawnOptions, options?: SpawnOptions) => ChildProcess",
+      "declaration": "((file: string, args?: readonly string[] | SpawnOptions, options?: SpawnOptions) => ChildProcess) & { readonly qapletProcessGroup: true; readonly qapletGroupGrace: (child: ChildProcess, ms: number) => boolean }",
       "cases": [
         "36-spawn-flood",
         "36-spawn-context",
@@ -17439,7 +17439,7 @@
         "36-sdk-retirement",
         "40-commander-original-imports"
       ],
-      "difference": "Direct children remain managed by the Runtime even after unref. Finite native and Stream quotas apply. Inherit borrows only the instance route. POSIX pipes temporarily switched to nonblocking by the CLI cannot be inherited. The supported Windows routes are synchronous files and pipes. Detached processes, IPC and shell invocation are outside the supported surface. A Windows replacement environment is instance-only and receives no implicit Host-global variables.",
+      "difference": "Direct children remain managed by the Runtime even after unref. The flag qapletProcessGroup: true opts into a Unix process group or Windows Job. Leader exit sweeps remaining members. Arm spawn.qapletGroupGrace once before requesting stop to defer the sweep. qapletGroupCleanup records its scope and broad outcome. Descendants that leave a Unix group are outside its scope. Finite native and Stream quotas apply. Inherit borrows only the instance route. POSIX pipes temporarily switched to nonblocking by the CLI cannot be inherited. The supported Windows routes are synchronous files and pipes. Detached processes, IPC and shell invocation are outside the supported surface. A Windows replacement environment is instance-only and receives no implicit Host-global variables.",
       "evidence": []
     },
     {
@@ -17485,7 +17485,7 @@
         "37-execfile-timeout-abort",
         "37-execfile-overflow-abort"
       ],
-      "difference": "Direct managed executable with shell disabled. Stdio pipe, inherit and ignore follow Qaplet spawn; the Node Oracle execFile always uses pipes. Callback receives separately bounded stdout and stderr. Configured Runtime capture and backing limits still apply to Infinity. Abort uses the backend default; killSignal selects timeout and maxBuffer termination. Windows defaults to forceful SIGKILL, and explicit SIGTERM is unsupported on Windows. POSIX defaults to native SIGTERM. An accepted cancellation does not release native process or I/O ownership before retirement. Ordered capture subscriptions consume instance listener capacity before native admission. Explicit undefined encoding selects Buffer, while omitting the option uses UTF-8. Changing the encoding of a returned output stream can change that side of the callback to string.",
+      "difference": "Direct managed executable with shell disabled. The qapletProcessGroup option follows spawn. Stdio pipe, inherit and ignore follow Qaplet spawn; the Node Oracle execFile always uses pipes. Callback receives separately bounded stdout and stderr. Configured Runtime capture and backing limits still apply to Infinity. Abort uses the backend default; killSignal selects timeout and maxBuffer termination. Windows defaults to forceful SIGKILL, and explicit SIGTERM is unsupported on Windows. POSIX defaults to native SIGTERM. An accepted cancellation does not release native process or I/O ownership before retirement. Ordered capture subscriptions consume instance listener capacity before native admission. Explicit undefined encoding selects Buffer, while omitting the option uses UTF-8. Changing the encoding of a returned output stream can change that side of the callback to string.",
       "evidence": []
     },
     {
