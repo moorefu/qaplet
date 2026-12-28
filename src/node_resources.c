@@ -47,10 +47,24 @@ qaplet_code qaplet_get_node_resource_snapshot(qaplet_runtime *r,qaplet_node_reso
   pthread_mutex_unlock(&r->mutex);return qaplet_report(d,code);
 }
 qaplet_code qaplet_node_listener_reserve(qaplet_runtime *r,uint64_t current){
-  qaplet_code code=QAPLET_OK;pthread_mutex_lock(&r->mutex);
-  if(current>=r->node_resource_limits.listeners_per_object || r->node_resources.listeners_current>=r->node_resource_limits.listeners)code=QAPLET_RESOURCE_LIMIT;
-  else {++r->node_resources.listeners_current;if(r->node_resources.listeners_current>r->node_resources.listeners_peak)r->node_resources.listeners_peak=r->node_resources.listeners_current;}
-  pthread_mutex_unlock(&r->mutex);return code;
+  if (current >= r->node_resource_limits.listeners_per_object) return QAPLET_RESOURCE_LIMIT;
+  pthread_mutex_lock(&r->mutex);
+  if (r->node_resources.listeners_current >= r->node_resource_limits.listeners) {
+    /* Owner thread only. Unreachable listener cycles still own quota until
+       their finalizers retire it. Those finalizers take the runtime mutex. */
+    pthread_mutex_unlock(&r->mutex);
+    JS_RunGC(r->engine);
+    pthread_mutex_lock(&r->mutex);
+  }
+  if (r->node_resources.listeners_current >= r->node_resource_limits.listeners) {
+    pthread_mutex_unlock(&r->mutex);
+    return QAPLET_RESOURCE_LIMIT;
+  }
+  ++r->node_resources.listeners_current;
+  if (r->node_resources.listeners_current > r->node_resources.listeners_peak)
+    r->node_resources.listeners_peak = r->node_resources.listeners_current;
+  pthread_mutex_unlock(&r->mutex);
+  return QAPLET_OK;
 }
 void qaplet_node_listener_retire(qaplet_runtime *r){
   pthread_mutex_lock(&r->mutex);--r->node_resources.listeners_current;pthread_mutex_unlock(&r->mutex);
