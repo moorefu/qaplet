@@ -15,7 +15,45 @@ import tempfile
 import zipfile
 
 
+def target_vectors(root):
+    def archive(label, *rows):
+        with tarfile.open(root / (label + '.tar'), 'w', format=tarfile.USTAR_FORMAT) as t:
+            for path, value in rows:
+                entry = tarfile.TarInfo(path)
+                if isinstance(value, bytes):
+                    entry.size = len(value)
+                    t.addfile(entry, io.BytesIO(value))
+                else:
+                    entry.type = tarfile.SYMTYPE
+                    entry.linkname = value
+                    t.addfile(entry)
+
+    item = ('pkg/a/item', b'x')
+    # The three independent reproductions from issue 42.
+    archive('simple', item, ('pkg/a/alias', 'item'))
+    archive('relative', item, ('pkg/b/alias', '../a/item'))
+    archive('case', item, ('pkg/a/Item', b'x'))
+    archive('siblings', item, ('pkg/A/item', b'y'))
+    archive('duplicate', item, item)
+    archive('absolute', ('/escape', b'x'))
+    archive('traversal', ('pkg/../escape', b'x'))
+    archive('chain', ('pkg/b/alias', '../c/jump'), ('pkg/c/jump', '../d/dir/./item'),
+            ('pkg/d/dir', '../a'), item)
+    archive('pivot', ('pkg/b/hop', '../../base'), ('base/data', b'x'), ('pkg/outside', b'x'),
+            ('pkg/b/alias', 'hop/../../outside'))
+    archive('cycle', ('pkg/a/x', '../b/y'), ('pkg/b/y', '../a/x'))
+    archive('long', *((f'x{i}', f'x{i+1}') for i in range(33)), ('x33', b'x'))
+    archive('write-through', ('pkg/b', 'a'), ('pkg/b/data', b'y'), item)
+    archive('reverse', item, ('pkg/a', 'b'))
+    for label, target in [('dangling', '../a/missing'), ('wrong-case', '../a/Item'),
+                          ('escape', '../../../escape'), ('absolute-link', '/escape'),
+                          ('drive', 'C:/escape'), ('separator', '..\\escape'),
+                          ('empty-component', '../a//item'), ('through-file', '../a/item/../item')]:
+        archive(label, item, ('pkg/b/alias', target))
+
+
 def vectors(root):
+    target_vectors(root)
     files = [('a', b'ok'), ('sub/f', b'x' * 70000)]
 
     def zip_entries(name, rows):
@@ -67,7 +105,7 @@ def run(binary):
         vectors(root)
         for module in ('journal.mjs', 'transaction.mjs'):
             shutil.copyfile(fixtures.parents[2] / 'examples/onedir-bootstrap' / module, root / module)
-        for name in ['fs', 'codec', 'archive', 'transaction-test']:
+        for name in ['fs', 'codec', 'archive', 'archive-target', 'transaction-test']:
             src = root / (name + '.mjs')
             shutil.copyfile(fixtures / src.name, src)
             args = ['--', 'stream'] if name == 'codec' else []

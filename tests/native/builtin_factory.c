@@ -12,6 +12,42 @@ static int watching, fail_next;
 static void *allocation;
 static int fail_output;
 static JSValue original_error;
+
+#ifdef QAPLET_INSTALLER
+#include "installer.h"
+#include <string.h>
+static const char *fail_field;
+JSValue __real_JS_NewStringLen(JSContext *, const char *, size_t);
+JSValue __wrap_JS_NewStringLen(JSContext *c, const char *text, size_t length) {
+  if (!fail_field || length != strlen(fail_field) || memcmp(text, fail_field, length))
+    return __real_JS_NewStringLen(c, text, length);
+  fail_field = NULL;
+  JS_ThrowOutOfMemory(c);
+  original_error = JS_GetException(c);
+  return JS_Throw(c, JS_DupValue(c, original_error));
+}
+
+static void archive_fields(qaplet_runtime *r) {
+  JSContext *c = r->context;
+  int index = installer_index("qaplet:archive");
+  CHECK(index >= 0 && r->installer[index].state == BUILTIN_READY);
+  JSValue inspect = JS_GetPropertyStr(c, r->installer[index].value, "inspectSync");
+  JSValue file = JS_NewString(c, "archive-error.tar");
+  const char *fields[] = {"Unsafe archive path", "ERR_ARCHIVE_PATH", "../bad"};
+  for (size_t i = 0; i < sizeof fields / sizeof *fields; ++i) {
+    fail_field = fields[i];
+    CHECK(JS_IsException(JS_Call(c, inspect, JS_UNDEFINED, 1, &file)) && !fail_field);
+    JSValue thrown = JS_GetException(c);
+    CHECK(JS_IsError(c, thrown) && JS_StrictEq(c, original_error, thrown));
+    JS_FreeValue(c, thrown);
+    JS_FreeValue(c, original_error);
+  }
+  JS_FreeValue(c, file);
+  JS_FreeValue(c, inspect);
+  puts("archive field allocation failures preserve exception identity");
+}
+#endif
+
 JSValue __real_JS_NewArrayBufferCopy(JSContext *, const uint8_t *, size_t);
 
 JSValue __wrap_JS_NewArrayBufferCopy(JSContext *c, const uint8_t *bytes, size_t size) {
@@ -169,6 +205,9 @@ int main(void) {
   missing.count = 2;
   rejected(a->context, &missing);
   CHECK(calls == 1);
+#ifdef QAPLET_INSTALLER
+  archive_fields(a);
+#endif
   lifecycle(a);
   retire(a);
   CHECK(!allocation);
