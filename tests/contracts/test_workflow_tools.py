@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from git_fixture import fixture_clone, isolated_git_module as setUpModule
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,7 +24,7 @@ class ReviewPacketCLI(unittest.TestCase):
             repo = Path(temporary)
             def git(*arguments):
                 return subprocess.check_output(["git", "-C", str(repo), *arguments], text=True).strip()
-            git("init", "-q")
+            fixture_clone(repo)
             git("config", "user.name", "Fixture")
             git("config", "user.email", "fixture@example.invalid")
             for name, text in (("common.md", "COMMON"), ("standards.md", "STANDARDS-ONLY"),
@@ -268,7 +269,7 @@ class WorktreeContextCLI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary) / "repo"
             repo.mkdir()
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            fixture_clone(repo)
             outside = Path(temporary) / "outside"
             outside.mkdir()
             if os.name == "nt":
@@ -285,7 +286,7 @@ class WorktreeContextCLI(unittest.TestCase):
     def test_preflight_rejects_non_ubuntu_tooling_ci(self):
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            fixture_clone(repo)
             path = repo / ".github/workflows/m0.yml"
             path.parent.mkdir(parents=True)
             path.write_text(json.dumps({"on": {"push": {}, "pull_request": {}, "workflow_dispatch": {}},
@@ -302,7 +303,7 @@ class WorktreeContextCLI(unittest.TestCase):
             main.mkdir()
             def git(*arguments):
                 return subprocess.check_output(["git", "-C", str(main), *arguments], text=True).strip()
-            git("init", "-q")
+            fixture_clone(main)
             git("config", "user.name", "Fixture")
             git("config", "user.email", "fixture@example.invalid")
             (main / "source.txt").write_text("fixture", encoding="utf-8")
@@ -330,7 +331,7 @@ class CIEvidenceCLI(unittest.TestCase):
     def test_invalid_selection_cannot_write_a_failure_report_over_an_archive(self):
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            fixture_clone(repo)
             (repo / "out").mkdir()
             archive = repo / "out/original.zip"
             with zipfile.ZipFile(archive, "w") as bundle:
@@ -359,7 +360,7 @@ class CIEvidenceCLI(unittest.TestCase):
     def test_collection_report_cannot_overwrite_delivered_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            fixture_clone(repo)
             archive = repo / "source.zip"
             with zipfile.ZipFile(archive, "w") as bundle:
                 bundle.writestr("data.txt", "original")
@@ -378,7 +379,7 @@ class CIEvidenceCLI(unittest.TestCase):
     def test_explicit_http_acquisition_is_cached_and_verify_never_downloads(self):
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            fixture_clone(repo)
             archive = repo / "source.zip"
             with zipfile.ZipFile(archive, "w") as bundle:
                 bundle.writestr("hello.txt", "hello")
@@ -425,7 +426,7 @@ class CIEvidenceCLI(unittest.TestCase):
         for attack in ("traversal", "symlink", "case", "crc"):
             with self.subTest(attack=attack), tempfile.TemporaryDirectory() as temporary:
                 repo = Path(temporary)
-                subprocess.run(["git", "init", "-q", str(repo)], check=True)
+                fixture_clone(repo)
                 archive = repo / "bad.zip"
                 with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as bundle:
                     if attack == "traversal":
@@ -502,7 +503,7 @@ class CIEvidenceCLI(unittest.TestCase):
     def test_verified_archive_is_cached_and_changed_extracted_bytes_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             repo = Path(temporary)
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            fixture_clone(repo)
             archive = repo / "input.zip"
             with zipfile.ZipFile(archive, "w") as bundle:
                 bundle.writestr("artifacts/hello.txt", "hello\n")

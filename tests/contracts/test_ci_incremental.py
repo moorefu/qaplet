@@ -7,6 +7,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from git_fixture import fixture_clone, isolated_git_module as setUpModule
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,7 +42,7 @@ class Incremental(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        self.git("init", "-q")
+        fixture_clone(self.root)
         self.save("toolchains/qaplet.lock.json", "{}")
         self.save("src/values.c", "original")
         self.save("src/cli.c", "original")
