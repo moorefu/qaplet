@@ -226,7 +226,8 @@ static char *path_url(qaplet_runtime *runtime, const char *path) {
   /* On Windows, getcwd and realpath can omit libc's default drive. Encode
    * that drive in both request aliases and canonical identities. /zip/ is
    * Cosmopolitan's embedded filesystem, never redirect it to a disk. */
-  int implicit = node_implicit_drive(path) && strncmp(path, "/zip/", 5);
+  int embedded = !strncmp(path, "/zip", 4) && (!path[4] || path[4] == '/');
+  int implicit = node_implicit_drive(path) && !embedded;
   size_t overhead = implicit ? 11 : 10;
   if (length > (SIZE_MAX - overhead) / 3) return NULL;
   size_t capacity = length * 3 + overhead;

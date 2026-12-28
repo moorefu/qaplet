@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* This consumer uses only the supplied public SDK and real source files. */
 #include "qaplet.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -275,9 +276,19 @@ int sdk_modules(const char *directory, const char *mode) {
     CHECK(!scalar(runtime, "entryUrl.startsWith('file:///') && dependencyUrl.endsWith('/dependency.js') ? 42 : 0", 42));
     struct utsname facts;
     CHECK(!uname(&facts));
-    if (!strcmp(facts.sysname, "Windows"))
-      CHECK(!scalar(runtime, "entryUrl[8] >= 'A' && entryUrl[8] <= 'Z' && entryUrl.slice(9,11) === ':/' && "
-                             "dependencyUrl.startsWith(entryUrl.slice(0,11)) ? 42 : 0", 42));
+    if (!strcmp(facts.sysname, "Windows")) {
+      CHECK(!scalar(runtime, "/^file:[/]{3}[A-Z]:[/]/.test(entryUrl) && "
+                             "dependencyUrl.startsWith(entryUrl.slice(0, 11)) ? 42 : 0", 42));
+      char check[192];
+      const char *drive = directory[0] == '/' ? directory + 1 : directory;
+      if (isalpha((unsigned char)drive[0]) &&
+          (drive[1] == ':' || (directory[0] == '/' && drive[1] == '/'))) {
+        snprintf(check, sizeof(check),
+                 "entryUrl.startsWith('file:///%c:/') && dependencyUrl.startsWith('file:///%c:/') ? 42 : 0",
+                 toupper((unsigned char)*drive), toupper((unsigned char)*drive));
+        CHECK(!scalar(runtime, check, 42));
+      }
+    }
     CHECK(!run(runtime, directory, "./entry.mjs"));
     CHECK(!run(runtime, directory, "dependency.js"));
     CHECK(!scalar(runtime, "entryRuns === 1 && dependencyRuns === 1 && dependencyMain === false ? 42 : 0", 42));
