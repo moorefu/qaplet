@@ -278,4 +278,40 @@ async function cancellation() {
   check(events.join() === 'ABORT_ERR,close', 'duplicate cancel events');
 }
 await cancellation();
+
+// Retaining closed transports for application diagnostics must not also
+// retain the HTTP parser and shutdown guards in the shared listener quota.
+async function closedSockets() {
+  const held = [];
+  const closed = [];
+  const user = () => {};
+  function save(socket) {
+    held.push(socket);
+    socket.on('error', user);
+    closed.push(new Promise(resolve => socket.once('close', resolve)));
+  }
+  const local = http.createServer((req, res) => res.end('ok'));
+  local.on('connection', save);
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  try {
+    await new Promise((resolve, reject) => {
+      const request = http.get('http://127.0.0.1:' + local.address().port, response => {
+        response.on('data', user);
+        response.on('end', resolve);
+      });
+      request.on('socket', save);
+      request.on('error', reject);
+    });
+  } finally {
+    await new Promise(resolve => local.close(resolve));
+  }
+  await Promise.all(closed);
+  check(held.length === 2, 'client and server sockets');
+  for (const socket of held) {
+    check(socket.destroyed && socket.eventNames().length === 1 &&
+          socket.listenerCount('error') === 1 && socket.listeners('error')[0] === user,
+          'retired socket lost user data or retained HTTP listeners');
+  }
+}
+await closedSockets();
 console.log('loopback server, chunked echo, keep-alive, event stream and close passed');

@@ -311,16 +311,36 @@
     return {...o, secure, host, port, path, headers, method: methodOf(o.method ?? 'GET')};
   }
 
+  // Remove just the transport handlers HTTP owns. A removeListener hook
+  // may throw after retirement. Still retire the remaining registrations.
+  const removeListener = EventEmitter.prototype.removeListener, apply = Reflect.apply;
+  function detach(socket, handlers) {
+    let failed = false, first;
+    for (const [event, fn] of handlers) {
+      try { apply(removeListener, socket, [event, fn]); }
+      catch (err) { if (!failed) { failed = true; first = err; } }
+    }
+    if (failed) throw first;
+  }
+
   // Let TLS send close_notify, but don't wait indefinitely for peer EOF.
   function endSocket(socket) {
     if (socket.destroyed) return;
+    let fallback;
+    const destroy = () => socket.destroy();
     try {
-      const fallback = timer(() => socket.destroy(), 1000);
-      socket.once('close', () => clearTimer(fallback));
-      socket.once('error', () => socket.destroy());
+      fallback = timer(destroy, 1000);
+      socket.once('close', () => {
+        clearTimer(fallback);
+        apply(removeListener, socket, ['error', destroy]);
+      });
+      socket.once('error', destroy);
       socket.end();
       socket.resume();
-    } catch { socket.destroy(); }
+    } catch {
+      if (fallback != null) clearTimer(fallback);
+      socket.destroy();
+    }
   }
 
   // Explicit opt-in only. Never reuse across origins, TLS identities or CA sets.
@@ -378,6 +398,7 @@
 
   class ClientRequest extends EventEmitter {
     #pool;
+    #handlers;
     #key;
     #socket;
     #stopped = false;
@@ -491,11 +512,18 @@
         this._flush();
       };
       const socket = this.#socket = idle || (secure ? tls : net).connect(config, ready);
-      this._handlers = [];
+      this.#handlers = idle ? [] : [[secure ? 'secureConnect' : 'connect', ready]];
       const listen = (ev, fn) => {
-        this._handlers.push([ev, fn]);
+        this.#handlers.push([ev, fn]);
         socket.on(ev, fn);
       };
+      // Until transport close, pending drains and late errors still belong
+      // to this request. Pool and upgrade handoffs detach earlier.
+      listen('close', () => {
+        try {
+          if (!this.destroyed) this._fail(failure('Premature socket close', 'ECONNRESET'));
+        } finally { this.#detach(); }
+      });
       listen('error', e => this._fail(e));
       listen('timeout', () => this._fail(failure('HTTP timeout', 'ETIMEDOUT')));
       listen('drain', () => {
@@ -519,9 +547,6 @@
         if (this.destroyed) return;
         this._eof = true;
         try { this._reader.end(); } catch (e) { this._fail(e); }
-      });
-      listen('close', () => {
-        if (!this.destroyed) this._fail(failure('Premature socket close', 'ECONNRESET'));
       });
       this.emit('socket', socket);
       if (idle) ready();
@@ -640,8 +665,9 @@
       this.#unlisten = undefined;
     }
     #detach() {
-      for (const [event, fn] of this._handlers) this.#socket.off(event, fn);
-      this._handlers = undefined;
+      const handlers = this.#handlers;
+      this.#handlers = undefined;
+      if (handlers) detach(this.#socket, handlers);
     }
     #upgrade({message, head}) {
       const socket = this.#socket;
@@ -968,10 +994,7 @@
       connections.delete(retire);
       untrack();
       try {
-        socket.off('data', onData);
-        socket.off('drain', onDrain);
-        socket.off('error', onError);
-        socket.off('end', onEnd);
+        detach(socket, handlers);
         renewIdle.handoff(socket);
         if (!server.emit('upgrade', upgrade.message, socket, upgrade.head)) socket.destroy();
       } catch (error) {
@@ -990,16 +1013,16 @@
       if (!server.httpAllowHalfOpen && !current.response.writableEnded) return endSocket(socket);
       current.response.close = true;
     }
-    socket.on('data', onData);
-    socket.on('drain', onDrain);
-    socket.on('error', onError);
-    socket.on('end', onEnd);
+    const handlers = [['data', onData], ['drain', onDrain], ['error', onError], ['end', onEnd]];
     const untrack = trackRetirement(socket, () => {
       connections.delete(retire);
       current.destroyed = true;
       const message = current.closed ? null : current.message;
       current.closed = true;
-      try { current.response?._close(); }
+      try {
+        try { current.response?._close(); }
+        finally { detach(socket, handlers); }
+      }
       finally {
         if (message) {
           try {
@@ -1012,6 +1035,7 @@
       }
     });
     connections.add(retire);
+    for (const [event, fn] of handlers) socket.on(event, fn);
   }
   http.ServerResponse = ServerResponse;
   http.createServer = listener => {
