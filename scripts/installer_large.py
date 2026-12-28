@@ -39,6 +39,18 @@ def vectors(root):
     (root / 'many.sha').write_text(sha256((root / 'many.tar').read_bytes()).hexdigest())
     with tarfile.open(root / 'deep.tar', 'w') as archive:
         archive.addfile(tarfile.TarInfo('d/' * 32 + 'a'))
+    # One link, two shallow paths. Only the number of target components varies.
+    hashes = {}
+    for n in (32, 33):
+        path = root / f'components-{n}.tar'
+        with tarfile.open(path, 'w', format=tarfile.USTAR_FORMAT) as archive:
+            archive.addfile(tarfile.TarInfo('file'))
+            link = tarfile.TarInfo('alias')
+            link.type = tarfile.SYMTYPE
+            link.linkname = './' * (n - 1) + 'file'
+            archive.addfile(link)
+        hashes[path.name] = sha256(path.read_bytes()).hexdigest()
+    (root / 'components.json').write_text(json.dumps(hashes), encoding='ascii')
     with zipfile.ZipFile(root / 'inner-zip64.zip', 'w') as archive:
         with archive.open('file', 'w', force_zip64=True) as member:
             member.write(b'abc')
@@ -63,6 +75,12 @@ def run(binary, factory, large):
         def invoke(*args):
             subprocess.run([*shell, cli, *args], cwd=root, timeout=120, check=True)
 
+        # Exercise the exact factory source with injected stat failures.
+        source = FIXTURES.parents[2] / 'src/install_archive.js'
+        (root / 'factory.mjs').write_text('export default ' + source.read_text(encoding='utf-8'),
+                                          encoding='utf-8')
+        shutil.copyfile(FIXTURES / 'archive-owner.mjs', root / 'owner.mjs')
+        invoke('run', '--compat=node', 'owner.mjs')
         shutil.copyfile(FIXTURES / 'archive-budget.mjs', root / 'budget.mjs')
 
         def budget(*args):
@@ -73,6 +91,7 @@ def run(binary, factory, large):
         for key, value in zip(['maxInputBytes', 'maxDecodedBytes', 'maxFileBytes', 'maxEntries',
                                'maxDepth', 'maxXzMemoryBytes'], limits):
             budget('forbidden', key, str(value + 1))
+        budget('components', '48' if large else '32')
         for mode in ['operation', 'reentry', 'default']:
             budget(mode)
         if large:

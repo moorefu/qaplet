@@ -196,9 +196,6 @@
       if (!isDirectory(current) || current.dev !== owner.dev || current.ino !== owner.ino)
         reject('ERR_ARCHIVE_DESTINATION', null, 'Archive destination replaced');
     }
-    // Opening and authenticating the input first leaves at least its slot
-    // available to remove a new, empty directory after a quota refusal.
-    let created = false;
     function createDestination(windows) {
       const parent = windows ? /(^|[\\/])\.\.([\\/]|$)/ : /(^|\/)\.\.(\/|$)/;
       if (test(parent, dest))
@@ -206,17 +203,21 @@
       try {
         if (extended) checkParents(dest, windows);
         mkdirSync(dest, {__proto__:null, mode:0o700});
-        created = true;
-        owner = lstatSync(dest);
-        const canonical = realpathSync(dest);
-        verifyOwner(canonical);
-        dest = canonical;
-        return canonical;
       } catch (error) {
         if (error.code === 'ERR_QAPLET_LIMIT')
           reject('ERR_ARCHIVE_LIMIT', null, 'Archive destination resource limit');
         throw error;
       }
+      // mkdir alone does not establish an identity for recursive cleanup.
+      // Leave the path untouched if the first stat fails.
+      const original = lstatSync(dest);
+      if (!isDirectory(original))
+        reject('ERR_ARCHIVE_DESTINATION', null, 'Archive destination replaced');
+      owner = original;
+      const canonical = realpathSync(dest);
+      verifyOwner(canonical);
+      dest = canonical;
+      return canonical;
     }
     function consume(source, size, recorded) {
       if (recorded !== undefined && sha256 !== undefined && sha256 !== recorded)
@@ -245,9 +246,10 @@
       if (extended && inspect) rmSync(dest, {__proto__:null, recursive:true});
       return report;
     } catch (error) {
-      if (created) {
-        // Before the very first stat there has been no callback.
-        if (owner) verifyOwner(dest);
+      if (owner) {
+        // Rechecking a missing or replaced directory must neither authorize
+        // recursive removal nor obscure the original extraction failure.
+        try { verifyOwner(dest); } catch { throw error; }
         // Only this unpublished, identity-checked tree can use the
         // matching rollback budget. Ordinary fs.rmSync keeps its limits.
         if (limits.maxNodes > defaults.maxEntries) cleanup(dest, limits.maxNodes);

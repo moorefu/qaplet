@@ -52,6 +52,10 @@ class CapabilitySourceContract(unittest.TestCase):
                                 and not e['evidence'] for e in rows))
             exports = {e['path']: e['shape'] for e in rows if e['dimension'] == 'export'}
             self.assertEqual(exports, dict.fromkeys(spec['namedExports'], 'function') | {'default': 'object'})
+        inspect = next(e['declaration'] for e in matrix['entries']
+                       if e['module'] == 'qaplet:archive' and e['path'] == 'inspectSync')
+        self.assertIn('{ policy: "target"; destination: string; sha256: string }', inspect)
+        self.assertIn('{ policy?: "portable"; destination?: string; sha256?: string }', inspect)
         windows = {(e['module'], e['path']): e for e in matrix['entries']
                    if e['dimension'] == 'platform' and e['platforms'] == ['win-x64']}
         sync = windows['qaplet:fs', 'syncDirectorySync']

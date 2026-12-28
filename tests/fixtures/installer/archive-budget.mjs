@@ -30,6 +30,29 @@ if (mode === 'forbidden') {
     return 1;
   }});
   refuse(() => inspectSync('ok.tar'));
+} else if (mode === 'components') {
+  configureLimits({maxDepth:Number(key)});
+  const hashes = JSON.parse(readFileSync('components.json', 'utf8'));
+  const options = {policy:'target', destination:'partial', allowSymlinks:true};
+  for (const [file, sha256] of Object.entries(hashes)) {
+    const opts = {...options, sha256};
+    const inspect = () => inspectSync(file, opts);
+    const extract = () => extractSync(file, 'partial', opts);
+    if (process.platform === 'linux') {
+      if (file === 'components-32.tar') {
+        check(inspect().links === 1 && !existsSync('partial'), '32 target components');
+        refuse(() => inspectSync(file, {...opts, maxDepth:31}));
+        refuse(() => extractSync(file, 'partial', {...opts, maxDepth:31}));
+        check(extractSync(file, 'accepted', opts).links === 1, '32 component extraction');
+      } else {
+        refuse(inspect);
+        refuse(extract);
+      }
+    } else {
+      refuse(inspect, 'ERR_ARCHIVE_LINK_POLICY');
+      refuse(extract, 'ERR_ARCHIVE_LINK_POLICY');
+    }
+  }
 } else if (mode === 'large') {
   const profile = configureLimits(limits);
   check(Object.isFrozen(profile), 'mutable instance');

@@ -17,7 +17,7 @@
 #include "install_output.inc"
 #include "install_memory.inc"
 
-enum { BLOCK = 32768, MAX_NAME = 768 };
+enum { BLOCK = 32768, MAX_NAME = 768, MAX_LINK_COMPONENTS = 32 };
 enum { INPUT, DECODED, FILE_BYTES, ENTRIES, DEPTH, XZ_MEMORY, NODES, NUM_LIMITS };
 static const char *const keys[NUM_LIMITS] = {
   "maxInputBytes", "maxDecodedBytes", "maxFileBytes", "maxEntries",
@@ -219,7 +219,9 @@ static int safe_component(const char *p, size_t n) {
 
 static int safe_name(reader *s, const char *name, int relative) {
   const char *p = name;
-  for (unsigned depth = 0; depth < s->limits[DEPTH]; ++depth) {
+  size_t limit = s->limits[DEPTH];
+  if (relative && limit > MAX_LINK_COMPONENTS) limit = MAX_LINK_COMPONENTS;
+  for (unsigned depth = 0; depth < limit; ++depth) {
     const char *end = strchr(p, '/');
     size_t n = end ? (size_t)(end-p) : strlen(p);
     int dot = relative && (n == 1 || (n == 2 && p[1] == '.')) && p[0] == '.';

@@ -77,9 +77,11 @@ _CODEC_OPTIONS = '{ maxOutputBytes?: number; signal?: AbortSignal }'
 _ARCHIVE_LIMITS = ('{ maxInputBytes?: number; maxDecodedBytes?: number; maxFileBytes?: number; '
                    'maxEntries?: number; maxDepth?: number; maxXzMemoryBytes?: number }')
 _ARCHIVE_OPTIONS = (_ARCHIVE_LIMITS + ' & { allowSymlinks?: boolean; maxBytes?: number; '
-                    'policy?: "portable" | "target"; destination?: string; '
                     'signal?: AbortSignal; onEntry?: (entry: { name: string; type: "file" | "dir" | "symlink"; '
                     'size: number; target: string | null; mode: number }) => void }')
+_ARCHIVE_INSPECT = (_ARCHIVE_OPTIONS + ' & ({ policy?: "portable"; destination?: string; sha256?: string } | '
+                    '{ policy: "target"; destination: string; sha256: string })')
+_ARCHIVE_EXTRACT = (_ARCHIVE_OPTIONS + ' & { policy?: "portable" | "target"; destination?: string; sha256: string }')
 _ARCHIVE_REPORT = ('{ entries: number; bytes: number; files: number; directories: number; '
                    'links: number; sha256: string; caseSensitive?: boolean }')
 _RESOURCE_POSITION = 'number | bigint'
@@ -121,9 +123,9 @@ INSTALLER_EXPORTS = {
                           f'options?: {_CODEC_OPTIONS}) => number'),
     },
     'qaplet:archive': {
-        'inspectSync': f'(archive: string | {_RESOURCE_READER}, options?: {_ARCHIVE_OPTIONS} & {{ sha256?: string }}) => {_ARCHIVE_REPORT}',
-        'extractSync': (f'(archive: string | {_RESOURCE_READER}, directory: string, options: {_ARCHIVE_OPTIONS} & '
-                        f'{{ sha256: string }}) => {_ARCHIVE_REPORT}'),
+        'inspectSync': f'(archive: string | {_RESOURCE_READER}, options?: {_ARCHIVE_INSPECT}) => {_ARCHIVE_REPORT}',
+        'extractSync': (f'(archive: string | {_RESOURCE_READER}, directory: string, '
+                        f'options: {_ARCHIVE_EXTRACT}) => {_ARCHIVE_REPORT}'),
         'configureLimits': f'(limits: {_ARCHIVE_LIMITS}) => Readonly<Required<{_ARCHIVE_LIMITS}>>',
     },
 }

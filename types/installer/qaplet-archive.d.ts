@@ -29,7 +29,10 @@ declare module "qaplet:archive" {
   /** Seal once per Runtime before any inspect or extract attempt. */
   export function configureLimits(options: ArchiveLimits): Readonly<Required<ArchiveLimits>>;
   /** Target policy requires a new destination and a trusted digest. */
-  export function inspectSync(input: string | Resource, options?: ArchiveOptions): ArchiveReport;
+  export type ArchiveInspectOptions = ArchiveOptions & (
+    { policy?: "portable" } | { policy: "target"; destination: string; sha256: string }
+  );
+  export function inspectSync(input: string | Resource, options?: ArchiveInspectOptions): ArchiveReport;
   export function extractSync(input: string | Resource, directory: string,
     options: ArchiveOptions & {sha256: string}): ArchiveReport;
   const archive: {
