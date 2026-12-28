@@ -119,6 +119,9 @@ static output_handle child(output_handle parent, const char *name, int dir, int 
                 (dir ? O_RDONLY | O_DIRECTORY : O_CREAT | O_EXCL | O_WRONLY), executable ? 0755 : 0644);
 }
 
+/* Keep runtime reservations distinct from failures reported by the OS. */
+enum { OUTPUT_DESCRIPTOR_LIMIT = -2 };
+
 /* A directory or link does not return a file handle. */
 static int materialize(qaplet_runtime *r, output_handle root, char *name, int dir, int executable,
                        const char *link, output_handle *file, unsigned *room) {
@@ -133,7 +136,10 @@ static int materialize(qaplet_runtime *r, output_handle root, char *name, int di
       result = IsWindows() ? -1 : symlinkat(link, parent, name);
       break;
     }
-    if (!temporary_file_reserve(r)) break;
+    if (!temporary_file_reserve(r)) {
+      result = OUTPUT_DESCRIPTOR_LIMIT;
+      break;
+    }
     output_handle h = opened(r, child(parent, name, slash || dir, executable, room), slash || dir);
     if (h == -1) break;
     if (!slash) {
