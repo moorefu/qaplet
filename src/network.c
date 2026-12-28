@@ -187,7 +187,7 @@ qaplet_code network_init(qaplet_runtime *r) {
     goto fail;
   }
   if (put(c, imports, "http", network_value(r, "node:http")) ||
-      put(c, imports, "childProcess", qaplet_node_child_process_value(r)) ||
+      put(c, imports, "childProcess", JS_GetPropertyStr(c, r->node_child_process_value, "desktop")) ||
       put(c, imports, "fs", qaplet_node_files_value(r, "node:fs")) ||
       put(c, imports, "os", JS_DupValue(c, r->node_os_value)) ||
       put(c, imports, "path", JS_DupValue(c, r->node_path_value)) ||

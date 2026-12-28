@@ -1,0 +1,12 @@
+[Unit]
+Description=Qaplet Pulse foreground heartbeat sample
+
+[Service]
+Type=simple
+WorkingDirectory=@DIR@
+ExecStart=/bin/bash @DIR@/pulse.com
+KillSignal=SIGTERM
+TimeoutStopSec=10s
+Restart=on-failure
+StandardOutput=journal
+StandardError=journal

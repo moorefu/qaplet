@@ -120,7 +120,7 @@ function publishPair(destination, layout, asset, publish) {
   }
 }
 
-async function build(command, source, asset, destination, entry, external) {
+async function build(command, source, asset, destination, entry, external, modeArgs) {
   const compile = command === 'compile';
   requireValue(lstatSync(source).isDirectory(), 'Expected an application directory');
   requireValue(compile || destination.endsWith('.qjb'), 'Expected .qjb output');
@@ -150,7 +150,7 @@ async function build(command, source, asset, destination, entry, external) {
       await invoke('verify', qjb, '--portable');
       if (!compile) return qjb;
       const host = join(scratch, stem + '.com');
-      await invoke('compile', qjb, '-o', host);
+      await invoke('compile', qjb, ...modeArgs, '-o', host);
       return host;
     }
     if (!compile) {
@@ -193,7 +193,14 @@ async function inspectApp(input, verify) {
     const host = join(scratch, 'host.com');
     withFile(input, (fd, size) => output(qjb, dest => extract(fd, size, dest)));
     const {data, record, sidecar} = await packageIndex(qjb);
-    await invoke('compile', qjb, '-o', host);
+    // This only selects the reference template. validateEmbedded below
+    // compares every byte of its host prefix, including the entire PE header.
+    const gui = withFile(input, (fd, size) => {
+      const pe = read(fd, 60, 4).readUInt32LE(0);
+      requireValue(pe >= 64 && pe + 94 <= Math.min(size, 1 << 20), 'Invalid host PE offset');
+      return read(fd, pe + 92, 2).readUInt16LE(0) === 2;
+    });
+    await invoke('compile', qjb, ...(gui ? ['--mode', 'gui'] : []), '-o', host);
     const index = withFile(input, (fd, size) => withFile(host, (template, length) =>
       validateEmbedded(fd, size, template, length, record, verify)));
     if (sidecar !== undefined) {
@@ -245,10 +252,13 @@ async function main() {
       external = args[2];
       args.splice(1, 2);
     }
+    // Delegate selection to the same compiler used for ordinary QJBs.
+    const modeArgs = cmd === 'compile' && args.length >= 5 && args.at(-4) === '--mode'
+      ? args.splice(-4, 2) : [];
     const entry = args.length === 5 && args[1] === '--entry';
     requireValue(option === '--store' && (entry || args.length === 3) && args.at(-2) === '-o',
-      'Expected --store file [--external file] [--entry script] -o output');
-    index = await build(cmd, input, args[0], args.at(-1), entry ? args[2] : undefined, external);
+      'Expected --store file [--external file] [--entry script] [--mode cli|gui|service] -o output');
+    index = await build(cmd, input, args[0], args.at(-1), entry ? args[2] : undefined, external, modeArgs);
   }
   const [record] = index.entries;
   const side = index.sidecar?.entries[0];

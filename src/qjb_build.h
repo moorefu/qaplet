@@ -31,6 +31,9 @@ typedef struct {
 
 typedef struct {
   const char *entry, *npm, *cache, *tgz;
+#ifdef QAPLET_APP_MODES
+  uint32_t gui_offset;
+#endif
   char error[256];
 } qjb_options;
 const char *qjb_dependencies(const qjb_source *, qjb_options *);

@@ -230,6 +230,16 @@ const char *qjb_build(const char *source, const char *output, qjb_options *opts,
   if (!lstat(builtin, &st)) template_path = builtin;
   host = qjb_snapshot(template_path, t->size, &size);
   if (!host || size != t->size || !qjb_digest_matches(&t->digest, host, size)) goto done;
+#ifdef QAPLET_APP_MODES
+  /* Only a private snapshot of the digest-bound template can be adjusted.
+   * The offset comes from the trusted Ubuntu producer, never from the QJB. */
+  if (opts->gui_offset) {
+    size_t pos = opts->gui_offset;
+    if (pos >= size || size - pos < 2 || pos + 2 > t->directory ||
+        host[pos] != 3 || host[pos + 1]) goto done;
+    host[pos] = 2;
+  }
+#endif
   error = "Cannot write application";
   fd = stage(output, &image);
   if (fd < 0) goto done;

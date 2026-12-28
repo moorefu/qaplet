@@ -71,14 +71,37 @@ def npm_header(cache, dest):
                     "\n};\n", encoding="ascii")
 
 
-def template_header(host, dest):
+def gui_subsystem_offset(host):
+    """Check this pinned, unsigned PE32+ app host before binding its digest."""
+    import struct
+    if not host.startswith(b"MZqFpD='") or len(host) < 64:
+        raise ValueError("Expected fat APE host")
+    pe, = struct.unpack_from("<I", host, 60)
+    if not 64 <= pe <= min(len(host), 1 << 20) - 152:
+        raise ValueError("Bad host PE header")
+    if (host[pe:pe+6] != b"PE\0\0\x64\x86" or
+            struct.unpack_from("<H", host, pe+20)[0] != 128 or
+            struct.unpack_from("<H", host, pe+24)[0] != 0x20B or
+            struct.unpack_from("<I", host, pe+132)[0] != 2 or
+            struct.unpack_from("<H", host, pe+92)[0] != 3):
+        raise ValueError("Expected unsigned x64 console host with two directories")
+    return pe + 92
+
+
+def template_header(host, dest, *, app_modes=False):
     """Bind the command to the exact verified host produced by this build."""
     from qjb_offsets import _host_directory
     data = host.read_bytes()
     with host.open("rb") as source:
         offset, count = _host_directory(source, len(data))
     digest = ",".join(map(str, hashlib.sha256(data).digest()))
-    dest.write_text(f"static const qjb_template app_template = "
+    prefix = ""
+    if app_modes:
+        subsystem = gui_subsystem_offset(data)
+        if subsystem + 2 > offset:
+            raise ValueError("Subsystem outside host prefix")
+        prefix = f"#define QAPLET_GUI_OFFSET {subsystem}u\n"
+    dest.write_text(f"{prefix}static const qjb_template app_template = "
                     f"{{{len(data)}, {offset}, {count}, {{{{{digest}}}}}}};\n", encoding="ascii")
 
 
@@ -244,7 +267,8 @@ def link_network_probes(report, logs, compiler, flags, archive, work, env, outpu
         shutil.copy(target, probes / target.name)
 
 
-def build(output, *, node_crypto=False, check_builtins=False, installer=False, large_archives=False, m4=False):
+def build(output, *, node_crypto=False, check_builtins=False, installer=False, large_archives=False,
+          m4=False, app_modes=False):
     if large_archives and not installer:
         raise ValueError("--large-archives requires --installer")
     node_crypto = node_crypto or installer or m4
@@ -277,6 +301,8 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, l
                  "-I" + str(engine), "-I" + str(ROOT / "include"), "-I" + str(ROOT / "src"),
                  "-I" + str(ROOT), f"-ffile-prefix-map={ROOT}=qaplet",
                  f"-ffile-prefix-map={engine}=quickjs"]
+        if app_modes:
+            flags.append("-DQAPLET_APP_MODES")
         provider = []
         if m4:
             import m4_provider
@@ -354,10 +380,12 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, l
             check_factory(report, logs, tree / "bin/cosmocc", flags, archive, work, env, output, libraries)
         for name, options in (("app-host", ["-DQAPLET_PORTABLE_APP"]), ("qaplet", ["-DQAPLET_BUILDER"])):
             if name == "qaplet":
-                template_header(output / "app-host.com", work / "qjb_template.h")
+                template_header(output / "app-host.com", work / "qjb_template.h", app_modes=app_modes)
                 options.append("-I" + str(work))
                 if installer:
                     options.append("-DQAPLET_RESOURCE_COMMANDS")
+            if app_modes:
+                options.append("-DQAPLET_APP_MODES")
             obj = work / (name + ".o")
             binary = work / (name + ".com")
             ape.run(report, logs, "cli-" + name,
@@ -405,6 +433,7 @@ def main():
         producer = commands.add_parser("build", help="Build both hosts with pinned inputs from .cache")
         producer.add_argument("--large-archives", action="store_true",
                               help="Allow a larger explicit Runtime archive profile (requires --installer)")
+        producer.add_argument("--app-modes", action="store_true", help="Enable CLI, GUI and foreground service compile modes")
         producer.add_argument("--installer", action="store_true", help="Include installer modules and Node crypto")
         producer.add_argument("--node-crypto", action="store_true", help="Build the Alpha.3 SHA-256 experiment")
         producer.add_argument("--check-builtins", action="store_true",
@@ -419,7 +448,8 @@ def main():
     try:
         if args.command == "build":
             build(args.output, node_crypto=args.node_crypto, check_builtins=args.check_builtins,
-                  installer=args.installer, large_archives=args.large_archives, m4=args.m4_provider)
+                  installer=args.installer, large_archives=args.large_archives, m4=args.m4_provider,
+                  app_modes=args.app_modes)
         else:
             compile_app(args.host, args.package, args.output)
     except (OSError, RuntimeError, ValueError, qjb.QjbError, ape.BuildError) as exc:

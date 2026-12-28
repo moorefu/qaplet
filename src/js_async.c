@@ -430,6 +430,18 @@ static JSValue node_spawn(JSContext *c,JSValueConst self,int argc,JSValueConst *
   if(env)free_strings(c,env,options.env_count);
   return value;
 }
+#if defined(QAPLET_APP_MODES) && defined(__x86_64__)
+void qaplet_desktop_window(qaplet_runtime *, const qaplet_process *);
+
+static JSValue desktop_window(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
+  (void)self;
+  js_process *p = argc == 1 ? JS_GetOpaque(argv[0], process_class) : NULL;
+  if (p && p->node && !p->closed && !p->exited)
+    qaplet_desktop_window(JS_GetContextOpaque(c), &p->token);
+  return JS_UNDEFINED;
+}
+#endif
+
 static const char *const child_exports[]={"spawn","execFile","ChildProcess"};
 qaplet_code qaplet_node_child_process_init(qaplet_runtime *r) {
   JSContext *c=r->context;
@@ -446,7 +458,11 @@ qaplet_code qaplet_node_child_process_init(qaplet_runtime *r) {
   JSValue args[]={qaplet_node_events_value(r),JS_DupValue(c,r->node_stream_stdio),
                   qaplet_node_internal_defer(c),JS_NewCFunction(c,node_spawn,"",6),
                   JS_NewBool(c,IsWindows()),JS_NewInt64(c,r->m2_limits.process_arguments-1),
-                  JS_DupValue(c,r->node_abort_service),limits,JS_DupValue(c,r->node_buffer_stream)};
+                  JS_DupValue(c,r->node_abort_service),limits,JS_DupValue(c,r->node_buffer_stream),
+#if defined(QAPLET_APP_MODES) && defined(__x86_64__)
+                  IsWindows() ? JS_NewCFunction(c,desktop_window,"",1) : JS_UNDEFINED
+#endif
+  };
   JSValue value=JS_EXCEPTION;
   const unsigned length=sizeof(args)/sizeof(*args);
   int failed=0;
@@ -459,7 +475,7 @@ qaplet_code qaplet_node_child_process_init(qaplet_runtime *r) {
   return QAPLET_OK;
 }
 JSValue qaplet_node_child_process_value(qaplet_runtime *r) {
-  return JS_DupValue(r->context,r->node_child_process_value);
+  return JS_GetPropertyStr(r->context,r->node_child_process_value,"api");
 }
 static int initialize_node_child(JSContext *c,JSModuleDef *module) {
   JSValue value=qaplet_node_child_process_value(JS_GetContextOpaque(c));

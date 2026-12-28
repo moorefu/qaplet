@@ -74,7 +74,7 @@
       await removeProfile(profile);
       return;
     }
-    let closed = false, spawned = false, failedStart = false, exited = false, timer;
+    let closed = false, spawned = false, failedStart = false, exited = false, timer, identity;
     const joined = new Promise(resolve => {
       child.once('spawn', () => { spawned = true; });
       child.once('error', () => { failedStart = !spawned && child.pid === undefined; });
@@ -82,6 +82,7 @@
       child.once('close', () => { closed = true; resolve(false); });
     });
     async function stop() {
+      if (identity) clearTimeout(identity);
       if (!exited && !failedStart) child.kill('SIGKILL');
       await joined;
       if (!exited && !failedStart)
@@ -95,6 +96,15 @@
       const ready = await Promise.race([opened, joined,
         new Promise(resolve => { timer = setTimeout(resolve, 12000, false); })]);
       if (!ready || closed) return;
+      // The first response can finish before the browser displays its window.
+      // A missing shell identity must not prevent the page from running.
+      if (mode === 'desktop' && childProcess.identify) {
+        try {
+          identity = setTimeout(() => {
+            if (!closed && !exited) childProcess.identify(child);
+          }, 650);
+        } catch { /* No timer capacity. Use the browser's window identity. */ }
+      }
       transferred = true;
       return {mode, file, pid: child.pid, profile, joined, stop};
     } finally {
