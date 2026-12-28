@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 int sdk_module_policy(const char *mode);
@@ -272,6 +273,11 @@ int sdk_modules(const char *directory, const char *mode) {
     CHECK(qaplet_run_entry(runtime, "entry.mjs", 9, &progress, NULL) == QAPLET_OK && !settle(runtime, &progress));
     CHECK(!scalar(runtime, "entryMain === true && dependencyMain === false ? 42 : 0", 42));
     CHECK(!scalar(runtime, "entryUrl.startsWith('file:///') && dependencyUrl.endsWith('/dependency.js') ? 42 : 0", 42));
+    struct utsname facts;
+    CHECK(!uname(&facts));
+    if (!strcmp(facts.sysname, "Windows"))
+      CHECK(!scalar(runtime, "entryUrl[8] >= 'A' && entryUrl[8] <= 'Z' && entryUrl.slice(9,11) === ':/' && "
+                             "dependencyUrl.startsWith(entryUrl.slice(0,11)) ? 42 : 0", 42));
     CHECK(!run(runtime, directory, "./entry.mjs"));
     CHECK(!run(runtime, directory, "dependency.js"));
     CHECK(!scalar(runtime, "entryRuns === 1 && dependencyRuns === 1 && dependencyMain === false ? 42 : 0", 42));
