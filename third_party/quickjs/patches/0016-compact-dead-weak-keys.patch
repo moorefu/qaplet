@@ -1,0 +1,46 @@
+diff --git a/quickjs.c b/quickjs.c
+--- a/quickjs.c
++++ b/quickjs.c
+@@ -55803,3 +55803,3 @@
+
+-static void map_compact(JSContext *ctx, JSMapState *s)
++static void map_compact(JSContext *ctx, JSMapState *s, BOOL shrink)
+ {
+@@ -55860,2 +55860,4 @@
+
++    if (!shrink)
++        return;
+     /* reduce the size of the records */
+@@ -55869,3 +55871,3 @@
+ /* compact the deleted records if there are too many ones */
+-static void map_try_compact(JSContext *ctx, JSMapState *s)
++static void map_try_compact(JSContext *ctx, JSMapState *s, BOOL shrink)
+ {
+@@ -55873,3 +55875,3 @@
+                  s->deleted_record_count >= s->record_total / 2)) {
+-        map_compact(ctx, s);
++        map_compact(ctx, s, shrink);
+     }
+@@ -55883,2 +55885,7 @@
+
++    /* Weak keys removed by GC leave holes. Reuse them before growing
++       the table. Weak collections have no iterators, so this compaction
++       does not allocate or call back into JavaScript. */
++    if (s->is_weak && unlikely(s->record_total == s->record_size))
++        map_try_compact(ctx, s, FALSE);
+     if (unlikely(s->record_total >= INT32_MAX)) {
+@@ -55961,3 +55968,3 @@
+     }
+-    /* XXX: call map_try_compact() ? */
++    /* Compact on the next insertion that would grow the record array. */
+ }
+@@ -56037,3 +56044,3 @@
+     map_delete_record_internal(ctx->rt, s, mr);
+-    map_try_compact(ctx, s);
++    map_try_compact(ctx, s, TRUE);
+     return JS_TRUE;
+@@ -56119,3 +56126,3 @@
+     }
+-    map_try_compact(ctx, s);
++    map_try_compact(ctx, s, TRUE);
+     return JS_UNDEFINED;

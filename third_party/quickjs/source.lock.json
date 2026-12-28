@@ -555,7 +555,7 @@
     ]
   },
   "source": {
-    "sha256": "51be6231c7468614e36a068cd17b6d7587e1b8c635742c390efc7310e32398c1",
+    "sha256": "a9923395e38ffd349ed28edb8249e5a20bddc270464704ce82e8e178967448a1",
     "files": [
       {
         "path": ".github/workflows/ci.yml",
@@ -869,8 +869,8 @@
       },
       {
         "path": "quickjs.c",
-        "size": 2232312,
-        "sha256": "1032ad938c405d12e45cce3907a49f021e88955e61bf409466e1c7e12b98145f"
+        "size": 2232733,
+        "sha256": "d48bd373d5cad4bbceec7003ab06cff995b8b66e4ca5017749b9a9a91a275d52"
       },
       {
         "path": "quickjs.h",
@@ -1104,7 +1104,7 @@
       }
     ]
   },
-  "patch_manifest_sha256": "504f68814eb8378b1dfdef516d50f31a8539bc95a1066af3023c2edfe5023352",
+  "patch_manifest_sha256": "074d197335f2ad057d34d05d760e5f678c6e46e49968a484d7eb328b19dd5355",
   "patches": [
     {
       "path": "patches/0001-arm64-full-pointer-values.patch",
@@ -1201,6 +1201,12 @@
       "sha256": "09853b79e648720d39a825d9d8150fd0b70a43e12d10605a6226f614b57ac7b0",
       "origin": "Qaplet candidate 05ea3cca, tests/fixtures/quickjs-refresh.mjs",
       "reason": "Honor JS_PROP_THROW_STRICT when a Proxy defineProperty trap refuses an assignment. Reflect.set and non-strict assignments must keep their nonthrowing semantics. Remove when the upstream Proxy path handles strict writes."
+    },
+    {
+      "path": "patches/0016-compact-dead-weak-keys.patch",
+      "sha256": "7b9bc43b55571d6bebb927547da317134126537bf114606930e1317aa761ec8b",
+      "origin": "Qaplet weak collection capacity regression on Bellard QuickJS 05ea3cca",
+      "reason": "Reuse records cleared by weak key collection before growing a WeakMap or WeakSet. Preserve ordinary iterators and explicit deletion. Remove when upstream bounds dead records."
     }
   ],
   "license": {
