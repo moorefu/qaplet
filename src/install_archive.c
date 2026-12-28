@@ -558,6 +558,12 @@ JSValue install_archive_walk(JSContext *c, JSValueConst self, int argc, JSValueC
       int pinned = !JS_IsUndefined(argv[4]);
       const char *expected = pinned ? JS_ToCString(c,argv[4]) : NULL;
       if (a && (!pinned || expected)) error = prepare(s,a,input,expected);
+      if (!error && destination && IsWindows()) {
+        /* Canonicalization needs a temporary handle before the staging
+         * directory can be claimed. Reject known exhaustion before mkdir. */
+        if (!temporary_file_reserve(r)) error = descriptor_limit(s);
+        else temporary_file_open_complete(r, 0);
+      }
       if (!error && destination) {
         JSValue windows = JS_NewBool(c, IsWindows());
         JSValue directory = JS_Call(c, argv[1], JS_UNDEFINED, 1, &windows);

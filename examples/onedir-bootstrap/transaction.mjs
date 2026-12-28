@@ -130,10 +130,13 @@ function activate(profile, state, request) {
     });
     // A cleanup fault must not strand an otherwise healthy selection.
     // Keep intent pending if health verification itself fails.
-    attempt(root, () => {
-      verifyCommitted(profile, root, state);
-      publish(root, state);
-    });
+    try { verifyCommitted(profile, root, state); }
+    catch (repair) {
+      repair.cause = error;
+      repair.cleanupErrors = cleanupErrors;
+      throw repair;
+    }
+    attempt(root, () => publish(root, state));
     if (cleanupErrors.length) {
       try { Object.defineProperty(error, 'cleanupErrors', { value: cleanupErrors }); }
       catch {
