@@ -245,7 +245,13 @@ def compare_product_sdk(product, qualified, source, manifest, replay, qualificat
                     "wrong qualification SDK comparison")
 
 
-def replay_network(archive, root, source, sealed, version):
+def check_combined_cli(files, programs):
+    require(files["combined/qaplet-one.com"] == programs["qaplet.com"]
+            and files["combined/qaplet-one.com"] != files["network/qaplet-one.com"],
+            "public CLI differs from the qualified Network + Installer image")
+
+
+def replay_network(archive, root, source, sealed, version, programs):
     """The network kit is an independent upload, not the SDK supplier."""
     import ci_network
     import sdk
@@ -261,6 +267,7 @@ def replay_network(archive, root, source, sealed, version):
                          for name in ci_network.PROFILE_LOCKS})
     require(parse_evidence_json(raw) == dict(origin, files=files), "wrong network supplier or inventory")
     ci_network.validate_files(files, kit=kit, root=sdk.ROOT)
+    check_combined_cli(files, programs)
     for profile in ci_network.PROFILES:
         matrix = parse_evidence_json((kit / profile / "matrix.json").read_bytes())
         require(version == "qaplet " + matrix["identity"]["version"] + " (Embed SDK ABI 1)",
@@ -275,7 +282,7 @@ def replay_network(archive, root, source, sealed, version):
                                   differential=parse_evidence_json(differential.read_bytes()), version=version)
 
 
-def supplements(root, plan, gate, sealed, paths, expected, replay, version):
+def supplements(root, plan, gate, sealed, paths, expected, replay, version, programs):
     from ci_network import replay_offline
     from verification_evidence import check_negatives, check_variants, replay_pages
     from verification_release import check_originals
@@ -286,7 +293,7 @@ def supplements(root, plan, gate, sealed, paths, expected, replay, version):
         selected = dict(id=replay["originals"][name]["artifact_id"], name=sdk.stem,
                         archive=dict(sha256=file_digest(sdk), size_bytes=sdk.stat().st_size))
         check_originals(plan, gate, root, sealed, [selected], set(expected))
-        replay_network(paths["offline-trial"], root, plan["source"], sealed, version)
+        replay_network(paths["offline-trial"], root, plan["source"], sealed, version, programs)
         return
     check_negatives(root, plan, sealed)
     check_variants(plan, root, sealed.file_sha)
@@ -371,7 +378,7 @@ def original_payload(paths, plan, gate, replay, recipe, supply, expected, produc
         with tempfile.TemporaryDirectory() as scratch:
             replay_native(proof, Path(scratch), plan, sealed, rows, catalog)
             supplements(Path(scratch), plan, gate, sealed, paths, expected, replay,
-                        "qaplet " + manifest["release_version"][1:] + " (Embed SDK ABI 1)")
+                        "qaplet " + manifest["release_version"][1:] + " (Embed SDK ABI 1)", manifest["programs"])
         require(seen == expected and len(seen) == replay["receipt_count"], "original receipt count differs")
     with zipfile.ZipFile(paths[supply]) as sdk:
         prefix = "sdk/" if supply == "portable-supply" else ""

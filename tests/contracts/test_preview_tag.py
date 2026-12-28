@@ -92,6 +92,16 @@ class PreviewTag(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unexpected version'):
                 network.check_record(profile, 'version', result)
 
+    def test_same_version_network_only_and_unqualified_cli_are_refused(self):
+        files = {'combined/qaplet-one.com': 'a' * 64, 'network/qaplet-one.com': 'b' * 64}
+        approved = {'qaplet.com': 'a' * 64}
+        preview.check_combined_cli(files, approved)
+        for digest in ('b' * 64, 'c' * 64):
+            with self.assertRaisesRegex(ValueError, r'Network \+ Installer'):
+                preview.check_combined_cli(files, {'qaplet.com': digest})
+        with self.assertRaises(ValueError):
+            preview.check_combined_cli({**files, 'network/qaplet-one.com': 'a' * 64}, approved)
+
     def test_command_matches_original_record_and_consumer_paths(self):
         from verification_evidence import _preview_command
         path = self.root / 'packaging_release_manifest.json'
@@ -103,9 +113,9 @@ class PreviewTag(unittest.TestCase):
             self.assertFalse(_preview_command(cmd, target, path))
             saved.write_text(json.dumps(cmd), encoding='utf-8')
             self.assertTrue(_preview_command(cmd, target, path))
-            for pos in (4, 8):
+            for pos in (0, 1, 4, 8):
                 wrong = cmd.copy()
-                wrong[pos] = wrong[pos].replace('verification', 'foreign')
+                wrong[pos] = ('foreign/' + cmd[pos]) if pos < 2 else cmd[pos].replace('verification', 'foreign')
                 self.assertFalse(_preview_command(wrong, target, path))
                 saved.write_text(json.dumps(wrong), encoding='utf-8')
                 self.assertFalse(_preview_command(wrong, target, path))
