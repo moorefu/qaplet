@@ -101,13 +101,13 @@ class PreviewTag(unittest.TestCase):
                    '--target', target, '--report', f'out/verification/results/{target}/_executions/{path.name}']
             cmd = [item.replace('/', sep) for item in cmd]
             self.assertFalse(_preview_command(cmd, target, path))
-            saved.write_text(json.dumps(cmd))
+            saved.write_text(json.dumps(cmd), encoding='utf-8')
             self.assertTrue(_preview_command(cmd, target, path))
             for pos in (4, 8):
                 wrong = cmd.copy()
                 wrong[pos] = wrong[pos].replace('verification', 'foreign')
                 self.assertFalse(_preview_command(wrong, target, path))
-                saved.write_text(json.dumps(wrong))
+                saved.write_text(json.dumps(wrong), encoding='utf-8')
                 self.assertFalse(_preview_command(wrong, target, path))
                 self.assertFalse(_preview_command(cmd, target, path))
             saved.unlink()
