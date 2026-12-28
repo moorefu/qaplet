@@ -92,11 +92,28 @@ class GitIsolation(unittest.TestCase):
             self.assertFalse(trace.exists())
 
     def test_alternate_store_is_not_an_independent_clone(self):
+        for name in ("alternates", "http-alternates"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                fixture_clone(root)
+                alternate = root / ".git/objects/info" / name
+                alternate.parent.mkdir(exist_ok=True)
+                alternate.write_bytes(b"")
+                with self.assertRaises(ValueError):
+                    verify_clone(root)
+
+    def test_private_snapshot_refuses_hardlinks_and_retained_remotes(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            fixture_clone(root)
-            alternate = root / ".git/objects/info/alternates"
-            alternate.parent.mkdir(exist_ok=True)
-            alternate.write_bytes(b"")
-            with self.assertRaises(ValueError):
-                verify_clone(root)
+            repo = root / "fixture"
+            fixture_clone(repo)
+            alias = root / "other-config"
+            os.link(repo / ".git/config", alias)
+            with self.assertRaisesRegex(ValueError, "Linked Git metadata"):
+                verify_clone(repo)
+            alias.unlink()
+            verify_clone(repo)
+            subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", str(root / "unused")],
+                           check=True, timeout=15)
+            with self.assertRaisesRegex(ValueError, "disconnected"):
+                verify_clone(repo)

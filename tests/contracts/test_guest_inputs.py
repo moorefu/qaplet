@@ -104,6 +104,8 @@ class LockedGuestInputImport(unittest.TestCase):
     def clone_source(self, target):
         subprocess.run(["git", "clone", "--quiet", "--no-local", os.environ["QAPLET_GUEST_INPUT_SOURCE"], str(target)],
                        check=True, capture_output=True, timeout=30)
+        subprocess.run(["git", "-C", str(target), "remote", "remove", "origin"],
+                       check=True, capture_output=True, timeout=15)
         verify_clone(target)
         return subprocess.check_output(["git", "-C", str(target), "rev-parse", "HEAD"], text=True).strip()
 

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 
@@ -73,6 +74,29 @@ def sdk_command(source, cache, output):
             '--output-dir', str(output / 'artifacts'), '--report', str(output / 'sdk-build.json')]
 
 
+def verify_private_clone(target, environment):
+    """Refuse shared or redirected Git metadata before a disposable checkout is used."""
+    root = target.resolve(strict=True)
+    db = root / ".git"
+    if (target.is_symlink() or not db.is_dir() or db.resolve() != db or (db / "commondir").exists()
+            or any((db / "objects/info" / name).exists() for name in ("alternates", "http-alternates"))):
+        raise ValueError("Git snapshot must own its metadata and objects")
+    for item in db.rglob("*"):
+        if (item.is_symlink() or (item.is_dir() and item.resolve() != item)
+                or (item.is_file() and item.stat().st_nlink != 1)):
+            raise ValueError("Linked Git metadata in disposable checkout")
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(root), *args], env=git_environment(environment),
+                                       text=True, timeout=15)
+
+    observed = git("rev-parse", "--path-format=absolute", "--show-toplevel", "--absolute-git-dir",
+                   "--git-common-dir", "--git-path", "index", "--git-path", "objects")
+    paths = [Path(line).resolve() for line in observed.splitlines()]
+    if paths != [root, db, db, db / "index", db / "objects"] or git("remote").strip():
+        raise ValueError("Expected an independent disconnected Git snapshot")
+
+
 def empty_clone(source, environment, output, report, timeout):
     """Give the snapshot private refs, index and objects before adding any files."""
     with tempfile.TemporaryDirectory(dir=environment['TMPDIR']) as seed:
@@ -83,8 +107,7 @@ def empty_clone(source, environment, output, report, timeout):
             ('disconnect', ['git', '-C', str(source), 'remote', 'remove', 'origin']),
         ):
             record_command(report, output, label, argv, timeout, source.parent, environment)
-    if (source / '.git/objects/info/alternates').exists():
-        raise ValueError('Development snapshot has a shared object directory')
+    verify_private_clone(source, environment)
 
 
 def frozen_sdk(args, context, output, report, environment):
@@ -109,6 +132,7 @@ def frozen_sdk(args, context, output, report, environment):
         ('snapshot-checkout', ['git', '-c', 'core.autocrlf=false', '-C', str(source), 'checkout', '--detach', commit]),
     ):
         record_command(report, output, label, argv, args.timeout, repo, environment)
+    verify_private_clone(source, environment)
     rows = inventory(source)
     report['source_snapshot']['files'] = rows
     write_json(output / 'source-snapshot.json', report['source_snapshot'])

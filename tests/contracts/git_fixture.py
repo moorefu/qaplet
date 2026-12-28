@@ -3,9 +3,13 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from dev_execution import verify_private_clone
 
 
 def isolated_git_module():
@@ -18,24 +22,19 @@ def isolated_git_module():
 
 
 def verify_clone(target):
-    root = target.resolve(strict=True)
-    git_dir = root / ".git"
-    if not git_dir.is_dir() or git_dir.is_symlink() or (git_dir / "objects/info/alternates").exists():
-        raise ValueError("Git fixture must own its metadata and objects")
-    observed = subprocess.check_output(
-        ["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--show-toplevel",
-         "--absolute-git-dir", "--git-common-dir", "--git-path", "index", "--git-path", "objects"],
-        text=True, timeout=15)
-    paths = [Path(line).resolve() for line in observed.splitlines()]
-    if paths != [root, git_dir, git_dir, git_dir / "index", git_dir / "objects"]:
-        raise ValueError("Git fixture paths escaped the temporary checkout")
+    require_isolation()
+    verify_private_clone(target, os.environ)
+
+
+def require_isolation():
+    settings = {k.upper(): v for k, v in os.environ.items() if k.upper().startswith("GIT_")}
+    if settings != {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}:
+        raise ValueError("Git fixture environment has not been isolated")
 
 
 def fixture_clone(target):
     """Use an empty local seed even when a test has written files before Git setup."""
-    settings = {k.upper(): v for k, v in os.environ.items() if k.upper().startswith("GIT_")}
-    if settings != {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}:
-        raise ValueError("Git fixture environment has not been isolated")
+    require_isolation()
     target.mkdir(parents=True, exist_ok=True)
     if target.is_symlink() or (target / ".git").exists():
         raise ValueError("Git fixture requires a new directory")
