@@ -620,25 +620,37 @@ async function resumeDuringEnd(status, action) {
     }));
     const [response] = await Promise.all([received, ack]);
     req.on('error', err => { error = err; });
+    let pending = 0;
+    if (action === 'endThrow') response.on('end', () => { throw marker; });
     req.once('finish', () => {
       events.push('finish');
-      if (action === 'observer') throw marker;
+      if (action === 'slow') expire();
+      if (action === 'replay') req.on('finish', req.rawListeners('finish')[0]);
+      if (action === 'observer' || action === 'replay') throw marker;
     });
     req.on('newListener', name => {
       if (name !== 'finish') return;
       response.resume();
       if (action === 'cancel') req.destroy();
-      if (action === 'timeout') {
-        req.setTimeout(10);
-        const until = performance.now() + 25;
-        while (performance.now() < until) { /* expire in the synchronous hook */ }
-      }
+      if (action === 'timeout') expire();
     });
+    function expire() {
+      req.setTimeout(10);
+      const until = performance.now() + 25;
+      while (performance.now() < until) { /* expire in the synchronous hook */ }
+    }
     function finish() {
       try { req.end(err => { ++calls; result = err; }); }
       catch (err) { thrown = err; req.destroy(); }
     }
-    if (action === 'blocked') {
+    if (action === 'fin' || action === 'finBlocked') {
+      req.socket.cork();
+      pending = action === 'fin' ? 1 : 2048;
+      for (let i = 0; i < pending; ++i) req.write('', err => { if (!err) --pending; });
+      finish();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (!req.socket.destroyed) req.socket.uncork();
+    } else if (action === 'blocked') {
       req.socket.cork();
       for (let i = 0; i < 2048; ++i) req.write('', i === 2047 ? finish : () => {});
       req.socket.uncork();
@@ -646,12 +658,17 @@ async function resumeDuringEnd(status, action) {
     await closed;
     await Promise.resolve();
     const beforeFinish = action === 'cancel' || action === 'timeout';
-    if (action === 'timeout') check(error?.code === 'ETIMEDOUT', 'Missing expiry notification');
-    if (action === 'observer') check(error === marker, 'Lost observer error');
-    check(!thrown && calls === 1 && !!result === (beforeFinish || action === 'observer'),
+    if (action === 'timeout' || action === 'slow')
+      check(error?.code === 'ETIMEDOUT' && response.aborted, 'Missing expiry notification');
+    if (action === 'replay') req.emit('finish');
+    const interrupted = action === 'observer' || action === 'replay';
+    if (interrupted) check(error === marker && result === marker, 'Lost observer error');
+    check(!pending && thrown === (action === 'endThrow' ? marker : undefined), 'Response delivery');
+    check(calls === 1 && !!result === (beforeFinish || interrupted),
           'Unsettled request callback');
     check(events.join() === (beforeFinish ? 'close' : 'finish,close'), 'Finish/close order');
-    check(req.listenerCount('finish') === +beforeFinish && slotsAtClose === +beforeFinish,
+    const remaining = beforeFinish || action === 'replay' ? 1 : 0;
+    check(req.listenerCount('finish') === remaining && slotsAtClose === remaining,
           'Finish subscription survived retirement');
   } finally {
     req?.destroy();
@@ -764,7 +781,8 @@ for (const mode of ['hook', 'quota', 'shared', 'end']) await retainedUpgrade(mod
 await cancelWithThrowingFinishHook();
 for (const multiple of [false, true]) await finishNotification(multiple);
 for (const status of [200, 204]) {
-  for (const action of ['complete', 'cancel', 'timeout', 'observer', 'blocked'])
+  for (const action of ['complete', 'cancel', 'timeout', 'observer', 'blocked',
+                        'fin', 'finBlocked', 'slow', 'replay', 'endThrow'])
     await resumeDuringEnd(status, action);
 }
 for (const mode of ['throw', 'destroy', 'nested']) await endDuringAdmission(mode);

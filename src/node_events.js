@@ -61,11 +61,11 @@
     if (once) {
       let fired = false;
       listener = function(...args) {
-        if (fired) return;
+        if (fired || (owns && slot.settled)) return;
         if (owns) {
           fired = true;
           remove(self, event, listener, slot);
-          slot.delivered = true;
+          slot.settled = true;
         } else {
           self.removeListener(event, listener);
           fired = true;
@@ -78,7 +78,7 @@
     // newListener may have transferred the transport to another owner.
     // A retired subscriber must neither reserve quota nor publish a callback.
     if (owns && !owns()) return false;
-    slot = owns ? {callback:listener, original, delivered:false} : listener;
+    slot = owns ? {callback:listener, original, settled:false} : listener;
     reserve(holder);
     let rollback;
     try {

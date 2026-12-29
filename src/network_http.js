@@ -116,8 +116,10 @@
       if (this._paused && !this.req.destroyed) {
         this._paused = false;
         try {
-          this.req._reader.resume();
-          if (!this._paused && !this.req.destroyed) this.socket.resume();
+          const done = this.req._reader.resume();
+          // Keep a complete response paused until the request can release
+          // the socket. Both pool admission and shutdown resume reads.
+          if (!done && !this._paused && !this.req.destroyed) this.socket.resume();
         } catch (e) { this.req._fail(e); }
       }
       return this;
@@ -282,10 +284,11 @@
         unread = undefined;
         this.push(data);
         if (req._eof && !req.destroyed) this.end();
+        return !server && state === 'done';
       },
       end() {
         req._checkDeadline();
-        if (unread) return;
+        if (unread || (!server && state === 'done')) return;
         check(state === 'eof', 'Premature end of HTTP response');
         complete();
       }
@@ -642,8 +645,9 @@
       // The last write receipt can itself run before the native drain.
       // Only finish, after both barriers, can release a deferred response.
       if (entry?.responseReady && !this.#stopped) {
-        try { this.#deliverResponse(); }
-        catch (err) { this._fail(err); }
+        try { this._checkDeadline(); }
+        catch (err) { this._fail(err); return; }
+        this.#deliverResponse();
       }
     }
     _send(data, last, callback) {
@@ -719,9 +723,12 @@
       }
     }
     #rejectFinish({callback, slot}, error) {
-      if (slot?.delivered) return;
+      if (slot?.settled) return;
+      // A caller may have retained the once wrapper through rawListeners.
+      // Claim failure before removeListener can reenter that wrapper.
+      if (slot) slot.settled = true;
       try { removeOwned(this, 'finish', slot); }
-      finally { defer(() => { if (!slot?.delivered) callback(error); }); }
+      finally { defer(() => callback(error)); }
     }
     #retire() {
       this.#stopped = true;
@@ -783,7 +790,7 @@
       // A newListener hook can synchronously resume a paused response.
       // Finish admitting the terminal write before handing the socket back.
       const entry = this.#finishRegistration;
-      if (entry && !entry.slot && !this._queue.length) {
+      if (entry && !entry.slot && this._queue.every(item => !item.chunk.length)) {
         entry.responseReady = true;
         return;
       }
@@ -793,9 +800,11 @@
     #deliverResponse() {
       this.res.complete = true;
       this.#stop(true);
-      this.res.emit('end');
-      this.res.emit('close');
-      this.emit('close');
+      try { this.res.emit('end'); }
+      finally {
+        try { this.res.emit('close'); }
+        finally { this.emit('close'); }
+      }
     }
     _fail(e) {
       if (this.destroyed) return;
