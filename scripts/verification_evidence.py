@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from verification_catalog import load_contracts, load_policies, load_targets
+from verification_catalog import native_qualification, validate_platforms
 from verification_lineage import ProducerManifest
 from workflow_support import parse_evidence_json
 from verification_plan import selected_target, matrix
@@ -114,7 +115,7 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             digest = input_digest_for(contract.id, target, contract.compatibility, lineage["consumed_inputs"])
             if receipt["input_digest"] != digest:
                 return "input digest differs from consumed inputs"
-            status, _, cases = report_status(raw, 0, contract.id, full_native="evidence_bundle" in plan["artifacts"])
+            status, _, cases = report_status(raw, 0, contract.id, full_native=native_qualification(plan))
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"
             if (target == "linux-x64" and plan["source"].get("run_id")
@@ -131,7 +132,7 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                     return "ARM64 startup observations differ from receipt or producer"
             if contract.id == "planner.plan_generation" and plan["source"].get("run_id") and raw != matrix(plan):
                 return "executed matrix differs from selection"
-            if contract.id in ("runtime.lifecycle", "runtime.mixed") and "evidence_bundle" in plan.get("artifacts", ()):
+            if contract.id in ("runtime.lifecycle", "runtime.mixed") and native_qualification(plan):
                 verified = raw_path.with_suffix("") / "verified.json"
                 run = verified.parent / "run/report.json"
                 mismatch = "continuous workload or replay identity differs"
@@ -188,7 +189,7 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                 from sdk import NATIVE_SMOKE
                 from sdk_matrix import catalog
                 host = raw["host"]
-                expected = ({row[0] for row in catalog(host)} if (target == "linux-x64" and receipt["workload_id"] != "feedback_short") or "evidence_bundle" in plan.get("artifacts", ()) else
+                expected = ({row[0] for row in catalog(host)} if (target == "linux-x64" and receipt["workload_id"] != "feedback_short") or native_qualification(plan) else
                             {"qaplet-host." + suffix for suffix in NATIVE_SMOKE})
                 if set(cases) != expected:
                     return "incomplete SDK case inventory"
@@ -453,11 +454,14 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                                  classification_reason=reason))
 
     full = "evidence_bundle" in plan.get("artifacts", ())
-    if full and jobs is None:
+    extension = "darwin_native" in plan.get("artifacts", ())
+    if (full or extension) and jobs is None:
         record("qualification", "workflow", "not_run", "qualification", True, "qualification_failure",
                "missing independent qualification jobs and originals")
     producer = None
     try:
+        if full or extension or "platform_scope" in plan:
+            validate_platforms(plan)
         if not docs and manifest is not None:
             producer = ProducerManifest(manifest, plan["source"]["commit"], plan["plan_id"])
         if jobs is not None and plan["source"].get("run_id"):
@@ -465,7 +469,6 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
             if (source["event"] == "pull_request" and plan.get("qualification_reasons") and not full):
                 raise ValueError("risk requires qualification")
             if full and (not {"page_variant", "offline_rebuild", "windows_trial", "reproducibility", "sdk_comparison"} <= set(plan["artifacts"]) or
-                         set(plan["targets"]) != set(policies["qualification_targets"]) or
                          plan["workloads"] != (["release_smoke"] if current == "release" else ["qualification_standard"])):
                 raise ValueError("incomplete qualification matrix or workload")
             if jobs["plan"]["outputs"]["plan_id"] != plan["plan_id"]:
@@ -475,7 +478,7 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                     raise ValueError("missing or invalid producer manifest")
                 producer.verify_plan(plan)
                 check_variants(plan, results_dir.parent, producer.file_sha)
-                if not single:
+                if not single and not extension:
                     check_negatives(results_dir.parent, plan, producer)
                 if producer.file_sha != jobs["producer"]["outputs"]["manifest"]:
                     raise ValueError("producer origin or selected inputs differ")
@@ -526,9 +529,9 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
     for cid, target in sorted(pairs):
         contract = contracts[cid]
         scope = _scope(contract, target, policies, targets, current)
-        if scope == "platform_optional" and (full or target in policies["integration_targets"] and (plan["delivery_intent"] == "integration" or
+        if scope == "platform_optional" and (full or extension or target in policies["integration_targets"] and (plan["delivery_intent"] == "integration" or
                                              plan["source"].get("event") in ("pull_request", "schedule"))):
-            scope = "qualification" if full else "core"
+            scope = "qualification" if full or extension else "core"
         required = scope in active and (selections[cid] or scope == "core")
         if scope == "release" and current == "release":
             required = True
@@ -610,6 +613,8 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                 conclusion=("verification_gate_failed" if required_failures else
                             "no_product_execution_selected" if docs else "verification_gate"),
                 gate_scope=current, active_scopes=sorted(active), verification_level=plan["verification_level"],
+                platform_scope=plan.get("platform_scope"),
+                not_selected=[t for t in targets if t not in plan["targets"] or docs],
                 decisions=decisions, required=required, required_pass=sum(row["status"] == "pass" for row in required),
                 failures=failures, required_failures=required_failures,
                 optional_failures=[row for row in failures if not row["blocking"]],
