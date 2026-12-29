@@ -374,7 +374,7 @@ await throwingRemoval(true);
 
 // newListener runs before the registration is visible. A synchronous end
 // there must not leave an idle handler or occupy the sole pool slot.
-async function retiredDuringAdmission(event) {
+async function retiredDuringAdmission(event, destroy = false) {
   const agent = new http.Agent({keepAlive:true, maxFreeSockets:1});
   const local = http.createServer((req, res) => res.end('ok'));
   await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
@@ -397,7 +397,8 @@ async function retiredDuringAdmission(event) {
           if (name !== event) return;
           socket.off('newListener', adding);
           ended++;
-          socket.emit('end');
+          if (destroy) agent.destroy();
+          else socket.emit('end');
         });
       });
       request.on('error', reject);
@@ -405,6 +406,7 @@ async function retiredDuringAdmission(event) {
   }
   try {
     check(!await send(), 'first request reused');
+    if (destroy) check(held.destroyed, 'agent destroy missed a pending lease');
     await Promise.race([closed, new Promise((_, reject) => {
       deadline = setTimeout(() => reject(Error('retired lease stayed open')), 3000);
     })]);
@@ -420,6 +422,106 @@ async function retiredDuringAdmission(event) {
 }
 await retiredDuringAdmission('data');
 await retiredDuringAdmission('error');
+await retiredDuringAdmission('data', true);
+
+// A synchronous upgrade during a partially installed registration gives
+// the application ownership of the socket before on('drain') returns.
+async function upgradeDuringAttach() {
+  const local = http.createServer();
+  let held, upgraded = 0;
+  local.prependListener('connection', socket => {
+    held = socket;
+    socket.on('newListener', function inject(name) {
+      if (name !== 'drain') return;
+      socket.off('newListener', inject);
+      socket.emit('data', Buffer.from('GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n'));
+    });
+  });
+  const done = new Promise(resolve => local.on('upgrade', (_, socket) => {
+    ++upgraded;
+    socket.once('close', resolve);
+    socket.destroy();
+  }));
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  const client = net.connect({host:'127.0.0.1', port:local.address().port, timeout:3000});
+  try {
+    await done;
+    check(upgraded === 1 && held.destroyed && !held.eventNames().length, 'HTTP subscription after Upgrade');
+  } finally {
+    client.destroy();
+    await new Promise(resolve => local.close(resolve));
+  }
+}
+
+// Cancel the next request while the idle socket is being checked out,
+// either just before ownership transfer or just after it.
+async function cancelDuringCheckout(hook) {
+  const agent = new http.Agent({keepAlive:true, maxFreeSockets:1});
+  const local = http.createServer((req, res) => res.end('ok'));
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + local.address().port;
+  let held, cancelled = 0, published = 0;
+  try {
+    await new Promise((resolve, reject) => {
+      const first = http.get(url, {agent}, response => {
+        response.on('data', () => {});
+        response.on('end', resolve);
+      });
+      first.on('socket', socket => held = socket);
+      first.on('error', reject);
+    });
+    await new Promise((resolve, reject) => {
+      const second = http.get(url, {agent});
+      second.on('socket', () => ++published);
+      second.on('close', resolve);
+      second.on('error', reject);
+      held.on(hook, function cancel(name) {
+        if (name !== 'data') return;
+        held.off(hook, cancel);
+        ++cancelled;
+        second.destroy();
+      });
+    });
+    check(cancelled === 1 && !published && held.destroyed, 'cancelled request published a socket');
+  } finally {
+    held?.destroy();
+    agent.destroy();
+    await new Promise(resolve => local.close(resolve));
+  }
+  check(!held.eventNames().length, 'HTTP subscription after checkout cancellation');
+}
+
+async function foreignListeners() {
+  const local = http.createServer((req, res) => res.end('ok'));
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  const user = () => {};
+  Object.defineProperty(user, 'listener', {get() { throw Error('foreign listener accessor'); }});
+  let held, alias;
+  try {
+    await new Promise((resolve, reject) => {
+      const req = http.get('http://127.0.0.1:' + local.address().port, res => res.on('data', () => {}));
+      req.on('error', reject);
+      req.on('socket', socket => {
+        held = socket;
+        socket.once('timeout', socket.listeners('timeout')[0]);
+        alias = socket.rawListeners('timeout')[1];
+        socket.on('data', user);
+        socket.once('close', resolve);
+      });
+    });
+    const timeouts = held.rawListeners('timeout'), data = held.rawListeners('data');
+    check(timeouts.length === 1 && timeouts[0] === alias && data.length === 1 && data[0] === user,
+          'HTTP removed a foreign listener');
+  } finally {
+    held?.destroy();
+    await new Promise(resolve => local.close(resolve));
+  }
+}
+await upgradeDuringAttach();
+await cancelDuringCheckout('removeListener');
+await cancelDuringCheckout('newListener');
+await foreignListeners();
+
 
 
 // Leave room for only the connect callback. The next registration must
