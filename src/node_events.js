@@ -49,22 +49,38 @@
     get() { return defaultLimit(); },set(value) { defaultLimit(value); }});
   EventEmitter.prototype.setMaxListeners = function(value) { state(this)[1].maximum = maximum(value);return this; };
   EventEmitter.prototype.getMaxListeners = function() { const value = state(this)[1].maximum;return value === undefined ? defaultLimit() : value; };
-  function add(self, event, listener, prepend, once) {
+  // Public slots are functions. A private subscriber keeps an opaque slot
+  // so that removing and re-adding the same function transfers no ownership.
+  function callbackOf(slot) { return typeof slot === 'function' ? slot : slot?.callback; }
+  function add(self, event, listener, prepend, once, owns) {
     invalidListener(listener);
     event = key(event);
     const pair = state(self), holder = pair[0], data = pair[1];
+    const original = listener;
+    let slot;
     if (once) {
-      const original = listener;
       let fired = false;
       listener = function(...args) {
-        if (fired) return;
-        self.removeListener(event, listener);
-        fired = true;
+        if (fired || (owns && slot.settled)) return;
+        if (owns) {
+          fired = true;
+          remove(self, event, listener, slot);
+          // removeListener can synchronously cancel the pending operation.
+          if (slot.settled) return;
+          slot.settled = true;
+        } else {
+          self.removeListener(event, listener);
+          fired = true;
+        }
         return apply(original, self, args);
       };
       listener.listener = original;
     }
     if (data.events.newListener) self.emit('newListener', event, listener.listener || listener);
+    // newListener may have transferred the transport to another owner.
+    // A retired subscriber must neither reserve quota nor publish a callback.
+    if (owns && !owns()) return false;
+    slot = owns ? {callback:listener, original, settled:false} : listener;
     reserve(holder);
     let rollback;
     try {
@@ -86,7 +102,7 @@
         warning(notification, 'MaxListenersExceededWarning', 'Possible EventEmitter memory leak detected');
         warned = true;
       }
-      if (prepend) apply(unshift,listeners,[listener]);else apply(push,listeners,[listener]);
+      if (prepend) apply(unshift,listeners,[slot]);else apply(push,listeners,[slot]);
       if (warned) listeners.warned = true;
       data.events[event] = listeners;
     } catch (error) {
@@ -94,7 +110,7 @@
       retire(holder);
       throw error;
     }
-    return self;
+    return owns ? slot : self;
   }
   EventEmitter.prototype.on = function(event, listener) { return add(this,event,listener,false,false); };
   EventEmitter.prototype.once = function(event, listener) { return add(this,event,listener,false,true); };
@@ -114,26 +130,31 @@
       return false;
     }
     if (listeners.length === 1) {
-      apply(listeners[0], this, args);
+      apply(callbackOf(listeners[0]), this, args);
       return true;
     }
     const snapshot = apply(slice,listeners,[]);
-    for (let i=0;i<snapshot.length;++i) apply(snapshot[i], this, args);
+    for (let i=0;i<snapshot.length;++i) apply(callbackOf(snapshot[i]), this, args);
     return true;
   };
   EventEmitter.prototype.addListener = EventEmitter.prototype.on;
-  EventEmitter.prototype.removeListener = function(event, listener) {
+  // Only public removal matches wrappers by .listener. Private teardown
+  // does not read any properties of unrelated application callbacks.
+  function remove(self, event, listener, ownedSlot) {
     invalidListener(listener);
-    const pair = state(this), holder = pair[0], data = pair[1];
+    const pair = state(self), holder = pair[0], data = pair[1];
     event = key(event);
     const listeners = data.events[event];
-    if (!listeners) return this;
+    if (!listeners) return self;
     for (let i = listeners.length - 1; i >= 0; --i) {
-      if (listeners[i] === listener || listeners[i].listener === listener) {
-        const removed = listeners[i];
+      const slot = listeners[i];
+      const removed = callbackOf(slot);
+      if (ownedSlot ? slot === ownedSlot : removed === listener || removed.listener === listener) {
         // Node unwraps its singleton representation, but array removal reports
         // the requested callback (which may be the actual once wrapper).
-        const notification = listeners.length === 1 ? removed.listener || removed : listener;
+        let notification = listener;
+        if (listeners.length === 1)
+          notification = ownedSlot ? ownedSlot.original : removed.listener || removed;
         // Keep the final record in the detached array: remove-all may still be
         // traversing it while a notification removes this last registration.
         if (listeners.length === 1) delete data.events[event];
@@ -142,11 +163,14 @@
           if (listeners.length === 1) delete listeners.warned;
         }
         retire(holder);
-        if (data.events.removeListener) this.emit('removeListener', event, notification);
+        if (data.events.removeListener) self.emit('removeListener', event, notification);
         break;
       }
     }
-    return this;
+    return self;
+  }
+  EventEmitter.prototype.removeListener = function(event, listener) {
+    return remove(this, event, listener);
   };
   EventEmitter.prototype.off = EventEmitter.prototype.removeListener;
   EventEmitter.prototype.removeAllListeners = function(event) {
@@ -166,7 +190,7 @@
       } else {
         event = key(event);
         const listeners = data.events[event];
-        if (listeners) for (let i = listeners.length - 1; i >= 0; --i) this.removeListener(event, listeners[i]);
+        if (listeners) for (let i = listeners.length - 1; i >= 0; --i) this.removeListener(event, callbackOf(listeners[i]));
       }
       return this;
     }
@@ -182,17 +206,32 @@
   };
   EventEmitter.prototype.rawListeners = function(event) {
     const data = state(this)[1];
-    return apply(slice,data.events[key(event)] || [],[]);
+    return apply(map,data.events[key(event)] || [],[callbackOf]);
   };
   EventEmitter.prototype.listeners = function(event) {
-    return apply(map,state(this)[1].events[key(event)] || [],[listener => listener.listener || listener]);
+    return apply(map,state(this)[1].events[key(event)] || [],[slot => {
+      const listener = callbackOf(slot);
+      return listener.listener || listener;
+    }]);
   };
   EventEmitter.prototype.listenerCount = function(event, listener) {
     const listeners = state(this)[1].events[key(event)] || [];
-    return typeof listener === 'function' ? apply(filter,listeners,[value => value === listener || value.listener === listener]).length : listeners.length;
+    if (typeof listener !== 'function') return listeners.length;
+    return apply(filter,listeners,[slot => {
+      const value = callbackOf(slot);
+      return value === listener || value.listener === listener;
+    }]).length;
   };
   EventEmitter.prototype.eventNames = function() { return ownKeys(state(this)[1].events); };
-  return {EventEmitter, listenerAdmission(self, prepare) {
+  const ownedListeners = {
+    add(self, event, listener, owns, once = false) {
+      return add(self, event, listener, false, once, owns);
+    },
+    remove(self, event, slot) {
+      if (slot) remove(self, event, slot.original, slot);
+    }
+  };
+  return {EventEmitter, ownedListeners, listenerAdmission(self, prepare) {
     state(self)[1].listenerAdmission = prepare;
   }};
 })

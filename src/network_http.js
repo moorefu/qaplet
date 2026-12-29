@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-(function(net, tls, Buffer, URL, EventEmitter, compression, renewIdle) {
+(function(net, tls, Buffer, URL, EventEmitter, compression, renewIdle, ownedListeners) {
   'use strict';
 
   const {observeAbort, snapshotCA} = renewIdle;
+  const {remove: removeOwned} = ownedListeners;
   const HEADER_LIMIT = 16384, BODY_LIMIT = 16 * 1024 * 1024;
   const STREAM_LIMIT = 256 * 1024 * 1024, QUEUE_LIMIT = 1024 * 1024;
   const token = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
@@ -115,8 +116,10 @@
       if (this._paused && !this.req.destroyed) {
         this._paused = false;
         try {
-          this.req._reader.resume();
-          if (!this._paused && !this.req.destroyed) this.socket.resume();
+          const done = this.req._reader.resume();
+          // Keep a complete response paused until the request can release
+          // the socket. Both pool admission and shutdown resume reads.
+          if (!done && !this._paused && !this.req.destroyed) this.socket.resume();
         } catch (e) { this.req._fail(e); }
       }
       return this;
@@ -276,15 +279,16 @@
         } else if (state === 'done') complete();
       },
       resume() {
-        if (!unread) return;
+        if (!unread) return !server && state === 'done';
         const data = unread;
         unread = undefined;
         this.push(data);
         if (req._eof && !req.destroyed) this.end();
+        return !server && state === 'done';
       },
       end() {
         req._checkDeadline();
-        if (unread) return;
+        if (unread || (!server && state === 'done')) return;
         check(state === 'eof', 'Premature end of HTTP response');
         complete();
       }
@@ -311,16 +315,55 @@
     return {...o, secure, host, port, path, headers, method: methodOf(o.method ?? 'GET')};
   }
 
+  // Remove just the transport handlers HTTP owns. A removeListener hook
+  // may throw after retirement. Still retire the remaining registrations.
+  function retireAll(items, release) {
+    let failed = false, first;
+    for (const item of items) {
+      try { release(item); }
+      catch (err) { if (!failed) { failed = true; first = err; } }
+    }
+    if (failed) throw first;
+  }
+  function detach(socket, handlers) {
+    retireAll(handlers, ([event, slot]) => removeOwned(socket, event, slot));
+  }
+  function attach(socket, handlers, owns) {
+    // A hook can subscribe the same function while registration is pending.
+    // Expose only the already published prefix to reentrant detach().
+    const pending = handlers.slice();
+    handlers.length = 0;
+    for (const pair of pending) {
+      const [event, fn] = pair;
+      const slot = ownedListeners.add(socket, event, fn, owns);
+      if (!slot) return false;
+      pair[1] = slot;
+      handlers.push(pair);
+      renewIdle.attached(socket, event);
+      if (!owns()) return false;
+    }
+    return true;
+  }
+
   // Let TLS send close_notify, but don't wait indefinitely for peer EOF.
   function endSocket(socket) {
     if (socket.destroyed) return;
+    let fallback, errorSlot;
+    const destroy = () => socket.destroy();
     try {
-      const fallback = timer(() => socket.destroy(), 1000);
-      socket.once('close', () => clearTimer(fallback));
-      socket.once('error', () => socket.destroy());
+      fallback = timer(destroy, 1000);
+      renewIdle.onRetire(socket, () => {
+        clearTimer(fallback);
+        removeOwned(socket, 'error', errorSlot);
+      });
+      errorSlot = ownedListeners.add(socket, 'error', destroy, () => !socket.destroyed);
+      if (!errorSlot) return;
       socket.end();
       socket.resume();
-    } catch { socket.destroy(); }
+    } catch {
+      if (fallback != null) clearTimer(fallback);
+      socket.destroy();
+    }
   }
 
   // Explicit opt-in only. Never reuse across origins, TLS identities or CA sets.
@@ -337,9 +380,10 @@
       this.#limit = keepAlive ? limit(maxFreeSockets, 8, 'idle sockets') : 0;
     }
     #take(key) {
-      const entry = this.#idle.find(item => item.key === key && !item.socket.destroyed);
+      const entry = this.#idle.find(item => item.ready && item.key === key && !item.socket.destroyed);
       if (!entry) return;
-      entry.detach();
+      try { entry.detach(); }
+      catch (err) { entry.socket.destroy(); throw err; }
       try {
         if (renewIdle(entry.socket)) return entry.socket;
       } catch { /* Retire an unusable lease and let connect establish a fresh one. */ }
@@ -347,37 +391,44 @@
     }
     #release(key, socket) {
       if (socket.destroyed || this.#idle.length >= this.#limit) return endSocket(socket);
-      const evict = () => { detach(); socket.destroy(); };
-      const retire = () => { detach(); endSocket(socket); };
-      const events = ['close', 'data', 'error'];
-      let lease;
-      const detach = () => {
+      const evict = () => socket.destroy();
+      const retire = () => { try { release(); } finally { endSocket(socket); } };
+      const handlers = [['end', retire], ['data', evict], ['error', evict]];
+      let lease, untrack;
+      const release = () => {
+        if (!untrack) return;
+        untrack();
+        untrack = undefined;
         if (lease != null) clearTimer(lease);
         const index = this.#idle.findIndex(item => item.socket === socket);
         if (index !== -1) this.#idle.splice(index, 1);
-        socket.off('end', retire);
-        for (const event of events) socket.off(event, evict);
+        detach(socket, handlers);
       };
       try {
+        untrack = renewIdle.onRetire(socket, release);
         lease = timer(retire, 1000);
-        this.#idle.push({key, socket, detach});
-        socket.on('end', retire);
-        for (const event of events) socket.on(event, evict);
+        // destroy() must see pending leases, but checkout must not use them.
+        const entry = {key, socket, detach: release, ready: false};
+        this.#idle.push(entry);
+        if (!attach(socket, handlers, () => untrack)) return;
+        entry.ready = true;
         socket.resume();
       } catch {
-        try { detach(); } finally { socket.destroy(); }
+        try { release(); } finally { socket.destroy(); }
       }
     }
     destroy() {
-      for (const item of this.#idle.slice()) {
-        item.detach();
-        item.socket.destroy();
-      }
+      retireAll(this.#idle.splice(0), item => {
+        try { item.detach(); } finally { item.socket.destroy(); }
+      });
     }
   }
 
   class ClientRequest extends EventEmitter {
     #pool;
+    #handlers;
+    #finishRegistration;
+    #untrack;
     #key;
     #socket;
     #stopped = false;
@@ -485,17 +536,29 @@
       if (this.#pool && secure && typeof ca !== 'string') throw new TypeError('Agent requires PEM string');
       this.#key = this.#pool && JSON.stringify([secure, host, port, config.servername, config.ca, config.timeout]);
       const idle = this.#pool && checkout(this.#pool, this.#key);
+      // Pool cleanup emits removeListener before the socket is ours.
+      if (this.#stopped) return idle?.destroy();
       this.reusedSocket = !!idle;
+      const socket = this.#socket = idle || (secure ? tls : net).connect(config);
+      const connected = secure ? 'secureConnect' : 'connect';
       const ready = () => {
+        if (this.#stopped || this._ready) return;
         this._ready = true;
+        if (!idle) {
+          const [, slot] = handlers.shift();
+          try { removeOwned(socket, connected, slot); }
+          catch (error) { this._fail(error); return; }
+        }
         this._flush();
       };
-      const socket = this.#socket = idle || (secure ? tls : net).connect(config, ready);
-      this._handlers = [];
-      const listen = (ev, fn) => {
-        this._handlers.push([ev, fn]);
-        socket.on(ev, fn);
-      };
+      const handlers = this.#handlers = idle ? [] : [[connected, ready]];
+      const listen = (event, fn) => handlers.push([event, fn]);
+      // Register cleanup before the first public listener can hit quota.
+      // Keep drains and late errors until retirement or explicit handoff.
+      this.#untrack = renewIdle.onRetire(socket, () => this.#detach());
+      listen('close', () => {
+        if (!this.destroyed) this._fail(failure('Premature socket close', 'ECONNRESET'));
+      });
       listen('error', e => this._fail(e));
       listen('timeout', () => this._fail(failure('HTTP timeout', 'ETIMEDOUT')));
       listen('drain', () => {
@@ -520,9 +583,7 @@
         this._eof = true;
         try { this._reader.end(); } catch (e) { this._fail(e); }
       });
-      listen('close', () => {
-        if (!this.destroyed) this._fail(failure('Premature socket close', 'ECONNRESET'));
-      });
+      if (!attach(socket, handlers, () => !this.#stopped && handlers === this.#handlers)) return;
       this.emit('socket', socket);
       if (idle) ready();
     }
@@ -559,14 +620,35 @@
           this._needDrain = false;
           this.emit('drain');
         }
-        this._finish();
-      } catch (e) { this._fail(e); }
+      } catch (e) { this._fail(e); return; }
+      this._finish();
     }
     _finish() {
+      // A synchronous drain during newListener must wait for publication.
+      if (this.#finishRegistration && !this.#finishRegistration.slot) return;
       if (!this.writableEnded || this.writableFinished || this._writeError ||
           this._queue.length || this._pending.size || this._blocked) return;
+      const entry = this.#finishRegistration;
+      if (entry?.responseReady) {
+        try { this._checkDeadline(); }
+        catch (err) { this._fail(err); return; }
+      }
       this.writableFinished = true;
-      this.emit('finish');
+      this.#finishRegistration = undefined;
+      try { this.emit('finish'); }
+      catch (err) {
+        // An earlier observer can interrupt dispatch before our once slot.
+        try { if (entry) this.#rejectFinish(entry, err); }
+        finally { this._fail(err); }
+        return;
+      }
+      // The last write receipt can itself run before the native drain.
+      // Only finish, after both barriers, can release a deferred response.
+      if (entry?.responseReady && !this.#stopped) {
+        try { this._checkDeadline(); }
+        catch (err) { this._fail(err); return; }
+        this.#deliverResponse();
+      }
     }
     _send(data, last, callback) {
       if (this.destroyed || this.writableEnded) throw failure('Request closed', 'ERR_STREAM_WRITE_AFTER_END');
@@ -595,13 +677,23 @@
       } else if (!last && callback) this._queue.push({chunk: data});
       if (last && chunked) this._queue.push({chunk: Buffer.from('0\r\n\r\n')});
       const tail = this._queue[this._queue.length - 1];
-      if (last) {
-        this._endCallback = callback;
-        if (callback) this.once('finish', callback);
-      } else if (callback) tail.callback = callback;
       // A later end() may add no bytes to a fixed-length request.
       if (tail && (last || n === this._length)) tail.final = true;
+      // Commit the end before newListener can reenter end(), write() or
+      // destroy(). Keep the callback and its registration in one record.
       this.writableEnded = last;
+      if (last && callback) {
+        const entry = this.#finishRegistration = {callback, slot:undefined, responseReady:false};
+        try {
+          entry.slot = ownedListeners.add(this, 'finish', callback,
+            () => !this.#stopped && this.#finishRegistration === entry, true);
+        } catch (err) {
+          this.#finishRegistration = undefined;
+          this.destroy();
+          throw err;
+        }
+        if (this.#stopped) return false;
+      } else if (callback) tail.callback = callback;
       this._flush();
       if (this._blocked || this._queued >= 65536 || this._queue.length >= 2048) this._needDrain = true;
       return !this._needDrain;
@@ -624,11 +716,19 @@
       this._pending.clear();
       this._queue.forEach(reject);
       this._queue.length = 0;
-      const callback = this._endCallback;
-      if (callback && !this.writableFinished) {
-        this.off('finish', callback);
-        defer(() => callback(error));
+      if (this.#finishRegistration && !this.writableFinished) {
+        const entry = this.#finishRegistration;
+        this.#finishRegistration = undefined;
+        this.#rejectFinish(entry, error);
       }
+    }
+    #rejectFinish({callback, slot}, error) {
+      if (slot?.settled) return;
+      // A caller may have retained the once wrapper through rawListeners.
+      // Claim failure before removeListener can reenter that wrapper.
+      if (slot) slot.settled = true;
+      try { removeOwned(this, 'finish', slot); }
+      finally { defer(() => callback(error)); }
     }
     #retire() {
       this.#stopped = true;
@@ -640,8 +740,11 @@
       this.#unlisten = undefined;
     }
     #detach() {
-      for (const [event, fn] of this._handlers) this.#socket.off(event, fn);
-      this._handlers = undefined;
+      this.#untrack?.();
+      this.#untrack = undefined;
+      const handlers = this.#handlers;
+      this.#handlers = undefined;
+      if (handlers) detach(this.#socket, handlers);
     }
     #upgrade({message, head}) {
       const socket = this.#socket;
@@ -664,8 +767,13 @@
     #stop(success, error) {
       if (this.#stopped) return;
       this.#retire();
-      if (!success || this._queue.length)
-        this._failWrites(error ?? failure('Request closed', 'ERR_STREAM_DESTROYED'));
+      try {
+        if (!success || this._queue.length)
+          this._failWrites(error ?? failure('Request closed', 'ERR_STREAM_DESTROYED'));
+      } catch (err) {
+        this.#socket?.destroy();
+        throw err;
+      }
       if (!success) return this.#socket?.destroy();
       if (this.#pool && this.writableFinished && !this._blocked &&
           !this._eof && !this.res.headers.upgrade &&
@@ -679,17 +787,29 @@
     }
     #complete() {
       if (this.#stopped) return;
+      // A newListener hook can synchronously resume a paused response.
+      // Finish admitting the terminal write before handing the socket back.
+      const entry = this.#finishRegistration;
+      if (entry && !entry.slot && this._queue.every(item => !item.chunk.length)) {
+        entry.responseReady = true;
+        return;
+      }
       this._checkDeadline();
+      this.#deliverResponse();
+    }
+    #deliverResponse() {
       this.res.complete = true;
       this.#stop(true);
-      this.res.emit('end');
-      this.res.emit('close');
-      this.emit('close');
+      try { this.res.emit('end'); }
+      finally {
+        try { this.res.emit('close'); }
+        finally { this.emit('close'); }
+      }
     }
     _fail(e) {
       if (this.destroyed) return;
-      this.#stop(false, e);
-      this._closed(e);
+      try { this.#stop(false, e); }
+      finally { this._closed(e); }
     }
     _closed(e) {
       if (e?.code === 'ETIMEDOUT') this.emit('timeout');
@@ -704,8 +824,8 @@
     }
     destroy(error) {
       if (!this.destroyed) {
-        this.#stop(false, error);
-        defer(() => this._closed(error));
+        try { this.#stop(false, error); }
+        finally { defer(() => this._closed(error)); }
       }
       return this;
     }
@@ -907,13 +1027,6 @@
     }
   }
 
-  // The net server still tracks upgraded peers until transport close. Drop
-  // its reference to the HTTP lifecycle as soon as the peer changes owners.
-  function trackRetirement(socket, callback) {
-    renewIdle.onRetire(socket, () => callback?.());
-    return () => { callback = undefined; };
-  }
-
   function serve(server, socket, connections) {
     let current, idle = true, requests = 0;
     const retire = () => {
@@ -968,10 +1081,7 @@
       connections.delete(retire);
       untrack();
       try {
-        socket.off('data', onData);
-        socket.off('drain', onDrain);
-        socket.off('error', onError);
-        socket.off('end', onEnd);
+        detach(socket, handlers);
         renewIdle.handoff(socket);
         if (!server.emit('upgrade', upgrade.message, socket, upgrade.head)) socket.destroy();
       } catch (error) {
@@ -982,6 +1092,7 @@
     function onDrain() { current.response?.emit('drain'); }
     function onError(err) { server.emit('clientError', err, socket); }
     function onEnd() {
+      if (!connections.has(retire)) return;
       if (idle || !current.message?.complete) return socket.destroy();
       if (current.destroyed) return;
       // FIN cannot distinguish cancellation from a reader waiting for a
@@ -990,16 +1101,16 @@
       if (!server.httpAllowHalfOpen && !current.response.writableEnded) return endSocket(socket);
       current.response.close = true;
     }
-    socket.on('data', onData);
-    socket.on('drain', onDrain);
-    socket.on('error', onError);
-    socket.on('end', onEnd);
-    const untrack = trackRetirement(socket, () => {
+    const handlers = [['data', onData], ['drain', onDrain], ['error', onError], ['end', onEnd]];
+    const untrack = renewIdle.onRetire(socket, () => {
       connections.delete(retire);
       current.destroyed = true;
       const message = current.closed ? null : current.message;
       current.closed = true;
-      try { current.response?._close(); }
+      try {
+        try { current.response?._close(); }
+        finally { detach(socket, handlers); }
+      }
       finally {
         if (message) {
           try {
@@ -1012,6 +1123,7 @@
       }
     });
     connections.add(retire);
+    attach(socket, handlers, () => connections.has(retire));
   }
   http.ServerResponse = ServerResponse;
   http.createServer = listener => {

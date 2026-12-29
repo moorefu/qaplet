@@ -12,11 +12,13 @@
 
 ### QuickJS 05ea3cca 正式输入
 
-[正式 v3 锁](../../toolchains/qaplet.lock.json) 使用 `pinned`。按[晋级记录](../reviews/quickjs-c2-promotion.md)核对受验输入、正式输入和回滚点。普通 Ubuntu 构建直接运行 `python3 scripts/dev.py check`，不得设置候选授权变量。正式供应需要使用新提交重新构建、验证，不能沿用旧回执。
+[正式 v3 锁](../../toolchains/qaplet.lock.json) 使用 `pinned`。按[弱集合补丁晋级记录](../reviews/quickjs-weak-keys-promotion.md)核对受验输入、正式输入和回滚点。普通 Ubuntu 构建直接运行 `python3 scripts/dev.py check`，不得设置候选授权变量。正式供应需要使用新提交重新构建、验证，不能沿用旧回执。
 
 ### 历史 C2 候选校验
 
-[C2 候选锁](../../toolchains/quickjs-05ea3cca-c2.lock.json) 与历史提交 `82f50a93` 的 v3 输入锁字节一致。状态为 `selected_pending_validation`，选用 Bellard QuickJS `05ea3cca30c3219fa6fa279ddddad37bb1b6c40f`，VERSION 仍为 `2026-06-04`。按[清单](../../third_party/quickjs/patches.json)应用 16 个补丁，其中第 16 个保留 Proxy 拒绝严格赋值时的 TypeError。旧的 `quickjs-05ea3cca.lock.json` 仅含前 15 个补丁。
+[原 C2 晋级记录](../reviews/quickjs-c2-promotion.md)中的正式锁指当时的 16 项补丁输入，原件已[独立保留](../../toolchains/history/quickjs-c2-qaplet.lock.json)。
+
+[C2 候选锁](../../toolchains/quickjs-05ea3cca-c2.lock.json) 与历史提交 `82f50a93` 的 v3 输入锁字节一致。状态为 `selected_pending_validation`，选用 Bellard QuickJS `05ea3cca30c3219fa6fa279ddddad37bb1b6c40f`，VERSION 仍为 `2026-06-04`。按[历史清单](../../toolchains/history/quickjs-c2-patches.json)应用 16 个补丁，其中第 16 个保留 Proxy 拒绝严格赋值时的 TypeError。旧的 `quickjs-05ea3cca.lock.json` 仅含前 15 个补丁。
 
 仅在历史提交 `82f50a93` 的 Ubuntu 检出中复核候选，并预先准备好锁定 cosmocc 归档与物理缓存。授权摘要限下列子进程使用，不能从待验锁动态取值。更换任何锁定输入需重新核准。使用新的输出目录，WSL 下以 Bash 启动 APE。
 

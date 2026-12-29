@@ -18,6 +18,11 @@ for (let round = 0; round < 2; ++round) {
     throw new Error('reachable listener cycle');
   }
   reachable = null;
+  // Reuse quota before the Host explicitly collects the unreachable batch.
+  // The identical reservation failed above while those listeners were live.
+  const next = new EventEmitter().on('overflow', () => {});
+  check(1);
+  next.removeAllListeners();
   collect(0);
 }
 const retained = new EventEmitter();

@@ -13,6 +13,11 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/input_lock.py"
+HISTORY = ROOT / "toolchains/history"
+C2_PINNED = HISTORY / "quickjs-c2-qaplet.lock.json"
+C2_PINNED_SHA256 = "74217a958f7b7129f0d505eb0fa9e2478c5d226b6535ff49da3ef345e3d10c6c"
+WEAK_SELECTED = ROOT / "toolchains/quickjs-05ea3cca-weak-keys.lock.json"
+WEAK_SHA256 = "00e8db8120a9a81f303a2a138d04e25b006d0d1edf61404e5d725ff661eef936"
 C2_SHA256 = "35cceacc486d6a292d39d3f9f17dc1ec6cb4861f91d6c97565773a693d7238cb"
 
 
@@ -81,6 +86,16 @@ class InputLockContract(unittest.TestCase):
             self.assertTrue(report.is_file(), result.stdout + result.stderr)
             return result, json.loads(report.read_text(encoding="utf-8"))
 
+    def copy_c2(self, repo):
+        # Use the frozen C2 manifests in the isolated copy. A C2 lock must not
+        # be able to authenticate a source tree with the extra patch.
+        self.copied_repo(repo)
+        for name in ("source.lock.json", "patches.json"):
+            shutil.copyfile(HISTORY / ("quickjs-c2-" + name), repo / "third_party/quickjs" / name)
+        path = repo / "toolchains/qaplet.lock.json"
+        shutil.copyfile(C2_PINNED, path)
+        return path
+
     def check_c2_promotion(self, raw):
         candidate = (ROOT / "toolchains/quickjs-05ea3cca-c2.lock.json").read_bytes()
         self.assertEqual(hashlib.sha256(candidate).hexdigest(), C2_SHA256)
@@ -99,7 +114,7 @@ class InputLockContract(unittest.TestCase):
         self.assertEqual(raw, (json.dumps(expected, indent=2) + "\n").encode())
 
     def test_c2_promotion_rejects_changed_provenance_even_with_valid_recipes(self):
-        pinned = json.loads((ROOT / "toolchains/qaplet.lock.json").read_bytes())
+        pinned = json.loads(C2_PINNED.read_bytes())
         for mutate in (
             lambda v: v.update(lock_state="selected_pending_validation"),
             lambda v: v["selection"].pop("promotion"),
@@ -113,29 +128,34 @@ class InputLockContract(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 self.check_c2_promotion((json.dumps(other, indent=2) + "\n").encode())
 
-    def test_promotion_keeps_qualified_selection_and_uses_ordinary_builds(self):
-        raw = (ROOT / "toolchains/qaplet.lock.json").read_bytes()
-        self.check_c2_promotion(raw)
-        result, report = self.run_cli()
+    def test_historical_c2_promotion_keeps_qualified_selection(self):
+        with tempfile.TemporaryDirectory(prefix="qaplet-c2-pinned-") as temp:
+            path = self.copy_c2(Path(temp))
+            self.check_c2_promotion(path.read_bytes())
+            self.check_pinned_build(path, C2_PINNED_SHA256,
+                                    "23a0518b80490acad93a67c0f9052f55ce2c7a4ae7b7acb12ba26cccc8ffcbb3")
+
+    def check_pinned_build(self, path, digest, input_id):
+        raw = path.read_bytes()
+        result, report = self.run_cli("--lock", path)
         self.assertEqual(result.returncode, 0, report)
         self.assertEqual(report["selection"], json.loads(raw)["selection"])
         current = report["input_lock"]
         self.assertEqual(current["lock_state"], "pinned")
-        self.assertEqual(current["sha256"], "74217a958f7b7129f0d505eb0fa9e2478c5d226b6535ff49da3ef345e3d10c6c")
-        self.assertEqual(current["input_id"], "23a0518b80490acad93a67c0f9052f55ce2c7a4ae7b7acb12ba26cccc8ffcbb3")
+        self.assertEqual(current["sha256"], digest)
+        self.assertEqual(current["input_id"], input_id)
         self.assertNotIn("validation_scope", current)
         self.assertFalse(report["release_ready"])
-        for digest in (C2_SHA256, current["sha256"], "1" * 64):
+        for digest in (C2_SHA256, WEAK_SHA256, current["sha256"], "1" * 64):
             with self.subTest(digest=digest), patch.dict(os.environ, QAPLET_VALIDATION_LOCK_SHA256=digest):
-                result, refused = self.run_cli()
+                result, refused = self.run_cli("--lock", path)
                 self.assertEqual(result.returncode, 1, refused)
                 self.assertIn("conflicts with a pinned input", refused["reason"])
 
     def test_preserved_c2_candidate_still_requires_its_own_approval(self):
         with tempfile.TemporaryDirectory(prefix="qaplet-c2-") as temp, patch.dict(os.environ):
             repo = Path(temp)
-            self.copied_repo(repo)
-            path = repo / "toolchains/qaplet.lock.json"
+            path = self.copy_c2(repo)
             shutil.copyfile(repo / "toolchains/quickjs-05ea3cca-c2.lock.json", path)
             key = "QAPLET_VALIDATION_LOCK_SHA256"
             for variable in (key, "QAPLET_VALIDATION_REF", "GITHUB_ACTIONS", "GITHUB_REF", "GITHUB_EVENT_NAME"):
@@ -156,6 +176,51 @@ class InputLockContract(unittest.TestCase):
             result, refused = self.run_cli("--lock", path)
             self.assertEqual(result.returncode, 1, refused)
             self.assertIn("exact approved branch and event", refused["reason"])
+
+    def test_c2_and_weak_keys_do_not_share_validation_authority_or_manifests(self):
+        with tempfile.TemporaryDirectory(prefix="qaplet-weak-keys-") as temp, patch.dict(os.environ):
+            for name in ("QAPLET_VALIDATION_REF", "GITHUB_ACTIONS", "GITHUB_REF", "GITHUB_EVENT_NAME"):
+                os.environ.pop(name, None)
+            repo = Path(temp)
+            self.copied_repo(repo)
+            path = repo / "toolchains/qaplet.lock.json"
+            key = "QAPLET_VALIDATION_LOCK_SHA256"
+            shutil.copyfile(WEAK_SELECTED, path)
+            for incorrect in ("", C2_SHA256, C2_PINNED_SHA256):
+                os.environ[key] = incorrect
+                result, refused = self.run_cli("--lock", path)
+                self.assertEqual(result.returncode, 1, refused)
+                self.assertIn("selected_pending_validation", refused["reason"])
+            os.environ[key] = WEAK_SHA256
+            result, checked = self.run_cli("--lock", path)
+            self.assertEqual(result.returncode, 0, checked)
+            self.assertEqual(checked["input_lock"]["validation_scope"], "candidate")
+            self.assertEqual(checked["input_lock"]["input_id"],
+                             "75f0ec223728f77536acfb0f96481da37b8e3462ca57c47fa7b8c53c11365e6d")
+            self.assertFalse(checked["release_ready"])
+            shutil.copyfile(repo / "toolchains/quickjs-05ea3cca-c2.lock.json", path)
+            os.environ[key] = C2_SHA256
+            result, refused = self.run_cli("--lock", path)
+            self.assertEqual(result.returncode, 1, refused)
+            self.assertIn("manifest/recipe conflict: third_party/quickjs/source.lock.json", refused["reason"])
+
+    def test_weak_key_promotion_and_ordinary_build(self):
+        path = ROOT / "toolchains/qaplet.lock.json"
+        candidate = WEAK_SELECTED.read_bytes()
+        self.assertEqual(hashlib.sha256(candidate).hexdigest(), WEAK_SHA256)
+        expected = json.loads(candidate)
+        self.assertEqual(expected["lock_state"], "selected_pending_validation")
+        self.assertNotIn("promotion", expected["selection"])
+        expected["lock_state"] = "pinned"
+        expected["selection"]["promotion"] = {
+            "product_source": "34fcf1b6a589eb9184456ae5edd8fc9d1dfe8ab0",
+            "candidate_lock_sha256": WEAK_SHA256,
+            "previous_lock_sha256": C2_PINNED_SHA256,
+            "local_validation_sha256": "34cb766712ff5d449ef2fbb80d5bc48be0596ed2516601cf8807dfcb71eea6c9",
+        }
+        self.assertEqual(path.read_bytes(), (json.dumps(expected, indent=2) + "\n").encode())
+        self.check_pinned_build(path, "5c2c2e112a8d55ee3bd27960427e9b51fa50bcb7215b79a1a2ee10776708f59e",
+                                "269269160965251d3e5df9371b1d5111b4ef6f9ef67b5ad8f4d59bf5d49f2df6")
 
     def test_current_target_resolves_exact_identities_without_touching_cache(self):
         result, report = self.run_cli("--purpose", "probe")
@@ -273,8 +338,8 @@ class InputLockContract(unittest.TestCase):
             self.assertEqual(json.loads(candidate.read_text(encoding="utf-8"))["lock_state"], "selected_pending_validation")
             published = candidate.read_bytes()
             # Migration reconstructs selected inputs, never a previous promotion.
-            qualified = (ROOT / "toolchains/quickjs-05ea3cca-c2.lock.json").read_bytes()
-            self.assertEqual(json.loads(published), json.loads(qualified))
+            self.assertEqual(hashlib.sha256(WEAK_SELECTED.read_bytes()).hexdigest(), WEAK_SHA256)
+            self.assertEqual(json.loads(published), json.loads(WEAK_SELECTED.read_bytes()))
             result = subprocess.run(argv, capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 1)
             self.assertEqual(candidate.read_bytes(), published)

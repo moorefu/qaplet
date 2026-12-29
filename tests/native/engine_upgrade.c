@@ -67,6 +67,37 @@ static int must_throw(JSContext *ctx, const char *name, const char *code, const 
   return pass;
 }
 
+/* Keep the main test runtime alive while checking collection and OOM in a second one. */
+static int weak_keys(void) {
+  JSRuntime *rt = JS_NewRuntime();
+  if (!rt) return 0;
+  JS_SetMemoryLimit(rt, 4 * 1024 * 1024);
+  JSContext *ctx = JS_NewContext(rt);
+  if (!ctx) { JS_FreeRuntime(rt); return 0; }
+  JSValue global = JS_GetGlobalObject(ctx);
+  int ok = JS_SetPropertyStr(ctx, global, "collectForTest", JS_NewCFunction(ctx, collect, "collectForTest", 0)) >= 0;
+  JS_FreeValue(ctx, global);
+  if (ok) ok = script(ctx, "tests/fixtures/dependency-upgrade/weak-keys.js", 42);
+  if (ok) {
+    JS_RunGC(rt);
+    JSContext *owner = NULL;
+    ok = JS_ExecutePendingJob(rt, &owner) == 1 && owner == ctx && !JS_IsJobPending(rt);
+  }
+  /* Fail one large allocation while the map is live. Leaving no space at all
+     could also prevent construction of the exception itself. */
+  if (ok) ok = must_throw(ctx, "allocation with live weak keys",
+      "survivors.map.getOrInsertComputed({}, () => new ArrayBuffer(4 * 1024 * 1024))",
+      "out of memory");
+  JS_RunGC(rt);
+  if (ok) ok = evaluate(ctx, "weak keys after OOM",
+      "(()=>{const {live,map,set,finalized}=survivors;"
+      "if(finalized.join()!=='dropped'||!live.every(k=>set.has(k)&&map.get(k)===42))return 0;"
+      "const key={}; map.set(key,42); return map.get(key)})()", 42);
+  JS_FreeContext(ctx);
+  JS_FreeRuntime(rt);
+  return ok;
+}
+
 int main(void) {
   JSRuntime *rt = JS_NewRuntime();
   if (!rt) return 1;
@@ -78,6 +109,7 @@ int main(void) {
   int ok = JS_SetPropertyStr(ctx, global, "collectForTest", JS_NewCFunction(ctx, collect, "collectForTest", 0)) >= 0;
   ok &= JS_SetPropertyStr(ctx, global, "resumed", JS_NewCFunction(ctx, record_resume, "resumed", 0)) >= 0;
   JS_FreeValue(ctx, global);
+  ok &= weak_keys();
   ok &= script(ctx, "tests/fixtures/dependency-upgrade/collections.js", 100);
   ok &= script(ctx, "tests/fixtures/dependency-upgrade/iteration.js", 42);
   ok &= must_throw(ctx, "stack", "(function recurse(){return recurse()})()", "stack overflow");

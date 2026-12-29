@@ -96,6 +96,12 @@
       "sha256": "09853b79e648720d39a825d9d8150fd0b70a43e12d10605a6226f614b57ac7b0",
       "origin": "Qaplet candidate 05ea3cca, tests/fixtures/quickjs-refresh.mjs",
       "reason": "Honor JS_PROP_THROW_STRICT when a Proxy defineProperty trap refuses an assignment. Reflect.set and non-strict assignments must keep their nonthrowing semantics. Remove when the upstream Proxy path handles strict writes."
+    },
+    {
+      "path": "patches/0016-compact-dead-weak-keys.patch",
+      "sha256": "7b9bc43b55571d6bebb927547da317134126537bf114606930e1317aa761ec8b",
+      "origin": "Qaplet weak collection capacity regression on Bellard QuickJS 05ea3cca",
+      "reason": "Reuse records cleared by weak key collection before growing a WeakMap or WeakSet. Preserve ordinary iterators and explicit deletion. Remove when upstream bounds dead records."
     }
   ]
 }

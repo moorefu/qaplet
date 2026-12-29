@@ -4,8 +4,8 @@
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
-      "sha256": "5a0e22d3e91fb475b0c6ee39ab88acb5648d5b6da32a0bc5e689383f2bc115d8",
-      "size_bytes": 44945
+      "sha256": "7c89f29f1ddec10a30344d50771c897adccaa710ec3bd0131239a4f328648f8a",
+      "size_bytes": 45384
     },
     "cosmocc": {
       "path": "toolchains/cosmocc.lock.json",
@@ -46,8 +46,8 @@
     },
     {
       "path": "third_party/quickjs/patches.json",
-      "sha256": "504f68814eb8378b1dfdef516d50f31a8539bc95a1066af3023c2edfe5023352",
-      "size_bytes": 9128
+      "sha256": "074d197335f2ad057d34d05d760e5f678c6e46e49968a484d7eb328b19dd5355",
+      "size_bytes": 9567
     },
     {
       "path": "third_party/quickjs/patches/0001-arm64-full-pointer-values.patch",
@@ -130,6 +130,11 @@
       "size_bytes": 429
     },
     {
+      "path": "third_party/quickjs/patches/0016-compact-dead-weak-keys.patch",
+      "sha256": "7b9bc43b55571d6bebb927547da317134126537bf114606930e1317aa761ec8b",
+      "size_bytes": 1534
+    },
+    {
       "path": "toolchains/cosmocc.acquisition.json",
       "sha256": "393e4a2b6de5f45596a599e389e52fc4a6cf61e7b89a932cac8343d0e026f932",
       "size_bytes": 10418
@@ -209,8 +214,8 @@
       "git_tree_oid": "7baf1d9afa32d709ef6b3b01aca0af750cdcea69",
       "version_file": "2026-06-04",
       "upstream_sha256": "32c9af545dbb7009d5ddf9446963908e913b2f96d5646be458783edb0ce511bd",
-      "source_sha256": "51be6231c7468614e36a068cd17b6d7587e1b8c635742c390efc7310e32398c1",
-      "patchset_sha256": "504f68814eb8378b1dfdef516d50f31a8539bc95a1066af3023c2edfe5023352"
+      "source_sha256": "a9923395e38ffd349ed28edb8249e5a20bddc270464704ce82e8e178967448a1",
+      "patchset_sha256": "074d197335f2ad057d34d05d760e5f678c6e46e49968a484d7eb328b19dd5355"
     },
     "cosmocc": {
       "archive": {
@@ -280,13 +285,10 @@
     },
     "native_toolchain_recipe": "official-assimilate-linux-x86_64-v1",
     "promotion": {
-      "product_source": "82f50a93f6bd11da6335287102e7c337bf737713",
-      "qualification_source": "30f4fcfeab6cfd74e2559e659e601a4357a538c7",
-      "qualification_run_id": 52112863312,
-      "qualification_attempt": 1,
-      "evidence_bundle_sha256": "c1f0022242a1389363d2069363a4942d530860a0e0dd7678ccb38163e7a7d105",
-      "candidate_lock_sha256": "35cceacc486d6a292d39d3f9f17dc1ec6cb4861f91d6c97565773a693d7238cb",
-      "previous_lock_sha256": "fc4572c56a308ed9577bf9415067e56971ae8081fc78eec9d6df86adf0a5f5af"
+      "product_source": "34fcf1b6a589eb9184456ae5edd8fc9d1dfe8ab0",
+      "candidate_lock_sha256": "00e8db8120a9a81f303a2a138d04e25b006d0d1edf61404e5d725ff661eef936",
+      "previous_lock_sha256": "74217a958f7b7129f0d505eb0fa9e2478c5d226b6535ff49da3ef345e3d10c6c",
+      "local_validation_sha256": "34cb766712ff5d449ef2fbb80d5bc48be0596ed2516601cf8807dfcb71eea6c9"
     }
   },
   "policy": {

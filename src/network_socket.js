@@ -353,11 +353,19 @@
           socket.#flow(socket.#paused);
         }
       };
+      renewIdle.attached = (socket, event) => socket.#attached(event);
       renewIdle.observeAbort = observeAbort;
       renewIdle.snapshotCA = snapshotCA;
       renewIdle.onRetire = (socket, fn) => {
         const release = socket.#retire;
-        socket.#retire = () => { try { fn(); } finally { release(); } };
+        // Run after the public close event, even if a listener throws.
+        // Unlink at handoff so a reused connection cannot accumulate hooks.
+        const retire = () => { try { fn?.(); } finally { release?.(); } };
+        socket.#retire = retire;
+        return () => {
+          fn = undefined;
+          if (socket.#retire === retire) socket.#retire = release;
+        };
       };
     }
     pause() {
