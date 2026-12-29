@@ -112,6 +112,9 @@ def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_r
         "plan_id": plan.get("plan_id"),
         "source_commit": plan.get("source", {}).get("commit", ""),
         "gate_status": gate.get("status", "fail"),
+        "platform_scope": gate.get("platform_scope"),
+        "not_selected": gate.get("not_selected", []),
+        "pending_requirements": plan.get("pending_requirements", []),
         "total_failures": len(records),
         "classified_failures": len(records),
         "unknown_failures": sum(1 for item in records if item["final_classification"] == "unknown"),
@@ -123,13 +126,22 @@ def build_inventory(gate: Mapping[str, Any], plan: Mapping[str, Any], evidence_r
 
 def write_summary(gate, summary):
     print("## Verification scope", file=summary)
+    platform = gate.get("platform_scope")
+    if platform:
+        print(f"- Platforms — {platform}", file=summary)
+    for key in ("not_selected", "pending_requirements"):
+        if gate.get(key):
+            print(f"- {key} — {', '.join(gate[key])}", file=summary)
     for scope in sorted(set(gate["active_scopes"]) | {row["gate_scope"] for row in gate["decisions"]}):
         rows = [row for row in gate["decisions"] if row["gate_scope"] == scope]
         failures = sum(row["gate_scope"] == scope for row in gate["failures"])
         status = "not_selected" if not rows else "pass" if not failures else "fail"
         if scope == "not_implemented" and failures:
             status = scope
-        print(f"- {scope} — {status} ({failures} failures)", file=summary)
+        label = scope
+        if scope == "qualification" and "qualification_gate" in gate.get("pending_requirements", []):
+            label = "selected checks only (qualification pending)"
+        print(f"- {label} — {status} ({failures} failures)", file=summary)
     for key in ("required_failures", "optional_failures"):
         for row in gate[key]:
             print(f"- {key} — {row['target']} / {row['contract_id']} / {row['status']} "

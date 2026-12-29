@@ -1067,7 +1067,8 @@ class Gate:
                      "Independent CI helper identities remain distinct."}
 
 
-def evaluate(input_manifest, guest_report=None, *, product_source=ROOT, page_variant_digest=None):
+def evaluate(input_manifest, guest_report=None, *, product_source=ROOT, page_variant_digest=None,
+             platform_plan=None):
     report = {"schema_version": 1, "report_kind": "m0-core-gate", "report_id": str(uuid.uuid4()), "scope": "full",
               "started_at": now(), "finished_at": None,
               "core": {"status": "fail", "errors": []}, "svc": {"status": "not_run", "reports": []}}
@@ -1083,8 +1084,23 @@ def evaluate(input_manifest, guest_report=None, *, product_source=ROOT, page_var
         report["selected_inputs"] = manifest
         gate = Gate(manifest, Path(input_manifest).resolve().parent, verdict, product_source=product_source,
                     page_variant_digest=page_variant_digest)
+        if platform_plan is not None:
+            from verification_catalog import validate_platforms
+            plan = read_json(platform_plan)
+            scope = validate_platforms(plan)
+            require(scope in ("product", "all") and guest_report is None, "Not a Core qualification")
+            if scope == "product":
+                report["scope"] = "product"
+                del gate.coverage["macos-x86_64"], gate.coverage["macos-aarch64"]
+            verdict.update(platform_scope=scope, plan_id=plan["plan_id"])
         if guest_report is None:
             gate.run()
+            if platform_plan is not None:
+                source = plan["source"]
+                for producer in verdict["producers"].values():
+                    require(all(producer["ci"][k] == source[field] for k, field in (
+                        ("commit", "commit"), ("run_id", "run_id"), ("run_attempt", "attempt"))),
+                        "Core producer differs from platform plan")
         else:
             gate.producer_paths = {}
             selected_guest = gate.evidence.json(str(guest_report))
@@ -1135,6 +1151,7 @@ def main():
     parser.add_argument("--input-manifest", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--guest-report", type=Path)
+    parser.add_argument("--platform-plan", type=Path)
     parser.add_argument("--page-variant-digest")
     args = parser.parse_args()
     if args.guest_report and args.page_variant_digest is not None:
@@ -1142,11 +1159,11 @@ def main():
     if (args.operation == "validate-guest") != bool(args.guest_report):
         parser.error("validate-guest requires --guest-report; evaluate does not accept it")
     try:
-        guard_evidence_outputs([args.report], [args.input_manifest, args.guest_report])
+        guard_evidence_outputs([args.report], [args.input_manifest, args.guest_report, args.platform_plan])
     except ValueError as error:
         parser.error(str(error))
     report = evaluate(args.input_manifest, args.guest_report.resolve() if args.guest_report else None,
-                      page_variant_digest=args.page_variant_digest)
+                      page_variant_digest=args.page_variant_digest, platform_plan=args.platform_plan)
     try:
         write_evidence_report(args.report, report)
     except ValueError as error:

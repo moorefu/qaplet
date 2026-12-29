@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from verification_catalog import load_contracts, load_policies, load_targets, load_workloads, target_ids_for_level, validate_catalog
+from verification_catalog import native_qualification, qualification_hosts, validate_platforms
 from verification_model import ContractSelection, SCHEMA_VERSION, VerificationPlan
 
 
@@ -183,6 +184,9 @@ def qualification_reasons(change):
                             "src/ape", "src/startup", "src/ownership", "scripts/verification_", "scripts/catalog/"))
            for path in paths):
         risks.add("verifier, startup or shared resource ownership")
+    if change.get("event") == "pull_request" and any(
+            p.startswith(("src/", "include/", "types/", "apps/", "examples/")) for p in paths):
+        risks.add("product change")
     return sorted(risks)
 
 
@@ -255,9 +259,28 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
                                                           "tests/fixtures/clack")) for p in paths):
             contracts += tuple(ContractSelection(cid, False, "third-party CLI compatibility")
                                for cid in ("application.commander", "application.interactive_cli"))
-    # Scheduled qualification keeps its workload on the regular integration
-    # hosts. Explicit qualification and release still select every declared host.
     targets = tuple(load_policies()["integration_targets"]) if development_full else target_ids_for_level(level)
+    requested_scope = legacy.get("platform_scope", "auto")
+    manual = event == "workflow_dispatch" and legacy.get("delivery_intent") == "qualification"
+    if requested_scope != "auto" and not manual:
+        raise ValueError("Platform selection is only available for manual qualification")
+    platform_scope = None
+    extension = False
+    if level == "release":
+        platform_scope = "all"
+    elif level == "qualification" and not development_full and legacy.get("delivery_intent") != "extended_endurance":
+        platform_scope = "product" if event == "pull_request" else "all"
+        if manual and requested_scope != "auto":
+            platform_scope = requested_scope
+        targets = qualification_hosts(platform_scope)
+        extension = platform_scope.startswith("darwin")
+        if extension:
+            if legacy.get("environment_checks") not in (None, "auto"):
+                raise ValueError("Darwin extension cannot run product environment variants")
+            catalog = load_contracts()
+            contracts = tuple(item for item in contracts if any(
+                catalog[item.id].applicability(target) is not None for target in targets))
+            evidence_policy = "extended_platform"
     if event == "pull_request" and level == "smoke":
         changed = [p.lower() for p in paths if _change_scopes([p]) != ("docs",)]
         for target, markers in (("win-x64", ("windows", "win32", "winchild", "_win.", "win_x64", "tcp_transport.c", "src/net_wait.h")),
@@ -283,7 +306,9 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         artifacts.append("host_probes")
     if any(item.id == "network.loopback" for item in contracts):
         artifacts.append("network_profile")
-    if level in {"qualification", "release"} and execution_mode != "endurance" and not development_full:
+    if extension:
+        artifacts.append("darwin_native")
+    elif level in {"qualification", "release"} and execution_mode != "endurance" and not development_full:
         artifacts += ["page_variant", "offline_rebuild", "windows_trial", "evidence_bundle"]
     request = legacy.get("environment_checks") if event == "workflow_dispatch" else None
     if request in ("windows-only", "guest-only"):
@@ -308,7 +333,7 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         if "compiler_cache" not in artifacts:
             artifacts.append("compiler_cache")
     pending = []
-    if evidence_policy in ("integration_gate", "environment_observation") or development_full or (event == "push" and risks):
+    if evidence_policy in ("integration_gate", "environment_observation", "extended_platform") or development_full or (event == "push" and risks):
         pending.append("qualification_gate")
     if evidence_policy == "release_gate":
         pending.append("publish_gate")
@@ -321,6 +346,8 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
             "workloads": [workload], "artifacts": artifacts, "pending_requirements": pending,
             "execution_status": "planned", "release_ready": False, "gate_scope": gate_scope,
             "qualification_reasons": risks}
+    if platform_scope:
+        body["platform_scope"] = platform_scope
     if "page_variant" in artifacts:
         requested = str(legacy.get("page_size", "65536"))
         if requested not in {"4096", "65536"}:
@@ -332,6 +359,9 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
                               {"legacy_tier": tier, "evidence_policy": evidence_policy}).to_dict()
     result["gate_scope"] = gate_scope
     result["qualification_reasons"] = risks
+    if platform_scope:
+        result["platform_scope"] = platform_scope
+        validate_platforms(result)
     if "page_size" in body:
         result["page_size"] = body["page_size"]
     return result
@@ -339,7 +369,7 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
 
 def selected_target(plan, contract, target):
     if contract.applicability(target) == "qualification":
-        return "evidence_bundle" in plan["artifacts"]
+        return native_qualification(plan)
     return contract.applicability(target) is not None
 
 
@@ -362,6 +392,8 @@ def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
     docs = plan.get("change_scope") == ["docs"] and plan.get("verification_level") == "smoke"
     tools = host_tools(plan) if not docs else {}
     single = standalone(plan)
+    if "platform_scope" in plan:
+        validate_platforms(plan)
     for target in (() if docs or single else target_ids):
         if target not in targets:
             raise ValueError("unknown target in plan: " + target)
@@ -412,7 +444,7 @@ def matrix(plan: Mapping[str, Any]) -> dict[str, Any]:
 
 def _legacy_args(args: argparse.Namespace) -> argparse.Namespace:
     return argparse.Namespace(event_name=args.event_name, event_json=args.event_json, changed_paths=args.changed_paths,
-                              ref=args.ref, conservative_diff=True)
+                              ref=args.ref, conservative_diff=True, semantic=True)
 
 
 def feedback_owner(legacy, plan):
@@ -452,6 +484,7 @@ def main() -> int:
             if args.event_name == "workflow_dispatch":
                 inputs = json.loads(args.event_json.read_text())["inputs"]
                 legacy["delivery_intent"] = inputs.get("delivery_intent")
+                legacy["platform_scope"] = inputs.get("platform_scope", "auto")
                 legacy["environment_checks"] = inputs.get("environment_checks")
                 legacy["page_size"] = inputs.get("page_size", "65536")
             elif args.event_name == "push":
@@ -462,6 +495,14 @@ def main() -> int:
             result = build_semantic_plan(legacy)
             if args.github_output:
                 with args.github_output.open("a", encoding="utf-8") as stream:
+                    if os.getenv("GITHUB_STEP_SUMMARY"):
+                        missing = [t for t in qualification_hosts("darwin") if t not in result["targets"]]
+                        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                            for host in missing:
+                                summary.write(f"{host} — not_selected. Native coverage requires manual qualification.\n")
+                            if missing and any(any(s in p.lower() for s in ("darwin", "macos", "macho", "mach-o"))
+                                               for p in legacy.get("changed_paths", ())):
+                                summary.write("Darwin-specific paths changed. Native validation is outstanding.\n")
                     owner = feedback_owner(legacy, result)
                     stream.write("feedback_owner=" + owner + "\n")
                     if owner and os.getenv("GITHUB_STEP_SUMMARY"):

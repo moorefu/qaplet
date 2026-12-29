@@ -607,8 +607,19 @@ def check_core(plan, root, jobs):
         require(str(data["sdk_archive"]["id"]) == jobs["producer"]["outputs"]["sdk_id"], "Wrong SDK upload")
         require(digest == (read_json(root / "pages/variant.json")["report_sha256"]
                            if plan["page_size"] == 65536 else ""), "Core page digest differs")
+    from verification_catalog import validate_platforms
+    scope = validate_platforms(plan)
+    expected = {"linux-x86_64", "windows-x86_64", "linux-aarch64-4k"}
+    if native == 65536:
+        expected.add("linux-aarch64-64k")
+    if scope == "all":
+        expected.update(("macos-x86_64", "macos-aarch64"))
+    if "platform_scope" in plan:
+        require(data["platform_scope"] == scope and data["plan_id"] == plan["plan_id"],
+                "Core was verified for another platform plan")
     require(native in (4096, 65536) and (bool(digest) if native == 4096 else digest == "")
-            and data["status"] == "pass" and len(data["coverage"]) == (5 if native == 4096 else 6)
+            and data["status"] == "pass" and len(data["coverage"]) == len(expected)
+            and {slot["target"] for slot in data["coverage"] if slot["startup"] and slot["io"]} == expected
             and data["offline"]["status"] == "pass" and len(data["offline"]["cases"]) == 16,
             "Missing full Core, page or disconnected rebuild evidence")
     if "reproducibility" in plan["artifacts"]:

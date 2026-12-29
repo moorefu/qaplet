@@ -587,6 +587,11 @@ def decision(args, event, commit, retained_base=None):
     if all_native:
         groups = set(M3_GROUPS)
     targets = list(M3_TARGETS) if all_native or dev_full else []
+    # Preserve the compatibility workflow's frozen tier selection. The semantic
+    # PR and scheduled plans never request Darwin implicitly.
+    daily = getattr(args, "semantic", False) and name in ("pull_request", "schedule", "push") and not tag
+    if daily:
+        targets = [target for target in targets if not target.startswith("darwin-")]
     if tier == "integration":
         targets = ["linux-x64", "win-x64"]
     elif mode == "targeted" and not dev_full:
@@ -615,6 +620,8 @@ def decision(args, event, commit, retained_base=None):
     if dev_full:
         contracts.append({"id": "sdk-and-node-64k-samples", "state": "implemented", "stage": "M0/M3", "required": True})
     matrix = [row for row in NATIVE if not windows_only or tier == "full" or row["os"] == "Windows"]
+    if daily:
+        matrix = [row for row in matrix if row["os"] != "Darwin"]
     cli_paths = any(path.startswith(('src/', 'include/', 'examples/', 'scripts/sdk', 'scripts/m2_cli',
                                      'tests/native/sdk_cli', 'tests/fixtures/modules/')) or path in ('scripts/m2_process_pe.py', 'tests/native/sdk_process_winchild.c')
                     for path in paths)

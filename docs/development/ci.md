@@ -1,5 +1,19 @@
 # CI 编排与证据收集
 
+## 产品与扩展平台
+
+普通分支推送提供 Linux x64 快速反馈，文档路径按原有分类处理。主线增量按 Integration 执行。产品源码、示例或高风险 PR 选择 Product Qualification。日常原生消费者为 Linux x64、Windows x64 和 Linux ARM64。保留 Linux 的独立生产与 SDK 重建、工具链及 Loader 原件、应用合同、负例回放、Windows 断网试用、ARM64 互补页大小及独立证据核验。默认补充为 64 KiB Guest。Guest 不取得原生执行身份。
+
+Ubuntu 仍在资格构建中产生完整的 Loader 包，包含 Darwin 所需文件。未执行的 macOS 平台列入计划摘要与 gate.json 的 not_selected 清单。Darwin 专用变更须在审查中列出影响和待测的原生目标。以下命令可单独要求一个架构或两个架构。它们只在指定原生平台消费同一 Ubuntu 供应，逐项验证原始回执，保留待完成的产品资格，不签发产品或发行结论。
+
+~~~sh
+gh workflow run ci.yml --ref BRANCH -f delivery_intent=qualification -f platform_scope=darwin-arm64
+gh workflow run ci.yml --ref BRANCH -f delivery_intent=qualification -f platform_scope=darwin-x64
+gh workflow run ci.yml --ref BRANCH -f delivery_intent=qualification -f platform_scope=darwin
+~~~
+
+手工 qualification 可指定 product 重验三端，all 或默认 auto 保持五平台。发布前演练、标签与发布流程保留原五平台合同。三端结果不能用于签发五端结论。无范围字段的历史完整资格仍要求五端。历史重试仍取原提交的工作流，不能据此改变已失败的结论。以下旧版档位与历史样本按各自冻结版本解读。
+
 ## 从开发分支到候选
 
 PR 打开（含 Draft）、更新提交或重新打开时运行相同的选择器。仅切换草稿状态不改变源码、目标或合同，不重新启动工作流。需要重验同一提交时使用原运行的重试入口。推送、手工入口和必需检查 `build` 保持不变。
@@ -57,7 +71,7 @@ Installer 预览的 Onedir 样例分别使用 [固定的原归档](../../example
 | PR 打开、同步、重开 | 包括草稿，按影响运行工程检查和合同，高风险直接执行 Qualification | `build` 重算事件计划、原生与环境矩阵，检查当前 PR 合并树的原件 |
 | Integration | 手动选择或推送提交尾段 `Verification-Intent: integration` | Linux x64、Windows x64、Linux ARM64，与同头 PR 资格分开计时 |
 | 每日定时 | 同三个目标执行标准负载观察 | 完整资格仍待验证 |
-| Qualification | 高风险 PR 或手动选择 | 上述三目标加 Darwin x64 和 ARM64，独立重建、Windows 离线试运行、实测页覆盖和 Guest 原件均必需 |
+| Qualification | 产品及高风险 PR 使用上述三目标，手动可选五端 | 产品和完整资格均须独立重建、Windows 离线试运行、实测页覆盖和 Guest 原件 |
 | RC 和发布 | `v*rc*`、`v*RC*` 仅由 `m0.yml` 处理，其他 `v*` 由语义入口验证候选。`release.yml` 须手动触发 | 不自动发布 |
 
 ADR 明确要求对判定器、共享资源所有权、未知影响、ABI 和锁变更升级。工程规则还覆盖 planner、目录、公共头、启动、加载器、QuickJS、Cosmopolitan、补丁及新增的产品输入。禁用 Git 重命名检测以同时查看移出和移入端。缺失差异保守升级，缺失提交、父提交或运行身份阻断。
@@ -76,7 +90,7 @@ gh workflow run ci.yml --ref BRANCH -f delivery_intent=development_full
 
 前两项各生成一个环境 Job 和零个原生矩阵 Job。只认对应的 Windows 隔离原件或 ARM64 64 KiB 系统记录，不授予跨页覆盖或资格判定。第三项复用三平台定时观察负载。普通 Integration 仍可追加环境验证。
 
-Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行的编译缓存摘要，再按锁复核 QuickJS、工具链和 APE helper 源码，单独准备 Zig，断网重建。缺失或污染的缓存直接拒绝。[ADR 0020](../adr/0020-arm64-page-variant.md) 将架构验证交给真实 Linux ARM64。Qualification 由五个平台承担原有产品合同，包括适用的 SDK、签名 Node 对照、公共 C 消费者、单进程 1000 次生命周期及 100 次混合负载。核对原生 ARM64 和系统模拟的实测页大小集合，缺少真实平台或无法确定页大小时阻断。旧版完整 Guest 仅供显式深度回归及历史 RC 职责使用。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
+Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行的编译缓存摘要，再按锁复核 QuickJS、工具链和 APE helper 源码，单独准备 Zig，断网重建。缺失或污染的缓存直接拒绝。[ADR 0020](../adr/0020-arm64-page-variant.md) 将架构验证交给真实 Linux ARM64。日常 Qualification 由三个平台承担产品合同，手动全量及发行验证覆盖全部五个平台，包括适用的 SDK、签名 Node 对照、公共 C 消费者、单进程 1000 次生命周期及 100 次混合负载。核对原生 ARM64 和系统模拟的实测页大小集合，缺少真实平台或无法确定页大小时阻断。旧版完整 Guest 仅供显式深度回归及历史 RC 职责使用。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
 
 复核同一 run 和 attempt 的 `evidence-bundle-*`，核对 `plan.json` 的 head、commit、tree、inputs 和 plan_id，检查 `gate.json`、`lineage.json`、`failure-inventory.json` 与负向回放。资格还需 `core.json`、`m0-page-gap-*` 页专项原件及 Windows 试运行。Core 仅在显式指定 `--page-variant-digest` 时采用新配置，按实测结果要求对应的原生深探针或独立回读摘要。按提供方 ID、字节数与 SHA-256 重算各 ZIP。
 
@@ -142,9 +156,11 @@ foundation、m3-acceptance、svc-job、svc-scm 仅支持复用或手动调用。
 | 档位 | 触发及适用范围 | 生命周期 / Mixed | 结果边界 |
 | --- | --- | --- | --- |
 | Fast | 普通推送和 main 增量执行 Linux SDK 快速集。手动 `fast` 可选 Linux M3 | 选中负载时 3/3 | 同头 PR 仅在重算后覆盖全部差异时可接管非主线推送 |
-| Integration | 普通 CLI、单模块 JS 和应用 PR，或手动 `integration` | 5/6 | Ubuntu 生产，Linux 和 Windows x64 实际消费。完整资格延期 |
+| Integration | 主线增量或手动 `integration` | 5/6 | Ubuntu 生产，Linux 和 Windows x64 实际消费。完整资格延期 |
 | Full | 跨模块 JS、局部原生、平台适配及注册清单，或手动 `development-full` | 10/12 | 主要平台通用回归，其他平台相关差异和真实 64 KiB 代表用例。资格仍延期 |
-| Qualification | 重大原生、资源、工具链、依赖锁、ABI、工作流、判定器、未知影响及 `ci:full-replay`，或手动 `qualification` | 单进程 1000/100 | 五原生、M0、独立离线重建、完整 Guest 和原件核验，失败不得降档 |
+| Product Qualification | 产品 PR、重大原生、资源、工具链、依赖锁、ABI、工作流、判定器、未知影响及 ci:full-replay | 单进程 1000/100 | 三原生、M0、独立离线重建、完整 Guest 和原件核验，失败不得降档 |
+| Extended Platform Qualification | 手动选择 Darwin 架构 | 单进程 1000/100 | 仅选中原生平台的适用合同 |
+| Release Qualification | 完整手动资格及发行验证 | 单进程 1000/100 | 五原生及原有完整资格，发行另核独立合同 |
 | Endurance | 手动 `standard`、`extended`、`soak` | 1000/100、10000 或 3600 秒 | 仅所测负载。24 小时保留 `soak-24h` |
 | Benchmark | 手动 `benchmark` | 首次启动与后续重复样本 | 固定供件和环境，不能授予资格 |
 

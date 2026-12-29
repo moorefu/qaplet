@@ -16,7 +16,7 @@ from foundation import host_facts
 from input_lock import consume_identity
 from m3_ci import (PUBLIC_C, NATIVE_PUBLIC_CASES, SIGNED_CLIENTS, Originals, recorded_path,
                    oracle_inputs, replay_loader, run_supplied, ORACLE_LOCK, m3_checkpoint_c as native_evidence, supplier)
-from verification_catalog import load_contracts
+from verification_catalog import load_contracts, native_qualification
 from sdk_node_mixed import require_identity
 from startup import ci_facts, measured_host, select_loader
 from workflow_support import identity, read_json, write_json
@@ -211,7 +211,7 @@ def archive_keys(plan):
     locked = InputLock()
     deps = client_inputs(plan)
     keys = {"cosmocc": locked.component("cosmocc")["archive"]["sha256"]}
-    if any(t.startswith("darwin-") for t in plan["targets"]):
+    if native_qualification(plan) or any(t.startswith("darwin-") for t in plan["targets"]):
         keys["zig"] = locked.component("startup_loaders")["zig"]["sha256"]
     if "network_profile" in deps:
         keys["tls"] = read_json(tls_lock)["sha256"]
@@ -230,7 +230,7 @@ def archive_keys(plan):
 def acquire(plan, supply):
     """Verify or obtain the signed and digest-locked inputs before running compilers."""
     dependencies = client_inputs(plan)
-    full = "evidence_bundle" in plan["artifacts"]
+    full = native_qualification(plan)
     if "network_profile" in dependencies:
         from ci_network import acquire as network_inputs
         from workflow_support import workspace
@@ -266,7 +266,7 @@ def acquire(plan, supply):
                 original = package[kind]
                 name = original["file"]
                 require_identity(shutil.copy2(npm / name, supply / "npm" / name), original)
-    if full:
+    if "evidence_bundle" in plan["artifacts"]:
         for name, original in (("npm", "npm-acquisition.json"), ("typescript", "typescript/acquisition.json")):
             destination = supply.parent / name
             destination.mkdir()
@@ -290,7 +290,7 @@ def build(plan, supply):
                    sdk=sdk["sdk"]["sha256"], supplier=identity(supply / "sdk/build.json"),
                    archive=require_identity(supply / "sdk/artifacts/qaplet-sdk.zip", sdk["package"]),
                    primary_artifacts=[identity(supply / CLI)], replay={})
-    full = "evidence_bundle" in plan["artifacts"]
+    full = native_qualification(plan)
     if full:
         from m3_ci import seal
         # Historical readers bind this original path and the official ARM loader.
@@ -494,7 +494,7 @@ def run(args, supply):
 
 
 def canonical_paths(plan):
-    if "evidence_bundle" in plan["artifacts"]:
+    if native_qualification(plan):
         return []
     names = {recipe(CLIENTS[cid]).scope for cid, targets in client_targets(plan).items()
              if targets == {"linux-x64"}}
@@ -508,7 +508,7 @@ def canonical_paths(plan):
 def host_tools(plan):
     """Keep the upload selection and row downloads in agreement."""
     targets = plan["targets"]
-    signed = "evidence_bundle" in plan["artifacts"] and "oracle" in client_inputs(plan)
+    signed = native_qualification(plan) and "oracle" in client_inputs(plan)
     archives = read_json(ORACLE_LOCK)["targets"] if signed else {}
     tools = {}
     for target in targets:
