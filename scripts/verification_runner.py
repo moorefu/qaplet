@@ -157,6 +157,10 @@ def _compat_context(contract_id: str, config: Mapping[str, Any], target: str, pr
         if "download" in HOST_CASES[target]:
             extra.append(supply / "npm")
         command.extend([str(supply), target, str(report)])
+    elif script == "scripts/preview_tag.py":
+        # Fixed portable argv. Bind argv[0] to this Python interpreter at launch, never via PATH.
+        command = ["python", script, operation]
+        command += ["--plan", str(context["plan_path"]), "--target", target, "--report", str(report)]
     elif script == "scripts/verification_plan.py":
         command += ["--plan", str(context["plan_path"]), "--report", str(report)]
     elif script == "scripts/input_lock.py":
@@ -277,7 +281,8 @@ def _execute(contract_id: str, contract: Any, target: str, producer_manifest: st
                           "SOURCE_DATE_EPOCH,QAPLET_VALIDATION_LOCK_SHA256,QAPLET_VALIDATION_REF",
                           sys.executable, "scripts/offline_integrity.py", "external-sdk", "--uid", str(os.getuid()),
                           "--gid", str(os.getgid()), "--report", str(proof), "--consumer", *command[2:]]
-        completed = subprocess.run(invocation, cwd=ROOT, text=True, capture_output=True, check=False)
+        options = {"executable": sys.executable} if contract_id == "packaging.release_manifest" else {}
+        completed = subprocess.run(invocation, cwd=ROOT, text=True, capture_output=True, check=False, **options)
     except OSError as error:
         return "blocked", "executor could not start: " + str(error), tuple(command), metadata["input_digest"], metadata["manifest"], {}
     lineage = dict(metadata["manifest"], consumed_inputs=metadata["canonical_inputs"])

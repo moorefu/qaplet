@@ -186,6 +186,19 @@ def _darwin_startup(raw, files, logs):
             raise ValueError("Darwin startup output differs")
 
 
+def _preview_command(command, target, raw_path):
+    # Paths belong to the consumer. The independent Linux reader also sees Windows separators.
+    if not isinstance(command, (list, tuple)) or len(command) != 9 or not all(isinstance(v, str) and v for v in command):
+        return False
+    saved = raw_path.with_suffix(".command.json")
+    if saved.is_symlink() or not saved.is_file() or parse_evidence_json(saved.read_bytes()) != list(command):
+        return False
+    args = [v.replace("\\", "/") for v in command] if target == "win-x64" else list(command)
+    return (args[:2] == ["python", "scripts/preview_tag.py"]
+            and args[2:] == ["verify", "--plan", "out/verification/plan.json", "--target", target, "--report",
+                             f"out/verification/results/{target}/_executions/packaging_release_manifest.json"])
+
+
 def _problem(plan, contract, target, receipt, manifest, directory):
     if receipt.get("source_commit") != plan["source"]["commit"]:
         return "receipt source commit differs from plan"
@@ -202,6 +215,8 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             not lineage.get("consumed_inputs") or lineage.get("source_commit") != receipt["source_commit"]
             or not receipt.get("cases") or set(receipt["cases"].values()) != {"pass"}):
         return "incomplete product lineage or nonpassing cases"
+    if contract.id == "packaging.release_manifest" and not manifest:
+        return "release evidence requires a producer"
     if manifest:
         from verification_public_c import HANDOFF
         if receipt.get("execution_mode") != plan["execution_mode"]:
@@ -240,6 +255,14 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                         or any(manifest.files["core/artifacts/" + name + ".com"]["sha256"] != sha
                                for name, sha in facts["artifacts"].items())):
                     return "ARM64 startup observations differ from receipt or producer"
+            if contract.id == "packaging.release_manifest":
+                from preview_tag import validate_receipt
+                command = receipt["command"]
+                if (not _preview_command(command, target, raw_path)
+                        or lineage["raw_report"]["path"] != raw_path.relative_to(directory).as_posix()
+                        or lineage["raw_report"]["size_bytes"] != raw_path.stat().st_size):
+                    return "unbound release command or evidence path"
+                validate_receipt(raw, plan, target)
             if contract.id == "planner.plan_generation" and plan["source"].get("run_id") and raw != matrix(plan):
                 return "executed matrix differs from selection"
             if contract.id in ("runtime.lifecycle", "runtime.mixed") and native_qualification(plan):
