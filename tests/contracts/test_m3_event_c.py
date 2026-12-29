@@ -10,12 +10,21 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 
 from build_ape import BuildError, identity
-from m3_event_c import WARNING_RETIREMENT
+from m3_event_c import SDK_LISTENERS, WARNING_RETIREMENT
 from sdk_node_events import GC_HOST, run_supplied
 from m3_native_matrix import Originals, recorded_path
 
 
 class EventReplayContract(unittest.TestCase):
+    def test_producer_accepts_reviewed_event_inputs_and_rejects_stale_gc_digest(self):
+        WARNING_RETIREMENT.reviewed_inputs()
+        SDK_LISTENERS.reviewed_inputs()
+        # The original fixture collected the batch before reusing quota.
+        previous = '41b0b2cfbdebc9683bf9620d9e0f35ea14155a7d0ad87192201028ffc897a3b6'
+        with patch.dict('m3_event_c.REVIEWED_FIXTURES', gc=previous):
+            with self.assertRaisesRegex(ValueError, r'Reviewed EventEmitter fixture changed: node-events-gc\.mjs'):
+                SDK_LISTENERS.reviewed_inputs()
+
     def test_observed_leader_running_past_the_deadline_fails_replay(self):
         event = WARNING_RETIREMENT
         name, = event.cases
