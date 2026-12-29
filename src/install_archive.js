@@ -93,13 +93,15 @@
     if (typeof allowSymlinks !== 'boolean' ||
         (onEntry !== undefined && typeof onEntry !== 'function'))
       throw new TypeError('Invalid archive options');
-    // Native preflight enforces the instance ceilings. Apply narrower caller
-    // quotas in archive order, before invoking user code or writing each entry.
-    const countLimit = limit(maxEntries, instance.maxEntries);
+    // Keep validation order observable to option getters. Native preflight
+    // uses instance ceilings; the visitor applies narrower per-entry quotas.
+    const maxInputBytes = limit(options.maxInputBytes, instance.maxInputBytes);
+    const maxDecodedBytes = limit(options.maxDecodedBytes, instance.maxDecodedBytes);
     const fileLimit = limit(maxFileBytes, instance.maxFileBytes);
+    const countLimit = limit(maxEntries, instance.maxEntries);
     const limits = {__proto__: null,
-      maxInputBytes: limit(options.maxInputBytes, instance.maxInputBytes),
-      maxDecodedBytes: limit(options.maxDecodedBytes, instance.maxDecodedBytes),
+      maxInputBytes,
+      maxDecodedBytes,
       maxFileBytes: instance.maxFileBytes,
       maxEntries: instance.maxEntries,
       maxDepth: limit(options.maxDepth, instance.maxDepth),

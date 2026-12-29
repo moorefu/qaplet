@@ -667,7 +667,7 @@ static const builtin_factory install_codec_factory = {
   "qaplet:compression", "<qaplet:compression>", install_codec_source, sizeof install_codec_source - 1,
   install_codec_args, 5, install_codec_exports, 2
 };
-/* src/install_archive.js | 13432 bytes | ac44fe98f6f869da4b2775e581e85b6b267d1737be33943b40527a3fc837ca33 */
+/* src/install_archive.js | 13481 bytes | a199ea7ad6d481fb6dbb876c3be6aff61243d56ca902ed4f65bfd12408f0f4ca */
 static const char install_archive_source[] =
   "// SPDX-License-Identifier: MIT\012"
   "((walk, budget, cleanup, fs, resources) => {\012"
@@ -764,13 +764,15 @@ static const char install_archive_source[] =
   "    if (typeof allowSymlinks !== 'boolean' ||\012"
   "        (onEntry !== undefined && typeof onEntry !== 'function'))\012"
   "      throw new TypeError('Invalid archive options');\012"
-  "    // Native preflight enforces the instance ceilings. Apply narrower caller\012"
-  "    // quotas in archive order, before invoking user code or writing each entry.\012"
-  "    const countLimit = limit(maxEntries, instance.maxEntries);\012"
+  "    // Keep validation order observable to option getters. Native preflight\012"
+  "    // uses instance ceilings; the visitor applies narrower per-entry quotas.\012"
+  "    const maxInputBytes = limit(options.maxInputBytes, instance.maxInputBytes);\012"
+  "    const maxDecodedBytes = limit(options.maxDecodedBytes, instance.maxDecodedBytes);\012"
   "    const fileLimit = limit(maxFileBytes, instance.maxFileBytes);\012"
+  "    const countLimit = limit(maxEntries, instance.maxEntries);\012"
   "    const limits = {__proto__: null,\012"
-  "      maxInputBytes: limit(options.maxInputBytes, instance.maxInputBytes),\012"
-  "      maxDecodedBytes: limit(options.maxDecodedBytes, instance.maxDecodedBytes),\012"
+  "      maxInputBytes,\012"
+  "      maxDecodedBytes,\012"
   "      maxFileBytes: instance.maxFileBytes,\012"
   "      maxEntries: instance.maxEntries,\012"
   "      maxDepth: limit(options.maxDepth, instance.maxDepth),\012"

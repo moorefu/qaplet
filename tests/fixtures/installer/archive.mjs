@@ -12,6 +12,19 @@ function refuse(action) {
   return error;
 }
 const hashes = JSON.parse(readFileSync('inputs.json', 'utf8'));
+for (const field of ['maxEntries', 'maxFileBytes']) {
+  const marker = new Error('option getter');
+  for (const key of ['maxInputBytes', 'maxDecodedBytes', 'maxDepth', 'maxXzMemoryBytes']) {
+    const options = {sha256:hashes['ok.zip'], [field]:-1, get [key]() { throw marker; }};
+    for (const attempt of [() => inspectSync('ok.zip', options),
+                           () => extractSync('ok.zip', 'partial', options)]) {
+      const error = refuse(attempt);
+      const earlier = key === 'maxInputBytes' || key === 'maxDecodedBytes';
+      check(earlier ? error === marker : error instanceof RangeError && error.code === 'ERR_ARCHIVE_LIMIT',
+            'validation order ' + field + ' / ' + key);
+    }
+  }
+}
 for (const file of ['ok.zip', 'ok.tar', 'ok.tar.gz', 'ok.tar.xz']) {
   const sha256 = hashes[file];
   const found = inspectSync(file, {sha256});
