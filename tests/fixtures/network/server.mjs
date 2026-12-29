@@ -453,6 +453,75 @@ async function upgradeDuringAttach() {
   }
 }
 
+// An Upgrade can run inside newListener, before HTTP reserves its slot.
+// Keep the socket open after handoff and inspect it after registration unwinds.
+async function retainedUpgrade(mode) {
+  const local = http.createServer();
+  let held, shared;
+  const upgrade = socket => socket.emit('data', Buffer.from('GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n'));
+  if (mode === 'end') local.on('connection', upgrade);
+  local.prependListener('connection', socket => {
+    held = socket;
+    if (mode === 'end') return socket.on('removeListener', name => {
+      if (name === 'data') socket.emit('end');
+    });
+    socket.on('newListener', function inject(name, fn) {
+      if (name !== 'drain') return;
+      socket.off('newListener', inject);
+      if (mode === 'shared') { shared = fn; socket.on(name, fn); }
+      upgrade(socket);
+    });
+  });
+  const done = new Promise(resolve => local.on('upgrade', (_, socket) => {
+    if (mode === 'quota') {
+      socket.setMaxListeners(0);
+      for (let i = 0; i < 256; ++i) socket.on('held', () => {});
+    }
+    if (mode === 'hook') socket.on('removeListener', name => {
+      if (name === 'drain') throw new Error('late HTTP teardown');
+    });
+    resolve();
+  }));
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  const client = net.connect({host:'127.0.0.1', port:local.address().port, timeout:3000});
+  try {
+    await done;
+    check(held && !held.destroyed, 'HTTP closed an upgraded socket');
+    const drains = held.rawListeners('drain');
+    check(shared ? drains.length === 1 && drains[0] === shared : !drains.length,
+          'HTTP altered a drain registration it never owned');
+  } finally {
+    held?.destroy();
+    client.destroy();
+    await new Promise(resolve => local.close(resolve));
+  }
+}
+
+async function cancelWithThrowingFinishHook() {
+  const local = http.createServer((req, res) => res.end());
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  let held, ended = 0, closed = 0;
+  const marker = new Error('finish removal');
+  try {
+    await new Promise((resolve, reject) => {
+      const req = http.request('http://127.0.0.1:' + local.address().port);
+      req.on('removeListener', name => { if (name === 'finish') throw marker; });
+      req.on('close', () => { ++closed; });
+      req.on('socket', socket => {
+        held = socket;
+        try { req.destroy(); reject(new Error('swallowed removal error')); }
+        catch (err) { if (err !== marker) reject(err); }
+        resolve();
+      });
+      req.end(err => { if (err) ++ended; });
+    });
+    check(held?.destroyed && ended === 1 && closed === 1, 'Incomplete request cancellation');
+  } finally {
+    held?.destroy();
+    await new Promise(resolve => local.close(resolve));
+  }
+}
+
 // Cancel the next request while the idle socket is being checked out,
 // either just before ownership transfer or just after it.
 async function cancelDuringCheckout(hook) {
@@ -518,6 +587,8 @@ async function foreignListeners() {
   }
 }
 await upgradeDuringAttach();
+for (const mode of ['hook', 'quota', 'shared', 'end']) await retainedUpgrade(mode);
+await cancelWithThrowingFinishHook();
 await cancelDuringCheckout('removeListener');
 await cancelDuringCheckout('newListener');
 await foreignListeners();
