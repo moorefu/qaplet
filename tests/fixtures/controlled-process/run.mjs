@@ -153,20 +153,33 @@ async function groupFields() {
     });
   }
   try {
-    const child = spawn(python, ['-I', '-c', 'pass'], { qapletProcessGroup: true });
-    const events = [];
-    const closed = new Promise((resolve, reject) => {
-      child.on('error', reject);
-      child.on('exit', () => events.push('exit'));
-      child.on('close', code => { events.push('close'); resolve(code); });
-    });
-    if (action === 'group-locked') Object.preventExtensions(child);
-    const code = await closed;
-    check(code === 0 && child.stdin.destroyed && events.join(',') === 'exit,close', 'incomplete child exit');
-    check(child.qapletSignalNumber === null && child.qapletGroupCleanup ===
-      (process.platform === 'win32' ? 'job-empty' : 'unix-sweep'), 'missing group result');
-    check(!child.kill('SIGKILL'), 'signal accepted after reaping');
-    return { code, events, sweep: child.qapletGroupCleanup };
+    const status = [];
+    for (const force of [false, true]) {
+      const child = spawn(python, ['-I', '-c', 'import sys;sys.stdin.read(1)'], { qapletProcessGroup: true });
+      const events = [];
+      const closed = new Promise((resolve, reject) => {
+        child.on('error', reject);
+        child.on('exit', () => events.push('exit'));
+        child.on('close', code => { events.push('close'); resolve(code); });
+      });
+      if (action === 'group-locked') Object.preventExtensions(child);
+      if (force) {
+        check(child.kill('SIGKILL'), 'force');
+      } else {
+        // Give Windows time to retire job members before checking job-empty.
+        check(spawn.qapletGroupGrace(child, 650), 'grace');
+        child.stdin.write('x');
+      }
+      const code = await closed;
+      check(child.stdin.destroyed && events.join(',') === 'exit,close', 'incomplete child exit');
+      check(code === (force ? null : 0) && child.signalCode === (force ? 'SIGKILL' : null), 'child result');
+      const sweep = process.platform === 'win32' ? (force ? 'job-terminated' : 'job-empty') : 'unix-sweep';
+      check(child.qapletSignalNumber === (force ? nativeKill : null) && child.qapletGroupCleanup === sweep,
+        'missing group result');
+      check(!child.kill('SIGKILL'), 'signal accepted after reaping');
+      status.push({ code, events, sweep, signalNumber: child.qapletSignalNumber });
+    }
+    return { status };
   } finally {
     if (action === 'group-setters') for (const key of keys) delete ChildProcess.prototype[key];
   }
