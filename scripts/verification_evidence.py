@@ -93,6 +93,23 @@ def _darwin_probe(source, target, raw, inputs, files, execution, startup):
             or (startup and loader["sha256_after"] != loader["sha256"])
             or (startup and arch == "aarch64" and loader["signature_verification"]["exit_code"] != 0)):
         raise ValueError("Darwin probe origin, loader or architecture differs")
+    from core_gate import interval, same
+
+    interval(raw)
+    producer = "core/build-info.json" if startup else "io/build-info.json"
+    if (raw["schema_version"] != 1 or raw["status"] != "pass" or raw["controlled_probe"] is not False
+            or not same(raw["producer_report"], files[producer])
+            or inputs[producer] != raw["producer_report"]["sha256"]):
+        raise ValueError("Darwin producer binding differs")
+    prefix = [["/usr/sbin/sysctl", "-n", key] for key in ("sysctl.proc_translated", "hw.optional.arm64")]
+    if startup and arch == "aarch64":
+        prefix.append(["/usr/bin/codesign", "--verify", "--strict", loader["path"]])
+    if [cmd["argv"] for cmd in raw["commands"][:len(prefix)]] != prefix:
+        raise ValueError("Darwin host probes differ")
+    for cmd in raw["commands"][:len(prefix)]:
+        expected = loader["signature_verification"] if "--verify" in cmd["argv"] else host["translation"][cmd["argv"][-1]]
+        if cmd["timed_out"] or cmd["exit_code"] != expected["exit_code"]:
+            raise ValueError("Darwin host result differs")
     root = execution / ("startup" if startup else "io") / "evidence"
     logs = root / raw["report_id"]
     if logs.resolve().parent != root.resolve():
@@ -118,6 +135,12 @@ def _darwin_io(raw, files, logs):
     observations = unique([parse_evidence_json(line) for line in (logs / "suite.stdout.log").read_bytes().splitlines()])
     if set(cases) != REQUIRED or set(observations) != REQUIRED or (logs / "suite.stderr.log").read_bytes():
         raise ValueError("Incomplete Darwin I/O originals")
+    binary = logs / "进程 空格 fixture" / "native io.com"
+    if (len(raw["commands"]) != 3 or fixture["child_argv"] != ["--child", "参数 空格", 'quote"slash\\', "literal&|;$()"]
+            or not fixture["path"].endswith("/" + binary.relative_to(logs.parent).as_posix())
+            or binary.stat().st_size != fixture["size_bytes"]
+            or hashlib.sha256(binary.read_bytes()).hexdigest() != fixture["sha256"]):
+        raise ValueError("Darwin Unicode executable differs")
     command = raw["commands"][-1]
     if (command["argv"] != [loader, fixture["path"], "--suite", "--launcher", loader]
             or command["exit_code"] != 0 or command["timed_out"]):
@@ -139,6 +162,9 @@ def _darwin_startup(raw, files, logs):
     cases = unique(raw["cases"])
     if set(artifacts) != {row[1] for row in CASES} or set(cases) != {row[0] for row in CASES}:
         raise ValueError("Incomplete Darwin startup")
+    prefix = 3 if host["execution_arch"] == "aarch64" else 2
+    if raw["commands"][prefix:] != [cmd for row in CASES for cmd in cases[row[0]]["commands"]]:
+        raise ValueError("Darwin startup command list differs")
     for case_id, name, args, kind in CASES:
         artifact, case = artifacts[name], cases[case_id]
         if (not same(artifact, files["core/artifacts/" + name + ".com"])
@@ -263,6 +289,13 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                 if set(cases) != {case[0] for case in CASES}:
                     return "incomplete startup selection"
             if "darwin_native" in plan["artifacts"] and contract.id in ("runtime.startup", "host.native_io"):
+                group = "startup" if contract.id == "runtime.startup" else "io"
+                original = raw_path.parent / group / (group + ".json")
+                reference = lineage["raw_report"]
+                if (reference["path"] != original.relative_to(directory).as_posix()
+                        or reference["size_bytes"] != original.stat().st_size
+                        or _bound_report(original, reference["sha256"], "original probe changed") != raw):
+                    return "Darwin original differs from receipt"
                 _darwin_probe(plan["source"], target, raw, inputs, manifest.files, raw_path.parent,
                               contract.id == "runtime.startup")
             if contract.id == "sdk.public_abi":
