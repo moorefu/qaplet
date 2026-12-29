@@ -229,7 +229,12 @@ class VerificationSemanticsContract(unittest.TestCase):
                     required_failures=[], release_failures=[], optional_failures=[], qualification_failures=[],
                     unknown=[], not_implemented=[], workflow_orchestration_failure=[], classification_counts={},
                     release_ready=False, conclusion="verification_gate", verification_level="qualification")
+        gate.update(schema_version=plan["schema_version"], platform_scope="all", not_selected=[])
         check_qualification(plan, gate, "a"*40, "42", "2")
+        for invalid in (dict(schema_version=0), dict(platform_scope="product"),
+                        dict(not_selected=["darwin-x64"]), dict(pending_requirements=["qualification_gate"])):
+            with self.assertRaisesRegex(ValueError, "gate version or platform"):
+                check_qualification(plan, dict(gate, **invalid), "a"*40, "42", "2")
         for field in ("failures", "optional_failures", "qualification_failures", "release_failures"):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 check_qualification(plan, {**gate, field: [{"blocking": True}]}, "a"*40, "42", "2")
@@ -1118,17 +1123,21 @@ class VerificationSemanticsContract(unittest.TestCase):
             jobs["plan"]["outputs"]["plan_id"] = "other"
             self.assertEqual(evaluate(plan, Path(folder), jobs=jobs)["status"], "fail")
 
-    def test_node_comparison_is_scoped_to_affected_api(self):
+    def test_product_pr_runs_superset_of_affected_node_comparison(self):
+        from ci_tiers import node_groups
         from verification_model import VerificationPlan
-        request = self.legacy("fast", ["src/node_package_resolver.c", "src/cjs.c"], event="pull_request")
+        paths = ["src/node_package_resolver.c", "src/cjs.c"]
+        request = self.legacy("fast", paths, event="pull_request")
+        self.assertEqual(set.union(*(node_groups(p) for p in paths)), {"files", "modules", "applications"})
         plan = build_semantic_plan(request)
         self.assertEqual(VerificationPlan.from_dict(plan).to_dict()["contracts"], plan["contracts"])
         selected = {item["id"]: item for item in plan["contracts"]}
-        self.assertEqual(selected["compatibility.node_api"]["suite_groups"], ["files", "modules"])
+        self.assertEqual(plan["verification_level"], "qualification")
+        self.assertNotIn("suite_groups", selected["compatibility.node_api"])
         self.assertFalse(selected["application.commander"]["required"])
         self.assertFalse(selected["application.interactive_cli"]["required"])
         self.assertNotIn("qualification.soak", selected)
-        self.assertNotIn("compatibility.host_cycles", selected)
+        self.assertIn("compatibility.host_cycles", selected)
 
     def test_native_groups_follow_target_applicability(self):
         def native_matrix(intent):

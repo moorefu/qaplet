@@ -31,6 +31,13 @@ def check_qualification(plan, evidence, commit, run_id, attempt):
     body = {key: value for key, value in plan.items() if key not in ("plan_id", "compatibility")}
     if plan["plan_id"] != _digest(body) or evidence["plan_id"] != plan["plan_id"]:
         raise ValueError("mismatched plan")
+    if plan.get("platform_scope", "all") != "all":
+        raise ValueError("Release requires all five native platforms")
+    if (evidence.get("schema_version") != plan["schema_version"]
+            or evidence.get("platform_scope") != plan.get("platform_scope")
+            or evidence.get("not_selected", [] if "platform_scope" not in plan else None) != []
+            or evidence.get("pending_requirements", []) != []):
+        raise ValueError("Inconsistent gate version or platform scope")
     full = build_semantic_plan(dict(event="workflow_dispatch", delivery_intent="qualification", page_size=plan["page_size"]))
     # Require both originals even for a manual run without a recipe diff.
     if not {"reproducibility", "sdk_comparison", "offline_rebuild"} <= set(plan["artifacts"]):

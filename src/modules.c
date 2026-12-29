@@ -11,6 +11,7 @@
 #endif
 #include "node_module_store.h"
 #include "node_process.h"
+#include "node_native_path.h"
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -222,13 +223,24 @@ static char *path_url(qaplet_runtime *runtime, const char *path) {
     if(text)JS_FreeCString(c,text);JS_FreeValue(c,value);return copy;
   }
   size_t length = strlen(path);
-  if (length > (SIZE_MAX - 10) / 3) return NULL;
-  size_t capacity = length * 3 + 10;
+  /* On Windows, getcwd and realpath can omit libc's default drive. Encode
+   * that drive in both request aliases and canonical identities. /zip/ is
+   * Cosmopolitan's embedded filesystem, never redirect it to a disk. */
+  int embedded = !strncmp(path, "/zip", 4) && (!path[4] || path[4] == '/');
+  int implicit = node_implicit_drive(path) && !embedded;
+  size_t overhead = implicit ? 11 : 10;
+  if (length > (SIZE_MAX - overhead) / 3) return NULL;
+  size_t capacity = length * 3 + overhead;
   if(runtime->node_enabled && !module_room(runtime,capacity))return NULL;
   char *url = qaplet_native_alloc(runtime, capacity);
   if (!url) return NULL;
   memcpy(url, "file://", 7);
   size_t output = 7;
+  if (implicit) {
+    url[output++] = '/';
+    url[output++] = toupper((unsigned char)__getcosmosdrive());
+    url[output++] = ':';
+  }
   const char digits[] = "0123456789ABCDEF";
   for (size_t i = 0; i < length; ++i) {
     unsigned char value = path[i];

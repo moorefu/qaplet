@@ -103,10 +103,58 @@ def validate_catalog() -> None:
             raise ValueError(contract.id + " references unknown workloads: " + ", ".join(sorted(missing_workloads)))
         if not contract.executor:
             raise ValueError(contract.id + " must declare an executor")
-    for key in ("ordinary_push_targets", "integration_targets", "qualification_targets"):
+    for key in ("ordinary_push_targets", "integration_targets", "qualification_targets", "extended_targets"):
         unknown = set(policies[key]) - set(targets)
         if unknown:
             raise ValueError(key + " references unknown targets: " + ", ".join(sorted(unknown)))
+
+    if (policies["qualification_targets"] != ["linux-x64", "win-x64", "linux-arm64"]
+            or set(policies["extended_targets"]) != {"linux-x64", "win-x64", "linux-arm64", "darwin-x64", "darwin-arm64"}
+            or len(policies["extended_targets"]) != len(targets)):
+        raise ValueError("Incomplete product or release platform policy")
+
+
+def native_qualification(plan):
+    return bool({"evidence_bundle", "darwin_native"}.intersection(plan.get("artifacts", ())))
+
+
+def qualification_hosts(scope):
+    policies = load_policies()
+    if scope == "product":
+        return tuple(policies["qualification_targets"])
+    if scope == "all":
+        return tuple(policies["extended_targets"])
+    darwin = tuple(t for t in policies["extended_targets"] if t.startswith("darwin-"))
+    if scope == "darwin":
+        return darwin
+    if scope in darwin:
+        return (scope,)
+    raise ValueError("Unknown platform scope")
+
+
+def validate_platforms(plan):
+    """Unmarked historical qualifications selected all native hosts."""
+    scope = plan.get("platform_scope", "all")
+    event = plan["source"]["event"]
+    extension = "darwin_native" in plan["artifacts"]
+    if (list(qualification_hosts(scope)) != plan["targets"]
+            or (extension and not {"portable_supply", "native_consumer", "native_probes",
+                                   "host_probes"} <= set(plan["artifacts"]))
+            or (scope == "product" and not {"page_variant", "offline_rebuild", "windows_trial",
+                                             "reproducibility", "sdk_comparison"} <= set(plan["artifacts"]))
+            or (scope != "all" and (plan["delivery_intent"] != "qualification"
+                                    or plan["verification_level"] != "qualification"
+                                    or plan["gate_scope"] != "qualification"
+                                    or plan["workloads"] != ["qualification_standard"]
+                                    or plan["source"].get("ref", "").startswith("refs/tags/")))
+            or (event == "pull_request" and "platform_scope" in plan and scope != "product")
+            or (scope != "all" and event not in ("workflow_dispatch", "pull_request"))
+            or extension != scope.startswith("darwin")
+            or extension == ("evidence_bundle" in plan["artifacts"])
+            or (extension and (event != "workflow_dispatch"
+                                or "qualification_gate" not in plan["pending_requirements"]))):
+        raise ValueError("Inconsistent platform scope, source or target set")
+    return scope
 
 
 def applicable_contracts(contract_ids: Iterable[str], target_id: str, required_only: bool = False) -> list[ContractSpec]:
@@ -126,7 +174,7 @@ def applicable_contracts(contract_ids: Iterable[str], target_id: str, required_o
 def target_ids_for_level(level: str) -> tuple[str, ...]:
     policies = load_policies()
     key = {"smoke": "ordinary_push_targets", "targeted": "integration_targets", "standard": "integration_targets",
-           "qualification": "qualification_targets", "release": "qualification_targets"}.get(level)
+           "qualification": "qualification_targets", "release": "extended_targets"}.get(level)
     if key is None:
         raise ValueError("unknown verification level: " + level)
     return tuple(policies[key])

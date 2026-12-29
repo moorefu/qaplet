@@ -240,14 +240,19 @@ def distribute_loaders(plan, supply):
     directory = supply / "loaders"
     targets = load_targets()
     from verification_plan import standalone
-    if not plan["targets"] or ("linux-x64" not in plan["targets"] and not standalone(plan)) or set(plan["targets"]) - targets.keys():
+    supplemental = "darwin_native" in plan.get("artifacts", ())
+    if supplemental:
+        from verification_catalog import validate_platforms
+        validate_platforms(plan)
+    if (not plan["targets"] or set(plan["targets"]) - targets.keys()
+            or ("linux-x64" not in plan["targets"] and not standalone(plan) and not supplemental)):
         raise ValueError("Invalid native loader selection")
     producer = read_json(supply / "core/build-info.json")
     if (producer["status"], producer["report_kind"], producer["host"]["os"]) != ("pass", "ape-build", "Linux"):
         raise ValueError("Native loaders require the successful Linux APE producer")
     locked = consume_identity(producer, {})
     portable = producer["portable_helpers"]
-    if any(targets[t].os_family == "darwin" for t in plan["targets"]):
+    if "evidence_bundle" in plan.get("artifacts", ()) or any(targets[t].os_family == "darwin" for t in plan["targets"]):
         bundle = read_json(directory / "helpers.json")
         if bundle["status"] != "pass" or bundle["operation"] != "build":
             raise ValueError("Full loader build required for macOS")

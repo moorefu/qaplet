@@ -25,7 +25,7 @@ from typing import Any, Mapping
 
 from verification_lineage import ProducerManifest, _sha256
 from workflow_support import parse_evidence_json
-from verification_catalog import load_contracts, load_targets
+from verification_catalog import load_contracts, load_targets, native_qualification
 from verification_model import EvidenceReceipt, SCHEMA_VERSION
 
 
@@ -338,7 +338,7 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
     context = dict(context or {})
     if plan_path:
         context["plan_path"] = str(plan_path)
-    context.update(full_native="evidence_bundle" in plan.get("artifacts", []), workload_id=workload_id, source_commit=str(plan.get("source", {}).get("commit", "")), plan_id=plan.get("plan_id"))
+    context.update(full_native=native_qualification(plan), workload_id=workload_id, source_commit=str(plan.get("source", {}).get("commit", "")), plan_id=plan.get("plan_id"))
     if len(set(contract_ids)) != len(contract_ids) or not set(contract_ids) <= {item["id"] for item in plan["contracts"]}:
         raise ValueError("execution requires unique selected contracts")
     if not plan.get("execution_mode") or len(plan["workloads"]) != 1:
