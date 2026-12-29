@@ -49,7 +49,7 @@
     get() { return defaultLimit(); },set(value) { defaultLimit(value); }});
   EventEmitter.prototype.setMaxListeners = function(value) { state(this)[1].maximum = maximum(value);return this; };
   EventEmitter.prototype.getMaxListeners = function() { const value = state(this)[1].maximum;return value === undefined ? defaultLimit() : value; };
-  function add(self, event, listener, prepend, once) {
+  function add(self, event, listener, prepend, once, owns) {
     invalidListener(listener);
     event = key(event);
     const pair = state(self), holder = pair[0], data = pair[1];
@@ -65,6 +65,9 @@
       listener.listener = original;
     }
     if (data.events.newListener) self.emit('newListener', event, listener.listener || listener);
+    // newListener may have transferred the transport to another owner.
+    // A retired subscriber must neither reserve quota nor publish a callback.
+    if (owns && !owns()) return false;
     reserve(holder);
     let rollback;
     try {
@@ -197,10 +200,11 @@
     return typeof listener === 'function' ? apply(filter,listeners,[value => value === listener || value.listener === listener]).length : listeners.length;
   };
   EventEmitter.prototype.eventNames = function() { return ownKeys(state(this)[1].events); };
-  function removeOwned(self, event, listener) {
-    return remove(self, event, listener, true);
-  }
-  return {EventEmitter, removeOwned, listenerAdmission(self, prepare) {
+  const ownedListeners = {
+    add(self, event, listener, owns) { return add(self, event, listener, false, false, owns); },
+    remove(self, event, listener) { return remove(self, event, listener, true); }
+  };
+  return {EventEmitter, ownedListeners, listenerAdmission(self, prepare) {
     state(self)[1].listenerAdmission = prepare;
   }};
 })

@@ -147,7 +147,7 @@ qaplet_code network_init(qaplet_runtime *r) {
       put(c, imports, "dns", network_value(r, "node:dns")) ||
       put(c, imports, "Buffer", JS_GetPropertyStr(c, r->node_buffer_exports, "Buffer")) ||
       put(c, imports, "EventEmitter", JS_GetPropertyStr(c, r->node_events_value, "EventEmitter")) ||
-      put(c, imports, "removeOwned", JS_GetPropertyStr(c, r->node_events_value, "removeOwned"))) goto fail;
+      put(c, imports, "ownedListeners", JS_GetPropertyStr(c, r->node_events_value, "ownedListeners"))) goto fail;
   v = builtin_acquire(c, r->network_slots + 1, &socket_spec, imports);
   if (JS_IsException(v)) goto fail;
   int transfer = put(c, imports, "renewIdle", JS_GetPropertyStr(c, v, "renewIdle"));

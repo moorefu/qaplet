@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-(function(net, tls, Buffer, URL, EventEmitter, compression, renewIdle, removeOwned) {
+(function(net, tls, Buffer, URL, EventEmitter, compression, renewIdle, ownedListeners) {
   'use strict';
 
   const {observeAbort, snapshotCA} = renewIdle;
+  const {remove: removeOwned} = ownedListeners;
   const HEADER_LIMIT = 16384, BODY_LIMIT = 16 * 1024 * 1024;
   const STREAM_LIMIT = 256 * 1024 * 1024, QUEUE_LIMIT = 1024 * 1024;
   const token = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
@@ -325,14 +326,16 @@
     retireAll(handlers, ([event, fn]) => removeOwned(socket, event, fn));
   }
   function attach(socket, handlers, owns) {
-    for (const [event, fn] of handlers) {
-      socket.on(event, fn);
-      // newListener runs before publication. Upgrade, cancellation or a
-      // pool sweep may already have retired the rest of this registration.
-      if (!owns()) {
-        removeOwned(socket, event, fn);
-        return false;
-      }
+    // A hook can subscribe the same function while registration is pending.
+    // Expose only the already published prefix to reentrant detach().
+    const pending = handlers.slice();
+    handlers.length = 0;
+    for (const pair of pending) {
+      const [event, fn] = pair;
+      if (!ownedListeners.add(socket, event, fn, owns)) return false;
+      handlers.push(pair);
+      renewIdle.attached(socket, event);
+      if (!owns()) return false;
     }
     return true;
   }
@@ -677,8 +680,9 @@
       this._queue.length = 0;
       const callback = this._endCallback;
       if (callback && !this.writableFinished) {
-        this.off('finish', callback);
-        defer(() => callback(error));
+        this._endCallback = undefined;
+        try { this.off('finish', callback); }
+        finally { defer(() => callback(error)); }
       }
     }
     #retire() {
@@ -718,8 +722,13 @@
     #stop(success, error) {
       if (this.#stopped) return;
       this.#retire();
-      if (!success || this._queue.length)
-        this._failWrites(error ?? failure('Request closed', 'ERR_STREAM_DESTROYED'));
+      try {
+        if (!success || this._queue.length)
+          this._failWrites(error ?? failure('Request closed', 'ERR_STREAM_DESTROYED'));
+      } catch (err) {
+        this.#socket?.destroy();
+        throw err;
+      }
       if (!success) return this.#socket?.destroy();
       if (this.#pool && this.writableFinished && !this._blocked &&
           !this._eof && !this.res.headers.upgrade &&
@@ -742,8 +751,8 @@
     }
     _fail(e) {
       if (this.destroyed) return;
-      this.#stop(false, e);
-      this._closed(e);
+      try { this.#stop(false, e); }
+      finally { this._closed(e); }
     }
     _closed(e) {
       if (e?.code === 'ETIMEDOUT') this.emit('timeout');
@@ -758,8 +767,8 @@
     }
     destroy(error) {
       if (!this.destroyed) {
-        this.#stop(false, error);
-        defer(() => this._closed(error));
+        try { this.#stop(false, error); }
+        finally { defer(() => this._closed(error)); }
       }
       return this;
     }
@@ -1026,6 +1035,7 @@
     function onDrain() { current.response?.emit('drain'); }
     function onError(err) { server.emit('clientError', err, socket); }
     function onEnd() {
+      if (!connections.has(retire)) return;
       if (idle || !current.message?.complete) return socket.destroy();
       if (current.destroyed) return;
       // FIN cannot distinguish cancellation from a reader waiting for a

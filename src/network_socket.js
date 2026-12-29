@@ -353,6 +353,7 @@
           socket.#flow(socket.#paused);
         }
       };
+      renewIdle.attached = (socket, event) => socket.#attached(event);
       renewIdle.observeAbort = observeAbort;
       renewIdle.snapshotCA = snapshotCA;
       renewIdle.onRetire = (socket, fn) => {
