@@ -51,7 +51,7 @@
   EventEmitter.prototype.getMaxListeners = function() { const value = state(this)[1].maximum;return value === undefined ? defaultLimit() : value; };
   // Public slots are functions. A private subscriber keeps an opaque slot
   // so that removing and re-adding the same function transfers no ownership.
-  function callbackOf(slot) { return typeof slot === 'function' ? slot : slot.callback; }
+  function callbackOf(slot) { return typeof slot === 'function' ? slot : slot?.callback; }
   function add(self, event, listener, prepend, once, owns) {
     invalidListener(listener);
     event = key(event);
@@ -64,7 +64,7 @@
         if (fired) return;
         if (owns) {
           fired = true;
-          remove(self, event, original, slot);
+          remove(self, event, listener, slot);
         } else {
           self.removeListener(event, listener);
           fired = true;
@@ -149,7 +149,9 @@
       if (ownedSlot ? slot === ownedSlot : removed === listener || removed.listener === listener) {
         // Node unwraps its singleton representation, but array removal reports
         // the requested callback (which may be the actual once wrapper).
-        const notification = !ownedSlot && listeners.length === 1 ? removed.listener || removed : listener;
+        let notification = listener;
+        if (listeners.length === 1)
+          notification = ownedSlot ? ownedSlot.original : removed.listener || removed;
         // Keep the final record in the detached array: remove-all may still be
         // traversing it while a notification removes this last registration.
         if (listeners.length === 1) delete data.events[event];

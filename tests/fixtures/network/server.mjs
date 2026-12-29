@@ -570,6 +570,63 @@ async function retainedFinish(mode) {
   check(calls === 1 && left.length === 1 && left[0] === user, 'Removed the application finish wrapper');
 }
 
+async function finishNotification(multiple) {
+  const local = http.createServer((req, res) => res.end('ok'));
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  try {
+    let seen, expected, calls = 0;
+    const callback = () => { ++calls; };
+    await new Promise((resolve, reject) => {
+      const req = http.request('http://127.0.0.1:' + local.address().port, res => res.on('data', () => {}));
+      req.on('error', reject);
+      req.on('close', resolve);
+      req.on('removeListener', (name, fn) => { if (name === 'finish') seen = fn; });
+      if (multiple) req.on('finish', () => {});
+      req.end(callback);
+      expected = multiple ? req.rawListeners('finish')[1] : callback;
+    });
+    check(expected && seen === expected && calls === 1, 'Unexpected finish removal identity');
+  } finally {
+    await new Promise(resolve => local.close(resolve));
+  }
+}
+
+async function endDuringAdmission(mode) {
+  const req = http.request('http://127.0.0.1:1/');
+  const closed = new Promise(resolve => req.on('close', resolve));
+  let inner = 0, outer = 0, code, thrown;
+  const marker = new Error('admission');
+  req.on('newListener', function inject(event) {
+    if (event !== 'finish') return;
+    req.off('newListener', inject);
+    if (mode === 'throw') throw marker;
+    if (mode === 'destroy') return req.destroy();
+    try { req.end(() => { ++inner; }); }
+    catch (err) { code = err.code; }
+  });
+  try { req.end(err => { ++outer; check(err, 'expected cancellation'); }); }
+  catch (err) { thrown = err; }
+  const rolledBack = req.destroyed;
+  req.destroy();
+  await closed;
+  const remaining = req.listenerCount('finish');
+  req.emit('finish');
+  if (mode === 'nested') check(code === 'ERR_STREAM_WRITE_AFTER_END', 'Accepted a second end');
+  if (mode === 'throw') check(rolledBack && thrown === marker, 'Failed admission retained the request');
+  else check(!thrown, 'Unexpected admission failure');
+  check(!remaining && !inner && outer === (mode === 'throw' ? 0 : 1), 'Inconsistent finish ownership');
+}
+
+function reentrantRemoveAll() {
+  const events = new EventEmitter();
+  const a = () => {}, b = () => {}, c = () => {};
+  events.on('x', a).on('x', b).on('x', c);
+  events.on('removeListener', (name, fn) => { if (fn === c) events.off('x', b); });
+  let code;
+  try { events.removeAllListeners('x'); } catch (err) { code = err.code; }
+  check(code === 'ERR_INVALID_ARG_TYPE', 'Unexpected reentrant removal error');
+}
+
 // Cancel the next request while the idle socket is being checked out,
 // either just before ownership transfer or just after it.
 async function cancelDuringCheckout(hook) {
@@ -637,6 +694,9 @@ async function foreignListeners() {
 await upgradeDuringAttach();
 for (const mode of ['hook', 'quota', 'shared', 'end']) await retainedUpgrade(mode);
 await cancelWithThrowingFinishHook();
+for (const multiple of [false, true]) await finishNotification(multiple);
+for (const mode of ['throw', 'destroy', 'nested']) await endDuringAdmission(mode);
+reentrantRemoveAll();
 for (const replace of [false, true]) await registeredAgain(replace);
 for (const mode of ['once', 'custom', 'copy']) await retainedFinish(mode);
 await cancelDuringCheckout('removeListener');

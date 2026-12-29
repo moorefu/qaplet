@@ -424,7 +424,7 @@
   class ClientRequest extends EventEmitter {
     #pool;
     #handlers;
-    #finishSlot;
+    #finishRegistration;
     #untrack;
     #key;
     #socket;
@@ -621,10 +621,12 @@
       } catch (e) { this._fail(e); }
     }
     _finish() {
+      // A synchronous drain during newListener must wait for publication.
+      if (this.#finishRegistration && !this.#finishRegistration.slot) return;
       if (!this.writableEnded || this.writableFinished || this._writeError ||
           this._queue.length || this._pending.size || this._blocked) return;
       this.writableFinished = true;
-      this.#finishSlot = this._endCallback = undefined;
+      this.#finishRegistration = undefined;
       this.emit('finish');
     }
     _send(data, last, callback) {
@@ -654,16 +656,23 @@
       } else if (!last && callback) this._queue.push({chunk: data});
       if (last && chunked) this._queue.push({chunk: Buffer.from('0\r\n\r\n')});
       const tail = this._queue[this._queue.length - 1];
-      if (last) {
-        this._endCallback = callback;
-        if (callback) {
-          this.#finishSlot = ownedListeners.add(this, 'finish', callback, () => !this.#stopped, true);
-          if (this.#stopped) return false;
-        }
-      } else if (callback) tail.callback = callback;
       // A later end() may add no bytes to a fixed-length request.
       if (tail && (last || n === this._length)) tail.final = true;
+      // Commit the end before newListener can reenter end(), write() or
+      // destroy(). Keep the callback and its registration in one record.
       this.writableEnded = last;
+      if (last && callback) {
+        const entry = this.#finishRegistration = {callback, slot:undefined};
+        try {
+          entry.slot = ownedListeners.add(this, 'finish', callback,
+            () => this.#finishRegistration === entry, true);
+        } catch (err) {
+          this.#finishRegistration = undefined;
+          this.destroy();
+          throw err;
+        }
+        if (this.#stopped) return false;
+      } else if (callback) tail.callback = callback;
       this._flush();
       if (this._blocked || this._queued >= 65536 || this._queue.length >= 2048) this._needDrain = true;
       return !this._needDrain;
@@ -686,10 +695,9 @@
       this._pending.clear();
       this._queue.forEach(reject);
       this._queue.length = 0;
-      const callback = this._endCallback;
-      if (callback && !this.writableFinished) {
-        const slot = this.#finishSlot;
-        this.#finishSlot = this._endCallback = undefined;
+      if (this.#finishRegistration && !this.writableFinished) {
+        const {callback, slot} = this.#finishRegistration;
+        this.#finishRegistration = undefined;
         try { removeOwned(this, 'finish', slot); }
         finally { defer(() => callback(error)); }
       }
