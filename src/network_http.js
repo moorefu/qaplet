@@ -387,7 +387,15 @@
       try {
         untrack = renewIdle.onRetire(socket, release);
         lease = timer(retire, 1000);
-        for (const [event, fn] of handlers) socket.on(event, fn);
+        for (const [event, fn] of handlers) {
+          socket.on(event, fn);
+          // A newListener hook can retire the lease before on() publishes
+          // this handler. Undo that last registration and never pool it.
+          if (!untrack) {
+            apply(removeListener, socket, [event, fn]);
+            return;
+          }
+        }
         this.#idle.push({key, socket, detach: release});
         socket.resume();
       } catch {

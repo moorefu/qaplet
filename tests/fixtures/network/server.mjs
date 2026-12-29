@@ -372,6 +372,56 @@ async function throwingRemoval(pooled) {
 await throwingRemoval(false);
 await throwingRemoval(true);
 
+// newListener runs before the registration is visible. A synchronous end
+// there must not leave an idle handler or occupy the sole pool slot.
+async function retiredDuringAdmission(event) {
+  const agent = new http.Agent({keepAlive:true, maxFreeSockets:1});
+  const local = http.createServer((req, res) => res.end('ok'));
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + local.address().port;
+  const user = () => {};
+  let held, notify, deadline, ended = 0;
+  const closed = new Promise(resolve => notify = resolve);
+  function send() {
+    return new Promise((resolve, reject) => {
+      const request = http.get(url, {agent}, response => {
+        response.on('data', user);
+        response.on('end', () => resolve(request.reusedSocket));
+      });
+      request.on('socket', socket => {
+        if (held) return;
+        held = socket;
+        socket.on('error', user);
+        socket.once('close', notify);
+        socket.on('newListener', function adding(name) {
+          if (name !== event) return;
+          socket.off('newListener', adding);
+          ended++;
+          socket.emit('end');
+        });
+      });
+      request.on('error', reject);
+    });
+  }
+  try {
+    check(!await send(), 'first request reused');
+    await Promise.race([closed, new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(Error('retired lease stayed open')), 3000);
+    })]);
+    check(ended === 1 && held.destroyed && held.eventNames().length === 1 &&
+          held.listenerCount('error') === 1 && held.listeners('error')[0] === user,
+          'idle listener installed after retirement');
+    check(!await send() && await send(), 'retired lease occupied idle slot');
+  } finally {
+    clearTimeout(deadline);
+    agent.destroy();
+    await new Promise(resolve => local.close(resolve));
+  }
+}
+await retiredDuringAdmission('data');
+await retiredDuringAdmission('error');
+
+
 // Leave room for only the connect callback. The next registration must
 // fail without retaining the pending callback on a reachable closed socket.
 async function failedAdmission() {
