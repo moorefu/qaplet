@@ -76,6 +76,83 @@ def _native_loader(target, raw, inputs):
             and raw["loader_manifest"]["sha256"] == inputs["loaders/helpers.json"])
 
 
+def _darwin_probe(source, target, raw, inputs, files, execution, startup):
+    """Replay selected native cases directly in the absence of the full Core matrix."""
+
+    host, ci, loader = raw["host"], raw["ci"], raw["loader"]
+    system, arch = _expected_host(target)
+    if (raw["report_kind"] != ("ape-startup" if startup else "native-io")
+            or not _native_loader(target, raw, inputs)
+            or (ci["commit"], ci["run_id"], ci["run_attempt"]) !=
+               (source["commit"], source["run_id"], source["attempt"])
+            or ci["runner_os"] != "macOS" or ci["runner_arch"] != ("ARM64" if arch == "aarch64" else "X64")
+            or not host["kernel"] or host["page_size"] <= 0 or host["cpu"] != arch
+            or host["execution_mode"] != "native"
+            or host["translation"]["sysctl.proc_translated"]["stdout"].strip() == "1"
+            or (loader["os"], loader["arch"]) != (system, arch)
+            or (startup and loader["sha256_after"] != loader["sha256"])
+            or (startup and arch == "aarch64" and loader["signature_verification"]["exit_code"] != 0)):
+        raise ValueError("Darwin probe origin, loader or architecture differs")
+    root = execution / ("startup" if startup else "io") / "evidence"
+    logs = root / raw["report_id"]
+    if logs.resolve().parent != root.resolve():
+        raise ValueError("Unexpected native report path")
+    if startup:
+        _darwin_startup(raw, files, logs)
+    else:
+        _darwin_io(raw, files, logs)
+
+
+def _darwin_io(raw, files, logs):
+    from core_gate import same, unique
+    from native_io import REQUIRED, matches_contract
+
+    host, fixture = raw["execution"], raw["process_fixture"]
+    loader = raw["loader"]["path"]
+    artifact, = raw["artifacts"]
+    expected = ["os", "kernel", "page_size", "execution_arch", "execution_mode"]
+    if (raw["scope"] != "host" or any(host[k] != raw["host"][k] for k in expected)
+            or not same(artifact, files["io/artifacts/native-io.com"]) or not same(fixture, artifact)):
+        raise ValueError("Darwin I/O fixture or host differs")
+    cases = unique(raw["cases"])
+    observations = unique([parse_evidence_json(line) for line in (logs / "suite.stdout.log").read_bytes().splitlines()])
+    if set(cases) != REQUIRED or set(observations) != REQUIRED or (logs / "suite.stderr.log").read_bytes():
+        raise ValueError("Incomplete Darwin I/O originals")
+    command = raw["commands"][-1]
+    if (command["argv"] != [loader, fixture["path"], "--suite", "--launcher", loader]
+            or command["exit_code"] != 0 or command["timed_out"]):
+        raise ValueError("Darwin I/O command differs")
+    for key, case in cases.items():
+        row = observations[key]
+        if (row["status"] != "pass" or case["commands"] != [command] or case["status"] != "pass"
+                or not same(case["artifact"], artifact) or row["actual"] != case["actual"]
+                or not matches_contract(case, host)):
+            raise ValueError("Darwin I/O semantic mismatch")
+
+
+def _darwin_startup(raw, files, logs):
+    from core_gate import same, unique
+    from startup import CASES, evaluate_case
+
+    host, loader = raw["host"], raw["loader"]
+    artifacts = unique(raw["artifacts"], "name")
+    cases = unique(raw["cases"])
+    if set(artifacts) != {row[1] for row in CASES} or set(cases) != {row[0] for row in CASES}:
+        raise ValueError("Incomplete Darwin startup")
+    for case_id, name, args, kind in CASES:
+        artifact, case = artifacts[name], cases[case_id]
+        if (not same(artifact, files["core/artifacts/" + name + ".com"])
+                or artifact["sha256_after"] != artifact["sha256"] or not same(artifact, case["artifact"])):
+            raise ValueError("Darwin startup binary differs")
+        command, = case["commands"]
+        if command["argv"] != [loader["path"], artifact["path"], *args]:
+            raise ValueError("Darwin startup invocation differs")
+        out, err = [(logs / f"{case_id}.{stream}.log").read_bytes().decode() for stream in ("stdout", "stderr")]
+        replay = evaluate_case(case_id, name, kind, host, command, out, err, artifact)
+        if case["status"] != "pass" or replay["status"] != "pass" or replay["actual"] != case["actual"]:
+            raise ValueError("Darwin startup output differs")
+
+
 def _problem(plan, contract, target, receipt, manifest, directory):
     if receipt.get("source_commit") != plan["source"]["commit"]:
         return "receipt source commit differs from plan"
@@ -185,6 +262,9 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                 from startup import CASES
                 if set(cases) != {case[0] for case in CASES}:
                     return "incomplete startup selection"
+            if "darwin_native" in plan["artifacts"] and contract.id in ("runtime.startup", "host.native_io"):
+                _darwin_probe(plan["source"], target, raw, inputs, manifest.files, raw_path.parent,
+                              contract.id == "runtime.startup")
             if contract.id == "sdk.public_abi":
                 from sdk import NATIVE_SMOKE
                 from sdk_matrix import catalog
@@ -614,6 +694,7 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                             "no_product_execution_selected" if docs else "verification_gate"),
                 gate_scope=current, active_scopes=sorted(active), verification_level=plan["verification_level"],
                 platform_scope=plan.get("platform_scope"),
+                pending_requirements=plan.get("pending_requirements", []),
                 not_selected=[t for t in targets if t not in plan["targets"] or docs],
                 decisions=decisions, required=required, required_pass=sum(row["status"] == "pass" for row in required),
                 failures=failures, required_failures=required_failures,

@@ -128,6 +128,42 @@ class PlatformContracts(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "all five native platforms"):
                 check_qualification(p, {"plan_id": p["plan_id"], "source": source}, source["commit"], "300", "1")
 
+    def test_extension_reports_missing_hosts_and_does_not_confer_product_qualification(self):
+        import io
+        from verification_failure_inventory import write_summary
+
+        gate = dict(platform_scope="darwin-x64", pending_requirements=["qualification_gate"],
+                    not_selected=PRODUCT + ["darwin-arm64"], active_scopes=["qualification"],
+                    decisions=[dict(gate_scope="qualification")], failures=[], required_failures=[],
+                    optional_failures=[])
+        summary = io.StringIO()
+        write_summary(gate, summary)
+        self.assertNotIn("qualification — pass", summary.getvalue())
+        self.assertIn("qualification pending", summary.getvalue())
+        for target in ALL:
+            self.assertIn(target, summary.getvalue())
+
+    def test_darwin_native_input_cannot_mix_attempts_or_architectures(self):
+        from verification_evidence import _darwin_probe
+
+        src = dict(run_id="42", attempt="2", commit="b" * 40)
+        raw = dict(host=dict(os="Darwin", execution_arch="aarch64", cpu="aarch64", page_size=16384,
+                             execution_mode="native", kernel="k",
+                             translation={"sysctl.proc_translated": {"stdout": "0"}}),
+                   ci=dict(run_id="42", run_attempt="2", commit=src["commit"], runner_os="macOS",
+                           runner_arch="ARM64"), loader=dict(arch="aarch64", os="Darwin", sha256="l",
+                           sha256_after="l", signature_verification=dict(exit_code=0)),
+                   loader_manifest=dict(sha256="m"))
+        inputs = {"loaders/ape-aarch64.macho": "l", "loaders/helpers.json": "m"}
+        for startup in (True, False):
+            raw["report_kind"] = "ape-startup" if startup else "native-io"
+            for field, override in (("ci", dict(run_attempt="1")), ("ci", dict(commit="a" * 40)),
+                                    ("host", dict(execution_arch="x86_64")), ("loader", dict(sha256="other"))):
+                changed = copy.deepcopy(raw)
+                changed[field].update(override)
+                with self.assertRaisesRegex(ValueError, "Darwin probe origin"):
+                    _darwin_probe(src, "darwin-arm64", changed, inputs, {}, ROOT, startup)
+
     def test_dispatch_choices_and_readback_are_wired(self):
         wf = json.loads((ROOT / ".github/workflows/ci.yml").read_bytes())
         choices = wf["on"]["workflow_dispatch"]["inputs"]["platform_scope"]

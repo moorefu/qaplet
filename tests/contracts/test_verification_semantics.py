@@ -229,7 +229,12 @@ class VerificationSemanticsContract(unittest.TestCase):
                     required_failures=[], release_failures=[], optional_failures=[], qualification_failures=[],
                     unknown=[], not_implemented=[], workflow_orchestration_failure=[], classification_counts={},
                     release_ready=False, conclusion="verification_gate", verification_level="qualification")
+        gate.update(schema_version=plan["schema_version"], platform_scope="all", not_selected=[])
         check_qualification(plan, gate, "a"*40, "42", "2")
+        for invalid in (dict(schema_version=0), dict(platform_scope="product"),
+                        dict(not_selected=["darwin-x64"]), dict(pending_requirements=["qualification_gate"])):
+            with self.assertRaisesRegex(ValueError, "gate version or platform"):
+                check_qualification(plan, dict(gate, **invalid), "a"*40, "42", "2")
         for field in ("failures", "optional_failures", "qualification_failures", "release_failures"):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 check_qualification(plan, {**gate, field: [{"blocking": True}]}, "a"*40, "42", "2")

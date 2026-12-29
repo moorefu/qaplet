@@ -71,7 +71,7 @@ Installer 预览的 Onedir 样例分别使用 [固定的原归档](../../example
 | PR 打开、同步、重开 | 包括草稿，按影响运行工程检查和合同，高风险直接执行 Qualification | `build` 重算事件计划、原生与环境矩阵，检查当前 PR 合并树的原件 |
 | Integration | 手动选择或推送提交尾段 `Verification-Intent: integration` | Linux x64、Windows x64、Linux ARM64，与同头 PR 资格分开计时 |
 | 每日定时 | 同三个目标执行标准负载观察 | 完整资格仍待验证 |
-| Qualification | 高风险 PR 或手动选择 | 上述三目标加 Darwin x64 和 ARM64，独立重建、Windows 离线试运行、实测页覆盖和 Guest 原件均必需 |
+| Qualification | 产品及高风险 PR 使用上述三目标，手动可选五端 | 产品和完整资格均须独立重建、Windows 离线试运行、实测页覆盖和 Guest 原件 |
 | RC 和发布 | `v*rc*`、`v*RC*` 仅由 `m0.yml` 处理，其他 `v*` 由语义入口验证候选。`release.yml` 须手动触发 | 不自动发布 |
 
 ADR 明确要求对判定器、共享资源所有权、未知影响、ABI 和锁变更升级。工程规则还覆盖 planner、目录、公共头、启动、加载器、QuickJS、Cosmopolitan、补丁及新增的产品输入。禁用 Git 重命名检测以同时查看移出和移入端。缺失差异保守升级，缺失提交、父提交或运行身份阻断。
@@ -90,7 +90,7 @@ gh workflow run ci.yml --ref BRANCH -f delivery_intent=development_full
 
 前两项各生成一个环境 Job 和零个原生矩阵 Job。只认对应的 Windows 隔离原件或 ARM64 64 KiB 系统记录，不授予跨页覆盖或资格判定。第三项复用三平台定时观察负载。普通 Integration 仍可追加环境验证。
 
-Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行的编译缓存摘要，再按锁复核 QuickJS、工具链和 APE helper 源码，单独准备 Zig，断网重建。缺失或污染的缓存直接拒绝。[ADR 0020](../adr/0020-arm64-page-variant.md) 将架构验证交给真实 Linux ARM64。Qualification 由五个平台承担原有产品合同，包括适用的 SDK、签名 Node 对照、公共 C 消费者、单进程 1000 次生命周期及 100 次混合负载。核对原生 ARM64 和系统模拟的实测页大小集合，缺少真实平台或无法确定页大小时阻断。旧版完整 Guest 仅供显式深度回归及历史 RC 职责使用。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
+Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行的编译缓存摘要，再按锁复核 QuickJS、工具链和 APE helper 源码，单独准备 Zig，断网重建。缺失或污染的缓存直接拒绝。[ADR 0020](../adr/0020-arm64-page-variant.md) 将架构验证交给真实 Linux ARM64。日常 Qualification 由三个平台承担产品合同，手动全量及发行验证覆盖全部五个平台，包括适用的 SDK、签名 Node 对照、公共 C 消费者、单进程 1000 次生命周期及 100 次混合负载。核对原生 ARM64 和系统模拟的实测页大小集合，缺少真实平台或无法确定页大小时阻断。旧版完整 Guest 仅供显式深度回归及历史 RC 职责使用。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
 
 复核同一 run 和 attempt 的 `evidence-bundle-*`，核对 `plan.json` 的 head、commit、tree、inputs 和 plan_id，检查 `gate.json`、`lineage.json`、`failure-inventory.json` 与负向回放。资格还需 `core.json`、`m0-page-gap-*` 页专项原件及 Windows 试运行。Core 仅在显式指定 `--page-variant-digest` 时采用新配置，按实测结果要求对应的原生深探针或独立回读摘要。按提供方 ID、字节数与 SHA-256 重算各 ZIP。
 
