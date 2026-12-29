@@ -11,6 +11,7 @@ declare module "node:child_process" {
     stdio?: StdioRoute | readonly (StdioRoute | null | undefined)[];
     shell?: false;
     detached?: false;
+    qapletProcessGroup?: boolean;
   }
   export type ExecFileEncoding = "buffer" | "utf8" | "utf-8" | "utf16le" | "utf-16le" | "ucs2" | "ucs-2" | "ascii" | "latin1" | "binary" | "hex" | "base64" | "base64url";
   export interface ExecFileOptions<E extends ExecFileEncoding | undefined = ExecFileEncoding | undefined> extends SpawnOptions {
@@ -49,6 +50,8 @@ declare module "node:child_process" {
     killed: boolean;
     exitCode: number | null;
     signalCode: string | null;
+    readonly qapletSignalNumber?: number | null;
+    readonly qapletGroupCleanup?: "unix-sweep" | "job-empty" | "job-terminated";
     stdin: Writable | null;
     stdout: Readable | null;
     stderr: Readable | null;
@@ -58,7 +61,7 @@ declare module "node:child_process" {
     kill: (signal?: ChildSignal) => boolean;
   }
   export const ChildProcess: new () => ChildProcess;
-  export const spawn: (file: string, args?: readonly string[] | SpawnOptions, options?: SpawnOptions) => ChildProcess;
+  export const spawn: ((file: string, args?: readonly string[] | SpawnOptions, options?: SpawnOptions) => ChildProcess) & { readonly qapletProcessGroup: true; readonly qapletGroupGrace: (child: ChildProcess, ms: number) => boolean };
   export const execFile: ExecFile;
   const defaultExport: { ChildProcess: typeof ChildProcess; spawn: typeof spawn; execFile: typeof execFile };
   export default defaultExport;

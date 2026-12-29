@@ -8,7 +8,7 @@
   const toString = String;
   const {join, pop, push} = Array.prototype;
   const {slice: sliceText, toUpperCase} = String.prototype;
-  const assign = Object.assign;
+  const {assign, defineProperties, hasOwn} = Object;
   const {min, floor} = Math;
   const isInteger = Number.isInteger;
   const {isEncoding, asBuffer, viewBytes} = buffer;
@@ -19,7 +19,18 @@
   const {set, subarray} = Bytes.prototype;
   const ErrorType = Error, Range = RangeError;
   const defaultSignal = windows ? 9 : 15;
-  let connect, sendSignal;
+  let connect, sendSignal, groupGrace;
+
+  // Reserve both fields before a grouped spawn. Publishing exit facts must
+  // not extend a user-held child or invoke inherited setters during cleanup.
+  function groupStatus(child) {
+    const status = { __proto__: null };
+    defineProperties(child, {
+      qapletSignalNumber: { __proto__: null, enumerable: true, get: () => status.signal },
+      qapletGroupCleanup: { __proto__: null, enumerable: true, get: () => status.cleanup }
+    });
+    return status;
+  }
 
   class ChildProcess extends EventEmitter {
     #process;
@@ -39,12 +50,20 @@
     }
 
     static {
+      groupGrace = (child, ms) => {
+        if (!isInteger(ms) || ms <= 0 || ms > 2147483647)
+          invalid('ERR_OUT_OF_RANGE', 'Expected a positive process group grace period');
+        if (!child || typeof child !== 'object' || !(#process in child)) return false;
+        const native = child.#process;
+        if (!native || !hasOwn(native, 'groupGrace')) return false;
+        return native.groupGrace(ms);
+      };
       sendSignal = (child, number) => {
         if (!child.#process?.kill(number)) return false;
         child.killed = true;
         return true;
       };
-      connect = (child, native, pipes, file, args, closed, execution) => {
+      connect = (child, native, pipes, file, args, closed, execution, group) => {
         if (!native.startupError) child.#process = native;
         child.pid = native.pid;
         const endpoints = [native.stdin, native.stdout, native.stderr];
@@ -69,7 +88,11 @@
         apply(then, native.exited, [
           status => defer(() => {
             child.signalCode = status.signal === 15 ? 'SIGTERM' : status.signal === 9 ? 'SIGKILL' : null;
-            child.exitCode = child.signalCode ? null : status.exitCode;
+            if (group) {
+              group.signal = windows ? null : status.signal || null;
+              group.cleanup = status.groupCleanup;
+            }
+            child.exitCode = child.signalCode || (group && status.signal) ? null : status.exitCode;
             streams[0]?.destroy();
             execution?.exited();
             apply(emit, child, ['exit', child.exitCode, child.signalCode]);
@@ -118,6 +141,10 @@
     return launch(file, args, options);
   }
 
+  // Older runtimes silently ignore unknown options. Advertise support before spawn.
+  Object.defineProperty(spawn, 'qapletProcessGroup', {value: true});
+  Object.defineProperty(spawn, 'qapletGroupGrace', {value: groupGrace});
+
   function launch(file, args, options, prepare) {
     if (typeof file !== 'string') invalid('ERR_INVALID_ARG_TYPE', 'Spawn file must be a string');
     if (!file || file.includes('\0')) invalid('ERR_INVALID_ARG_VALUE', 'Invalid executable file');
@@ -132,6 +159,9 @@
       if (options[key] !== undefined && options[key] !== false) unsupported(key);
     for (const key of ['argv0', 'uid', 'gid', 'timeout', 'killSignal', 'signal'])
       if (options[key] !== undefined) unsupported(key);
+    const group = hasOwn(options, 'qapletProcessGroup') ? options.qapletProcessGroup : undefined;
+    if (group !== undefined && typeof group !== 'boolean')
+      invalid('ERR_INVALID_ARG_TYPE', 'qapletProcessGroup must be a boolean');
     const cwd = options.cwd;
     if (cwd != null && typeof cwd !== 'string') invalid('ERR_INVALID_ARG_TYPE', 'Spawn cwd must be a string');
     if (cwd?.includes('\0')) invalid('ERR_INVALID_ARG_VALUE', 'Invalid spawn cwd');
@@ -172,6 +202,7 @@
       argv[i + 1] = passed[i] = value;
     }
     const child = new ChildProcess();
+    const status = group === true ? groupStatus(child) : undefined;
     const pipes = [];
     let remaining = 1, execution;
     const closed = () => {
@@ -191,13 +222,13 @@
       child.stderr = pipes[2]?.[0] ?? null;
       child.stdio = [child.stdin, child.stdout, child.stderr];
       if (prepare) execution = prepare(child, passed);
-      native = start(file, argv, cwd, environment, stdio);
+      native = start(file, argv, cwd, environment, stdio, group === true);
     } catch (error) {
       try { execution?.dispose(); } catch { /* Keep the admission error. */ }
       for (let i = 0; i < pipes.length; ++i) pipes[i]?.[0].destroy();
       throw error;
     }
-    connect(child, native, pipes, file, passed, closed, execution);
+    connect(child, native, pipes, file, passed, closed, execution, status);
     execution?.activate();
     return child;
   }

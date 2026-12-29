@@ -74,6 +74,14 @@ static JSValue process_method(JSContext *c,JSValueConst self,int argc,JSValueCon
   (void)argc;(void)argv;qaplet_runtime *r=JS_GetContextOpaque(c);js_process *p=JS_GetOpaque(self,process_class);
   if(!p)return fail(c,QAPLET_INVALID_HANDLE);
   qaplet_code code=QAPLET_OK;
+  if(magic==5){
+    double ms;
+    if(!p->node || argc!=1 || !JS_IsNumber(argv[0]) || JS_ToFloat64(c,&ms,argv[0]) ||
+       !(ms>=1 && ms<=INT_MAX) || (int)ms!=ms)return fail(c,QAPLET_INVALID_ARGUMENT);
+    code=qaplet_process_group_grace(r,&p->token,(int)ms);
+    if(code==QAPLET_ALREADY_COMPLETED)return JS_FALSE;
+    return code ? fail(c,code) : JS_TRUE;
+  }
   if(magic==4){
     if(!p->node || argc!=1)return fail(c,QAPLET_INVALID_ARGUMENT);
     int32_t value;
@@ -111,7 +119,8 @@ static int deliver_process(qaplet_runtime *r,const qaplet_process *token) {
   qaplet_process_status status=QAPLET_PROCESS_STATUS_INIT;
   qaplet_code code=qaplet_get_process_status(r,token,&status,NULL);if(code)return -1;
   p->exited=1;p->reaped=status.reaped;p->code=status.code;
-  int signal=p->node ? qaplet_process_node_signal(r,token) : status.native_signal;
+  const char *sweep=NULL;
+  int signal=p->node ? qaplet_process_node_signal(r,token,&sweep) : status.native_signal;
   JSValue value=status.code ? operation_error(r->context,status.code,status.error_domain,status.error) : JS_NewObject(r->context);
   if(!JS_IsException(value)){
     if(JS_DefinePropertyValueStr(r->context,value,"code",JS_NewInt32(r->context,status.code),JS_PROP_C_W_E)<0 ||
@@ -119,6 +128,7 @@ static int deliver_process(qaplet_runtime *r,const qaplet_process *token) {
        JS_DefinePropertyValueStr(r->context,value,"reaped",JS_NewBool(r->context,status.reaped),JS_PROP_C_W_E)<0 ||
        JS_DefinePropertyValueStr(r->context,value,"exitCode",JS_NewUint32(r->context,status.native_exit_code),JS_PROP_C_W_E)<0 ||
        JS_DefinePropertyValueStr(r->context,value,"signal",JS_NewUint32(r->context,signal),JS_PROP_C_W_E)<0 ||
+       (sweep && JS_DefinePropertyValueStr(r->context,value,"groupCleanup",JS_NewString(r->context,sweep),JS_PROP_C_W_E)<0) ||
        JS_DefinePropertyValueStr(r->context,value,"errorDomain",JS_NewUint32(r->context,status.error_domain),JS_PROP_C_W_E)<0 ||
        JS_DefinePropertyValueStr(r->context,value,"error",JS_NewInt32(r->context,status.error),JS_PROP_C_W_E)<0){JS_FreeValue(r->context,value);value=JS_EXCEPTION;}
   }
@@ -261,6 +271,8 @@ static JSValue start_process(qaplet_runtime *r,const qaplet_process_options *o,i
   if(!code && node && JS_DefinePropertyValueStr(c,object,"pid",JS_NewInt64(c,qaplet_process_pid(r,&p->token)),0)<0)code=QAPLET_MEMORY_LIMIT;
   if(!code && node && JS_DefinePropertyValueStr(c,object,"startupError",JS_UNDEFINED,0)<0)code=QAPLET_MEMORY_LIMIT;
   if(!code && node && JS_DefinePropertyValueStr(c,object,"kill",JS_NewCFunctionMagic(c,process_method,"",1,JS_CFUNC_generic_magic,4),0)<0)code=QAPLET_MEMORY_LIMIT;
+  if(!code && node && (o->flags&QAPLET_NODE_PROCESS_GROUP) &&
+     JS_DefinePropertyValueStr(c,object,"groupGrace",JS_NewCFunctionMagic(c,process_method,"",1,JS_CFUNC_generic_magic,5),0)<0)code=QAPLET_MEMORY_LIMIT;
   if(!code)return object;
   qaplet_process_cancel(r,&p->token,NULL);
   JS_FreeValue(c,object);return fail(c,code);
@@ -390,6 +402,7 @@ static JSValue node_spawn(JSContext *c,JSValueConst self,int argc,JSValueConst *
   options.argv=args;
   options.path=file;
   options.flags=QAPLET_PROCESS_REPLACE_ENV;
+  if(argc==6 && JS_IsBool(argv[5]) && JS_ToBool(c,argv[5]))options.flags|=QAPLET_NODE_PROCESS_GROUP;
   if(!code){
     options.cwd=(qaplet_string){cwd,strlen(cwd)};
     if(env){options.env=env;}
@@ -431,7 +444,7 @@ qaplet_code qaplet_node_child_process_init(qaplet_runtime *r) {
     JS_FreeValue(c,limits);JS_FreeValue(c,factory);return QAPLET_MEMORY_LIMIT;
   }
   JSValue args[]={qaplet_node_events_value(r),JS_DupValue(c,r->node_stream_stdio),
-                  qaplet_node_internal_defer(c),JS_NewCFunction(c,node_spawn,"",5),
+                  qaplet_node_internal_defer(c),JS_NewCFunction(c,node_spawn,"",6),
                   JS_NewBool(c,IsWindows()),JS_NewInt64(c,r->m2_limits.process_arguments-1),
                   JS_DupValue(c,r->node_abort_service),limits,JS_DupValue(c,r->node_buffer_stream)};
   JSValue value=JS_EXCEPTION;

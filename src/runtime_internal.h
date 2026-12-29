@@ -227,10 +227,13 @@ JSValue qaplet_node_child_process_value(qaplet_runtime *);
 JSModuleDef *qaplet_node_child_process_load(qaplet_runtime *);
 qaplet_code qaplet_node_child_process_init(qaplet_runtime *);
 int64_t qaplet_process_pid(qaplet_runtime *,const qaplet_process *);
+/* Private node_spawn input only. The public C API rejects this bit. */
+enum { QAPLET_NODE_PROCESS_GROUP = 1u << 1 };
 qaplet_code qaplet_process_preflight_node(qaplet_runtime *,const qaplet_process_options *);
 qaplet_code qaplet_process_spawn_node(qaplet_runtime *,const qaplet_process_options *,const char *,qaplet_process *,qaplet_process_status *);
 qaplet_code qaplet_process_signal(qaplet_runtime *,const qaplet_process *,int,qaplet_process_status *);
-int qaplet_process_node_signal(qaplet_runtime *,const qaplet_process *);
+qaplet_code qaplet_process_group_grace(qaplet_runtime *,const qaplet_process *,int);
+int qaplet_process_node_signal(qaplet_runtime *,const qaplet_process *,const char **);
 void qaplet_js_io_checkpoint(qaplet_runtime *);
 /* Owner-only POD observation through public IO status, never under mutex. */
 void qaplet_js_io_poll(qaplet_runtime *);

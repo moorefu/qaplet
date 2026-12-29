@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include "libc/dce.h"
 #include "libc/nt/accounting.h"
+#include "libc/nt/dll.h"
 #include "libc/nt/process.h"
 #include "libc/nt/runtime.h"
 #include "libc/nt/struct/startupinfoex.h"
@@ -38,9 +39,10 @@ typedef struct {
   uint64_t generation;
   pthread_t thread;
   int active, accepted, ready, helper, finished, join_retired, released, terminating, identity_uncertain, js_handoff;
-  int node, windows_signal;
+  int node, windows_signal, group, job_terminated, group_force_sent;
+  uint64_t group_deadline;
   pid_t pid;
-  int64_t handle;
+  int64_t handle, job;
   qaplet_process_status status;
   qaplet_io_endpoint stdio[3];
 } process_slot;
@@ -89,6 +91,85 @@ static void closed_handle_locked(qaplet_runtime *r,int64_t *handle) {
   int64_t old=*handle; *handle=0; --r->native_handles;
   if (!CloseHandle(old)) { ++r->native_uncertain_handles; cleanup_domain_locked(r,GetLastError(),QAPLET_ERROR_DOMAIN_WIN32); }
 }
+/* Same kernel32 ABI as apps/svc/probes/job_probe.c. Only a new suspended
+ * child can be admitted to this unnamed, non-inheritable Job. */
+#if defined(__x86_64__)
+struct job_limits {
+  int64_t user_time, job_time;
+  uint32_t flags;
+  uint64_t min_ws, max_ws;
+  uint32_t active_limit;
+  uint64_t affinity;
+  uint32_t priority, scheduling;
+  uint64_t io[6], memory[4];
+};
+struct job_stats {
+  int64_t user, kernel, period_user, period_kernel;
+  uint32_t faults, total, active, terminated;
+};
+_Static_assert(sizeof(struct job_limits)==144 && offsetof(struct job_limits,flags)==16,"Job limits ABI");
+_Static_assert(sizeof(struct job_stats)==48 && offsetof(struct job_stats,active)==40,"Job stats ABI");
+static pthread_once_t job_once=PTHREAD_ONCE_INIT;
+static int64_t (__msabi *create_job)(void *,const char16_t *);
+static bool32 (__msabi *set_job)(int64_t,int,const void *,uint32_t);
+static bool32 (__msabi *assign_job)(int64_t,int64_t);
+static bool32 (__msabi *query_job)(int64_t,int,void *,uint32_t,uint32_t *);
+static bool32 (__msabi *terminate_job)(int64_t,uint32_t);
+static uint32_t (__msabi *resume_child)(int64_t);
+static void resolve_job(void) {
+  intptr_t module=GetModuleHandleW(u"kernel32.dll");
+  if (!module) return;
+  create_job=(void *)GetProcAddress(module,"CreateJobObjectW");
+  set_job=(void *)GetProcAddress(module,"SetInformationJobObject");
+  assign_job=(void *)GetProcAddress(module,"AssignProcessToJobObject");
+  query_job=(void *)GetProcAddress(module,"QueryInformationJobObject");
+  terminate_job=(void *)GetProcAddress(module,"TerminateJobObject");
+  resume_child=(void *)GetProcAddress(module,"ResumeThread");
+}
+static int start_job(qaplet_runtime *r,process_slot *s,int64_t thread) {
+  pthread_once(&job_once,resolve_job);
+  if (!create_job || !set_job || !assign_job || !query_job || !terminate_job || !resume_child) return 127;
+  int64_t job=create_job(NULL,NULL);
+  if (!job) { int error=GetLastError(); return error ? error : 6; }
+  acquired(r);
+  struct job_limits limits={.flags=0x2000}; /* JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE */
+  if (!set_job(job,9,&limits,sizeof(limits)) || !assign_job(job,s->handle)) {
+    int error=GetLastError();
+    pthread_mutex_lock(&r->mutex);
+    closed_handle_locked(r,&job);
+    pthread_mutex_unlock(&r->mutex);
+    return error ? error : 5;
+  }
+  s->group=1;
+  s->job=job;
+  uint32_t previous=resume_child(thread);
+  if (previous==1) return 0;
+  int error=previous==UINT32_MAX ? GetLastError() : 13;
+  return error ? error : 13;
+}
+static int job_failure(void) {
+  int error=GetLastError();
+  return error ? error : 31; /* ERROR_GEN_FAILURE */
+}
+/* On the existing wait helper, never the owner thread or under the mutex. */
+static int finish_job(int64_t job,int *terminated) {
+  struct job_stats stats;
+  for (int i=0;i<=200;++i) {
+    if (!query_job(job,1,&stats,sizeof(stats),NULL)) return job_failure();
+    if (!stats.active) return 0;
+    if (!i) {
+      if (!terminate_job(job,1)) return job_failure();
+      *terminated=1;
+    }
+    if (i<200) usleep(10000);
+  }
+  return 258; /* WAIT_TIMEOUT */
+}
+#else
+static int start_job(qaplet_runtime *r,process_slot *s,int64_t thread) { return 50; }
+static int finish_job(int64_t job,int *terminated) { return 50; }
+static int terminate_job(int64_t job,uint32_t code) { return 0; }
+#endif
 static qaplet_code text(qaplet_string s,int nonempty) {
   if ((!s.data && s.length) || (nonempty && !s.length) || s.length==SIZE_MAX) return QAPLET_INVALID_ARGUMENT;
   if (!qaplet_utf8_valid(s.data,s.length)) return QAPLET_INVALID_UTF8;
@@ -153,6 +234,19 @@ qaplet_code qaplet_process_init(qaplet_runtime *r) {
   pool->environment[count]=NULL; r->process_snapshot.environment_bytes=bytes;
   return QAPLET_OK;
 }
+/* Only an explicit cooperative stop defers the sweep. Hold the Job/PGID
+ * until the absolute deadline, even if all inherited pipes have closed.
+ * The condition releases the mutex. Runtime cancellation skips the grace. */
+static void await_group_locked(qaplet_runtime *r,process_slot *s) {
+  s->terminating=1;
+  if (!s->group_deadline || s->group_force_sent) return;
+  struct timespec until={s->group_deadline/1000000000,s->group_deadline%1000000000};
+  while (r->snapshot.lifecycle==QAPLET_OPEN && s->status.code!=QAPLET_CANCELLED) {
+    int error=pthread_cond_timedwait(&r->native_condition,&r->mutex,&until);
+    if (error==ETIMEDOUT) break;
+    if (error && error!=EINTR) { cleanup_locked(r,error); break; }
+  }
+}
 static void *wait_child(void *opaque) {
   process_slot *slot=opaque; qaplet_runtime *r=slot->runtime;
   pthread_mutex_lock(&r->mutex);
@@ -165,6 +259,15 @@ static void *wait_child(void *opaque) {
     if (result==0 && GetExitCodeProcess(handle,&exit)) waited=1;
     else error=GetLastError();
     pthread_mutex_lock(&r->mutex);
+    if (slot->job) {
+      if (waited) await_group_locked(r,slot);
+      slot->terminating=1;
+      pthread_mutex_unlock(&r->mutex);
+      int fatal=finish_job(slot->job,&slot->job_terminated);
+      pthread_mutex_lock(&r->mutex);
+      if (fatal) { cleanup_domain_locked(r,fatal,QAPLET_ERROR_DOMAIN_WIN32); if (!error) error=fatal; }
+      closed_handle_locked(r,&slot->job);
+    }
     if (waited) { slot->status.native_exit_code=exit; closed_handle_locked(r,&slot->handle); }
   } else if (pid>0) {
     /* Observe without reaping first. The unreaped PID cannot be reused while
@@ -175,6 +278,12 @@ static void *wait_child(void *opaque) {
     error=result<0 ? (errno ? errno : EIO) : 0;
     pthread_mutex_lock(&r->mutex);
     if (!error) {
+      /* The leader still pins the PGID here. Never signal after waitpid. */
+      if (slot->group) await_group_locked(r,slot);
+      if (slot->group && kill(-pid,SIGKILL) && errno!=ESRCH) {
+        error=errno;
+        cleanup_locked(r,error);
+      }
       pid_t got; do { got=waitpid(pid,&status,0); } while (got<0 && errno==EINTR);
       if (got==pid) {
         waited=1; slot->status.raw_wait_status=status;
@@ -186,7 +295,7 @@ static void *wait_child(void *opaque) {
   if (pid>0 || handle) {
     slot->status.exited=slot->status.reaped=waited;
     if (error) { if (slot->status.code!=QAPLET_CANCELLED) slot->status.code=QAPLET_PROCESS_ERROR; slot->status.error_domain=handle ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO; slot->status.error=error; }
-    if (error && !handle) {
+    if (error && !handle && !waited) {
       /* Another Host wait/SIGCHLD policy may have removed this child. The
        * numeric PID can already name an unrelated process. Never signal it
        * again or turn absence of ownership into successful native cleanup. */
@@ -296,16 +405,44 @@ static bool exited_after_terminate_failure(int64_t handle,int error) {
   return error==5 /* ERROR_ACCESS_DENIED */ && wait==258 /* WAIT_TIMEOUT */ &&
          GetExitCodeProcess(handle,&code) && code!=259 /* STILL_ACTIVE */;
 }
+/* The caller holds the same mutex as waitpid. A child can join another
+ * group after exec. Keep sweeping the original PGID, never its new group,
+ * and retain responsibility for the direct child until it is reaped. */
+static int signal_posix_locked(const process_slot *s,int signal) {
+  if (!s->ready || s->status.reaped || s->identity_uncertain || s->pid<=0) return ESRCH;
+  if (!s->group) return kill(s->pid,signal) ? errno : 0;
+  /* An external wait policy may already have invalidated this ownership. */
+  siginfo_t info;
+  int observed;
+  do { observed=sys_waitid(1,s->pid,&info,WEXITED|WNOWAIT|WNOHANG,NULL); }
+  while (observed<0 && errno==EINTR);
+  if (observed<0) return errno;
+  int group_error=kill(-s->pid,signal) ? errno : 0;
+  /* Don't duplicate a cooperative signal for an ordinary group member.
+   * SIGKILL must reach the direct child even during a concurrent move. */
+  if (!group_error && signal!=SIGKILL && getpgid(s->pid)==s->pid) return 0;
+  int direct_error=kill(s->pid,signal) ? errno : 0;
+  if (group_error && group_error!=ESRCH) return group_error;
+  return !group_error && direct_error==ESRCH ? 0 : direct_error;
+}
+
 static void terminate_locked(qaplet_runtime *r,process_slot *s) {
   if (!s->ready || s->status.reaped || s->terminating || s->identity_uncertain || (s->pid<=0 && !s->handle)) return;
   s->terminating=1;
   int error=0; uint32_t domain=s->handle ? QAPLET_ERROR_DOMAIN_WIN32 : QAPLET_ERROR_DOMAIN_ERRNO;
   if (s->handle) {
+    if (s->job) {
+      if (terminate_job(s->job,0xD00D)) return;
+      error=GetLastError();
+    }
     if (!TerminateProcess(s->handle,0xD00D)) {
       int native_error=GetLastError();
       if (!exited_after_terminate_failure(s->handle,native_error)) error=native_error;
     }
-  } else if (kill(s->pid,SIGKILL) && errno!=ESRCH) error=errno;
+  } else {
+    error=signal_posix_locked(s,SIGKILL);
+    if (error==ESRCH) error=0;
+  }
   if (error) {
     s->status.error_domain=domain; s->status.error=error;
     cleanup_domain_locked(r,error,domain);
@@ -451,7 +588,8 @@ static int spawn_posix(qaplet_runtime *r,process_slot *s,const char *path,char *
     s->pid=fork();
     if (!s->pid) {
       int fail=0;
-      if (chdir(cwd)) fail=errno;
+      if ((o->flags&QAPLET_NODE_PROCESS_GROUP) && setpgid(0,0)) fail=errno;
+      if (!fail && chdir(cwd)) fail=errno;
       for (int i=0;i<3 && !fail;++i) {
         int source=nulls[i]>=0 ? nulls[i] : inherited ? inherited[i] : -1;
         if(source>=0 && dup2(source,i)<0)fail=errno;
@@ -479,6 +617,7 @@ static int spawn_posix(qaplet_runtime *r,process_slot *s,const char *path,char *
     int child_error=0; ssize_t got;
     do { got=read(io[0],&child_error,sizeof(child_error)); } while (got<0 && errno==EINTR);
     if (got) error=got==sizeof(child_error) ? child_error : got<0 ? errno : EIO;
+    else s->group=s->pid>1 && (o->flags&QAPLET_NODE_PROCESS_GROUP);
   }
   closed_fd(r,&io[0]); return error;
 }
@@ -523,10 +662,12 @@ static int spawn_windows(qaplet_runtime *r,process_slot *s,const char *path,char
     acquired(r); startup.StartupInfo.stdiofds[i]=handles[i];
   }
   startup.StartupInfo.cb=sizeof(startup); startup.StartupInfo.dwFlags=0x100;
+  int group=!!(o->flags&QAPLET_NODE_PROCESS_GROUP);
   initialized=InitializeProcThreadAttributeList(startup.lpAttributeList,1,0,&attrsize);
   if (!initialized || !UpdateProcThreadAttribute(startup.lpAttributeList,0,kNtProcThreadAttributeHandleList,handles,sizeof(handles),NULL,NULL) ||
-      !CreateProcess(app,command,NULL,NULL,true,0x80000|0x400|0x08000000,block,wcwd,&startup.StartupInfo,&process)) { error=GetLastError(); goto done; }
+      !CreateProcess(app,command,NULL,NULL,true,0x80000|0x400|0x08000000|(group ? 4 : 0),block,wcwd,&startup.StartupInfo,&process)) { error=GetLastError(); goto done; }
   acquired(r); acquired(r); s->handle=process.hProcess; s->pid=process.dwProcessId;
+  if (group) error=start_job(r,s,process.hThread);
   pthread_mutex_lock(&r->mutex); closed_handle_locked(r,&process.hThread); pthread_mutex_unlock(&r->mutex);
  done:
   if (initialized) DeleteProcThreadAttributeList(startup.lpAttributeList);
@@ -538,7 +679,7 @@ static qaplet_code process_input_size(qaplet_runtime *r,const qaplet_process_opt
   qaplet_code code=QAPLET_OK;
   if (!r->m2_enabled) code=QAPLET_UNSUPPORTED;
   else if (qaplet_get_lifecycle(r)!=QAPLET_OPEN || r->loop_closed) code=QAPLET_BAD_STATE;
-  else if (o->flags&~(uint64_t)QAPLET_PROCESS_REPLACE_ENV || o->reserved || (!o->argv && o->argc) || (!o->env && o->env_count) || (!(o->flags&QAPLET_PROCESS_REPLACE_ENV) && (o->env || o->env_count))) code=QAPLET_INVALID_ARGUMENT;
+  else if (o->flags&~(uint64_t)(QAPLET_PROCESS_REPLACE_ENV|(node ? QAPLET_NODE_PROCESS_GROUP : 0)) || o->reserved || (!o->argv && o->argc) || (!o->env && o->env_count) || (!(o->flags&QAPLET_PROCESS_REPLACE_ENV) && (o->env || o->env_count))) code=QAPLET_INVALID_ARGUMENT;
   for (int i=0;i<3 && !code;++i) if (o->stdio[i]>QAPLET_PROCESS_IGNORE) code=QAPLET_INVALID_ARGUMENT;
   if (!code) code=text(o->path,1);
   if (!code) code=text(o->cwd,0);
@@ -614,7 +755,7 @@ static qaplet_code spawn_process(qaplet_runtime *r,const qaplet_process_options 
     if (envchars>(SIZE_MAX-attributes)/2-32768-2*PATH_MAX) { code=QAPLET_RESOURCE_LIMIT; goto rejected; }
     scratch=(envchars+32768+2*PATH_MAX)*2+attributes;
   }
-  size_t handles=IsWindows() ? 6 : 3+!!IsXnu();
+  size_t handles=IsWindows() ? 6+!!(o->flags&QAPLET_NODE_PROCESS_GROUP) : 3+!!IsXnu();
   unsigned pipes=0;
   for(int i=0;i<3;++i)if(o->stdio[i]==QAPLET_PROCESS_PIPE){++pipes;handles+=IsWindows() ? 1 : 2;}
   for (int i=0;i<3;++i) handles+=o->stdio[i]==QAPLET_PROCESS_IGNORE;
@@ -735,6 +876,22 @@ int64_t qaplet_process_pid(qaplet_runtime *r,const qaplet_process *token) {
   pthread_mutex_unlock(&r->mutex);
   return pid;
 }
+qaplet_code qaplet_process_group_grace(qaplet_runtime *r,const qaplet_process *token,int ms) {
+  if (ms<=0) return QAPLET_INVALID_ARGUMENT;
+  pthread_mutex_lock(&r->mutex);
+  process_slot *s=lookup_locked(r,token);
+  qaplet_code code=QAPLET_OK;
+  uint64_t now,ns=(uint64_t)ms*1000000;
+  if (!s || s->finished || s->status.reaped || s->terminating || s->identity_uncertain || s->group_force_sent)
+    code=QAPLET_ALREADY_COMPLETED;
+  else if (!s->node || !s->group) code=QAPLET_UNSUPPORTED;
+  else if (r->snapshot.lifecycle!=QAPLET_OPEN || s->group_deadline) code=QAPLET_BAD_STATE;
+  else if (!qaplet_clock_locked(r,&now)) code=QAPLET_CONTROL_FAILURE;
+  else if (ns>UINT64_MAX-now) code=QAPLET_INVALID_ARGUMENT;
+  else s->group_deadline=now+ns;
+  pthread_mutex_unlock(&r->mutex);
+  return code;
+}
 qaplet_code qaplet_process_signal(qaplet_runtime *r,const qaplet_process *token,int signal,qaplet_process_status *failure) {
   if(signal!=SIGKILL && (signal!=SIGTERM || IsWindows()))return QAPLET_UNSUPPORTED;
   pthread_mutex_lock(&r->mutex);
@@ -743,27 +900,36 @@ qaplet_code qaplet_process_signal(qaplet_runtime *r,const qaplet_process *token,
   if(!s || s->finished || s->status.reaped || s->identity_uncertain || s->terminating)code=QAPLET_ALREADY_COMPLETED;
   else if(r->snapshot.lifecycle!=QAPLET_OPEN)code=QAPLET_BAD_STATE;
   else if(s->handle){
-    if(TerminateProcess(s->handle,1))s->windows_signal=signal;
+    if(s->job && WaitForSingleObject(s->handle,0)==0)code=QAPLET_ALREADY_COMPLETED;
+    else if(s->job ? terminate_job(s->job,0xD00D) : TerminateProcess(s->handle,1))s->windows_signal=signal;
     else{
       failure->error=GetLastError();
       failure->error_domain=QAPLET_ERROR_DOMAIN_WIN32;
       code=exited_after_terminate_failure(s->handle,failure->error) ? QAPLET_ALREADY_COMPLETED : QAPLET_PROCESS_ERROR;
     }
-  }else if(kill(s->pid,signal)){
-    failure->error=errno;
-    failure->error_domain=QAPLET_ERROR_DOMAIN_ERRNO;
-    code=failure->error==ESRCH ? QAPLET_ALREADY_COMPLETED : QAPLET_PROCESS_ERROR;
+  }else{
+    int error=signal_posix_locked(s,signal);
+    if (error) {
+      failure->error=error;
+      failure->error_domain=QAPLET_ERROR_DOMAIN_ERRNO;
+      code=error==ESRCH ? QAPLET_ALREADY_COMPLETED : QAPLET_PROCESS_ERROR;
+    }
   }
+  /* Force closes grace admission even when no deadline was armed. */
+  if (!code && signal==SIGKILL && s->group) s->group_force_sent=1;
   pthread_mutex_unlock(&r->mutex);
   return code;
 }
-int qaplet_process_node_signal(qaplet_runtime *r,const qaplet_process *token) {
+int qaplet_process_node_signal(qaplet_runtime *r,const qaplet_process *token,const char **sweep) {
   pthread_mutex_lock(&r->mutex);
   process_slot *s=lookup_locked(r,token);
   int signal=0;
   if(s && s->status.reaped){
+    /* A reaped leader can still have a failed group sweep. */
+    if(s->group && s->status.code==QAPLET_OK)*sweep=!IsWindows() ? "unix-sweep" :
+      (s->job_terminated || s->windows_signal) ? "job-terminated" : "job-empty";
     signal=s->status.native_signal;
-    if(IsWindows() && s->status.native_exit_code==1)signal=s->windows_signal;
+    if(IsWindows() && s->status.native_exit_code==(s->group ? 0xD00D : 1))signal=s->windows_signal;
   }
   pthread_mutex_unlock(&r->mutex);
   return signal;

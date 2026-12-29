@@ -226,7 +226,7 @@ def validate(matrix, root=ROOT, *, node_crypto=False, installer=False, m4=False)
     if any(b['id']=='node:child_process' and b['registered'] for b in matrix['builtins']):
         actual.update({
             ('node:child_process','ChildProcess'): ('function','new () => ChildProcess'),
-            ('node:child_process','spawn'): ('function','(file: string, args?: readonly string[] | SpawnOptions, options?: SpawnOptions) => ChildProcess'),
+            ('node:child_process','spawn'): ('function','((file: string, args?: readonly string[] | SpawnOptions, options?: SpawnOptions) => ChildProcess) & { readonly qapletProcessGroup: true; readonly qapletGroupGrace: (child: ChildProcess, ms: number) => boolean }'),
             ('node:child_process','execFile'): ('function','ExecFile'),
             ('node:child_process','default'): ('object','{ ChildProcess: typeof ChildProcess; spawn: typeof spawn; execFile: typeof execFile }'),
             ('node:child_process','ChildProcess.prototype.kill'): ('function','(signal?: ChildSignal) => boolean'),
@@ -469,6 +469,7 @@ interface ImportMeta {
                '    stdio?: StdioRoute | readonly (StdioRoute | null | undefined)[];',
                '    shell?: false;',
                '    detached?: false;',
+               '    qapletProcessGroup?: boolean;',
                '  }',
                '  export type ExecFileEncoding = "buffer" | "utf8" | "utf-8" | "utf16le" | "utf-16le" | "ucs2" | "ucs-2" | "ascii" | "latin1" | "binary" | "hex" | "base64" | "base64url";',
                '  export interface ExecFileOptions<E extends ExecFileEncoding | undefined = ExecFileEncoding | undefined> extends SpawnOptions {',
@@ -507,6 +508,8 @@ interface ImportMeta {
                '    killed: boolean;',
                '    exitCode: number | null;',
                '    signalCode: string | null;',
+               '    readonly qapletSignalNumber?: number | null;',
+               '    readonly qapletGroupCleanup?: "unix-sweep" | "job-empty" | "job-terminated";',
                '    stdin: Writable | null;',
                '    stdout: Readable | null;',
                '    stderr: Readable | null;',
