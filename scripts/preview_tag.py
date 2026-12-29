@@ -419,10 +419,10 @@ def run_origin(manifest, qualifier, facts, source, plan, gate, replay, record, j
     head = commit = manifest["release_commit"]
     base = facts["base"]
     if qualifier:
-        from verification_catalog import validate_platforms
-
-        require(validate_platforms(plan) == "all", "five native platforms required")
         if "platform_scope" in plan:
+            from verification_catalog import validate_platforms
+
+            require(validate_platforms(plan) == "all", "five native platforms required")
             event, expected_job = "workflow_dispatch", "workflow_dispatch evidence"
             base = ""
             require(manifest["qualified_merge_commit"] == commit, "dispatch must qualify the release commit")

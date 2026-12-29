@@ -93,7 +93,9 @@ class PreviewTag(unittest.TestCase):
         pr = dict(prior, source=dict(src, event="pull_request", base=base, head=product, ref="refs/pull/3/merge"))
         pr_run = dict(run, event="pull_request", head_branch="product", head_sha=product)
         build = dict(job, name="build", head_sha=product)
-        self.assertEqual(check(pr, pr_run, j=build), product)
+        # The archived Alpha.3 verifier predates platform selection.
+        with patch("verification_catalog.validate_platforms", side_effect=AssertionError):
+            self.assertEqual(check(pr, pr_run, j=build), product)
         with self.assertRaises(ValueError):
             check(dict(pr, platform_scope="all"), pr_run, j=build)
 
