@@ -251,6 +251,14 @@ def check_combined_cli(files, programs):
             "public CLI differs from the qualified Network + Installer image")
 
 
+def check_offline_programs(files, offline):
+    from ci_network import APPS
+
+    names = ["qaplet-one.com", *(app + ext for app in APPS for ext in (".com", ".qjb"))]
+    require(all(files["combined/" + name] == offline.get(name) for name in names),
+            "Windows offline applications differ from network kit")
+
+
 def replay_network(archive, root, source, sealed, version, programs):
     """The network kit is an independent upload, not the SDK supplier."""
     import ci_network
@@ -268,6 +276,8 @@ def replay_network(archive, root, source, sealed, version, programs):
     require(parse_evidence_json(raw) == dict(origin, files=files), "wrong network supplier or inventory")
     ci_network.validate_files(files, kit=kit, root=sdk.ROOT)
     check_combined_cli(files, programs)
+    trial = parse_evidence_json((root / "isolated/offline.json").read_bytes())
+    check_offline_programs(files, trial["program_identity"])
     for profile in ci_network.PROFILES:
         matrix = parse_evidence_json((kit / profile / "matrix.json").read_bytes())
         require(version == "qaplet " + matrix["identity"]["version"] + " (Embed SDK ABI 1)",
@@ -431,6 +441,8 @@ def run_origin(manifest, qualifier, facts, source, plan, gate, replay, record, j
             event, expected_job = "pull_request", "build"
             head = manifest["product_source_commit"]
             commit = manifest["qualified_merge_commit"]
+            require(re.fullmatch(r"refs/pull/[1-9][0-9]*/merge", source["ref"])
+                    and commit != manifest["release_commit"], "invalid historical merge origin")
     if event != "pull_request":
         require(record["head_branch"] == "main" and source["ref"] == "refs/heads/main", "not main")
     require(plan["source"] == gate["source"] == source == replay["source"]
@@ -450,6 +462,47 @@ def run_origin(manifest, qualifier, facts, source, plan, gate, replay, record, j
             and str(selected[0]["run_id"]) == run and str(selected[0]["run_attempt"]) == attempt,
             "missing required job")
     return head
+
+
+def main_receipts(plan, gate):
+    """Reconcile every main gate row, including the separately delivered environment checks."""
+    from verification_catalog import load_contracts, load_policies, load_targets
+    from verification_evidence import _scope
+    from verification_lineage import _digest
+    from verification_plan import matrix
+
+    body = {k: v for k, v in plan.items() if k not in ("compatibility", "plan_id")}
+    require(_digest(body) == plan["plan_id"] == gate["plan_id"]
+            and plan["schema_version"] == gate["schema_version"]
+            and plan["gate_scope"] == gate["gate_scope"] == "core"
+            and plan["verification_level"] == gate["verification_level"]
+            and gate["conclusion"] == "verification_gate" and gate["release_ready"] is False
+            and "portable_supply" in plan["artifacts"] and "evidence_bundle" not in plan["artifacts"],
+            "wrong main plan or gate")
+    contracts, policies, targets = load_contracts(), load_policies(), load_targets()
+    native = {(row["target"], cid) for row in matrix(plan)["include"] for cid in row["contracts"]}
+    require(plan["delivery_intent"] == "integration" and plan["targets"] == list(policies["integration_targets"]),
+            "expected a main integration push")
+    scopes = {}
+    for target, cid in native:
+        scope = _scope(contracts[cid], target, policies, targets, "core")
+        # Every integration target is mandatory, including normally optional platforms.
+        scopes[target, cid] = "core" if scope == "platform_optional" else scope
+    if "page_variant" in plan["artifacts"]:
+        scopes["linux-arm64", "pagesize.compatibility"] = "core"
+    if "windows_trial" in plan["artifacts"]:
+        scopes["win-x64", "qualification.windows_trial"] = "core"
+    rows = gate["decisions"]
+    require(native and len(rows) == len(scopes) and {(r["target"], r["contract_id"]) for r in rows} == scopes.keys()
+            and all(r["gate_scope"] == scopes[r["target"], r["contract_id"]]
+                    and r["required"] is (r["gate_scope"] == "core")
+                    and r["status"] == r["scope_status"] == "pass" for r in rows)
+            and gate["required"] == [r for r in rows if r["required"]]
+            and gate["required_pass"] == len(gate["required"])
+            and not gate["classification_counts"]
+            and not any(gate[k] for k in ("required_failures", "optional_failures", "qualification_failures",
+                                          "release_failures", "not_implemented")), "inconsistent main decisions")
+    return native
 
 
 def original_run(ci, manifest, kind, facts, now, product_sdk, network_supply):
@@ -479,8 +532,7 @@ def original_run(ci, manifest, kind, facts, now, product_sdk, network_supply):
                 "qualification attempt changed")
         expected = check_qualification(plan, gate, commit, run, attempt)
     else:
-        from verification_plan import matrix
-        expected = {(entry["target"], cid) for entry in matrix(plan)["include"] for cid in entry["contracts"]}
+        expected = main_receipts(plan, gate)
         require(type(manifest["main_run_id"]) is int and run == str(manifest["main_run_id"]), "not the original main push")
     require(datetime.fromisoformat(record["updated_at"].replace("Z", "+00:00")) <= now, "future run")
     supply = "m3-ubuntu-sdk" if qualifier else "portable-supply"

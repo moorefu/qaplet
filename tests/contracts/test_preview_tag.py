@@ -90,14 +90,56 @@ class PreviewTag(unittest.TestCase):
         self.assertEqual(check(dict(plan, source=dict(src, event="push", base=base)), dict(run, event="push"),
                                j=dict(job, name="push evidence"), qualifier=False), release)
         prior = {k: v for k, v in plan.items() if k != "platform_scope"}
-        pr = dict(prior, source=dict(src, event="pull_request", base=base, head=product, ref="refs/pull/3/merge"))
+        qualified = "d"*40
+        legacy = dict(m, qualified_merge_commit=qualified)
+        pr = dict(prior, source=dict(src, event="pull_request", base=base, head=product,
+                                     commit=qualified, ref="refs/pull/3/merge"))
         pr_run = dict(run, event="pull_request", head_branch="product", head_sha=product)
         build = dict(job, name="build", head_sha=product)
         # The archived Alpha.3 verifier predates platform selection.
         with patch("verification_catalog.validate_platforms", side_effect=AssertionError):
-            self.assertEqual(check(pr, pr_run, j=build), product)
+            self.assertEqual(check(pr, pr_run, legacy, build), product)
+        for wrong in (dict(pr, platform_scope="all"), dict(pr, source=dict(pr["source"], ref="refs/heads/main"))):
+            with self.assertRaises(ValueError):
+                check(wrong, pr_run, legacy, build)
         with self.assertRaises(ValueError):
-            check(dict(pr, platform_scope="all"), pr_run, j=build)
+            check(dict(pr, source=dict(pr["source"], commit=release)), pr_run, m, build)
+
+    def test_offline_programs_require_all_combined_images(self):
+        import ci_network
+
+        offline = {"qaplet-one.com": "a"*64}
+        for name in ci_network.APPS:
+            for ext in (".com", ".qjb"):
+                offline[name + ext] = preview.sha((name + ext).encode())
+        kit = {"combined/" + name: digest for name, digest in offline.items()}
+        preview.check_offline_programs(kit, offline)
+        for name in offline:
+            for wrong in (dict(offline, **{name: "0"*64}), {k: v for k, v in offline.items() if k != name}):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    preview.check_offline_programs(kit, wrong)
+
+    def test_main_decisions_require_exact_matrix(self):
+        from verification_plan import build_semantic_plan, matrix
+
+        plan = build_semantic_plan(dict(event="push", ref="refs/heads/main", delivery_intent="integration",
+                                        changed_paths=["src/modules.c"]))
+        rows = [dict(target=row["target"], contract_id=cid, required=True, gate_scope="core",
+                     status="pass", scope_status="pass")
+                for row in matrix(plan)["include"] for cid in row["contracts"]]
+        gate = dict(plan_id=plan["plan_id"], schema_version=plan["schema_version"], gate_scope="core",
+                    conclusion="verification_gate", release_ready=False, verification_level=plan["verification_level"],
+                    classification_counts={}, required_failures=[], optional_failures=[], qualification_failures=[],
+                    release_failures=[], not_implemented=[], decisions=rows, required=rows, required_pass=len(rows))
+        self.assertEqual(len(preview.main_receipts(plan, gate)), len(rows))
+        for change in (dict(decisions=rows[:-1]), dict(decisions=rows[:-1]+rows[:1]),
+                       dict(required=rows[:-1], required_pass=len(rows)-1),
+                       dict(decisions=[dict(rows[0], required=False)] + rows[1:]),
+                       dict(decisions=[dict(rows[0], target="darwin-x64")] + rows[1:])):
+            with self.assertRaises(ValueError):
+                preview.main_receipts(plan, dict(gate, **change))
+        with self.assertRaises(ValueError):
+            preview.main_receipts(dict(plan, change_scope=["docs"]), gate)
 
     def test_beta_packaging_choice_precedes_build(self):
         policy = ROOT / 'scripts/catalog/preview-packaging.json'
