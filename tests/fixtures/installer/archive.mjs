@@ -32,7 +32,18 @@ for (const file of ['ok.zip', 'ok.tar', 'ok.tar.gz', 'ok.tar.xz']) {
   const signal = {aborted:false};
   const e = refuse(() => extractSync(file, 'partial', {...options, signal,
     onEntry({name}) { if (name === 'sub/f') signal.aborted = true; }}));
-  check(e.code === 'ABORT_ERR', 'cancel');
+  check(e.name === 'AbortError' && e.code === 'ABORT_ERR' && e.entry === 'sub/f', 'cancel');
+  for (const apply of [opts => inspectSync(file, opts), opts => extractSync(file, 'partial', opts)]) {
+    for (const limit of [{maxFileBytes:2}, {maxBytes:2}, {maxEntries:1}]) {
+      const seen = [];
+      const err = refuse(() => apply({sha256, ...limit, onEntry({name}) { seen.push(name); }}));
+      check(err instanceof RangeError && err.code === 'ERR_ARCHIVE_LIMIT' &&
+            err.entry === 'sub/f' && seen.join() === 'a', 'ordered quota ' + file);
+    }
+    const reason = Error('first entry refused');
+    check(refuse(() => apply({sha256, maxFileBytes:2, onEntry() { throw reason; }})) === reason,
+          'first callback must precede second entry quota ' + file);
+  }
   refuse(() => extractSync(file, 'partial', {...options, onEntry() { inspectSync(file); }}));
 }
 for (const file of Object.keys(hashes).filter(x => x.startsWith('bad-'))) {

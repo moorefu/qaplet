@@ -93,11 +93,15 @@
     if (typeof allowSymlinks !== 'boolean' ||
         (onEntry !== undefined && typeof onEntry !== 'function'))
       throw new TypeError('Invalid archive options');
+    // Native preflight enforces the instance ceilings. Apply narrower caller
+    // quotas in archive order, before invoking user code or writing each entry.
+    const countLimit = limit(maxEntries, instance.maxEntries);
+    const fileLimit = limit(maxFileBytes, instance.maxFileBytes);
     const limits = {__proto__: null,
       maxInputBytes: limit(options.maxInputBytes, instance.maxInputBytes),
       maxDecodedBytes: limit(options.maxDecodedBytes, instance.maxDecodedBytes),
-      maxFileBytes: limit(maxFileBytes, instance.maxFileBytes),
-      maxEntries: limit(maxEntries, instance.maxEntries),
+      maxFileBytes: instance.maxFileBytes,
+      maxEntries: instance.maxEntries,
       maxDepth: limit(options.maxDepth, instance.maxDepth),
       maxXzMemoryBytes: limit(options.maxXzMemoryBytes, instance.maxXzMemoryBytes),
       maxNodes: instance.maxEntries
@@ -120,7 +124,7 @@
     }
     function accept(name, type, size, target, mode, caseSensitive) {
       sensitive = caseSensitive;
-      if (++entries > limits.maxEntries || size > limits.maxFileBytes || (bytes += size) > sizeLimit)
+      if (++entries > countLimit || size > fileLimit || (bytes += size) > sizeLimit)
         reject('ERR_ARCHIVE_LIMIT', name, 'Archive quota exceeded', RangeError);
       let index = -1, parent = root;
       do {

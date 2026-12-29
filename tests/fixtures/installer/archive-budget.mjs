@@ -9,7 +9,7 @@ function check(value, name) {
 function refuse(fn, code = 'ERR_ARCHIVE_LIMIT') {
   try { fn(); } catch (error) {
     check(!existsSync('partial') && error.code === code, code + ' vs ' + error.code + ' ' + error.message);
-    return;
+    return error;
   }
   throw Error('Expected ' + code);
 }
@@ -72,7 +72,13 @@ if (mode === 'forbidden') {
   refuse(() => inspectSync('deep.tar', {maxDepth:32}));
   // Roll back after more than the ordinary Installer fs cleanup quota.
   const sha256 = readFileSync('many.sha','utf8');
-  refuse(() => extractSync('many.tar','partial',{sha256, maxEntries:12003}));
+  let visited = 0;
+  const error = refuse(() => extractSync('many.tar','partial',{
+    sha256, maxEntries:12003, onEntry() { visited++; }
+  }));
+  check(error instanceof RangeError && error.entry === 'entry-12003' && visited === 12003,
+        'Ordered rollback beyond default quota');
+  console.log('many.tar 12004 entries, removed partial after', visited, 'visits');
 } else if (mode === 'default') {
   for (const file of ['large.gz','large.xz','many.tar','deep.tar'])
     refuse(() => inspectSync(file));

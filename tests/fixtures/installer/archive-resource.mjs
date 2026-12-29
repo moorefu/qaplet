@@ -12,7 +12,7 @@ function refuse(fn, code) {
   try { fn(); } catch (e) {
     check(!existsSync('partial') && (code ? e.code === code : e instanceof TypeError),
           'Expected ' + code + ', got ' + e.code + ' ' + e.message);
-    return;
+    return e;
   }
   throw Error('Unexpected success ' + code);
 }
@@ -36,14 +36,16 @@ try {
     refuse(() => inspectSync(reader), 'ERR_QAPLET_LIMIT');
     await pending;
     let checks = 0;
-    refuse(() => extractSync(reader,'partial',{sha256,
+    const digestAbort = refuse(() => extractSync(reader,'partial',{sha256,
       signal:{get aborted() { return ++checks > 3; }}}), 'ABORT_ERR');
-    check(checks === 4, 'Cancellation during digest');
+    check(checks === 4 && digestAbort.entry === null, 'Cancellation during digest');
     let started = false, seen = 0;
-    refuse(() => extractSync(reader,'partial',{sha256,
+    const blockAbort = refuse(() => extractSync(reader,'partial',{sha256,
       onEntry(){ started = true; },
       signal:{get aborted(){return started && ++seen > 4;}}}), 'ABORT_ERR');
-    check(started && !reader.resourceUsage().active, 'Interrupted block retained');
+    check(started && blockAbort.name === 'AbortError' && blockAbort.entry === 'data',
+          'Missing active entry on cancellation');
+    check(!reader.resourceUsage().active, 'Interrupted block retained');
     const reason = new Error('visit');
     try { inspectSync(reader,{onEntry(){throw reason;}}); }
     catch (e) { check(e === reason, 'exception identity'); }

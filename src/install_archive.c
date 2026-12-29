@@ -123,7 +123,10 @@ static int interrupted(reader *s) {
   JSContext *c = s->runtime->context;
   if (qaplet_execution_check(s->runtime) || JS_HasException(c)) return 1;
   if (JS_IsNull(s->signal)) return 0;
-  JSValue result = callback(s, s->signal, 0, NULL);
+  JSValue entry = *s->entry ? JS_NewString(c, s->entry) : JS_NULL;
+  if (JS_IsException(entry)) return 1;
+  JSValue result = callback(s, s->signal, 1, &entry);
+  JS_FreeValue(c, entry);
   int failed = JS_IsException(result);
   JS_FreeValue(c, result);
   return failed;
@@ -468,8 +471,8 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
   JS_FreeValue(c,result);
   for (pending_link *p=s->links; p; p=p->next) {
     output_handle file = -1;
-    if (interrupted(s)) return "Archive interrupted";
     remember(s, p->path);
+    if (interrupted(s)) return "Archive interrupted";
     int status = materialize(s->runtime,root,p->path,0,0,p->target,&file,&remaining);
     if (status == OUTPUT_DESCRIPTOR_LIMIT) return descriptor_limit(s);
     if (status) return reject(s, "ERR_ARCHIVE_OUTPUT", "Cannot create archive link");

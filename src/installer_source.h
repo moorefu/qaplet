@@ -667,7 +667,7 @@ static const builtin_factory install_codec_factory = {
   "qaplet:compression", "<qaplet:compression>", install_codec_source, sizeof install_codec_source - 1,
   install_codec_args, 5, install_codec_exports, 2
 };
-/* src/install_archive.js | 13201 bytes | 2cd89ff1237e994abd5e62e7d007686d61caeeb269d35c293555bf75c498a4b9 */
+/* src/install_archive.js | 13432 bytes | ac44fe98f6f869da4b2775e581e85b6b267d1737be33943b40527a3fc837ca33 */
 static const char install_archive_source[] =
   "// SPDX-License-Identifier: MIT\012"
   "((walk, budget, cleanup, fs, resources) => {\012"
@@ -764,11 +764,15 @@ static const char install_archive_source[] =
   "    if (typeof allowSymlinks !== 'boolean' ||\012"
   "        (onEntry !== undefined && typeof onEntry !== 'function'))\012"
   "      throw new TypeError('Invalid archive options');\012"
+  "    // Native preflight enforces the instance ceilings. Apply narrower caller\012"
+  "    // quotas in archive order, before invoking user code or writing each entry.\012"
+  "    const countLimit = limit(maxEntries, instance.maxEntries);\012"
+  "    const fileLimit = limit(maxFileBytes, instance.maxFileBytes);\012"
   "    const limits = {__proto__: null,\012"
   "      maxInputBytes: limit(options.maxInputBytes, instance.maxInputBytes),\012"
   "      maxDecodedBytes: limit(options.maxDecodedBytes, instance.maxDecodedBytes),\012"
-  "      maxFileBytes: limit(maxFileBytes, instance.maxFileBytes),\012"
-  "      maxEntries: limit(maxEntries, instance.maxEntries),\012"
+  "      maxFileBytes: instance.maxFileBytes,\012"
+  "      maxEntries: instance.maxEntries,\012"
   "      maxDepth: limit(options.maxDepth, instance.maxDepth),\012"
   "      maxXzMemoryBytes: limit(options.maxXzMemoryBytes, instance.maxXzMemoryBytes),\012"
   "      maxNodes: instance.maxEntries\012"
@@ -791,7 +795,7 @@ static const char install_archive_source[] =
   "    }\012"
   "    function accept(name, type, size, target, mode, caseSensitive) {\012"
   "      sensitive = caseSensitive;\012"
-  "      if (++entries > limits.maxEntries || size > limits.maxFileBytes || (bytes += size) > sizeLimit)\012"
+  "      if (++entries > countLimit || size > fileLimit || (bytes += size) > sizeLimit)\012"
   "        reject('ERR_ARCHIVE_LIMIT', name, 'Archive quota exceeded', RangeError);\012"
   "      let index = -1, parent = root;\012"
   "      do {\012"
