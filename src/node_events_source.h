@@ -67,6 +67,8 @@ static const char node_events_source[] =
   "        if (owns) {\n"
   "          fired = true;\n"
   "          remove(self, event, listener, slot);\n"
+  "          // removeListener can synchronously cancel the pending operation.\n"
+  "          if (slot.settled) return;\n"
   "          slot.settled = true;\n"
   "        } else {\n"
   "          self.removeListener(event, listener);\n"

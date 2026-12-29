@@ -591,6 +591,21 @@ async function finishNotification(multiple) {
   }
 }
 
+async function cancelDuringRemoval() {
+  const seen = [];
+  const req = http.request('http://127.0.0.1:1/');
+  req.on('removeListener', name => {
+    if (name === 'finish') req.destroy();
+  });
+  req.end(err => seen.push(err?.code || 'ok'));
+  const wrapper = req.rawListeners('finish')[0];
+  wrapper();
+  await Promise.resolve();
+  wrapper();
+  if (seen.join() !== 'ERR_STREAM_DESTROYED' || req.listenerCount('finish'))
+    throw new Error('Cancellation during retirement: ' + seen.join());
+}
+
 // A fixed-length request can be acknowledged before end(cb). Resuming the
 // last paused response bytes from newListener must not strand that callback.
 async function resumeDuringEnd(status, action) {
@@ -631,6 +646,7 @@ async function resumeDuringEnd(status, action) {
     req.on('newListener', name => {
       if (name !== 'finish') return;
       response.resume();
+      if (action === 'repeatFin') response.pause().resume();
       if (action === 'cancel') req.destroy();
       if (action === 'timeout') expire();
     });
@@ -643,9 +659,9 @@ async function resumeDuringEnd(status, action) {
       try { req.end(err => { ++calls; result = err; }); }
       catch (err) { thrown = err; req.destroy(); }
     }
-    if (action === 'fin' || action === 'finBlocked') {
+    if (action === 'fin' || action === 'finBlocked' || action === 'repeatFin') {
       req.socket.cork();
-      pending = action === 'fin' ? 1 : 2048;
+      pending = action === 'fin' ? 1 : action === 'repeatFin' ? 2049 : 2048;
       for (let i = 0; i < pending; ++i) req.write('', err => { if (!err) --pending; });
       finish();
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -779,10 +795,11 @@ async function foreignListeners() {
 await upgradeDuringAttach();
 for (const mode of ['hook', 'quota', 'shared', 'end']) await retainedUpgrade(mode);
 await cancelWithThrowingFinishHook();
+await cancelDuringRemoval();
 for (const multiple of [false, true]) await finishNotification(multiple);
 for (const status of [200, 204]) {
   for (const action of ['complete', 'cancel', 'timeout', 'observer', 'blocked',
-                        'fin', 'finBlocked', 'slow', 'replay', 'endThrow'])
+                        'fin', 'finBlocked', 'repeatFin', 'slow', 'replay', 'endThrow'])
     await resumeDuringEnd(status, action);
 }
 for (const mode of ['throw', 'destroy', 'nested']) await endDuringAdmission(mode);

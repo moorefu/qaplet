@@ -279,7 +279,7 @@
         } else if (state === 'done') complete();
       },
       resume() {
-        if (!unread) return;
+        if (!unread) return !server && state === 'done';
         const data = unread;
         unread = undefined;
         this.push(data);

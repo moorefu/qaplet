@@ -65,6 +65,8 @@
         if (owns) {
           fired = true;
           remove(self, event, listener, slot);
+          // removeListener can synchronously cancel the pending operation.
+          if (slot.settled) return;
           slot.settled = true;
         } else {
           self.removeListener(event, listener);
