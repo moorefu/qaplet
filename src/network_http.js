@@ -313,7 +313,6 @@
 
   // Remove just the transport handlers HTTP owns. A removeListener hook
   // may throw after retirement. Still retire the remaining registrations.
-  const removeListener = EventEmitter.prototype.removeListener, apply = Reflect.apply;
   function retireAll(items, release) {
     let failed = false, first;
     for (const item of items) {
@@ -323,7 +322,19 @@
     if (failed) throw first;
   }
   function detach(socket, handlers) {
-    retireAll(handlers, ([event, fn]) => apply(removeListener, socket, [event, fn]));
+    retireAll(handlers, ([event, fn]) => removeOwned(socket, event, fn));
+  }
+  function attach(socket, handlers, owns) {
+    for (const [event, fn] of handlers) {
+      socket.on(event, fn);
+      // newListener runs before publication. Upgrade, cancellation or a
+      // pool sweep may already have retired the rest of this registration.
+      if (!owns()) {
+        removeOwned(socket, event, fn);
+        return false;
+      }
+    }
+    return true;
   }
 
   // Let TLS send close_notify, but don't wait indefinitely for peer EOF.
@@ -335,7 +346,7 @@
       fallback = timer(destroy, 1000);
       renewIdle.onRetire(socket, () => {
         clearTimer(fallback);
-        apply(removeListener, socket, ['error', destroy]);
+        removeOwned(socket, 'error', destroy);
       });
       socket.on('error', destroy);
       socket.end();
@@ -360,7 +371,7 @@
       this.#limit = keepAlive ? limit(maxFreeSockets, 8, 'idle sockets') : 0;
     }
     #take(key) {
-      const entry = this.#idle.find(item => item.key === key && !item.socket.destroyed);
+      const entry = this.#idle.find(item => item.ready && item.key === key && !item.socket.destroyed);
       if (!entry) return;
       try { entry.detach(); }
       catch (err) { entry.socket.destroy(); throw err; }
@@ -387,16 +398,11 @@
       try {
         untrack = renewIdle.onRetire(socket, release);
         lease = timer(retire, 1000);
-        for (const [event, fn] of handlers) {
-          socket.on(event, fn);
-          // A newListener hook can retire the lease before on() publishes
-          // this handler. Undo that last registration and never pool it.
-          if (!untrack) {
-            apply(removeListener, socket, [event, fn]);
-            return;
-          }
-        }
-        this.#idle.push({key, socket, detach: release});
+        // destroy() must see pending leases, but checkout must not use them.
+        const entry = {key, socket, detach: release, ready: false};
+        this.#idle.push(entry);
+        if (!attach(socket, handlers, () => untrack)) return;
+        entry.ready = true;
         socket.resume();
       } catch {
         try { release(); } finally { socket.destroy(); }
@@ -520,17 +526,23 @@
       if (this.#pool && secure && typeof ca !== 'string') throw new TypeError('Agent requires PEM string');
       this.#key = this.#pool && JSON.stringify([secure, host, port, config.servername, config.ca, config.timeout]);
       const idle = this.#pool && checkout(this.#pool, this.#key);
+      // Pool cleanup emits removeListener before the socket is ours.
+      if (this.#stopped) return idle?.destroy();
       this.reusedSocket = !!idle;
+      const socket = this.#socket = idle || (secure ? tls : net).connect(config);
+      const connected = secure ? 'secureConnect' : 'connect';
       const ready = () => {
+        if (this.#stopped || this._ready) return;
         this._ready = true;
+        if (!idle) {
+          handlers.shift();
+          try { removeOwned(socket, connected, ready); }
+          catch (error) { this._fail(error); return; }
+        }
         this._flush();
       };
-      const socket = this.#socket = idle || (secure ? tls : net).connect(config, ready);
-      this.#handlers = idle ? [] : [[secure ? 'secureConnect' : 'connect', ready]];
-      const listen = (ev, fn) => {
-        this.#handlers.push([ev, fn]);
-        socket.on(ev, fn);
-      };
+      const handlers = this.#handlers = idle ? [] : [[connected, ready]];
+      const listen = (event, fn) => handlers.push([event, fn]);
       // Register cleanup before the first public listener can hit quota.
       // Keep drains and late errors until retirement or explicit handoff.
       this.#untrack = renewIdle.onRetire(socket, () => this.#detach());
@@ -561,6 +573,7 @@
         this._eof = true;
         try { this._reader.end(); } catch (e) { this._fail(e); }
       });
+      if (!attach(socket, handlers, () => !this.#stopped && handlers === this.#handlers)) return;
       this.emit('socket', socket);
       if (idle) ready();
     }
@@ -1043,7 +1056,7 @@
       }
     });
     connections.add(retire);
-    for (const [event, fn] of handlers) socket.on(event, fn);
+    attach(socket, handlers, () => connections.has(retire));
   }
   http.ServerResponse = ServerResponse;
   http.createServer = listener => {
