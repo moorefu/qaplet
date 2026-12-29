@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 import http from 'node:http';
+import EventEmitter from 'node:events';
+import process from 'node:process';
 import net from 'node:net';
 import {Buffer} from 'node:buffer';
 function check(ok, reason) { if (!ok) throw new Error(reason); }
@@ -314,4 +316,92 @@ async function closedSockets() {
   }
 }
 await closedSockets();
+
+// The close snapshot must reach the application even if a teardown hook
+// throws. An idle pool must still retire the other entries and report the error.
+async function throwingRemoval(pooled) {
+  const marker = Error('removeListener');
+  const sockets = [], closed = [];
+  const agent = pooled ? new http.Agent({keepAlive:true}) : undefined;
+  const local = http.createServer((req, res) => res.end('ok'));
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  let armed = !pooled, hits = 0, reported, deadline;
+  const failure = new Promise(resolve => reported = resolve);
+  function save(socket) {
+    sockets.push(socket);
+    closed.push(new Promise(resolve => socket.on('close', resolve)));
+    socket.on('removeListener', name => {
+      if (armed && name === 'data') { hits++; throw marker; }
+    });
+  }
+  function send() {
+    return new Promise((resolve, reject) => {
+      const request = http.get('http://127.0.0.1:' + local.address().port, {agent}, response => {
+        response.on('data', () => {});
+        response.on('end', resolve);
+      });
+      request.on('socket', save);
+      request.on('error', reject);
+    });
+  }
+  if (!pooled) process.on('unhandledRejection', reported);
+  try {
+    await Promise.all(pooled ? [send(), send()] : [send()]);
+    if (pooled) {
+      armed = true;
+      try { agent.destroy(); } catch (err) { reported(err); }
+    }
+    const timeout = new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(Error('teardown lost close or hook exception')), 3000);
+    });
+    const [reason] = await Promise.race([Promise.all([failure, ...closed]), timeout]);
+    check(reason === marker && hits === sockets.length && hits === (pooled ? 2 : 1), 'hook exception');
+    for (const socket of sockets) {
+      check(socket.destroyed && socket.eventNames().length === 2 &&
+            socket.listenerCount('close') === 1 && socket.listenerCount('removeListener') === 1,
+            'internal listener survived teardown exception');
+    }
+  } finally {
+    armed = false;
+    clearTimeout(deadline);
+    if (!pooled) process.off('unhandledRejection', reported);
+    for (const socket of sockets) socket.destroy();
+    await new Promise(resolve => local.close(resolve));
+  }
+}
+await throwingRemoval(false);
+await throwingRemoval(true);
+
+// Leave room for only the connect callback. The next registration must
+// fail without retaining the pending callback on a reachable closed socket.
+async function failedAdmission() {
+  const held = [];
+  const noop = () => {};
+  const request = http.request('http://127.0.0.1:1/');
+  const failed = new Promise(resolve => request.on('error', resolve));
+  request.end();
+  try {
+    for (let i = 0; i < 17; ++i) {
+      const emitter = new EventEmitter();
+      emitter.setMaxListeners(0);
+      held.push(emitter);
+      try {
+        for (let j = 0; j < 256; ++j) emitter.on('event', noop);
+      } catch (err) {
+        if (err.code !== 'ERR_QAPLET_LIMIT') throw err;
+        break;
+      }
+    }
+    held[0].off('event', noop);
+    check((await failed).code === 'ERR_QAPLET_LIMIT', 'listener admission');
+    await Promise.resolve();
+    check(request.socket?.destroyed && !request.socket.eventNames().length, 'retained connect callback');
+  } finally {
+    for (const emitter of held) emitter.removeAllListeners();
+    request.destroy();
+  }
+}
+await failedAdmission();
+
+
 console.log('loopback server, chunked echo, keep-alive, event stream and close passed');

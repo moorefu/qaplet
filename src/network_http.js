@@ -314,13 +314,16 @@
   // Remove just the transport handlers HTTP owns. A removeListener hook
   // may throw after retirement. Still retire the remaining registrations.
   const removeListener = EventEmitter.prototype.removeListener, apply = Reflect.apply;
-  function detach(socket, handlers) {
+  function retireAll(items, release) {
     let failed = false, first;
-    for (const [event, fn] of handlers) {
-      try { apply(removeListener, socket, [event, fn]); }
+    for (const item of items) {
+      try { release(item); }
       catch (err) { if (!failed) { failed = true; first = err; } }
     }
     if (failed) throw first;
+  }
+  function detach(socket, handlers) {
+    retireAll(handlers, ([event, fn]) => apply(removeListener, socket, [event, fn]));
   }
 
   // Let TLS send close_notify, but don't wait indefinitely for peer EOF.
@@ -330,11 +333,11 @@
     const destroy = () => socket.destroy();
     try {
       fallback = timer(destroy, 1000);
-      socket.once('close', () => {
+      renewIdle.onRetire(socket, () => {
         clearTimer(fallback);
         apply(removeListener, socket, ['error', destroy]);
       });
-      socket.once('error', destroy);
+      socket.on('error', destroy);
       socket.end();
       socket.resume();
     } catch {
@@ -359,7 +362,8 @@
     #take(key) {
       const entry = this.#idle.find(item => item.key === key && !item.socket.destroyed);
       if (!entry) return;
-      entry.detach();
+      try { entry.detach(); }
+      catch (err) { entry.socket.destroy(); throw err; }
       try {
         if (renewIdle(entry.socket)) return entry.socket;
       } catch { /* Retire an unusable lease and let connect establish a fresh one. */ }
@@ -367,38 +371,40 @@
     }
     #release(key, socket) {
       if (socket.destroyed || this.#idle.length >= this.#limit) return endSocket(socket);
-      const evict = () => { detach(); socket.destroy(); };
-      const retire = () => { detach(); endSocket(socket); };
-      const events = ['close', 'data', 'error'];
-      let lease;
-      const detach = () => {
+      const evict = () => socket.destroy();
+      const retire = () => { try { release(); } finally { endSocket(socket); } };
+      const handlers = [['end', retire], ['data', evict], ['error', evict]];
+      let lease, untrack;
+      const release = () => {
+        if (!untrack) return;
+        untrack();
+        untrack = undefined;
         if (lease != null) clearTimer(lease);
         const index = this.#idle.findIndex(item => item.socket === socket);
         if (index !== -1) this.#idle.splice(index, 1);
-        socket.off('end', retire);
-        for (const event of events) socket.off(event, evict);
+        detach(socket, handlers);
       };
       try {
+        untrack = renewIdle.onRetire(socket, release);
         lease = timer(retire, 1000);
-        this.#idle.push({key, socket, detach});
-        socket.on('end', retire);
-        for (const event of events) socket.on(event, evict);
+        for (const [event, fn] of handlers) socket.on(event, fn);
+        this.#idle.push({key, socket, detach: release});
         socket.resume();
       } catch {
-        try { detach(); } finally { socket.destroy(); }
+        try { release(); } finally { socket.destroy(); }
       }
     }
     destroy() {
-      for (const item of this.#idle.slice()) {
-        item.detach();
-        item.socket.destroy();
-      }
+      retireAll(this.#idle.splice(0), item => {
+        try { item.detach(); } finally { item.socket.destroy(); }
+      });
     }
   }
 
   class ClientRequest extends EventEmitter {
     #pool;
     #handlers;
+    #untrack;
     #key;
     #socket;
     #stopped = false;
@@ -517,12 +523,11 @@
         this.#handlers.push([ev, fn]);
         socket.on(ev, fn);
       };
-      // Until transport close, pending drains and late errors still belong
-      // to this request. Pool and upgrade handoffs detach earlier.
+      // Register cleanup before the first public listener can hit quota.
+      // Keep drains and late errors until retirement or explicit handoff.
+      this.#untrack = renewIdle.onRetire(socket, () => this.#detach());
       listen('close', () => {
-        try {
-          if (!this.destroyed) this._fail(failure('Premature socket close', 'ECONNRESET'));
-        } finally { this.#detach(); }
+        if (!this.destroyed) this._fail(failure('Premature socket close', 'ECONNRESET'));
       });
       listen('error', e => this._fail(e));
       listen('timeout', () => this._fail(failure('HTTP timeout', 'ETIMEDOUT')));
@@ -665,6 +670,8 @@
       this.#unlisten = undefined;
     }
     #detach() {
+      this.#untrack?.();
+      this.#untrack = undefined;
       const handlers = this.#handlers;
       this.#handlers = undefined;
       if (handlers) detach(this.#socket, handlers);
@@ -933,13 +940,6 @@
     }
   }
 
-  // The net server still tracks upgraded peers until transport close. Drop
-  // its reference to the HTTP lifecycle as soon as the peer changes owners.
-  function trackRetirement(socket, callback) {
-    renewIdle.onRetire(socket, () => callback?.());
-    return () => { callback = undefined; };
-  }
-
   function serve(server, socket, connections) {
     let current, idle = true, requests = 0;
     const retire = () => {
@@ -1014,7 +1014,7 @@
       current.response.close = true;
     }
     const handlers = [['data', onData], ['drain', onDrain], ['error', onError], ['end', onEnd]];
-    const untrack = trackRetirement(socket, () => {
+    const untrack = renewIdle.onRetire(socket, () => {
       connections.delete(retire);
       current.destroyed = true;
       const message = current.closed ? null : current.message;
