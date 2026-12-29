@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-(function(net, tls, Buffer, URL, EventEmitter, compression, renewIdle) {
+(function(net, tls, Buffer, URL, EventEmitter, compression, renewIdle, removeOwned) {
   'use strict';
 
   const {observeAbort, snapshotCA} = renewIdle;

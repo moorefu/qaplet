@@ -122,18 +122,20 @@
     return true;
   };
   EventEmitter.prototype.addListener = EventEmitter.prototype.on;
-  EventEmitter.prototype.removeListener = function(event, listener) {
+  // Public removal recognizes once wrappers. An owner must retire its exact
+  // callback without inspecting .listener on unrelated application functions.
+  function remove(self, event, listener, exact) {
     invalidListener(listener);
-    const pair = state(this), holder = pair[0], data = pair[1];
+    const pair = state(self), holder = pair[0], data = pair[1];
     event = key(event);
     const listeners = data.events[event];
-    if (!listeners) return this;
+    if (!listeners) return self;
     for (let i = listeners.length - 1; i >= 0; --i) {
-      if (listeners[i] === listener || listeners[i].listener === listener) {
+      if (listeners[i] === listener || (!exact && listeners[i].listener === listener)) {
         const removed = listeners[i];
         // Node unwraps its singleton representation, but array removal reports
         // the requested callback (which may be the actual once wrapper).
-        const notification = listeners.length === 1 ? removed.listener || removed : listener;
+        const notification = !exact && listeners.length === 1 ? removed.listener || removed : listener;
         // Keep the final record in the detached array: remove-all may still be
         // traversing it while a notification removes this last registration.
         if (listeners.length === 1) delete data.events[event];
@@ -142,11 +144,14 @@
           if (listeners.length === 1) delete listeners.warned;
         }
         retire(holder);
-        if (data.events.removeListener) this.emit('removeListener', event, notification);
+        if (data.events.removeListener) self.emit('removeListener', event, notification);
         break;
       }
     }
-    return this;
+    return self;
+  }
+  EventEmitter.prototype.removeListener = function(event, listener) {
+    return remove(this, event, listener, false);
   };
   EventEmitter.prototype.off = EventEmitter.prototype.removeListener;
   EventEmitter.prototype.removeAllListeners = function(event) {
@@ -192,7 +197,10 @@
     return typeof listener === 'function' ? apply(filter,listeners,[value => value === listener || value.listener === listener]).length : listeners.length;
   };
   EventEmitter.prototype.eventNames = function() { return ownKeys(state(this)[1].events); };
-  return {EventEmitter, listenerAdmission(self, prepare) {
+  function removeOwned(self, event, listener) {
+    return remove(self, event, listener, true);
+  }
+  return {EventEmitter, removeOwned, listenerAdmission(self, prepare) {
     state(self)[1].listenerAdmission = prepare;
   }};
 })
