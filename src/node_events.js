@@ -65,6 +65,7 @@
         if (owns) {
           fired = true;
           remove(self, event, listener, slot);
+          slot.delivered = true;
         } else {
           self.removeListener(event, listener);
           fired = true;
@@ -77,7 +78,7 @@
     // newListener may have transferred the transport to another owner.
     // A retired subscriber must neither reserve quota nor publish a callback.
     if (owns && !owns()) return false;
-    slot = owns ? {callback:listener, original} : listener;
+    slot = owns ? {callback:listener, original, delivered:false} : listener;
     reserve(holder);
     let rollback;
     try {

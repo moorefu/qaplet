@@ -617,17 +617,34 @@
           this._needDrain = false;
           this.emit('drain');
         }
-        this._finish();
-      } catch (e) { this._fail(e); }
+      } catch (e) { this._fail(e); return; }
+      this._finish();
     }
     _finish() {
       // A synchronous drain during newListener must wait for publication.
       if (this.#finishRegistration && !this.#finishRegistration.slot) return;
       if (!this.writableEnded || this.writableFinished || this._writeError ||
           this._queue.length || this._pending.size || this._blocked) return;
+      const entry = this.#finishRegistration;
+      if (entry?.responseReady) {
+        try { this._checkDeadline(); }
+        catch (err) { this._fail(err); return; }
+      }
       this.writableFinished = true;
       this.#finishRegistration = undefined;
-      this.emit('finish');
+      try { this.emit('finish'); }
+      catch (err) {
+        // An earlier observer can interrupt dispatch before our once slot.
+        try { if (entry) this.#rejectFinish(entry, err); }
+        finally { this._fail(err); }
+        return;
+      }
+      // The last write receipt can itself run before the native drain.
+      // Only finish, after both barriers, can release a deferred response.
+      if (entry?.responseReady && !this.#stopped) {
+        try { this.#deliverResponse(); }
+        catch (err) { this._fail(err); }
+      }
     }
     _send(data, last, callback) {
       if (this.destroyed || this.writableEnded) throw failure('Request closed', 'ERR_STREAM_WRITE_AFTER_END');
@@ -661,9 +678,8 @@
       // Commit the end before newListener can reenter end(), write() or
       // destroy(). Keep the callback and its registration in one record.
       this.writableEnded = last;
-      let entry;
       if (last && callback) {
-        entry = this.#finishRegistration = {callback, slot:undefined, responseReady:false};
+        const entry = this.#finishRegistration = {callback, slot:undefined, responseReady:false};
         try {
           entry.slot = ownedListeners.add(this, 'finish', callback,
             () => !this.#stopped && this.#finishRegistration === entry, true);
@@ -675,7 +691,6 @@
         if (this.#stopped) return false;
       } else if (callback) tail.callback = callback;
       this._flush();
-      if (entry?.responseReady) this.#complete();
       if (this._blocked || this._queued >= 65536 || this._queue.length >= 2048) this._needDrain = true;
       return !this._needDrain;
     }
@@ -698,11 +713,15 @@
       this._queue.forEach(reject);
       this._queue.length = 0;
       if (this.#finishRegistration && !this.writableFinished) {
-        const {callback, slot} = this.#finishRegistration;
+        const entry = this.#finishRegistration;
         this.#finishRegistration = undefined;
-        try { removeOwned(this, 'finish', slot); }
-        finally { defer(() => callback(error)); }
+        this.#rejectFinish(entry, error);
       }
+    }
+    #rejectFinish({callback, slot}, error) {
+      if (slot?.delivered) return;
+      try { removeOwned(this, 'finish', slot); }
+      finally { defer(() => { if (!slot?.delivered) callback(error); }); }
     }
     #retire() {
       this.#stopped = true;
@@ -769,6 +788,9 @@
         return;
       }
       this._checkDeadline();
+      this.#deliverResponse();
+    }
+    #deliverResponse() {
       this.res.complete = true;
       this.#stop(true);
       this.res.emit('end');
