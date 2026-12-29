@@ -89,6 +89,7 @@ def _darwin_probe(source, target, raw, inputs, files, execution, startup):
             or not host["kernel"] or host["page_size"] <= 0 or host["cpu"] != arch
             or host["execution_mode"] != "native"
             or host["translation"]["sysctl.proc_translated"]["stdout"].strip() == "1"
+            or (arch != "aarch64" and host["translation"]["hw.optional.arm64"]["stdout"].strip() == "1")
             or (loader["os"], loader["arch"]) != (system, arch)
             or (startup and loader["sha256_after"] != loader["sha256"])
             or (startup and arch == "aarch64" and loader["signature_verification"]["exit_code"] != 0)):
@@ -97,7 +98,8 @@ def _darwin_probe(source, target, raw, inputs, files, execution, startup):
 
     interval(raw)
     producer = "core/build-info.json" if startup else "io/build-info.json"
-    if (raw["schema_version"] != 1 or raw["status"] != "pass" or raw["controlled_probe"] is not False
+    if (type(raw["schema_version"]) is not int or raw["schema_version"] != 1
+            or raw["status"] != "pass" or raw["controlled_probe"] is not False
             or not same(raw["producer_report"], files[producer])
             or inputs[producer] != raw["producer_report"]["sha256"]):
         raise ValueError("Darwin producer binding differs")
@@ -106,14 +108,19 @@ def _darwin_probe(source, target, raw, inputs, files, execution, startup):
         prefix.append(["/usr/bin/codesign", "--verify", "--strict", loader["path"]])
     if [cmd["argv"] for cmd in raw["commands"][:len(prefix)]] != prefix:
         raise ValueError("Darwin host probes differ")
-    for cmd in raw["commands"][:len(prefix)]:
-        expected = loader["signature_verification"] if "--verify" in cmd["argv"] else host["translation"][cmd["argv"][-1]]
-        if cmd["timed_out"] or cmd["exit_code"] != expected["exit_code"]:
-            raise ValueError("Darwin host result differs")
     root = execution / ("startup" if startup else "io") / "evidence"
     logs = root / raw["report_id"]
     if logs.resolve().parent != root.resolve():
         raise ValueError("Unexpected native report path")
+    for cmd in raw["commands"][:len(prefix)]:
+        signature = "--verify" in cmd["argv"]
+        key = "loader-signature" if signature else cmd["argv"][-1]
+        expected = loader["signature_verification"] if signature else host["translation"][key]
+        if (cmd["timed_out"] is not False or type(cmd["exit_code"]) is not int
+                or cmd["exit_code"] != expected["exit_code"]
+                or any((logs / f"{key}.{stream}.log").read_bytes().decode() != expected[stream]
+                       for stream in ("stdout", "stderr"))):
+            raise ValueError("Darwin host result differs")
     if startup:
         _darwin_startup(raw, files, logs)
     else:

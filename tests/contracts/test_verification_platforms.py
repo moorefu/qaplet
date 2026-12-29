@@ -164,6 +164,20 @@ class PlatformContracts(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Darwin probe origin"):
                     _darwin_probe(src, "darwin-arm64", changed, inputs, {}, ROOT, startup)
 
+    def test_supplement_rejects_non_native_darwin_observations(self):
+        from verification_evidence import _darwin_probe
+
+        src = dict(run_id="1", attempt="1", commit="b" * 40)
+        host = dict(os="Darwin", execution_arch="x86_64", cpu="x86_64", page_size=4096,
+                    execution_mode="native", kernel="k", translation={"sysctl.proc_translated": {"stdout": "0"},
+                                                                     "hw.optional.arm64": {"stdout": "1"}})
+        raw = dict(host=host, report_kind="native-io", loader=dict(arch="x86_64", os="Darwin", sha256="l"),
+                   ci=dict(run_id="1", run_attempt="1", commit=src["commit"], runner_os="macOS", runner_arch="X64"),
+                   loader_manifest=dict(sha256="m"))
+        inputs = {"loaders/ape-x86_64.macho": "l", "loaders/helpers.json": "m"}
+        with self.assertRaisesRegex(ValueError, "Darwin probe origin"):
+            _darwin_probe(src, "darwin-x64", raw, inputs, {}, ROOT, False)
+
     def test_dispatch_choices_and_readback_are_wired(self):
         wf = json.loads((ROOT / ".github/workflows/ci.yml").read_bytes())
         choices = wf["on"]["workflow_dispatch"]["inputs"]["platform_scope"]
