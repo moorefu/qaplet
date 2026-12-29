@@ -111,7 +111,7 @@ def main():
     base = [*prefix, tool, "run", "--compat=node"]
     print(json.dumps({"platform": sys.platform, "tool_sha256": hashlib.sha256(tool.read_bytes()).hexdigest()}))
     launcher = [*prefix, options.app.resolve(strict=True)] if options.app else [*base, EXAMPLE / "main.mjs", "--"]
-    cases = ["grace-prototype", "grace-force", "grace-late",
+    cases = ["live-finish", "live-cancel", "grace-prototype", "grace-force", "grace-late",
              "quota", "quota-first", "quota-late", "stderr", "cleanup", "cleanup-blocked", "cleanup-runtime",
              "serial", "ordinary", "apply", "grace", "cancel", "timeout", "root-exit", "runtime",
              "flood", "stalled", "sink-failure", "pip"]
@@ -122,7 +122,19 @@ def main():
         with tempfile.TemporaryDirectory(prefix="qaplet task ") as temp:
             work = Path(temp).resolve()
             start = time.monotonic()
-            if action == "stderr":
+            if action in ("live-finish", "live-cancel"):
+                mode = action.split("-")[1]
+                completed = run([*base, EXAMPLE / "live.mjs", "--", mode])
+                lines = [json.loads(line) for line in completed.stdout.splitlines()]
+                result = lines.pop()
+                streams = {"stdout": "", "stderr": ""}
+                for line in lines:
+                    streams[line["stream"]] += line["text"]
+                check(streams == {"stdout": "progress 1/2 ✓\nprogress 2/2 ✓\n", "stderr": "note 📝\n"},
+                      f"Incorrect UTF-8 progress: {streams!r}")
+                check(result["reason"] == ("aborted" if mode == "cancel" else "exit")
+                      and result["forced"] == (mode == "cancel"), "Unexpected worker result")
+            elif action == "stderr":
                 for suffix in (b"\n", b"\r\n", b""):
                     completed = run([*launcher, "3000", "100", sys.executable, "-I", "-c",
                                      f"import sys;sys.stderr.buffer.write(b'progress'+{suffix!r})"])

@@ -43,6 +43,30 @@ The summary includes the termination reason, native signal number, forced
 termination request and stream byte counts. A successful graceful stop may
 return code 0 even though the request was cancelled.
 
+## Live log and cancellation demo
+
+The self-contained demo needs a Qaplet CLI with process group support.
+It runs the same module as a worker, sends UTF-8 progress and diagnostics
+in separate writes, and keeps an independent streaming decoder per pipe.
+Each output event is printed as one JSON line. On Linux it invokes Bash
+with the APE path as a script argument. It passes no shell command string.
+
+~~~sh
+bash ./qaplet.com run --compat=node examples/controlled-process/live.mjs -- finish
+bash ./qaplet.com run --compat=node examples/controlled-process/live.mjs -- cancel
+~~~
+
+On Windows use the same arguments after .\qaplet.com in PowerShell.
+The finish run reports exit. The cancel run uses AbortController after
+the final progress message, requests immediate group termination and
+reports aborted. Both return zero after checking output and cleanup.
+The worker uses a fallback timeout to bound the demonstration.
+
+Package a directory containing only live.mjs and task.mjs with
+qaplet pack demo --entry live.mjs -o live.qjb, then compile it with
+qaplet compile live.qjb -o live.com. Pass finish or cancel directly
+to the standalone app.
+
 ## Reuse from JavaScript
 
 ```js
