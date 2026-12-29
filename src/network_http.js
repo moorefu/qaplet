@@ -323,7 +323,7 @@
     if (failed) throw first;
   }
   function detach(socket, handlers) {
-    retireAll(handlers, ([event, fn]) => removeOwned(socket, event, fn));
+    retireAll(handlers, ([event, slot]) => removeOwned(socket, event, slot));
   }
   function attach(socket, handlers, owns) {
     // A hook can subscribe the same function while registration is pending.
@@ -332,7 +332,9 @@
     handlers.length = 0;
     for (const pair of pending) {
       const [event, fn] = pair;
-      if (!ownedListeners.add(socket, event, fn, owns)) return false;
+      const slot = ownedListeners.add(socket, event, fn, owns);
+      if (!slot) return false;
+      pair[1] = slot;
       handlers.push(pair);
       renewIdle.attached(socket, event);
       if (!owns()) return false;
@@ -343,15 +345,16 @@
   // Let TLS send close_notify, but don't wait indefinitely for peer EOF.
   function endSocket(socket) {
     if (socket.destroyed) return;
-    let fallback;
+    let fallback, errorSlot;
     const destroy = () => socket.destroy();
     try {
       fallback = timer(destroy, 1000);
       renewIdle.onRetire(socket, () => {
         clearTimer(fallback);
-        removeOwned(socket, 'error', destroy);
+        removeOwned(socket, 'error', errorSlot);
       });
-      socket.on('error', destroy);
+      errorSlot = ownedListeners.add(socket, 'error', destroy, () => !socket.destroyed);
+      if (!errorSlot) return;
       socket.end();
       socket.resume();
     } catch {
@@ -421,6 +424,7 @@
   class ClientRequest extends EventEmitter {
     #pool;
     #handlers;
+    #finishSlot;
     #untrack;
     #key;
     #socket;
@@ -538,8 +542,8 @@
         if (this.#stopped || this._ready) return;
         this._ready = true;
         if (!idle) {
-          handlers.shift();
-          try { removeOwned(socket, connected, ready); }
+          const [, slot] = handlers.shift();
+          try { removeOwned(socket, connected, slot); }
           catch (error) { this._fail(error); return; }
         }
         this._flush();
@@ -620,6 +624,7 @@
       if (!this.writableEnded || this.writableFinished || this._writeError ||
           this._queue.length || this._pending.size || this._blocked) return;
       this.writableFinished = true;
+      this.#finishSlot = this._endCallback = undefined;
       this.emit('finish');
     }
     _send(data, last, callback) {
@@ -651,7 +656,10 @@
       const tail = this._queue[this._queue.length - 1];
       if (last) {
         this._endCallback = callback;
-        if (callback) this.once('finish', callback);
+        if (callback) {
+          this.#finishSlot = ownedListeners.add(this, 'finish', callback, () => !this.#stopped, true);
+          if (this.#stopped) return false;
+        }
       } else if (callback) tail.callback = callback;
       // A later end() may add no bytes to a fixed-length request.
       if (tail && (last || n === this._length)) tail.final = true;
@@ -680,8 +688,9 @@
       this._queue.length = 0;
       const callback = this._endCallback;
       if (callback && !this.writableFinished) {
-        this._endCallback = undefined;
-        try { this.off('finish', callback); }
+        const slot = this.#finishSlot;
+        this.#finishSlot = this._endCallback = undefined;
+        try { removeOwned(this, 'finish', slot); }
         finally { defer(() => callback(error)); }
       }
     }

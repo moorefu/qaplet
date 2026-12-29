@@ -500,7 +500,7 @@ async function retainedUpgrade(mode) {
 async function cancelWithThrowingFinishHook() {
   const local = http.createServer((req, res) => res.end());
   await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
-  let held, ended = 0, closed = 0;
+  let held, ended = 0, closed = 0, calls = 0;
   const marker = new Error('finish removal');
   try {
     await new Promise((resolve, reject) => {
@@ -513,13 +513,61 @@ async function cancelWithThrowingFinishHook() {
         catch (err) { if (err !== marker) reject(err); }
         resolve();
       });
-      req.end(err => { if (err) ++ended; });
+      req.end(err => { ++calls; if (err) ++ended; });
     });
-    check(held?.destroyed && ended === 1 && closed === 1, 'Incomplete request cancellation');
+    check(held?.destroyed && ended === 1 && calls === 1 && closed === 1, 'Incomplete request cancellation');
   } finally {
     held?.destroy();
     await new Promise(resolve => local.close(resolve));
   }
+}
+
+// Re-registering an observed function creates a new application-owned slot.
+async function registeredAgain(replace) {
+  const local = http.createServer();
+  let held, drain;
+  const marker = () => {};
+  local.prependListener('connection', socket => {
+    held = socket;
+    socket.on('newListener', function inject(name) {
+      if (name !== 'error') return;
+      socket.off('newListener', inject);
+      [drain] = socket.rawListeners('drain');
+      if (replace) socket.off('drain', drain);
+      socket.on('drain', marker);
+      socket.on('drain', drain);
+      socket.emit('data', Buffer.from('GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\n'));
+    });
+  });
+  const done = new Promise(resolve => local.on('upgrade', resolve));
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  const client = net.connect({host:'127.0.0.1', port:local.address().port, timeout:3000});
+  try {
+    await done;
+    const left = held.rawListeners('drain');
+    check(left.length === 2 && left[0] === marker && left[1] === drain,
+          'HTTP removed or reordered the application subscription');
+  } finally {
+    held?.destroy();
+    client.destroy();
+    await new Promise(resolve => local.close(resolve));
+  }
+}
+
+async function retainedFinish(mode) {
+  const req = http.request('http://127.0.0.1:1/');
+  let calls = 0;
+  function callback(err) { ++calls; check(err, 'cancel did not fail the request'); }
+  req.end(callback);
+  if (mode === 'once') req.once('finish', callback);
+  else if (mode === 'copy') req.on('finish', req.rawListeners('finish')[0]);
+  else req.on('finish', Object.assign(() => {}, {listener:callback}));
+  const user = req.rawListeners('finish')[1];
+  const closed = new Promise(resolve => req.on('close', resolve));
+  req.destroy();
+  await closed;
+  const left = req.rawListeners('finish');
+  check(calls === 1 && left.length === 1 && left[0] === user, 'Removed the application finish wrapper');
 }
 
 // Cancel the next request while the idle socket is being checked out,
@@ -589,6 +637,8 @@ async function foreignListeners() {
 await upgradeDuringAttach();
 for (const mode of ['hook', 'quota', 'shared', 'end']) await retainedUpgrade(mode);
 await cancelWithThrowingFinishHook();
+for (const replace of [false, true]) await registeredAgain(replace);
+for (const mode of ['once', 'custom', 'copy']) await retainedFinish(mode);
 await cancelDuringCheckout('removeListener');
 await cancelDuringCheckout('newListener');
 await foreignListeners();
