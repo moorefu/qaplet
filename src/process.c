@@ -405,6 +405,27 @@ static bool exited_after_terminate_failure(int64_t handle,int error) {
   return error==5 /* ERROR_ACCESS_DENIED */ && wait==258 /* WAIT_TIMEOUT */ &&
          GetExitCodeProcess(handle,&code) && code!=259 /* STILL_ACTIVE */;
 }
+/* The caller holds the same mutex as waitpid. A child can join another
+ * group after exec. Keep sweeping the original PGID, never its new group,
+ * and retain responsibility for the direct child until it is reaped. */
+static int signal_posix_locked(const process_slot *s,int signal) {
+  if (!s->ready || s->status.reaped || s->identity_uncertain || s->pid<=0) return ESRCH;
+  if (!s->group) return kill(s->pid,signal) ? errno : 0;
+  /* An external wait policy may already have invalidated this ownership. */
+  siginfo_t info;
+  int observed;
+  do { observed=sys_waitid(1,s->pid,&info,WEXITED|WNOWAIT|WNOHANG,NULL); }
+  while (observed<0 && errno==EINTR);
+  if (observed<0) return errno;
+  int group_error=kill(-s->pid,signal) ? errno : 0;
+  /* Don't duplicate a cooperative signal for an ordinary group member.
+   * SIGKILL must reach the direct child even during a concurrent move. */
+  if (!group_error && signal!=SIGKILL && getpgid(s->pid)==s->pid) return 0;
+  int direct_error=kill(s->pid,signal) ? errno : 0;
+  if (group_error && group_error!=ESRCH) return group_error;
+  return !group_error && direct_error==ESRCH ? 0 : direct_error;
+}
+
 static void terminate_locked(qaplet_runtime *r,process_slot *s) {
   if (!s->ready || s->status.reaped || s->terminating || s->identity_uncertain || (s->pid<=0 && !s->handle)) return;
   s->terminating=1;
@@ -418,7 +439,10 @@ static void terminate_locked(qaplet_runtime *r,process_slot *s) {
       int native_error=GetLastError();
       if (!exited_after_terminate_failure(s->handle,native_error)) error=native_error;
     }
-  } else if (kill(s->group ? -s->pid : s->pid,SIGKILL) && errno!=ESRCH) error=errno;
+  } else {
+    error=signal_posix_locked(s,SIGKILL);
+    if (error==ESRCH) error=0;
+  }
   if (error) {
     s->status.error_domain=domain; s->status.error=error;
     cleanup_domain_locked(r,error,domain);
@@ -883,10 +907,13 @@ qaplet_code qaplet_process_signal(qaplet_runtime *r,const qaplet_process *token,
       failure->error_domain=QAPLET_ERROR_DOMAIN_WIN32;
       code=exited_after_terminate_failure(s->handle,failure->error) ? QAPLET_ALREADY_COMPLETED : QAPLET_PROCESS_ERROR;
     }
-  }else if(kill(s->group ? -s->pid : s->pid,signal)){
-    failure->error=errno;
-    failure->error_domain=QAPLET_ERROR_DOMAIN_ERRNO;
-    code=failure->error==ESRCH ? QAPLET_ALREADY_COMPLETED : QAPLET_PROCESS_ERROR;
+  }else{
+    int error=signal_posix_locked(s,signal);
+    if (error) {
+      failure->error=error;
+      failure->error_domain=QAPLET_ERROR_DOMAIN_ERRNO;
+      code=error==ESRCH ? QAPLET_ALREADY_COMPLETED : QAPLET_PROCESS_ERROR;
+    }
   }
   /* Force closes grace admission even when no deadline was armed. */
   if (!code && signal==SIGKILL && s->group) s->group_force_sent=1;

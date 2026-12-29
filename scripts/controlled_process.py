@@ -88,9 +88,9 @@ def local_wheel(work):
     return path
 
 
-def run(command, expected=0):
+def run(command, expected=0, *, session=False):
     completed = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, timeout=14, cwd=ROOT, check=False)
+                               stderr=subprocess.PIPE, timeout=14, cwd=ROOT, check=False, start_new_session=session)
     check(completed.returncode == expected,
           f"exit={completed.returncode}, stderr={completed.stderr[-800:]!r}, stdout={completed.stdout[-300:]!r}")
     return completed
@@ -113,10 +113,10 @@ def main():
     launcher = [*prefix, options.app.resolve(strict=True)] if options.app else [*base, EXAMPLE / "main.mjs", "--"]
     cases = ["live-finish", "live-cancel", "grace-prototype", "grace-force", "grace-late",
              "quota", "quota-first", "quota-late", "stderr", "cleanup", "cleanup-blocked", "cleanup-runtime",
-             "serial", "ordinary", "apply", "grace", "cancel", "timeout", "root-exit", "runtime",
+             "group-locked", "group-setters", "serial", "ordinary", "apply", "grace", "cancel", "timeout", "root-exit", "runtime",
              "flood", "stalled", "sink-failure", "pip"]
     if not WINDOWS:
-        cases.extend(["term", "detach"])
+        cases.extend(["term", "detach", "moved-kill", "moved-term-peer", "moved-kill-peer", "moved-runtime"])
     for action in options.cases or cases:
         check(action in cases, "Unknown case")
         with tempfile.TemporaryDirectory(prefix="qaplet task ") as temp:
@@ -155,14 +155,22 @@ def main():
                 result = json.loads(completed.stderr.splitlines()[-1])
                 check(result["reason"] == "exit" and result["code"] == 0, "Installer result")
             else:
-                runtime = action in ("runtime", "cleanup-runtime")
+                runtime = action in ("runtime", "cleanup-runtime", "moved-runtime")
                 completed = run([*base, FIXTURE, "--", action, sys.executable, EXAMPLE / "worker.py", work],
-                                expected=23 if runtime else 0)
+                                expected=23 if runtime else 0, session=action.startswith("moved-"))
                 result = {"runtime_exit": 23} if runtime else json.loads(completed.stdout)
                 if action.startswith("quota"):
                     check(not (work / "orphan").exists() and result["detached"] and result["destroyed"]
                           and result["killed"] and not alive(result["pid"]), f"Partial setup leaked: {result}")
-                elif action != "serial" and not action.startswith("grace-"):
+                elif action.startswith("moved-"):
+                    direct, peer = map(int, (work / "moved").read_text(encoding="ascii").split())
+                    check(direct > 1 and not alive(direct) and not (work / "late").exists(), "Moved child survived")
+                    check(bool(peer) == action.endswith("-peer"), "Missing original group fixture")
+                    if peer:
+                        pid, status = os.waitpid(peer, 0)
+                        check(pid == peer and os.WIFSIGNALED(status), "Original group member survived")
+                    result["exited_pids"] = {"direct": direct, "peer": peer or None}
+                elif action != "serial" and not action.startswith(("grace-", "group-")):
                     result["exited_pids"] = wait_for_cleanup(work, action == "detach")
                 if action.startswith("cleanup"):
                     check((work / "flushed").exists(), f"Lost descendant cleanup: {result}")

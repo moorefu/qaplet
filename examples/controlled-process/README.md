@@ -165,8 +165,11 @@ is beyond its scope.
 
 On Unix the child calls setpgid before exec. Group signals use its PGID
 only while the leader's identity is retained. The waiter requests SIGKILL
-for remaining group members before reaping the leader. Other processes
-reap their own children. An independent session or group can escape, and
+for remaining group members before reaping the leader. If the direct child
+moves to a different group, termination still targets that child and its
+original group. The Runtime never signals the new group as a whole.
+The two group result fields are read-only and available at exit. Other
+processes reap their own children. Descendants in a separate group can escape, and
 a hard crash of the Unix host cannot run Runtime cleanup. Use a finite
 timeout if an escaped writer could keep a pipe open. On group-enabled
 children `qapletSignalNumber` also records native signals outside the

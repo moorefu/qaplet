@@ -145,7 +145,72 @@ async function serial() {
   return { repeats: 20, pre, invalid, missing: missing.error.code };
 }
 
+async function groupFields() {
+  const keys = ['qapletGroupCleanup', 'qapletSignalNumber'];
+  if (action === 'group-setters') {
+    for (const key of keys) Object.defineProperty(ChildProcess.prototype, key, {
+      configurable: true, set() { throw new Error('Unexpected inherited setter: ' + key); }
+    });
+  }
+  try {
+    const child = spawn(python, ['-I', '-c', 'pass'], { qapletProcessGroup: true });
+    const events = [];
+    const closed = new Promise((resolve, reject) => {
+      child.on('error', reject);
+      child.on('exit', () => events.push('exit'));
+      child.on('close', code => { events.push('close'); resolve(code); });
+    });
+    if (action === 'group-locked') Object.preventExtensions(child);
+    const code = await closed;
+    check(code === 0 && child.stdin.destroyed && events.join(',') === 'exit,close', 'incomplete child exit');
+    check(child.qapletSignalNumber === null && child.qapletGroupCleanup ===
+      (process.platform === 'win32' ? 'job-empty' : 'unix-sweep'), 'missing group result');
+    check(!child.kill('SIGKILL'), 'signal accepted after reaping');
+    return { code, events, sweep: child.qapletGroupCleanup };
+  } finally {
+    if (action === 'group-setters') for (const key of keys) delete ChildProcess.prototype[key];
+  }
+}
+
+async function movedChild() {
+  // The test runner owns the new session. Only the direct child moves to
+  // the launcher's group. An optional peer stays in the originally owned group.
+  const child = spawn(python, ['-I', '-B', '-c', `
+import os,pathlib,sys,time
+root = pathlib.Path(sys.argv[1])
+assert os.getpgrp() == os.getpid()
+peer = 0
+if sys.argv[2].endswith('-peer'):
+    peer = os.fork()
+    if not peer:
+        time.sleep(4)
+        os._exit(73)
+os.setpgid(0, os.getpgid(os.getppid()))
+assert os.getpgrp() != os.getpid()
+(root / 'moved').write_text(f'{os.getpid()} {peer}', encoding='ascii')
+print('ready', flush=True)
+time.sleep(2)
+(root / 'late').touch()
+`, root, action], { qapletProcessGroup: true });
+  const closed = new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', resolve);
+  });
+  const signal = action === 'moved-term-peer' ? 'SIGTERM' : 'SIGKILL';
+  let delivered = false;
+  child.stdout.once('data', () => {
+    if (action === 'moved-runtime') process.exit(23);
+    delivered = child.kill(signal);
+  });
+  const code = await closed;
+  check(delivered && code === null && child.signalCode === signal, 'direct child survived original group');
+  check(child.qapletGroupCleanup === 'unix-sweep' && !child.kill('SIGKILL'), 'sweep after move');
+  return { pid: child.pid, signal };
+}
+
 async function job() {
+  if (action.startsWith('group-')) return groupFields();
+  if (action.startsWith('moved-')) return movedChild();
   if (action.startsWith('grace-')) return graceEdges();
   let task, live = false, ticks = 0, pending = 0, peak = 0;
   const counts = { stdout: 0, stderr: 0 };

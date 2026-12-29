@@ -8,7 +8,7 @@
   const toString = String;
   const {join, pop, push} = Array.prototype;
   const {slice: sliceText, toUpperCase} = String.prototype;
-  const {assign, hasOwn} = Object;
+  const {assign, defineProperties, hasOwn} = Object;
   const {min, floor} = Math;
   const isInteger = Number.isInteger;
   const {isEncoding, asBuffer, viewBytes} = buffer;
@@ -20,6 +20,17 @@
   const ErrorType = Error, Range = RangeError;
   const defaultSignal = windows ? 9 : 15;
   let connect, sendSignal, groupGrace;
+
+  // Reserve both fields before a grouped spawn. Publishing exit facts must
+  // not extend a user-held child or invoke inherited setters during cleanup.
+  function groupStatus(child) {
+    const status = { __proto__: null };
+    defineProperties(child, {
+      qapletSignalNumber: { __proto__: null, enumerable: true, get: () => status.signal },
+      qapletGroupCleanup: { __proto__: null, enumerable: true, get: () => status.cleanup }
+    });
+    return status;
+  }
 
   class ChildProcess extends EventEmitter {
     #process;
@@ -78,8 +89,8 @@
           status => defer(() => {
             child.signalCode = status.signal === 15 ? 'SIGTERM' : status.signal === 9 ? 'SIGKILL' : null;
             if (group) {
-              child.qapletSignalNumber = windows ? null : status.signal || null;
-              child.qapletGroupCleanup = status.groupCleanup;
+              group.signal = windows ? null : status.signal || null;
+              group.cleanup = status.groupCleanup;
             }
             child.exitCode = child.signalCode || (group && status.signal) ? null : status.exitCode;
             streams[0]?.destroy();
@@ -191,6 +202,7 @@
       argv[i + 1] = passed[i] = value;
     }
     const child = new ChildProcess();
+    const status = group === true ? groupStatus(child) : undefined;
     const pipes = [];
     let remaining = 1, execution;
     const closed = () => {
@@ -216,7 +228,7 @@
       for (let i = 0; i < pipes.length; ++i) pipes[i]?.[0].destroy();
       throw error;
     }
-    connect(child, native, pipes, file, passed, closed, execution, group);
+    connect(child, native, pipes, file, passed, closed, execution, status);
     execution?.activate();
     return child;
   }

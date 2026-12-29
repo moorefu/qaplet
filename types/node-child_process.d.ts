@@ -50,8 +50,8 @@ declare module "node:child_process" {
     killed: boolean;
     exitCode: number | null;
     signalCode: string | null;
-    qapletSignalNumber?: number | null;
-    qapletGroupCleanup?: "unix-sweep" | "job-empty" | "job-terminated";
+    readonly qapletSignalNumber?: number | null;
+    readonly qapletGroupCleanup?: "unix-sweep" | "job-empty" | "job-terminated";
     stdin: Writable | null;
     stdout: Readable | null;
     stderr: Readable | null;
