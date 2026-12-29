@@ -1,6 +1,6 @@
 {
   "schema": "qaplet.toolchain-lock.v3",
-  "lock_state": "selected_pending_validation",
+  "lock_state": "pinned",
   "manifests": {
     "quickjs": {
       "path": "third_party/quickjs/source.lock.json",
@@ -283,7 +283,13 @@
         "signing": "Zig Mach-O linker emits an ad-hoc signature on the separate helper; never sign or assimilate product APEs"
       }
     },
-    "native_toolchain_recipe": "official-assimilate-linux-x86_64-v1"
+    "native_toolchain_recipe": "official-assimilate-linux-x86_64-v1",
+    "promotion": {
+      "product_source": "34fcf1b6a589eb9184456ae5edd8fc9d1dfe8ab0",
+      "candidate_lock_sha256": "00e8db8120a9a81f303a2a138d04e25b006d0d1edf61404e5d725ff661eef936",
+      "previous_lock_sha256": "74217a958f7b7129f0d505eb0fa9e2478c5d226b6535ff49da3ef345e3d10c6c",
+      "local_validation_sha256": "34cb766712ff5d449ef2fbb80d5bc48be0596ed2516601cf8807dfcb71eea6c9"
+    }
   },
   "policy": {
     "network_during_build": false,
