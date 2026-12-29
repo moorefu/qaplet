@@ -661,11 +661,12 @@
       // Commit the end before newListener can reenter end(), write() or
       // destroy(). Keep the callback and its registration in one record.
       this.writableEnded = last;
+      let entry;
       if (last && callback) {
-        const entry = this.#finishRegistration = {callback, slot:undefined};
+        entry = this.#finishRegistration = {callback, slot:undefined, responseReady:false};
         try {
           entry.slot = ownedListeners.add(this, 'finish', callback,
-            () => this.#finishRegistration === entry, true);
+            () => !this.#stopped && this.#finishRegistration === entry, true);
         } catch (err) {
           this.#finishRegistration = undefined;
           this.destroy();
@@ -674,6 +675,7 @@
         if (this.#stopped) return false;
       } else if (callback) tail.callback = callback;
       this._flush();
+      if (entry?.responseReady) this.#complete();
       if (this._blocked || this._queued >= 65536 || this._queue.length >= 2048) this._needDrain = true;
       return !this._needDrain;
     }
@@ -759,6 +761,13 @@
     }
     #complete() {
       if (this.#stopped) return;
+      // A newListener hook can synchronously resume a paused response.
+      // Finish admitting the terminal write before handing the socket back.
+      const entry = this.#finishRegistration;
+      if (entry && !entry.slot && !this._queue.length) {
+        entry.responseReady = true;
+        return;
+      }
       this._checkDeadline();
       this.res.complete = true;
       this.#stop(true);

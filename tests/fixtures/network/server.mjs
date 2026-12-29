@@ -591,6 +591,53 @@ async function finishNotification(multiple) {
   }
 }
 
+// A fixed-length request can be acknowledged before end(cb). Resuming the
+// last paused response bytes from newListener must not strand that callback.
+async function resumeDuringEnd(status, action) {
+  const local = http.createServer((req, res) => {
+    req.on('data', () => {});
+    req.on('end', () => { res.writeHead(status, status === 204 ? {} : {'Content-Length':'0'}); res.end(); });
+  });
+  await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+  let req;
+  try {
+    const events = [];
+    let calls = 0, result, slotsAtClose;
+    const received = new Promise((resolve, reject) => {
+      req = http.request('http://127.0.0.1:' + local.address().port, {
+        method:'POST', headers:{'Content-Length':'1'}
+      }, res => resolve(res.pause()));
+      req.on('error', reject);
+    });
+    const ack = new Promise((resolve, reject) => {
+      req.write('a', err => err ? reject(err) : resolve());
+    });
+    const closed = new Promise(resolve => req.on('close', () => {
+      slotsAtClose = req.listenerCount('finish');
+      events.push('close');
+      resolve();
+    }));
+    const [response] = await Promise.all([received, ack]);
+    req.once('finish', () => events.push('finish'));
+    req.on('newListener', name => {
+      if (name !== 'finish') return;
+      response.resume();
+      if (action === 'cancel') req.destroy();
+    });
+    req.end(err => { ++calls; result = err; });
+    await closed;
+    await Promise.resolve();
+    const cancelled = action === 'cancel';
+    check(calls === 1 && !!result === cancelled, 'Unsettled request callback');
+    check(events.join() === (cancelled ? 'close' : 'finish,close'), 'Finish/close order');
+    check(req.listenerCount('finish') === +cancelled && slotsAtClose === +cancelled,
+          'Finish subscription survived successful retirement');
+  } finally {
+    req?.destroy();
+    await new Promise(resolve => local.close(resolve));
+  }
+}
+
 async function endDuringAdmission(mode) {
   const req = http.request('http://127.0.0.1:1/');
   const closed = new Promise(resolve => req.on('close', resolve));
@@ -695,6 +742,8 @@ await upgradeDuringAttach();
 for (const mode of ['hook', 'quota', 'shared', 'end']) await retainedUpgrade(mode);
 await cancelWithThrowingFinishHook();
 for (const multiple of [false, true]) await finishNotification(multiple);
+for (const status of [200, 204]) await resumeDuringEnd(status, 'complete');
+await resumeDuringEnd(200, 'cancel');
 for (const mode of ['throw', 'destroy', 'nested']) await endDuringAdmission(mode);
 reentrantRemoveAll();
 for (const replace of [false, true]) await registeredAgain(replace);
