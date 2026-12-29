@@ -41,6 +41,62 @@ class PreviewTag(unittest.TestCase):
         report = dict(status="observed", route="historical_replay", historical_gate="fail")
         self.assertNotEqual(report_status(report, 0, "packaging.release_manifest")[0], "pass")
 
+    def test_dispatch_origin_for_five_host_preview(self):
+        from verification_plan import build_semantic_plan
+
+        release, product, base = "a"*40, "b"*40, "c"*40
+        m = dict(release_commit=release, product_source_commit=product, qualified_merge_commit=release)
+        request = dict(event="workflow_dispatch", delivery_intent="qualification", ref="refs/heads/main",
+                       commit=release, platform_scope="all", run_context=dict(tree="f"*40, GITHUB_RUN_ID="3",
+                       GITHUB_RUN_ATTEMPT="2", GITHUB_REPOSITORY=preview.REPOSITORY))
+        plan = build_semantic_plan(request)
+        src = plan["source"]
+        facts = dict(src, base=base)
+        job = dict(name="workflow_dispatch evidence", run_id=3, run_attempt=2, head_sha=release, conclusion="success")
+        run = dict(event=src["event"], head_branch="main", head_sha=release, id=3, run_attempt=2, status="completed",
+                   repository=dict(full_name=preview.REPOSITORY, id=1440808250), path=".github/workflows/ci.yml",
+                   workflow_id=463757936, conclusion="success")
+
+        def check(p=plan, record=run, manifest=m, j=job, qualifier=True):
+            source = p["source"]
+            gate = dict(source=source, plan_id=p["plan_id"])
+            replay = dict(gate, commit=source["commit"])
+            return preview.run_origin(manifest, qualifier, facts, source, p, gate, replay, record,
+                                      dict(total_count=1, jobs=[j]))
+
+        self.assertEqual(check(), release)
+        for scope in ("darwin", "darwin-x64", "darwin-arm64", "product"):
+            with self.subTest(scope=scope), self.assertRaises(ValueError):
+                check(build_semantic_plan(dict(request, platform_scope=scope)))
+        for change in (dict(head=product), dict(base=base), dict(ref="refs/heads/other"),
+                       dict(commit=product), dict(workflow="0"*64), dict(event="pull_request")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check(dict(plan, source=dict(src, **change)))
+        for wrong in (dict(plan, targets=plan["targets"][:-1]),
+                      {k: v for k, v in plan.items() if k != "platform_scope"}):
+            with self.assertRaises(ValueError):
+                check(wrong)
+        for change in (dict(head_branch="other"), dict(head_sha=product), dict(event="pull_request"),
+                       dict(run_attempt=1), dict(conclusion="failure")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check(record=dict(run, **change))
+        for change in (dict(name="build"), dict(head_sha=product), dict(run_attempt=1), dict(conclusion="failure")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check(j=dict(job, **change))
+        with self.assertRaises(ValueError):
+            check(manifest=dict(m, qualified_merge_commit=product))
+        with self.assertRaises(ValueError):
+            check(qualifier=False)
+        self.assertEqual(check(dict(plan, source=dict(src, event="push", base=base)), dict(run, event="push"),
+                               j=dict(job, name="push evidence"), qualifier=False), release)
+        prior = {k: v for k, v in plan.items() if k != "platform_scope"}
+        pr = dict(prior, source=dict(src, event="pull_request", base=base, head=product, ref="refs/pull/3/merge"))
+        pr_run = dict(run, event="pull_request", head_branch="product", head_sha=product)
+        build = dict(job, name="build", head_sha=product)
+        self.assertEqual(check(pr, pr_run, j=build), product)
+        with self.assertRaises(ValueError):
+            check(dict(pr, platform_scope="all"), pr_run, j=build)
+
     def test_beta_packaging_choice_precedes_build(self):
         policy = ROOT / 'scripts/catalog/preview-packaging.json'
         for choice in (False, True):

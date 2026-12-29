@@ -88,8 +88,19 @@ The package root holds PREVIEW-ADMISSION.json, RELEASE-MANIFEST.json,
 the exact builder.py as inert evidence, the ten public files in public/
 and the originals from ci/attempts/RUN-ATTEMPT/ and ci/RUN/ named by
 the manifest. Include the GitHub run, job and artifact catalog JSON, plan
-and gate for the qualified PR and main push. Include both verification
-plans, evidence bundles, the qualified SDK, offline-trial and main portable
+and gate for each of two distinct runs. On the exact two-parent release
+commit on main, dispatch Semantic verification with delivery_intent
+qualification and platform_scope all before tagging. Use that commit as
+qualified_merge_commit as well as release_commit. The dispatch has an
+empty diff base, the release commit as artifact head and the job
+"workflow_dispatch evidence". Keep the independent main push with its
+first-parent base and "push evidence" job. The second parent remains the
+product source. A three-host PR or Darwin-only run cannot supply this proof.
+Earlier five-host PR plans without platform_scope retain their separate
+test merge, product head and required build identity.
+
+Include both verification plans, evidence bundles, the qualified SDK,
+offline-trial and main portable
 supply ZIPs. Keep the independently approved qaplet-sdk.zip at package root.
 Each of the three SDK ZIPs must match its own recorded digest. Compare every
 member with the product SDK, allowing only source_commit in sdk/manifest.json

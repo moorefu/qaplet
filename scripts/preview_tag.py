@@ -412,6 +412,46 @@ def original_payload(paths, plan, gate, replay, recipe, supply, expected, produc
                     "wrong SDK identity")
 
 
+def run_origin(manifest, qualifier, facts, source, plan, gate, replay, record, jobs):
+    """Bind qualification and push independently, including their different artifact heads."""
+    run, attempt = source["run_id"], source["attempt"]
+    event, expected_job = "push", "push evidence"
+    head = commit = manifest["release_commit"]
+    base = facts["base"]
+    if qualifier:
+        from verification_catalog import validate_platforms
+
+        require(validate_platforms(plan) == "all", "five native platforms required")
+        if "platform_scope" in plan:
+            event, expected_job = "workflow_dispatch", "workflow_dispatch evidence"
+            base = ""
+            require(manifest["qualified_merge_commit"] == commit, "dispatch must qualify the release commit")
+        else:
+            # Before platform selection, a five-host PR tested a separate merge commit.
+            event, expected_job = "pull_request", "build"
+            head = manifest["product_source_commit"]
+            commit = manifest["qualified_merge_commit"]
+    if event != "pull_request":
+        require(record["head_branch"] == "main" and source["ref"] == "refs/heads/main", "not main")
+    require(plan["source"] == gate["source"] == source == replay["source"]
+            and plan["plan_id"] == gate["plan_id"] == replay["plan_id"]
+            and source["commit"] == commit == replay["commit"] and record["head_sha"] == source["head"] == head
+            and source["base"] == base and all(source[k] == facts[k] for k in ("tree", "inputs", "workflow")), "source mismatch")
+    require(record["repository"]["full_name"] == source["repository"] == REPOSITORY
+            and record["path"] == ".github/workflows/ci.yml"
+            and record["event"] == source["event"] == event and record["status"] == "completed"
+            and record["conclusion"] == "success", "invalid original run")
+    for value, expected in ((record["id"], int(run)), (record["run_attempt"], int(attempt)),
+                            (record["repository"]["id"], 1440808250), (record["workflow_id"], 463757936)):
+        require(type(value) is int and value == expected, "wrong numeric origin")
+    selected = [j for j in jobs["jobs"] if j["name"] == expected_job]
+    require(len(jobs["jobs"]) == jobs["total_count"] and len(selected) == 1 and selected[0]["conclusion"] == "success"
+            and selected[0]["head_sha"] == head
+            and str(selected[0]["run_id"]) == run and str(selected[0]["run_attempt"]) == attempt,
+            "missing required job")
+    return head
+
+
 def original_run(ci, manifest, kind, facts, now, product_sdk, network_supply):
     proof = manifest[kind]
     source = proof["source"]
@@ -425,26 +465,9 @@ def original_run(ci, manifest, kind, facts, now, product_sdk, network_supply):
     record, jobs, catalog = (load(run + suffix + ".json") for suffix in ("", "-jobs", "-artifacts"))
     plan, gate = load("plan.json"), load("gate.json")
     qualifier = kind == "qualification_result"
-    expected_job = "build" if qualifier else "push evidence"
-    event = "pull_request" if qualifier else "push"
-    head = manifest["product_source_commit"] if qualifier else manifest["release_commit"]
-    commit = manifest["qualified_merge_commit"] if qualifier else head
+    commit = source["commit"]
     replay = manifest["replays"][run]
-    require(plan["source"] == gate["source"] == source == replay["source"]
-            and plan["plan_id"] == gate["plan_id"] == replay["plan_id"]
-            and source["commit"] == commit == replay["commit"] and record["head_sha"] == source["head"] == head
-            and all(source[k] == facts[k] for k in ("tree", "inputs", "workflow", "base")), "source mismatch")
-    require(record["repository"]["full_name"] == source["repository"] == REPOSITORY
-            and record["path"] == ".github/workflows/ci.yml"
-            and record["event"] == source["event"] == event and record["status"] == "completed"
-            and record["conclusion"] == "success", "invalid original run")
-    for value, expected in ((record["id"], int(run)), (record["run_attempt"], int(attempt)),
-                            (record["repository"]["id"], 1440808250), (record["workflow_id"], 463757936)):
-        require(type(value) is int and value == expected, "wrong numeric origin")
-    selected = [j for j in jobs["jobs"] if j["name"] == expected_job]
-    require(len(jobs["jobs"]) == jobs["total_count"] and len(selected) == 1 and selected[0]["conclusion"] == "success"
-            and str(selected[0]["run_id"]) == run and str(selected[0]["run_attempt"]) == attempt,
-            "missing required job")
+    head = run_origin(manifest, qualifier, facts, source, plan, gate, replay, record, jobs)
     require(gate["status"] == proof["status"] == "pass" and proof["remote_pass"] is True
             and all(x["status"] == "pass" for x in gate["decisions"])
             and not gate["failures"] and not gate["unknown"] and not gate["workflow_orchestration_failure"]
@@ -458,8 +481,7 @@ def original_run(ci, manifest, kind, facts, now, product_sdk, network_supply):
     else:
         from verification_plan import matrix
         expected = {(entry["target"], cid) for entry in matrix(plan)["include"] for cid in entry["contracts"]}
-        require(record["head_branch"] == "main" and source["ref"] == "refs/heads/main"
-                and type(manifest["main_run_id"]) is int and run == str(manifest["main_run_id"]), "not the original main push")
+        require(type(manifest["main_run_id"]) is int and run == str(manifest["main_run_id"]), "not the original main push")
     require(datetime.fromisoformat(record["updated_at"].replace("Z", "+00:00")) <= now, "future run")
     supply = "m3-ubuntu-sdk" if qualifier else "portable-supply"
     paths = {}
