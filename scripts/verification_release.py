@@ -15,7 +15,7 @@ from pathlib import Path
 from build_ape import BuildError
 from release_alpha import check_distribution
 from release_checksums import ORIGINALS, LIBRARIES, DOCUMENTS, notice_inputs, rehearsal_notes, verify_rehearsal
-from release_version import check_request, check_source
+from release_version import ReleaseInput, check_request, check_source
 from verification_lineage import ProducerManifest, _digest, build_lineage
 from verification_model import SCHEMA_VERSION
 from verification_plan import build_semantic_plan, matrix
@@ -282,16 +282,16 @@ def assemble(plan, gate, args, run, selected):
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("operation", choices=("assemble",))
     parser.add_argument("--rehearse", action="store_true", help="Check the supplied SDK without release admission")
-    parser.add_argument("--version", required=True)
-    parser.add_argument("--tag", help="Optional proposed v-prefixed tag")
+    parser.add_argument("--version", action=ReleaseInput, required=True)
+    parser.add_argument("--tag", action=ReleaseInput, help="Optional proposed v-prefixed tag")
     parser.add_argument("--run", type=Path, required=True)
     parser.add_argument("--catalog", type=Path, required=True)
-    parser.add_argument("--commit", required=True)
-    parser.add_argument("--run-id", required=True)
-    parser.add_argument("--attempt", required=True)
+    parser.add_argument("--commit", action=ReleaseInput, required=True)
+    parser.add_argument("--run-id", action=ReleaseInput, required=True)
+    parser.add_argument("--attempt", action=ReleaseInput, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     # A failed attempt must not replace an earlier inventory or any selected input.

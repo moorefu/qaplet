@@ -14,6 +14,15 @@ from workflow_support import git_read, parse_evidence_json
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class ReleaseInput(argparse.Action):
+    """Each declared identity must have a single value."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            parser.error(f"Duplicate release input: {option_string}")
+        setattr(namespace, self.dest, values)
+
+
 def check_request(version, commit, tag=None, *, ref="", sha=""):
     """Validate the selected source before acquiring any provider archives."""
     check_version(version)
@@ -90,11 +99,11 @@ def check_documents(directory, facts):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--alpha", action="store_true", help="Also require the R1-04 target version")
-    parser.add_argument("--version", help="Exact bare VERSION for a release rehearsal")
-    parser.add_argument("--commit", help="Exact commit checked out for the rehearsal")
-    parser.add_argument("--tag", help="Optional proposed v-prefixed tag")
+    parser.add_argument("--version", action=ReleaseInput, help="Exact bare VERSION for a release rehearsal")
+    parser.add_argument("--commit", action=ReleaseInput, help="Exact commit checked out for the rehearsal")
+    parser.add_argument("--tag", action=ReleaseInput, help="Optional proposed v-prefixed tag")
     args = parser.parse_args()
     report = dict(scope="runtime-version-source", status="fail", preview_ready=False, release_ready=False)
     try:

@@ -129,6 +129,16 @@ class RuntimeVersionContract(unittest.TestCase):
                 report = json.loads(Path(folder, "inventory-assembly.json").read_bytes())
                 self.assertIn("Tag", report["reason"])
 
+    def test_repeated_release_inputs_cannot_override_invalid_values(self):
+        for script, operation in (("release_version", []), ("verification_release", ["assemble"])):
+            for flag in ("--tag", "--version", "--commit"):
+                with self.subTest(script=script, flag=flag):
+                    result = subprocess.run([sys.executable, "-B", f"scripts/{script}.py", *operation,
+                                             flag, "wrong", flag, "replacement"],
+                                            cwd=ROOT, capture_output=True, timeout=30)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(b"Duplicate release input", result.stderr)
+
     def test_workflow_checks_selected_source_before_downloading_provider_archives(self):
         job = json.loads((ROOT / ".github/workflows/release.yml").read_bytes())["jobs"]["candidate-assemble"]
         checkout, = [step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout")]
