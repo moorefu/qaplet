@@ -712,7 +712,8 @@ def package_consume(args, report, directory):
         output.mkdir(parents=True, exist_ok=True)
     # This is a one-use real application fixture, not a reusable input/cache.
     external = Path(tempfile.mkdtemp(prefix="qaplet-sdk-consumer-"))
-    if external.is_relative_to(ROOT) or external.is_relative_to(Path(workspace(ROOT)["main_checkout"])):
+    checkout = Path(workspace(ROOT)["main_checkout"]) if os.path.lexists(ROOT / ".git") else ROOT
+    if external.resolve().is_relative_to(ROOT) or external.resolve().is_relative_to(checkout):
         raise BuildError("Package consumer must be outside the source tree")
     source = "application-node.c" if args.operation == "node-example-consume" else "application.c"
     report["external_consumer"] = {"directory": str(external), "package": identity(supplied / producer["package"]["file"]),
