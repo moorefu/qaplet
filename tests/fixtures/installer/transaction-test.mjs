@@ -17,7 +17,7 @@ const profile = {
 const request = (action, options = {}) => run(profile, {action, root:'instance', ...options});
 function check(ok) { if (!ok) throw Error('Bootstrap transaction contract'); }
 function rejected(fn, reason) {
-  try { fn(); } catch (e) { if (reason.test(e.message)) return; throw e; }
+  try { fn(); } catch (e) { if (reason.test(e.message)) return e; throw e; }
   throw Error('Missing transaction rejection');
 }
 const initial = request('install', {version:'one', archive:'v1.zip'});
@@ -37,7 +37,8 @@ check(journal() === pending);
 writeFileSync(marker, 'one');
 check(request('recover').recovered && !request('recover').recovered);
 writeFileSync(marker, 'broken');
-rejected(() => request('upgrade', {...upgrade, rejectHealth:true}), /MANUAL_REPAIR_REQUIRED/);
+const repair = rejected(() => request('upgrade', {...upgrade, rejectHealth:true}), /MANUAL_REPAIR_REQUIRED/);
+check(/health rejection/.test(repair.cause.message));
 check(request('status').pending === 'two');
 writeFileSync(marker, 'one');
 check(request('recover').recovered);

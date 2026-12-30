@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-((walk, fs) => {
-  const {mkdirSync, rmSync, lstatSync, realpathSync} = fs;
+((walk, budget, cleanup, fs, resources) => {
+  const {mkdirSync, lstatSync, realpathSync} = fs;
   const {Error, RangeError, TypeError} = globalThis;
-  const {hasOwn} = Object;
+  const {hasOwn, defineProperty} = Object;
   const {isSafeInteger} = Number;
   const lower = Function.prototype.call.bind(String.prototype.toLowerCase);
   const MapClass = Map;
@@ -22,6 +22,38 @@
     error.code = code;
     error.entry = entry;
     throw error;
+  }
+  const {keys, freeze} = Object;
+  const {borrow} = resources;
+  const build = budget(true), defaults = budget(false);
+  let instance = defaults;
+  let sealed = false;
+  function configureLimits(options) {
+    if (sealed) reject('ERR_ARCHIVE_LIMIT', null, 'Archive configuration is sealed');
+    // Seal before accessing any getters. A reentrant operation must not run
+    // under the old budget and leave a pending increase behind it.
+    sealed = true;
+    configuring = true;
+    try {
+      if (!options || typeof options !== 'object' || Array.isArray(options))
+        throw new TypeError('Expected archive limits');
+      const next = {__proto__: null, ...instance};
+      const names = keys(options);
+      for (let i = 0; i < names.length; i++) {
+        const name = names[i];
+        if (!hasOwn(next, name)) throw new TypeError('Unknown archive limit');
+        const value = options[name];
+        if (value === undefined) throw new TypeError('Expected an explicit limit');
+        next[name] = limit(value, build[name]);
+      }
+      instance = freeze(next);
+      return instance;
+    } finally { configuring = false; }
+  }
+  let configuring = false;
+  function start() {
+    if (configuring) reject('ERR_ARCHIVE_LIMIT', null, 'Archive configuration in progress');
+    sealed = true;
   }
   function limit(value, ceiling) {
     if (value === undefined) return ceiling;
@@ -54,16 +86,30 @@
     const {sha256, maxEntries, maxBytes, maxFileBytes, onEntry, signal} = options;
     const linksOption = hasOwn(options, 'allowSymlinks') ? options.allowSymlinks : undefined;
     const allowSymlinks = linksOption === undefined ? false : linksOption;
-    hostPath(input);
+    if (typeof input === 'string') hostPath(input);
     if ((dest !== null || sha256 !== undefined) &&
         (typeof sha256 !== 'string' || !test(/^[a-f0-9]{64}$/, sha256)))
       reject('ERR_ARCHIVE_DIGEST', null, 'Expected a trusted SHA-256 digest', TypeError);
     if (typeof allowSymlinks !== 'boolean' ||
         (onEntry !== undefined && typeof onEntry !== 'function'))
       throw new TypeError('Invalid archive options');
-    const countLimit = limit(maxEntries, 12000);
-    const sizeLimit = limit(maxBytes, 256 * 1024 * 1024);
-    const fileLimit = limit(maxFileBytes, 64 * 1024 * 1024);
+    // Keep validation order observable to option getters. Native preflight
+    // uses instance ceilings; the visitor applies narrower per-entry quotas.
+    const maxInputBytes = limit(options.maxInputBytes, instance.maxInputBytes);
+    const maxDecodedBytes = limit(options.maxDecodedBytes, instance.maxDecodedBytes);
+    const fileLimit = limit(maxFileBytes, instance.maxFileBytes);
+    const countLimit = limit(maxEntries, instance.maxEntries);
+    const limits = {__proto__: null,
+      maxInputBytes,
+      maxDecodedBytes,
+      maxFileBytes: instance.maxFileBytes,
+      maxEntries: instance.maxEntries,
+      maxDepth: limit(options.maxDepth, instance.maxDepth),
+      maxXzMemoryBytes: limit(options.maxXzMemoryBytes, instance.maxXzMemoryBytes)
+    };
+    const sizeLimit = limit(maxBytes, instance.maxDecodedBytes);
+    // Keep the legacy record quota independent of implicit parent directories.
+    limits.maxNodes = limit(options.maxNodes, instance.maxEntries);
     const paths = new MapClass();
     const links = [];
     const root = {name:'', type:'dir'};
@@ -95,7 +141,7 @@
                                 : node.type !== 'dir' && node.type !== 'parent'))
           reject('ERR_ARCHIVE_CONFLICT', name, 'Duplicate or conflicting archive path');
         if (!node) {
-          if (count(paths) >= 12000)
+          if (count(paths) >= limits.maxNodes)
             reject('ERR_ARCHIVE_LIMIT', name, 'Archive tree limit exceeded', RangeError);
           node = {__proto__:null, name:path, parent, type:'parent'};
           set(paths, id, node);
@@ -151,15 +197,17 @@
       if (dest !== null) verifyOwner(dest);
     }
     checkSignal();
-    let owner;
-    function verifyOwner(path) {
+    let owner, removeOwned;
+    function verifyOwner(path, expected = owner) {
       const current = lstatSync(path);
-      if (!isDirectory(current) || current.dev !== owner.dev || current.ino !== owner.ino)
+      if (!isDirectory(current) || current.dev !== expected.dev || current.ino !== expected.ino)
         reject('ERR_ARCHIVE_DESTINATION', null, 'Archive destination replaced');
     }
-    // Opening and authenticating the input first leaves at least its slot
-    // available to remove a new, empty directory after a quota refusal.
-    let created = false;
+    function destinationFailure(error) {
+      if (error.code === 'ERR_QAPLET_LIMIT')
+        reject('ERR_ARCHIVE_LIMIT', null, 'Archive destination resource limit');
+      throw error;
+    }
     function createDestination(windows) {
       const parent = windows ? /(^|[\\/])\.\.([\\/]|$)/ : /(^|\/)\.\.(\/|$)/;
       if (test(parent, dest))
@@ -167,21 +215,32 @@
       try {
         if (extended) checkParents(dest, windows);
         mkdirSync(dest, {__proto__:null, mode:0o700});
-        created = true;
-        owner = lstatSync(dest);
+      } catch (error) { destinationFailure(error); }
+      // mkdir alone does not establish an identity for recursive cleanup.
+      // Leave the path untouched if the first stat fails.
+      const original = lstatSync(dest);
+      if (!isDirectory(original))
+        reject('ERR_ARCHIVE_DESTINATION', null, 'Archive destination replaced');
+      try {
         const canonical = realpathSync(dest);
-        verifyOwner(canonical);
+        verifyOwner(canonical, original);
+        // Bind the full native identity before any entry callback. A failed
+        // lookup or canonicalization never authorizes even partial cleanup.
+        removeOwned = cleanup(canonical, original.dev, original.ino);
+        owner = original;
         dest = canonical;
         return canonical;
-      } catch (error) {
-        if (error.code === 'ERR_QAPLET_LIMIT')
-          reject('ERR_ARCHIVE_LIMIT', null, 'Archive destination resource limit');
-        throw error;
-      }
+      } catch (error) { destinationFailure(error); }
+    }
+    function consume(source, size, recorded) {
+      if (recorded !== undefined && sha256 !== undefined && sha256 !== recorded)
+        reject('ERR_ARCHIVE_DIGEST', null, 'Archive SHA-256 mismatch');
+      return walk(source, dest === null ? null : createDestination, allowSymlinks,
+                  accept, sha256 ?? recorded, validateLinks, extended, inspect, size, limits,
+                  signal === undefined ? null : checkSignal);
     }
     try {
-      const actual = walk(input, dest === null ? null : createDestination, allowSymlinks,
-                          accept, sha256, validateLinks, extended, inspect);
+      const actual = typeof input === 'string' ? consume(input, 0) : borrow(input, consume);
       if (sha256 !== undefined && actual !== sha256)
         reject('ERR_ARCHIVE_DIGEST', null, 'Archive SHA-256 mismatch');
       if (dest !== null) verifyOwner(dest);
@@ -197,22 +256,39 @@
       }
       const report = {entries, bytes, files, directories, links:links.length, sha256:actual};
       if (extended) report.caseSensitive = sensitive;
-      if (extended && inspect) rmSync(dest, {__proto__:null, recursive:true});
+      if (extended && inspect) {
+        // A probe owns no children. Do not retry a failed empty-directory
+        // removal through the extraction rollback path.
+        owner = undefined;
+        removeOwned(0);
+      }
       return report;
     } catch (error) {
-      if (created) {
-        // Before the very first stat there has been no callback.
-        if (owner) verifyOwner(dest);
-        rmSync(dest, {__proto__:null, recursive:true});
+      if (owner) {
+        try {
+          verifyOwner(dest);
+          removeOwned(inspect ? 0 : limits.maxNodes);
+        } catch (cleanupError) {
+          try {
+            defineProperty(error, 'cleanupError', {__proto__:null, value:cleanupError, configurable:true});
+          } catch {
+            // Frozen objects and primitives can also be thrown by callbacks.
+            const failure = new Error('Archive operation and cleanup failed', {cause:error});
+            failure.cleanupError = cleanupError;
+            throw failure;
+          }
+        }
       }
       throw error;
     }
   }
   function inspectSync(archive, options = {}) {
+    start();
     return apply(archive, null, options);
   }
   function extractSync(archive, directory, options = {}) {
+    start();
     return apply(archive, hostPath(directory), options);
   }
-  return {inspectSync, extractSync};
+  return {inspectSync, extractSync, configureLimits};
 })

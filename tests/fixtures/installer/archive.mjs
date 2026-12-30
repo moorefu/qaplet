@@ -12,11 +12,41 @@ function refuse(action) {
   return error;
 }
 const hashes = JSON.parse(readFileSync('inputs.json', 'utf8'));
+for (const field of ['maxEntries', 'maxFileBytes']) {
+  const marker = new Error('option getter');
+  for (const key of ['maxInputBytes', 'maxDecodedBytes', 'maxDepth', 'maxXzMemoryBytes', 'maxNodes']) {
+    const options = {sha256:hashes['ok.zip'], [field]:-1, get [key]() { throw marker; }};
+    for (const attempt of [() => inspectSync('ok.zip', options),
+                           () => extractSync('ok.zip', 'partial', options)]) {
+      const error = refuse(attempt);
+      const earlier = key === 'maxInputBytes' || key === 'maxDecodedBytes';
+      check(earlier ? error === marker : error instanceof RangeError && error.code === 'ERR_ARCHIVE_LIMIT',
+            'validation order ' + field + ' / ' + key);
+    }
+  }
+}
 for (const file of ['ok.zip', 'ok.tar', 'ok.tar.gz', 'ok.tar.xz']) {
   const sha256 = hashes[file];
   const found = inspectSync(file, {sha256});
   check(found.files === 2 && found.bytes === 70002, 'inspect ' + file);
-  const options = {sha256};
+  const options = {sha256, maxEntries:2, maxNodes:3};
+  const marker = new Error('node getter');
+  for (const field of ['maxDepth', 'maxXzMemoryBytes', 'maxBytes']) {
+    const error = refuse(() => inspectSync(file, {[field]:-1, get maxNodes() { throw marker; }}));
+    check(error instanceof RangeError && error.code === 'ERR_ARCHIVE_LIMIT', 'quota before nodes ' + field);
+  }
+  check(inspectSync(file, {maxEntries:2}).entries === 2, 'record quota excludes implicit parents');
+  for (const maxNodes of [0, 1, 2]) {
+    for (const apply of [opts => inspectSync(file, opts),
+                         opts => inspectSync(file, {...opts, policy:'target', destination:'partial'}),
+                         opts => extractSync(file, 'partial', opts)]) {
+      const seen = [];
+      const error = refuse(() => apply({...options, maxNodes, onEntry({name}) { seen.push(name); }}));
+      check(error instanceof RangeError && error.code === 'ERR_ARCHIVE_LIMIT' &&
+            error.entry === (maxNodes ? 'sub/f' : 'a') && !error.cleanupError &&
+            seen.join() === (maxNodes ? 'a' : ''), 'implicit parent quota ' + file + ' ' + maxNodes);
+    }
+  }
   const report = extractSync(file, 'installed', options);
   check(report.sha256 === sha256 && readFileSync('installed/sub/f').length === 70000, file);
   refuse(() => extractSync(file, 'installed', options));
@@ -32,7 +62,18 @@ for (const file of ['ok.zip', 'ok.tar', 'ok.tar.gz', 'ok.tar.xz']) {
   const signal = {aborted:false};
   const e = refuse(() => extractSync(file, 'partial', {...options, signal,
     onEntry({name}) { if (name === 'sub/f') signal.aborted = true; }}));
-  check(e.code === 'ABORT_ERR', 'cancel');
+  check(e.name === 'AbortError' && e.code === 'ABORT_ERR' && e.entry === 'sub/f', 'cancel');
+  for (const apply of [opts => inspectSync(file, opts), opts => extractSync(file, 'partial', opts)]) {
+    for (const limit of [{maxFileBytes:2}, {maxBytes:2}, {maxEntries:1}]) {
+      const seen = [];
+      const err = refuse(() => apply({sha256, ...limit, onEntry({name}) { seen.push(name); }}));
+      check(err instanceof RangeError && err.code === 'ERR_ARCHIVE_LIMIT' &&
+            err.entry === 'sub/f' && seen.join() === 'a', 'ordered quota ' + file);
+    }
+    const reason = Error('first entry refused');
+    check(refuse(() => apply({sha256, maxFileBytes:2, onEntry() { throw reason; }})) === reason,
+          'first callback must precede second entry quota ' + file);
+  }
   refuse(() => extractSync(file, 'partial', {...options, onEntry() { inspectSync(file); }}));
 }
 for (const file of Object.keys(hashes).filter(x => x.startsWith('bad-'))) {

@@ -39,8 +39,16 @@ qaplet_code installer_init(qaplet_runtime *r) {
   if (JS_IsException(buffer) || JS_SetPropertyStr(c, imports, "Buffer", buffer) < 0) goto fail;
   if (JS_SetPropertyStr(c, imports, "process", JS_DupValue(c, r->node_process_value)) < 0)
     goto fail;
+  /* Only the two eager factories see the resource registration table.
+   * No descriptor or callback is exposed through the module namespace. */
+  JSValue resources = JS_NewObjectProto(c, JS_NULL);
+  if (JS_IsException(resources)) goto fail;
   JSValue crypto = qaplet_node_crypto_value(r);
-  if (JS_IsException(crypto) || JS_SetPropertyStr(c, imports, "crypto", crypto) < 0) goto fail;
+  if (JS_IsException(crypto) || JS_SetPropertyStr(c, resources, "crypto", crypto) < 0) {
+    JS_FreeValue(c, resources);
+    goto fail;
+  }
+  if (JS_SetPropertyStr(c, imports, "resources", resources) < 0) goto fail;
   for (int i = 0; i < COUNT; ++i) {
     JSValue v = builtin_acquire(c, &r->installer[i], installer_factories[i], imports);
     if (JS_IsException(v)) goto fail;

@@ -52,6 +52,13 @@ class CapabilitySourceContract(unittest.TestCase):
                                 and not e['evidence'] for e in rows))
             exports = {e['path']: e['shape'] for e in rows if e['dimension'] == 'export'}
             self.assertEqual(exports, dict.fromkeys(spec['namedExports'], 'function') | {'default': 'object'})
+        inspect = next(e['declaration'] for e in matrix['entries']
+                       if e['module'] == 'qaplet:archive' and e['path'] == 'inspectSync')
+        self.assertIn('{ policy: "target"; destination: string; sha256: string }', inspect)
+        self.assertIn('{ policy?: "portable"; destination?: string; sha256?: string }', inspect)
+        self.check_archive_types({e['path']: e['declaration'] for e in matrix['entries']
+                                  if e['module'] == 'qaplet:archive' and e['dimension'] == 'export'},
+                                 capabilities._RESOURCE_READER)
         windows = {(e['module'], e['path']): e for e in matrix['entries']
                    if e['dimension'] == 'platform' and e['platforms'] == ['win-x64']}
         sync = windows['qaplet:fs', 'syncDirectorySync']
@@ -64,6 +71,42 @@ class CapabilitySourceContract(unittest.TestCase):
         matrix['builtins'][-1]['bare'] = True
         with self.assertRaises(ValueError):
             capabilities.validate(matrix, node_crypto=True, installer=True)
+
+    def check_archive_types(self, declarations, reader):
+        # Compare both projections against the same public signatures, including
+        # callback shapes and conditional digest/destination requirements.
+        source = (ROOT / 'types/installer/qaplet-archive.d.ts').read_text(encoding='utf-8')
+        compact = lambda s: re.sub(r'\s+', '', re.sub(r'/\*\*.*?\*/', '', s, flags=re.S))
+        types = compact(source)
+        self.assertIn('importtype{Resource}from"qaplet:fs";', types)
+        self.assertIn('declaremodule"qaplet:archive"{', types)
+        limits, result = re.findall(r'exportinterfaceArchive(?:Limits|Report)\{([^}]*)\}', types)
+        options = types.split('exportinterfaceArchiveOptionsextendsArchiveLimits{')[1].split('}exportinterface')[0]
+        self.assertTrue(options.startswith('sha256?:string;policy?:"portable"|"target";destination?:string;'))
+        common = options.split('destination?:string;', 1)[1]
+        self.assertIn('maxNodes?:number;', common)
+        self.assertNotIn('maxNodes', limits)
+        self.assertIn('exporttypeArchiveInspectOptions=ArchiveOptions&({policy?:"portable"}|'
+                      '{policy:"target";destination:string;sha256:string});', types)
+        self.assertEqual(re.findall(r'exportfunction([^;]+);', types), [
+            'configureLimits(options:ArchiveLimits):Readonly<Required<ArchiveLimits>>',
+            'inspectSync(input:string|Resource,options?:ArchiveInspectOptions):ArchiveReport',
+            'extractSync(input:string|Resource,directory:string,options:ArchiveOptions&{sha256:string}):ArchiveReport',
+        ])
+        self.assertIn('constarchive:{configureLimits:typeofconfigureLimits;inspectSync:typeofinspectSync;'
+                      'extractSync:typeofextractSync;};exportdefaultarchive;', types)
+        limits = '{' + limits.rstrip(';') + '}'
+        args = 'archive:string|Resource,'
+        opts = limits + '&{' + common.rstrip(';') + '}&'
+        report = '=>{' + result.rstrip(';') + '}'
+        self.assertEqual({name: compact(value.replace(reader, 'Resource')) for name, value in declarations.items()}, {
+            'configureLimits': f'(limits:{limits})=>Readonly<Required<{limits}>>',
+            'inspectSync': '(' + args + 'options?:' + opts + '({policy?:"portable";destination?:string;sha256?:string}|'
+                           '{policy:"target";destination:string;sha256:string}))' + report,
+            'extractSync': '(' + args + 'directory:string,options:' + opts +
+                           '{policy?:"portable"|"target";destination?:string;sha256:string})' + report,
+            'default': '{inspectSync:typeofinspectSync;extractSync:typeofextractSync;configureLimits:typeofconfigureLimits}',
+        })
 
     def test_create_require_types_keep_commonjs_globals_in_the_commonjs_entry(self):
         types = ROOT / 'types'

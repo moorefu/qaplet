@@ -82,7 +82,7 @@ def template_header(host, dest):
                     f"{{{len(data)}, {offset}, {count}, {{{{{digest}}}}}}};\n", encoding="ascii")
 
 
-def add_installer_capabilities(matrix):
+def add_installer_capabilities(matrix, *, large_archives=False):
     import capabilities
 
     modules = {
@@ -112,6 +112,11 @@ def add_installer_capabilities(matrix):
         if module == "qaplet:fs" and name == "openResource":
             limits = ("Trusted STORE index only. Bounded verified copies, two 256 KiB cache slots. "
                       "External assets.qap or compiled application. Explicit close required.")
+        if module == "qaplet:archive" and name == "configureLimits":
+            limits = ("Seal once before first archive use. Default input/decoded/file/entries/depth/XZ "
+                      "128 MiB/256 MiB/64 MiB/12000/32/16 MiB. " +
+                      ("Build ceilings 1 GiB/2 GiB/512 MiB/32768/48/32 MiB." if large_archives
+                       else "Build ceilings equal defaults."))
         entry(module, "export", name, shape, limits, declaration=declaration)
     entry("qaplet:fs", "platform", "syncDirectorySync", "profile",
           "Windows directory sync throws ENOTSUP.", platform="win-x64", status="unsupported")
@@ -146,7 +151,7 @@ def add_network_capabilities(matrix):
             difference="Experimental network subset. Explicit PEM trust for TLS. Local TCP and HTTP servers only."))
 
 
-def crypto_headers(work, *, installer=False, m4=False):
+def crypto_headers(work, *, installer=False, large_archives=False, m4=False):
     """Generate a separate portable capability identity. The SDK stays unchanged."""
     import capabilities
     matrix = json.loads((ROOT / "compat/matrix.json").read_bytes())
@@ -174,7 +179,7 @@ def crypto_headers(work, *, installer=False, m4=False):
             difference=limits.get(name, hash_scope + "UTF-8 strings, Buffer or Uint8Array input. "
                                   "Detached views rejected. After digest, TypeError instead of Node Error.")))
     if installer:
-        add_installer_capabilities(matrix)
+        add_installer_capabilities(matrix, large_archives=large_archives)
     if m4:
         from embed_builtins import network_header
         network_header(work / "network_source.h")
@@ -239,7 +244,9 @@ def link_network_probes(report, logs, compiler, flags, archive, work, env, outpu
         shutil.copy(target, probes / target.name)
 
 
-def build(output, *, node_crypto=False, check_builtins=False, installer=False, m4=False):
+def build(output, *, node_crypto=False, check_builtins=False, installer=False, large_archives=False, m4=False):
+    if large_archives and not installer:
+        raise ValueError("--large-archives requires --installer")
     node_crypto = node_crypto or installer or m4
     if check_builtins and not node_crypto:
         raise ValueError("--check-builtins requires --node-crypto")
@@ -284,7 +291,7 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, m
                        ("qjb_build.c", "qjb_pack.c", "qjb_npm.c", "qjb_dependencies.c", "qjb_index.c", "qjb_mount.c", "qjb_app.c", "qjb_verify.c", "crypto_sha256.c"))
         version = []
         if node_crypto:
-            crypto_headers(work, installer=installer, m4=m4)
+            crypto_headers(work, installer=installer, large_archives=large_archives, m4=m4)
             shutil.copyfile(work / "node-crypto.d.ts", output / "node-crypto.d.ts")
             shutil.copyfile(work / "matrix.json", output / "matrix.json")
             version = ["-include", str(work / "version_generated.h")]
@@ -292,6 +299,8 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, m
             sources.append(ROOT / "src/node_crypto.c")
         libraries = []
         if installer:
+            if large_archives:
+                flags.append("-DQAPLET_LARGE_ARCHIVES")
             import installer_deps
             prefix = work / "installer"
             manifest = installer_deps.prepare(cache, prefix)
@@ -394,6 +403,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     if (ROOT / "src/qjb_app.c").is_file():
         producer = commands.add_parser("build", help="Build both hosts with pinned inputs from .cache")
+        producer.add_argument("--large-archives", action="store_true",
+                              help="Allow a larger explicit Runtime archive profile (requires --installer)")
         producer.add_argument("--installer", action="store_true", help="Include installer modules and Node crypto")
         producer.add_argument("--node-crypto", action="store_true", help="Build the Alpha.3 SHA-256 experiment")
         producer.add_argument("--check-builtins", action="store_true",
@@ -408,7 +419,7 @@ def main():
     try:
         if args.command == "build":
             build(args.output, node_crypto=args.node_crypto, check_builtins=args.check_builtins,
-                  installer=args.installer, m4=args.m4_provider)
+                  installer=args.installer, large_archives=args.large_archives, m4=args.m4_provider)
         else:
             compile_app(args.host, args.package, args.output)
     except (OSError, RuntimeError, ValueError, qjb.QjbError, ape.BuildError) as exc:

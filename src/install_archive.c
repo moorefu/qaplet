@@ -17,10 +17,37 @@
 #include "install_output.inc"
 #include "install_memory.inc"
 
-enum {
-  BLOCK = 32768, INPUT_LIMIT = 128 << 20, MAX_OUTPUT = 256 << 20,
-  MAX_FILE = 64 << 20, MAX_ENTRIES = INSTALL_TREE_LIMIT, MAX_NAME = 768, MAX_DEPTH = 32
+enum { BLOCK = 32768, MAX_NAME = 768, MAX_LINK_COMPONENTS = 32 };
+enum { INPUT, DECODED, FILE_BYTES, ENTRIES, DEPTH, XZ_MEMORY, NODES, NUM_LIMITS };
+static const char *const keys[NUM_LIMITS] = {
+  "maxInputBytes", "maxDecodedBytes", "maxFileBytes", "maxEntries",
+  "maxDepth", "maxXzMemoryBytes", "maxNodes"
 };
+static const size_t defaults[NUM_LIMITS] = {
+  128u << 20, 256u << 20, 64u << 20, INSTALL_TREE_LIMIT, 32, 16u << 20, INSTALL_TREE_LIMIT
+};
+#ifdef QAPLET_LARGE_ARCHIVES
+static const size_t ceiling[NUM_LIMITS] = {
+  1u << 30, 2u << 30, 512u << 20, INSTALL_ARCHIVE_HARD_ENTRIES, 48, 32u << 20,
+  INSTALL_ARCHIVE_HARD_ENTRIES
+};
+#else
+#define ceiling defaults
+#endif
+
+JSValue install_archive_budget(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
+  if (argc != 1 || !JS_IsBool(argv[0])) return JS_ThrowTypeError(c,"Expected archive profile");
+  const size_t *limits = JS_ToBool(c,argv[0]) ? ceiling : defaults;
+  JSValue result = JS_NewObjectProto(c, JS_NULL);
+  if (JS_IsException(result)) return result;
+  for (int i = 0; i < NODES; i++) {
+    if (JS_DefinePropertyValueStr(c, result, keys[i], JS_NewUint32(c, limits[i]), JS_PROP_C_W_E) < 0) {
+      JS_FreeValue(c, result);
+      return JS_EXCEPTION;
+    }
+  }
+  return result;
+}
 
 /* The root descriptor stays open while the JS policy checks the entire graph.
  * Charge deferred names and targets to the existing archive memory budget. */
@@ -32,6 +59,8 @@ typedef struct pending_link {
 
 typedef struct {
   pending_link *links;
+  size_t limits[NUM_LIMITS];
+  JSValueConst source, signal;
   qaplet_runtime *runtime;
   qaplet_sha256 digest;
   install_decoder *decoder;
@@ -80,13 +109,57 @@ static void archive_error(JSContext *c, reader *s, const char *message) {
   JS_Throw(c, e);
 }
 
+/* No JS call may jump through a libarchive memory recovery frame. Neither
+ * callback nor its return value survives this synchronous operation. */
+static JSValue callback(reader *s, JSValueConst fn, int argc, JSValueConst *args) {
+  int guarded = install_memory.guarded;
+  install_memory.guarded = 0;
+  JSValue result = JS_Call(s->runtime->context, fn, JS_UNDEFINED, argc, args);
+  install_memory.guarded = guarded;
+  return result;
+}
+
+static int interrupted(reader *s) {
+  JSContext *c = s->runtime->context;
+  if (qaplet_execution_check(s->runtime) || JS_HasException(c)) return 1;
+  if (JS_IsNull(s->signal)) return 0;
+  JSValue entry = *s->entry ? JS_NewString(c, s->entry) : JS_NULL;
+  if (JS_IsException(entry)) return 1;
+  JSValue result = callback(s, s->signal, 1, &entry);
+  JS_FreeValue(c, entry);
+  int failed = JS_IsException(result);
+  JS_FreeValue(c, result);
+  return failed;
+}
+
+static ssize_t read_at(reader *s, void *dest, size_t length, size_t pos) {
+  if (length > BLOCK || pos > s->expected || length > s->expected - pos) return -1;
+  if (s->input >= 0) return pread(s->input, dest, length, pos);
+  JSContext *c = s->runtime->context;
+  JSValue args[] = {JS_NewInt64(c, pos), JS_NewInt64(c, length)};
+  JSValue buffer = callback(s, s->source, 2, args);
+  if (JS_IsException(buffer)) return -1;
+  size_t n;
+  uint8_t *data = JS_GetArrayBuffer(c, &n, buffer);
+  int ok = data && n == length;
+  if (ok) memcpy(dest, data, n);
+  JS_FreeValue(c, buffer);
+  return ok ? (ssize_t)length : -1;
+}
+
 /* Hash the same bounded blocks consumed by the format parser. No reopen
  * between authentication and extraction. Never publish a partial tree. */
 static int refill(reader *s) {
   if (s->length != s->offset) return 0;
-  ssize_t n = read(s->input, s->raw, BLOCK);
-  if (n < 0 || (size_t)n > INPUT_LIMIT - s->read ||
-      (n && qaplet_sha256_update(&s->digest, s->raw, n))) return -1;
+  size_t length = s->expected - s->read;
+  if (!length) {
+    struct stat st;
+    if (s->input >= 0 && (fstat(s->input, &st) || st.st_size != (off_t)s->expected)) return -1;
+    return 0;
+  }
+  ssize_t n = read_at(s, s->raw, length < BLOCK ? length : BLOCK, s->read);
+  if (n <= 0 || (size_t)n > length ||
+      qaplet_sha256_update(&s->digest, s->raw, n)) return -1;
   s->read += n;
   s->length = n;
   s->offset = 0;
@@ -96,21 +169,24 @@ static int refill(reader *s) {
 static la_ssize_t pump(struct archive *a, void *opaque, const void **span) {
   reader *s = opaque;
   for (;;) {
-    if (qaplet_execution_check(s->runtime) || refill(s)) return -1;
+    if (interrupted(s) || refill(s)) return -1;
     size_t n = s->length - s->offset;
     if (s->done) return n ? -1 : 0;
     const unsigned char *out = s->raw + s->offset;
     size_t used = n;
     if (s->decoder) {
-      if (install_decoder_step(s->decoder, out, n, !n, &used, &out, &n, &s->done))
+      const char *error = install_decoder_step(s->decoder, out, n, !n, &used, &out, &n, &s->done);
+      if (error) {
+        if (strstr(error, "limit exceeded")) s->code = "ERR_ARCHIVE_LIMIT";
         return -1;
+      }
     } else if (!n) s->done = 1;
     s->offset += used;
     if (!n) {
       if (!used && !s->done) return -1;
       continue;
     }
-    if (n > MAX_OUTPUT - s->expanded) {
+    if (!s->zip && n > s->limits[DECODED] - s->expanded) {
       s->code = "ERR_ARCHIVE_LIMIT";
       return -1;
     }
@@ -144,15 +220,34 @@ static int safe_component(const char *p, size_t n) {
   return 1;
 }
 
-static int safe_name(const char *name, int relative) {
+static int safe_name(reader *s, const char *name, int relative) {
   const char *p = name;
-  for (unsigned depth = 0; depth < MAX_DEPTH; ++depth) {
+  size_t limit = s->limits[DEPTH];
+  if (relative && limit > MAX_LINK_COMPONENTS) limit = MAX_LINK_COMPONENTS;
+  for (unsigned depth = 0; depth < limit; ++depth) {
     const char *end = strchr(p, '/');
     size_t n = end ? (size_t)(end-p) : strlen(p);
     int dot = relative && (n == 1 || (n == 2 && p[1] == '.')) && p[0] == '.';
     if (!dot && !safe_component(p, n)) return 0;
     if (!end) return 1;
     p = end+1;
+  }
+  s->code = "ERR_ARCHIVE_LIMIT";
+  return 0;
+}
+
+/* The STORE container may use ZIP64. The archive inside it remains
+ * ZIP32 only, including local headers forced to ZIP64 for small files. */
+static int zip_extra(reader *s, size_t pos, size_t remaining) {
+  unsigned char header[4];
+  while (remaining) {
+    if (remaining < sizeof header || interrupted(s) ||
+        read_at(s, header, sizeof header, pos) != sizeof header ||
+        u16(header) == 1) return -1;
+    size_t field = sizeof header + u16(header + 2);
+    if (field > remaining) return -1;
+    remaining -= field;
+    pos += field;
   }
   return 0;
 }
@@ -163,35 +258,39 @@ static int safe_name(const char *name, int relative) {
 static int zip_directory(reader *s) {
   unsigned char end[22], central[46], local[30];
   if (s->expected < sizeof end ||
-      pread(s->input,end,sizeof end,s->expected-sizeof end) != sizeof end ||
+      read_at(s,end,sizeof end,s->expected-sizeof end) != sizeof end ||
       u32(end) != 0x06054b50 || u32(end+4) || u16(end+8) != u16(end+10) || u16(end+20))
     return -1;
   s->zip_count = u16(end+10);
   uint64_t cursor = u32(end+16), limit = s->expected-sizeof end, pos = 0;
-  if (s->zip_count > MAX_ENTRIES) {
+  /* Check the instance record ceiling here. A narrower node quota
+   * is evaluated in entry order by the path visitor before creation. */
+  if (s->zip_count > s->limits[ENTRIES]) {
     s->code = "ERR_ARCHIVE_LIMIT";
     return -1;
   }
   if (cursor+u32(end+12) != limit) return -1;
   for (unsigned i=0; i<s->zip_count; ++i) {
-    if (qaplet_execution_check(s->runtime) || cursor+sizeof central > limit ||
-        pread(s->input,central,sizeof central,cursor) != sizeof central ||
+    if (interrupted(s) || cursor+sizeof central > limit ||
+        read_at(s,central,sizeof central,cursor) != sizeof central ||
         u32(central) != 0x02014b50 || u32(central+42) != pos || u16(central+34) ||
         (u16(central+8) & ~0x806) || (u16(central+10) && u16(central+10)!=8) ||
         pos+sizeof local > limit ||
-        pread(s->input,local,sizeof local,pos) != sizeof local ||
+        read_at(s,local,sizeof local,pos) != sizeof local ||
         u32(local) != 0x04034b50 || memcmp(central+8,local+6,20)) return -1;
     unsigned mode = u16(central+40) & 0170000;
     if (mode && mode != 0100000 && mode != 0040000) return -1;
     unsigned n = u16(central+28);
     char first[MAX_NAME+1], second[MAX_NAME+1];
     if (!n || n > MAX_NAME || n != u16(local+26) ||
-        pread(s->input,first,n,cursor+46) != n || pread(s->input,second,n,pos+30) != n ||
-        memcmp(first,second,n) || memchr(first,0,n)) return -1;
+        read_at(s,first,n,cursor+46) != n || read_at(s,second,n,pos+30) != n ||
+        memcmp(first,second,n) || memchr(first,0,n) ||
+        zip_extra(s, cursor + 46 + n, u16(central+30)) ||
+        zip_extra(s, pos + 30 + n, u16(local+28))) return -1;
     first[n - (first[n-1]=='/')] = 0;
-    if (!safe_name(first, 0) || u32(central+24) > MAX_FILE) {
+    if (!safe_name(s, first, 0) || u32(central+24) > s->limits[FILE_BYTES]) {
       remember(s, first);
-      s->code = u32(central+24) > MAX_FILE ? "ERR_ARCHIVE_LIMIT" : "ERR_ARCHIVE_PATH";
+      if (!s->code) s->code = u32(central+24) > s->limits[FILE_BYTES] ? "ERR_ARCHIVE_LIMIT" : "ERR_ARCHIVE_PATH";
       return -1;
     }
     pos += 30 + n + u16(local+28) + (uint64_t)u32(local+18);
@@ -218,9 +317,9 @@ static int check_input(reader *s, const char *expected) {
   char actual[65];
   if (qaplet_sha256_init(&s->digest)) return -1;
   for (size_t pos=0; pos<s->expected;) {
-    if (qaplet_execution_check(s->runtime)) return -1;
+    if (interrupted(s)) return -1;
     size_t n = s->expected - pos;
-    ssize_t got = pread(s->input,s->raw,n < BLOCK ? n : BLOCK,pos);
+    ssize_t got = read_at(s,s->raw,n < BLOCK ? n : BLOCK,pos);
     if (got <= 0 || qaplet_sha256_update(&s->digest,s->raw,got)) return -1;
     pos += got;
   }
@@ -235,19 +334,22 @@ static const char *input_error(void) {
 }
 
 static const char *prepare(reader *s, struct archive *a, const char *input, const char *expected) {
-  struct stat st;
-  if (lstat(input,&st)) return input_error();
-  if (!S_ISREG(st.st_mode)) return "Unsupported archive input type";
-  if (!temporary_file_reserve(s->runtime)) return descriptor_limit(s);
-  s->input = open(input, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-  const char *failure = s->input < 0 ? input_error() : NULL;
-  temporary_file_open_complete(s->runtime, s->input != -1);
-  if (failure) return failure;
-  if (fstat(s->input,&st)) return input_error();
-  if (!S_ISREG(st.st_mode)) return "Unsupported archive input type";
-  if (st.st_size < 6) return "Truncated archive";
-  if (st.st_size > INPUT_LIMIT) return reject(s, "ERR_ARCHIVE_LIMIT", "Archive input size limit");
-  s->expected = st.st_size;
+  if (input) {
+    struct stat st;
+    if (lstat(input,&st)) return input_error();
+    if (!S_ISREG(st.st_mode)) return "Unsupported archive input type";
+    if (!temporary_file_reserve(s->runtime)) return descriptor_limit(s);
+    s->input = open(input, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    const char *failure = s->input < 0 ? input_error() : NULL;
+    temporary_file_open_complete(s->runtime, s->input != -1);
+    if (failure) return failure;
+    if (fstat(s->input,&st)) return input_error();
+    if (!S_ISREG(st.st_mode)) return "Unsupported archive input type";
+    if (st.st_size < 0) return "Invalid archive size";
+    s->expected = st.st_size;
+  }
+  if (s->expected > s->limits[INPUT]) return reject(s, "ERR_ARCHIVE_LIMIT", "Archive input size limit");
+  if (s->expected < 6) return "Truncated archive";
   if (expected) {
     int status = check_input(s,expected);
     if (status) return status == -2 ? reject(s, "ERR_ARCHIVE_DIGEST", "Archive SHA-256 mismatch") : "Archive digest read interrupted or failed";
@@ -259,7 +361,8 @@ static const char *prepare(reader *s, struct archive *a, const char *input, cons
   } else {
     int xz = !memcmp(s->raw,"\3757zXZ\0",6);
     if (xz || !memcmp(s->raw,"\037\213",2)) {
-      s->decoder = install_decoder_open(s->runtime, xz, MAX_OUTPUT);
+      s->decoder = install_decoder_open(s->runtime, xz, s->limits[DECODED],
+                                       s->limits[INPUT], s->limits[XZ_MEMORY]);
       if (!s->decoder) return "Archive decoder initialization failed";
     }
     if (archive_read_support_format_tar(a) != ARCHIVE_OK) return "Archive TAR reader unavailable";
@@ -287,7 +390,7 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
                         JSValueConst visit, JSValueConst validate, const char *expected, char hash[65]) {
   struct archive_entry *entry;
   int status;
-  unsigned remaining = INSTALL_TREE_LIMIT;
+  unsigned remaining = s->limits[NODES];
   while ((status = archive_read_next_header(a, &entry)) == ARCHIVE_OK) {
     const char *path = archive_entry_pathname(entry);
     remember(s, path);
@@ -296,8 +399,8 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
     int dir = kind == AE_IFDIR;
     const char *link = archive_entry_symlink(entry);
     int64_t size = archive_entry_size(entry);
-    if (++s->entries > MAX_ENTRIES || n > MAX_NAME || size > MAX_FILE ||
-        (size >= 0 && (uint64_t)size > MAX_OUTPUT - s->total))
+    if (++s->entries > s->limits[ENTRIES] || n > MAX_NAME || size > (int64_t)s->limits[FILE_BYTES] ||
+        (size >= 0 && (uint64_t)size > s->limits[DECODED] - s->total))
       return reject(s, "ERR_ARCHIVE_LIMIT", "Archive entry limit exceeded");
     if (!n || archive_entry_hardlink(entry) || archive_entry_is_encrypted(entry) ||
         archive_entry_sparse_count(entry) || (kind != AE_IFREG && !dir && kind != AE_IFLNK) ||
@@ -307,13 +410,13 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
       return reject(s, "ERR_ARCHIVE_LINK_POLICY", "Archive links disabled for this destination");
     if (link && !s->target && !safe_component(link, strlen(link)))
       return reject(s, "ERR_ARCHIVE_LINK_POLICY", "Portable links require a single safe component");
-    if (link && s->target && (strnlen(link, MAX_NAME+1) > MAX_NAME || !safe_name(link, 1)))
-      return reject(s, "ERR_ARCHIVE_LINK_TARGET", "Unsafe relative archive link");
+    if (link && s->target && (strnlen(link, MAX_NAME+1) > MAX_NAME || !safe_name(s, link, 1)))
+      return reject(s, s->code ? s->code : "ERR_ARCHIVE_LINK_TARGET", "Unsafe relative archive link");
     char name[MAX_NAME+1];
     if (dir && path[n-1]=='/') n--;
     memcpy(name,path,n);
     name[n]=0;
-    if (!safe_name(name, 0)) return reject(s, "ERR_ARCHIVE_PATH", "Unsafe archive path");
+    if (!safe_name(s, name, 0)) return reject(s, s->code ? s->code : "ERR_ARCHIVE_PATH", "Unsafe archive path");
     unsigned mode = archive_entry_perm(entry) & 0777;
     if (announce(s->runtime->context,visit,name,dir ? "dir" : link ? "symlink" : "file",
                  size,link,mode,s->sensitive)) return "Entry callback failed";
@@ -334,7 +437,7 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
     int64_t actual=0;
     const char *error=NULL;
     for (;;) {
-      if (qaplet_execution_check(s->runtime)) { error="Archive interrupted"; break; }
+      if (interrupted(s)) { error="Archive interrupted"; break; }
       la_ssize_t count = archive_read_data(a,s->data,BLOCK);
       if (count < 0 || count > size-actual) { error="Invalid archive data"; break; }
       if (!count) break;
@@ -370,8 +473,8 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
   JS_FreeValue(c,result);
   for (pending_link *p=s->links; p; p=p->next) {
     output_handle file = -1;
-    if (qaplet_execution_check(s->runtime)) return "Archive interrupted";
     remember(s, p->path);
+    if (interrupted(s)) return "Archive interrupted";
     int status = materialize(s->runtime,root,p->path,0,0,p->target,&file,&remaining);
     if (status == OUTPUT_DESCRIPTOR_LIMIT) return descriptor_limit(s);
     if (status) return reject(s, "ERR_ARCHIVE_OUTPUT", "Cannot create archive link");
@@ -412,17 +515,32 @@ static int probe_case(qaplet_runtime *r, output_handle root) {
  * Charge input, root, parent and child separately as they become live. */
 JSValue install_archive_walk(JSContext *c, JSValueConst self, int argc, JSValueConst *argv) {
   qaplet_runtime *r = JS_GetContextOpaque(c);
-  if (argc != 8 || !JS_IsString(argv[0]) || (!JS_IsNull(argv[1]) && !JS_IsFunction(c,argv[1])) ||
+  if (argc != 11 || (!JS_IsString(argv[0]) && !JS_IsFunction(c, argv[0])) || (!JS_IsNull(argv[1]) && !JS_IsFunction(c,argv[1])) ||
       !JS_IsBool(argv[2]) || !JS_IsFunction(c,argv[3]) ||
       (!JS_IsUndefined(argv[4]) && !JS_IsString(argv[4])) || !JS_IsFunction(c,argv[5]) ||
-      !JS_IsBool(argv[6]) || !JS_IsBool(argv[7]))
+      !JS_IsBool(argv[6]) || !JS_IsBool(argv[7]) || !JS_IsNumber(argv[8]) ||
+      !JS_IsObject(argv[9]) || (!JS_IsNull(argv[10]) && !JS_IsFunction(c,argv[10])))
     return JS_ThrowTypeError(c,"Invalid archive request");
   int target = JS_ToBool(c, argv[6]), inspect = JS_ToBool(c, argv[7]);
   int destination = !JS_IsNull(argv[1]);
   if (destination != (!inspect || target) || (destination && !JS_IsString(argv[4])))
     return JS_ThrowTypeError(c,"Invalid archive destination or digest");
-  char *input = install_local_path(c,argv[0],0,0);
-  if (!input) return JS_EXCEPTION;
+  int managed = !JS_IsString(argv[0]);
+  uint64_t size;
+  if ((managed && !JS_IsString(argv[4])) || JS_ToIndex(c, &size, argv[8]))
+    return JS_ThrowTypeError(c, "Invalid resource archive");
+  size_t limits[NUM_LIMITS];
+  for (int i = 0; i < NUM_LIMITS; ++i) {
+    JSValue value = JS_GetPropertyStr(c, argv[9], keys[i]);
+    if (JS_IsException(value)) return JS_EXCEPTION;
+    uint64_t n;
+    int ok = JS_IsNumber(value) && !JS_ToIndex(c, &n, value) && n <= ceiling[i];
+    JS_FreeValue(c, value);
+    if (!ok) return JS_ThrowTypeError(c, "Invalid archive budget");
+    limits[i] = n;
+  }
+  char *input = managed ? NULL : install_local_path(c,argv[0],0,0);
+  if (!managed && !input) return JS_EXCEPTION;
   char *dest = NULL;
   int room = !r->archive_busy && install_memory_enter(r) == 0;
   if (room) r->archive_busy = 1;
@@ -436,11 +554,21 @@ JSValue install_archive_walk(JSContext *c, JSValueConst self, int argc, JSValueC
     const char *error = "Cannot open archive";
     if (s) {
       s->runtime=r;
+      s->source=argv[0];
+      s->signal=argv[10];
+      s->expected=size;
+      memcpy(s->limits, limits, sizeof limits);
       s->target=target;
       s->input=-1;
       int pinned = !JS_IsUndefined(argv[4]);
       const char *expected = pinned ? JS_ToCString(c,argv[4]) : NULL;
       if (a && (!pinned || expected)) error = prepare(s,a,input,expected);
+      if (!error && destination && IsWindows()) {
+        /* Canonicalization needs a temporary handle before the staging
+         * directory can be claimed. Reject known exhaustion before mkdir. */
+        if (!temporary_file_reserve(r)) error = descriptor_limit(s);
+        else temporary_file_open_complete(r, 0);
+      }
       if (!error && destination) {
         JSValue windows = JS_NewBool(c, IsWindows());
         JSValue directory = JS_Call(c, argv[1], JS_UNDEFINED, 1, &windows);
