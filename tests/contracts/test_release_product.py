@@ -17,6 +17,9 @@ import verification_product as profile
 from version import product_version
 
 
+TEMPLATES = dict(cli=b"cli", service=b"cli", gui=b"gui")
+
+
 def observations():
     calls = []
 
@@ -37,32 +40,49 @@ def observations():
         run(cli, ["compile", "app.qjb", "--mode", name, "-o", name + ".com"])
         run(name + ".com", [])
         images[name] = dict(sha256=("a" if name == "gui" else "b") * 64,
-                            version=product_version(), subsystem=2 if name == "gui" else 3)
+                            version=product_version(), prefix=hashlib.sha256(TEMPLATES[name]).hexdigest())
     return dict(images=images, commands=calls, qjb="c" * 64)
 
 
 class ProductProof(unittest.TestCase):
+    def test_startup_binds_the_bundled_arm64_loader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            loader = "loaders/ape-aarch64.elf"
+            files = {loader: dict(sha256="a" * 64), "official-arm64/ape-aarch64.elf": dict(sha256="b" * 64)}
+            files.update({"product/" + key: dict(sha256="c" * 64) for key in profile.FILES})
+            producer = SimpleNamespace(files=files, file_sha="f" * 64)
+            for page in (4096, 65536):
+                raw = dict(host=dict(os="Linux", execution_arch="aarch64", page_size=page), loader=files[loader])
+                path = root / "runtime_startup.json"
+                path.write_text(json.dumps(raw), encoding="ascii")
+                self.assertEqual(profile.binding(producer, "linux-arm64", root)["loader"], loader)
+                raw["loader"] = files["official-arm64/ape-aarch64.elf"]
+                path.write_text(json.dumps(raw), encoding="ascii")
+                with self.assertRaises(ValueError):
+                    profile.binding(producer, "linux-arm64", root)
+
     def test_required_modes_and_exact_store(self):
         good = observations()
-        profile.validate(good)
+        profile.validate(good, TEMPLATES)
         for index in range(len(good["commands"])):
             bad = deepcopy(good)
             bad["commands"][index]["exit"] = 1
             with self.assertRaises(ValueError):
-                profile.validate(bad)
+                profile.validate(bad, TEMPLATES)
         bad = deepcopy(good)
         bad["commands"][2]["stdout"] = "{}"
         with self.assertRaises(ValueError):
-            profile.validate(bad)
-        for name, field, value in (("service", "version", "stale"), ("gui", "subsystem", 3),
+            profile.validate(bad, TEMPLATES)
+        for name, field, value in (("service", "version", "stale"), ("gui", "prefix", "f" * 64),
                                    ("cli", "sha256", ""), ("gui", "sha256", "b" * 64)):
             bad = deepcopy(good)
             bad["images"][name][field] = value
             with self.assertRaises(ValueError):
-                profile.validate(bad)
+                profile.validate(bad, TEMPLATES)
 
     def test_mixed_producer_or_target_is_rejected(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(profile, "inspect_product"):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(profile, "prefixes", return_value=TEMPLATES):
             root = Path(tmp)
             files = {}
             for name in profile.FILES:

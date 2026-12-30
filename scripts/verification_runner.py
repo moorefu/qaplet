@@ -388,6 +388,15 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
             pass
         if target == "linux-arm64" and contract_id == "runtime.startup" and status == "pass":
             host.update(arm_facts(parse_evidence_json((results_dir / lineage["raw_report"]["path"]).read_bytes())))
+        if status == "pass" and "qualified_applications" in contract.evidence and "evidence_bundle" in plan["artifacts"]:
+            from verification_product import consume, startup_cases
+            try:
+                origin = context["producer"]
+                origin.verify_selection(plan)
+                lineage["qualified_applications"] = consume(origin, target, results_dir / "_executions")
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+                status, conclusion = "fail", "qualified application startup: " + str(error)
+            cases.update(startup_cases(status))
         receipt = EvidenceReceipt(contract_id=contract_id, delivery_intent=intent, target=target,
                                   source_commit=source_commit or str(plan.get("source", {}).get("commit", "")),
                                   producer_manifest=producer_manifest, executor=contract.executor,
@@ -454,11 +463,6 @@ def main() -> int:
             result = {"schema_version": SCHEMA_VERSION, "plan_id": plan.get("plan_id"), "target": args.target,
                       "receipts": run(plan, args.target, ids, args.results_dir, args.source_commit,
                                       args.producer_manifest, args.dry_run, args.execute, context, args.plan)}
-            if args.collect and args.execute and not args.dry_run and "evidence_bundle" in plan.get("artifacts", ()):
-                from verification_product import consume
-                producer = ProducerManifest(Path(args.producer_manifest), plan["source"]["commit"], plan["plan_id"])
-                producer.verify_selection(plan)
-                consume(producer, args.target, args.results_dir / "_executions")
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)
             args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")

@@ -241,6 +241,10 @@ def _problem(plan, contract, target, receipt, manifest, directory):
             if receipt["input_digest"] != digest:
                 return "input digest differs from consumed inputs"
             status, _, cases = report_status(raw, 0, contract.id, full_native=native_qualification(plan))
+            if contract.id == "runtime.startup" and "evidence_bundle" in plan["artifacts"]:
+                from verification_product import replay_startup, startup_cases
+                replay_startup(manifest, target, raw_path.parent, lineage["qualified_applications"])
+                cases.update(startup_cases())
             if status != "pass" or cases != receipt["cases"]:
                 return "raw report or case outcomes differ from receipt"
             if (target == "linux-x64" and plan["source"].get("run_id")
@@ -316,7 +320,10 @@ def _problem(plan, contract, target, receipt, manifest, directory):
                 replay_profile(raw, target, inputs)
             if contract.id == "runtime.startup":
                 from startup import CASES
-                if set(cases) != {case[0] for case in CASES}:
+                expected = {case[0] for case in CASES}
+                if "evidence_bundle" in plan["artifacts"]:
+                    expected.update(startup_cases())
+                if set(cases) != expected:
                     return "incomplete startup selection"
             if "darwin_native" in plan["artifacts"] and contract.id in ("runtime.startup", "host.native_io"):
                 group = "startup" if contract.id == "runtime.startup" else "io"

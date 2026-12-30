@@ -55,8 +55,9 @@ def loader_path(target, raw):
         raise ValueError("Wrong product test machine")
     if system == "Windows":
         return None
-    if target == "linux-arm64" and raw["host"]["page_size"] == 4096:
-        return "official-arm64/ape-aarch64.elf"
+    # Follow runtime.startup's bundled loader, including the 4 KiB native row.
+    if target == "linux-arm64" and raw["host"]["page_size"] not in (4096, 65536):
+        raise ValueError("Unexpected ARM64 page size")
     return "loaders/ape-" + arch + (".macho" if system == "Darwin" else ".elf")
 
 
@@ -72,10 +73,25 @@ def binding(producer, target, directory):
                 fixture=hashlib.sha256(SOURCE.encode()).hexdigest())
 
 
+def prefixes(folder):
+    """Reconstruct exactly the retained part of the supplied unsigned host."""
+    from qjb_offsets import _host_directory
+    host = folder / "app-host.com"
+    subsystem = inspect_product(folder)
+    with host.open("rb") as stream:
+        start, _ = _host_directory(stream, host.stat().st_size)
+        if subsystem + 2 > start:
+            raise ValueError("Subsystem outside product host prefix")
+        stream.seek(0)
+        data = stream.read(start)
+    gui = data[:subsystem] + b"\x02\x00" + data[subsystem + 2:]
+    return {"gui": gui, "cli": data, "service": data}
+
+
 def exercise(folder, loader, work):
     """Retain real process output and a file observation even for the GUI subsystem."""
     folder = folder.resolve()
-    offset = inspect_product(folder)
+    templates = prefixes(folder)
     cli = folder / FILES[0]
     cli.chmod(cli.stat().st_mode | 0o100)
     app = work / "app"
@@ -99,18 +115,19 @@ def exercise(folder, loader, work):
         image = work / (mode + ".com")
         execute(cli, "compile", "app.qjb", "--mode", mode, "-o", image.name)
         with image.open("rb") as stream:
-            stream.seek(offset)
-            subsystem = int.from_bytes(stream.read(2), "little")
+            prefix = templates[mode]
+            if stream.read(len(prefix)) != prefix:
+                raise ValueError("Compiled image changed the " + mode + " host prefix")
         image.chmod(image.stat().st_mode | 0o100)
         execute(image)
         marker = work / "observed.txt"
-        images[mode] = dict(version=marker.read_bytes().decode("ascii"), subsystem=subsystem,
+        images[mode] = dict(version=marker.read_bytes().decode("ascii"), prefix=hashlib.sha256(prefix).hexdigest(),
                             sha256=_sha256(image))
         marker.unlink()
     return dict(commands=commands, images=images, qjb=_sha256(work / "app.qjb"))
 
 
-def validate(observed):
+def validate(observed, templates):
     calls = observed["commands"]
     expected = [(FILES[0], ["--version"]), (FILES[0], ["pack", "app", "--store", "data.txt", "-o", "app.qjb"]),
                 (FILES[0], ["verify", "app.qjb", "--assets"])]
@@ -134,7 +151,7 @@ def validate(observed):
     if (set(images) != set(MODES) or images["cli"] != images["service"]
             or images["gui"]["sha256"] == images["cli"]["sha256"]
             or any(images[m]["version"] != product_version()
-                   or images[m]["subsystem"] != (2 if m == "gui" else 3) for m in MODES)):
+                   or images[m]["prefix"] != hashlib.sha256(templates[m]).hexdigest() for m in MODES)):
         raise ValueError("Wrong application host identity or subsystem")
 
 
@@ -153,11 +170,27 @@ def consume(producer, target, directory):
         actual = exercise(root / "product", prefix, Path(tmp))
     with (directory / "release_product.json").open("x", encoding="utf-8") as stream:
         json.dump(dict(origin=origin, observed=actual), stream, sort_keys=True)
-    validate(actual)
+    validate(actual, prefixes(root / "product"))
+    return _sha256(directory / "release_product.json")
+
+
+def startup_cases(status="pass"):
+    return {"product." + mode: status for mode in MODES}
+
+
+def replay_startup(producer, target, directory, digest):
+    path = directory / "release_product.json"
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("Product execution changed since startup")
+    receipt = parse_evidence_json(raw)
+    if binding(producer, target, directory) != receipt["origin"]:
+        raise ValueError("Product execution does not belong to this startup")
+    return receipt
 
 
 def readback(producer, targets, results, combined):
-    inspect_product(combined)
+    templates = prefixes(combined)
     identities = {name: _sha256(combined / name) for name in FILES}
     reference = None
     receipts = {}
@@ -170,7 +203,7 @@ def readback(producer, targets, results, combined):
         if origin != receipt["origin"] or origin["inputs"] != identities:
             raise ValueError("Product test does not bind the combined qualification supply")
         actual = receipt["observed"]
-        validate(actual)
+        validate(actual, templates)
         artifacts = (actual["images"], actual["qjb"])
         if reference is not None and reference != artifacts:
             raise ValueError("Application bytes differ across native product runs")

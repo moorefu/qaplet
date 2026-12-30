@@ -33,7 +33,7 @@
       "inputs": ["portable_supply", "loader_bundle"],
       "targets": {"linux-x64": "canonical", "win-x64": "differential", "darwin-x64": "differential", "darwin-arm64": "differential", "linux-arm64": "smoke"},
       "workloads": {"developer_feedback": "feedback_short", "integration": "integration_standard", "qualification": "qualification_standard", "release_candidate": "release_smoke", "publish": "release_smoke"},
-      "evidence": ["case_receipt", "host_facts", "artifact_identity"],
+      "evidence": ["case_receipt", "host_facts", "artifact_identity", "qualified_applications"],
       "test_family": "runtime_contracts",
       "compatibility": {"script": "scripts/startup.py", "operation": "run", "build_report": "core/build-info.json", "artifact_dir": "core/artifacts", "loader_dir": "loaders"}
     },

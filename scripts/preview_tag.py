@@ -210,10 +210,14 @@ def tag_inputs(plan, admission, manifest, builder, *, before_tag=False):
     packaging_policy(manifest, admission)
     gui_inputs(manifest, admission)
     recipe = manifest["build_recipe"]
-    options = [] if historical else ["--large-archives", "--app-modes"]
+    if historical:
+        flags = ("--m4-provider", "--installer", "--check-builtins")
+    else:
+        from verification_product import PROFILE
+        flags = PROFILE
     require(recipe["builder"] == file_digest(builder)
             and recipe["command"] == ["python3", "-B", "scripts/qjb_preview.py", "build",
-                                      "--m4-provider", "--installer", *options, "--check-builtins", "-o", "OUT"]
+                                      *flags, "-o", "OUT"]
             and recipe["input_summary"]["toolchain_lock_digest"] == facts["inputs"]
             and recipe["input_summary"]["toolchain_archive_digest"] ==
             manifest["toolchain_identity"]["cosmocc"]["archive"]["sha256"], "different build recipe")
@@ -409,6 +413,10 @@ def original_payload(paths, plan, gate, replay, recipe, supply, expected, produc
                 sealed.verify_inputs(inputs)
                 status, _, cases = report_status(parse_evidence_json(body), 0, cid,
                                                  full_native="evidence_bundle" in plan["artifacts"])
+                if (cid == "runtime.startup" and "evidence_bundle" in plan["artifacts"]
+                        and manifest["release_commit"] != ALPHA3_COMMIT):
+                    from verification_product import startup_cases
+                    cases.update(startup_cases())
                 require(status == "pass" and receipt["cases"] == cases
                         and receipt["input_digest"] == input_digest_for(cid, target, catalog[cid].compatibility, inputs)
                         and receipt["executor"] == catalog[cid].executor
