@@ -167,15 +167,12 @@ def _examples(root, blocks):
 
 
 def _application_readme(root, name, prose, links, blocks):
-    from version import product_version
-
-    current = product_version(root)
-    _require(prose, f"# Qaplet v{current} — Portable Application Runtime",
-             f"qaplet {current} (Embed SDK ABI 1)", "process.version", "process.versions.qaplet")
+    _require(prose, "# Qaplet — Portable Application Runtime",
+             "qaplet <version> (Embed SDK ABI 1)", "process.version", "process.versions.qaplet")
     _require(links, "VERSION", "README.md" if name == "README.zh-CN.md" else "README.zh-CN.md")
     for component, guide in (("qaplet", "portable-applications"), ("desktop-starter", "desktop-starter"),
                              ("data-explorer", "data-explorer")):
-        _require(prose, f"{component}-{current}.zip")
+        _require(prose, f"{component}-<version>.zip")
         _require(links, f"docs/guides/{guide}.md")
     _, examples = _markdown(_local(root, "docs/guides/portable-applications.md"), strict=False)
     if [language for language, _ in blocks] != ["powershell", "bash"] or blocks != examples[:2]:

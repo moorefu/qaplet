@@ -1,18 +1,18 @@
-# Qaplet v0.3.0-beta.1 — Portable Application Runtime
+# Qaplet — Portable Application Runtime
 
 [English](README.md) · 简体中文
 
 Qaplet 基于 Bellard QuickJS 和 Cosmopolitan Libc。可以把 JavaScript 源码和本地依赖打成 QJB，编译为独立应用，或将运行时嵌入 C 程序。CLI 内置配套宿主，示例可离线运行，无需 Node.js、npm 或编译器。
 
-## 选择 Beta 包
+## 选择应用包
 
-以下是面向 Windows x64 和 Ubuntu x64 的候选包名。使用前请确认对应版本可用，并用独立取得的可信摘要核对 ZIP。每个包都解压到单独的新目录，目录应私有且可写。
+Windows x64 和 Ubuntu x64 共用以下应用包。请将 `<version>` 替换为对应源码版本 [VERSION](VERSION) 中的值。使用前请确认对应版本可用，并用独立取得的可信摘要核对 ZIP。每个包都解压到单独的新目录，目录应私有且可写。
 
 | 包名 | 入门指南 |
 | --- | --- |
-| `qaplet-0.3.0-beta.1.zip` | [CLI、桌面控制台、Pulse 前台服务和安装器](docs/guides/portable-applications.md) |
-| `desktop-starter-0.3.0-beta.1.zip` | [运行并重建专注计时器](docs/guides/desktop-starter.md) |
-| `data-explorer-0.3.0-beta.1.zip` | [浏览本地记录，构建 64 MiB 的 STORE 示例](docs/guides/data-explorer.md) |
+| `qaplet-<version>.zip` | [CLI、桌面控制台、Pulse 前台服务和安装器](docs/guides/portable-applications.md) |
+| `desktop-starter-<version>.zip` | [运行并重建专注计时器](docs/guides/desktop-starter.md) |
+| `data-explorer-<version>.zip` | [浏览本地记录，构建 64 MiB 的 STORE 示例](docs/guides/data-explorer.md) |
 
 **只运行可信代码。** 应用可访问本机文件和进程。包未签名，包内校验清单可发现内容变化，不能证明发布者身份。保留第三方许可及声明。打包会包含隐藏文件，请将密钥和链接移出源码目录。
 
@@ -48,7 +48,7 @@ bash ./qaplet.com compile quick.qjb --mode cli -o quick.com
 bash ./quick.com --check
 ```
 
-前两行应分别输出 `qaplet 0.3.0-beta.1 (Embed SDK ABI 1)` 和 `42`。三次运行 Pulse 都应按顺序输出 `ready`、`stopping`、`stopped` 三个 JSON 事件。`--` 后的参数交给应用。CLI 可直接运行 QJB。也可以把 `quick.com` 单独复制到其他目录运行。
+前两行应分别输出 `qaplet <version> (Embed SDK ABI 1)` 和 `42`。三次运行 Pulse 都应按顺序输出 `ready`、`stopping`、`stopped` 三个 JSON 事件。`--` 后的参数交给应用。CLI 可直接运行 QJB。也可以把 `quick.com` 单独复制到其他目录运行。
 
 ## 继续试用
 

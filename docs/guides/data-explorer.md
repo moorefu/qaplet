@@ -1,4 +1,4 @@
-# Qaplet Data Explorer · v0.3.0-beta.1
+# Qaplet Data Explorer
 
 **Windows x64 / Ubuntu x64** · Check the ZIP against a trusted SHA-256 before opening it. Extract into a fresh private writable directory and start there. Keep the included notices. Run trusted code only. Applications can access your files and processes. `SHA256SUMS` checks contents and provides no publisher authentication.
 

@@ -1,18 +1,18 @@
-# Qaplet v0.3.0-beta.1 — Portable Application Runtime
+# Qaplet — Portable Application Runtime
 
 English · [简体中文](README.zh-CN.md)
 
 Qaplet runs JavaScript with Bellard QuickJS and Cosmopolitan Libc. Pack source and local dependencies into a QJB, compile a standalone application or embed the runtime in C. The CLI includes the matching application host. End users can run these examples offline without Node.js, npm or a compiler.
 
-## Choose a Beta kit
+## Choose a kit
 
-These are candidate filenames for Windows x64 and Ubuntu x64. Check availability and the independent checksum for the exact archive before use. Extract each ZIP into its own new, private, writable directory.
+For Windows x64 and Ubuntu x64, replace `<version>` with the value in [VERSION](VERSION) for the selected source revision. Check availability and the independent checksum for the exact archive before use. Extract each ZIP into its own new, private, writable directory.
 
 | Kit | Start here |
 | --- | --- |
-| `qaplet-0.3.0-beta.1.zip` | [CLI, Desktop Console, Pulse service and Installer](docs/guides/portable-applications.md) |
-| `desktop-starter-0.3.0-beta.1.zip` | [Run and rebuild the focus timer](docs/guides/desktop-starter.md) |
-| `data-explorer-0.3.0-beta.1.zip` | [Browse local records and build a 64 MiB STORE example](docs/guides/data-explorer.md) |
+| `qaplet-<version>.zip` | [CLI, Desktop Console, Pulse service and Installer](docs/guides/portable-applications.md) |
+| `desktop-starter-<version>.zip` | [Run and rebuild the focus timer](docs/guides/desktop-starter.md) |
+| `data-explorer-<version>.zip` | [Browse local records and build a 64 MiB STORE example](docs/guides/data-explorer.md) |
 
 **Run trusted code only.** Apps can access host files and processes. Packages are unsigned. The bundled checksums detect changes and cannot authenticate the publisher. Keep third-party notices with the software. Keep secrets and links outside the source directory. Packing includes hidden files.
 
@@ -48,7 +48,7 @@ bash ./qaplet.com compile quick.qjb --mode cli -o quick.com
 bash ./quick.com --check
 ```
 
-Expect `qaplet 0.3.0-beta.1 (Embed SDK ABI 1)` and `42`. The three Pulse runs print `ready`, `stopping` and `stopped` as JSON events. `--` passes the remaining arguments to the application. The CLI runs the QJB directly. You can copy `quick.com` alone into another directory.
+Expect `qaplet <version> (Embed SDK ABI 1)` and `42`. The three Pulse runs print `ready`, `stopping` and `stopped` as JSON events. `--` passes the remaining arguments to the application. The CLI runs the QJB directly. You can copy `quick.com` alone into another directory.
 
 ## What to try next
 

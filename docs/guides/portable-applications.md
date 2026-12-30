@@ -1,4 +1,4 @@
-# Qaplet v0.3.0-beta.1 — Portable Application Runtime
+# Qaplet — Portable Application Runtime
 
 **Windows x64 / Ubuntu x64** · Check the ZIP against a trusted SHA-256 before opening it. Extract into a fresh private writable directory and start there. Keep the included notices. Run trusted code only. Applications can access your files and processes. `SHA256SUMS` checks contents and provides no publisher authentication.
 
@@ -38,7 +38,7 @@ bash ./qaplet.com compile quick.qjb --mode cli -o quick.com
 bash ./quick.com --check
 ```
 
-Expect `qaplet 0.3.0-beta.1 (Embed SDK ABI 1)` and `42`. The source module, QJB and standalone app each report `ready`, `stopping` and `stopped`. `--` passes the remaining arguments to Pulse. Inspect and verify check the package without executing it. To change the example, edit a copy of `pulse/main.mjs` and pack the copy.
+Check that the banner matches the ZIP version and shows `Embed SDK ABI 1`. The calculation returns `42`. The source module, QJB and standalone app each report `ready`, `stopping` and `stopped`. `--` passes the remaining arguments to Pulse. Inspect and verify check the package without executing it. To change the example, edit a copy of `pulse/main.mjs` and pack the copy.
 
 先检查版本和计算结果，再看三次输出是否都按顺序出现 `ready`、`stopping` 和 `stopped`。`--` 后的参数交给应用。`inspect` 和 `verify` 不会执行应用。可复制 `pulse`，修改副本里的 `main.mjs` 再打包。打包会包含隐藏文件，请将密钥和无关文件移出源码目录。
 
