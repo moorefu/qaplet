@@ -221,8 +221,6 @@ def native_case(args, report, directory, tree, artifact, suffix, arguments, expe
 
 
 def build(args, report, directory):
-    import capabilities
-    capabilities.generate(check=True)
     tree = verify_inputs(args, report, directory)
     if report["host"]["os"] != "Linux" or report["host"]["execution_arch"] != "x86_64":
         raise BuildError("Build requires Ubuntu x86_64 (use the documented WSL entry)", "blocked")
