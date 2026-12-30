@@ -1252,6 +1252,14 @@ int main(int argc, char **argv) {
      (!strcmp(argv[1],"pack") || !strcmp(argv[1],"compile") ||
       !strcmp(argv[1],"inspect") || !strcmp(argv[1],"verify"))){
     if(argc>255)return invalid_arguments();
+#ifndef QAPLET_APP_MODES
+    /* Reject disabled modes before the STORE worker reads any inputs.
+     * Only option positions count. A resource may be named "--mode". */
+    if (!strcmp(argv[3], "--store") && (!strcmp(argv[1], "compile") || !strcmp(argv[1], "pack"))) {
+      for (int i = 5; i < argc; i += 2)
+        if (!strcmp(argv[i], "--mode")) return invalid_arguments();
+    }
+#endif
     char *args[259]={argv[0],"run","/zip/tools/resource-cli.qjb","--"};
     for(int i=1;i<argc;++i)args[3+i]=argv[i];
     return run_cli(argc+3,args,1);
