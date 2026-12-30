@@ -54,4 +54,17 @@ cyclic.entry = cyclic;
 cyclic.cleanupError = 123n;
 check(JSON.parse(JSON.stringify(diagnostic(cyclic))).truncated);
 check(diagnostic({message:'x'.repeat(600), cleanupErrors:Array(40).fill({cause:cyclic})}).truncated);
+// A transaction can own another reader scope. Both layers close after failure.
+let nested;
+try {
+  await withReaders([{close() { throw sync; }}], () =>
+    withReaders([{async close() { throw asyncError; }}], () => { throw primary; }));
+} catch (error) { nested = error; }
+const layers = diagnostic(nested);
+check(layers.code === primary.code && layers.entry === primary.entry &&
+      layers.reason === primary.message && !layers.truncated);
+check(layers.closeErrors.join() === 'async close,synchronous close');
+nested.cause = nested;
+check(diagnostic(nested).truncated);
+check(diagnostic(10n ** 520n).truncated);
 console.log('reader close ok');
