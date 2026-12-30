@@ -510,6 +510,23 @@ static void *synchronous_output(void *context){
 }
 static qaplet_code write_output(unsigned,const char *,size_t);
 static void report_error(const char *);
+static int gui_application(void);
+
+#if defined(QAPLET_APP_MODES) && defined(QAPLET_PORTABLE_APP) && defined(__x86_64__)
+/* Resolve the optional timed dialog from the system DLL only. The shell may
+ * have launched us with no console or writable working directory. Never
+ * include command-line, environment or exception data in a desktop prompt. */
+static void gui_failure(void) {
+  int64_t module = GetModuleHandleW(u"user32.dll");
+  int (__msabi *show)(int64_t, const char16_t *, const char16_t *,
+                      unsigned, unsigned short, unsigned) =
+      module ? (void *)GetProcAddress(module, "MessageBoxTimeoutW") : NULL;
+  if (show) show(0, u"The application could not start or finish.\n"
+                    u"Check the browser installation and the application log. "
+                    u"Run the CLI build for details.",
+                 u"Qaplet application error", 0x10, 0, 8000);
+}
+#endif
 
 static int finish(int status) {
   /* The supplied Cosmopolitan exit path encodes POSIX wait status on PE.
@@ -540,6 +557,9 @@ static int finish(int status) {
     }
 #endif
     if(application_signal==QAPLET_SIGNAL_SIGINT && status==130)ExitProcess(0xc000013a);
+#if defined(QAPLET_APP_MODES) && defined(QAPLET_PORTABLE_APP) && defined(__x86_64__)
+    if (status && gui_application()) gui_failure();
+#endif
     ExitProcess(status);
   }
   if(application_signal && (status==130 || status==143)){
@@ -852,7 +872,31 @@ static qaplet_code output_result(const qaplet_result *result) {
   char *data=NULL;size_t size=0;qaplet_code code=render_result(result,&data,&size);
   if(!code)code=write_output(1,data,size);free(data);return code;
 }
-static void report_error(const char *message) {write_output(2,message,strlen(message));}
+static void report_error(const char *message) {
+#if defined(QAPLET_APP_MODES) && defined(QAPLET_PORTABLE_APP) && defined(__x86_64__)
+  if (gui_application()) {
+    /* A GUI invocation has no stdio contract. Offer one bounded, redacted
+     * fallback for failures before the app can diagnose itself. Only main
+     * owns this path. Retain the failing exit status even if logging fails. */
+    static int attempted;
+    static const char hint[] =
+        "Qaplet could not start or complete the application. "
+        "Verify the original QJB and run the CLI build for details.\n";
+    if (!attempted) {
+      attempted = 1;
+      char path[64];
+      snprintf(path, sizeof(path), "qaplet-gui-%ld.log", (long)getpid());
+      int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+      if (fd >= 0) {
+        ssize_t sent = write(fd, hint, sizeof(hint)-1);
+        if (close(fd) || sent != sizeof(hint)-1) host_output_incomplete = 1;
+      }
+    }
+    return;
+  }
+#endif
+  write_output(2,message,strlen(message));
+}
 
 #ifdef QAPLET_PORTABLE
 static int print_package(const char *text) {
@@ -886,8 +930,15 @@ static int describe_package(int argc, char **argv) {
 static int build_application(int argc, char **argv) {
   if (!install_interrupts()) { report_error("qaplet: interrupt setup failed\n"); return finish(1); }
   int pack = !strcmp(argv[1], "pack");
-  if ((argc < 5 || argc > 13 || !(argc & 1)) || !*argv[2] || argv[2][0] == '-') return invalid_arguments();
+  int max_args = 13;
+#ifdef QAPLET_APP_MODES
+  if (!pack) max_args += 2;
+#endif
+  if ((argc < 5 || argc > max_args || !(argc & 1)) || !*argv[2] || argv[2][0] == '-') return invalid_arguments();
   qjb_options opts = {0};
+#ifdef QAPLET_APP_MODES
+  const char *mode = NULL;
+#endif
   const char *output = NULL;
   for (int i = 3; i < argc; i += 2) {
     if (!*argv[i+1] || argv[i+1][0] == '-') return invalid_arguments();
@@ -895,6 +946,15 @@ static int build_application(int argc, char **argv) {
     else if (!strcmp(argv[i], "--npm") && !opts.npm) opts.npm = argv[i+1];
     else if (!strcmp(argv[i], "--npm-cache") && !opts.cache) opts.cache = argv[i+1];
     else if (!strcmp(argv[i], "--tgz") && !opts.tgz) opts.tgz = argv[i+1];
+#ifdef QAPLET_APP_MODES
+    else if (!pack && !strcmp(argv[i], "--mode") && !mode) {
+      mode = argv[i+1];
+      if (!strcmp(mode, "gui")) opts.gui_offset = QAPLET_GUI_OFFSET;
+      /* Foreground services deliberately use the console host unchanged.
+       * The entry owns readiness and shutdown. The supervisor owns restart. */
+      else if (strcmp(mode, "cli") && strcmp(mode, "service")) return invalid_arguments();
+    }
+#endif
     else if (!strcmp(argv[i], "-o") && !output) output = argv[i+1];
     else return invalid_arguments();
   }
@@ -916,6 +976,22 @@ static int build_application(int argc, char **argv) {
   return finish(error ? 1 : 0);
 }
 #endif
+
+/* Inspect the loader-validated header of our own mapped image only. */
+static int gui_application(void) {
+#if defined(QAPLET_APP_MODES) && defined(QAPLET_PORTABLE_APP) && defined(__x86_64__)
+  if (IsWindows()) {
+    const unsigned char *image = (const unsigned char *)GetModuleHandleW(NULL);
+    if (image && !memcmp(image, "MZ", 2)) {
+      uint32_t pe;
+      memcpy(&pe, image + 60, sizeof(pe));
+      return pe >= 64 && pe <= (1u << 20) - 152 &&
+             !memcmp(image + pe, "PE\0\0", 4) && image[pe + 92] == 2 && !image[pe + 93];
+    }
+  }
+#endif
+  return 0;
+}
 
 static int run_cli(int argc, char **argv, int embedded) {
 #ifdef QAPLET_BUILDER
@@ -965,6 +1041,9 @@ static int run_cli(int argc, char **argv, int embedded) {
 #ifdef QAPLET_BUILDER
           "       qaplet pack <directory> [--entry file] -o <file.qjb>\n"
           "       qaplet compile <directory|file.qjb> [--entry file] -o <app.com>\n"
+#ifdef QAPLET_APP_MODES
+          "       Compile option: --mode cli|gui|service (foreground, no registration)\n"
+#endif
           "       For directories: [--npm name --npm-cache dir] [--tgz locked-archive]\n"
 #ifdef QAPLET_RESOURCE_COMMANDS
           "       qaplet pack <directory> --store <file> -o <file.qjb> (also writes assets.qap)\n"
@@ -1032,7 +1111,8 @@ static int run_cli(int argc, char **argv, int embedded) {
   char message[1024]={0}; diagnostic.message=message; diagnostic.capacity=sizeof(message);
   qaplet_code code=QAPLET_OK;
   if(node_mode){
-    if(!inherited_stdio_valid)code=QAPLET_IO_ERROR;
+    int gui=embedded && gui_application();
+    if(!gui && !inherited_stdio_valid)code=QAPLET_IO_ERROR;
     qaplet_m3_config node=QAPLET_M3_CONFIG_INIT;
     node.base=config;
     /* The Windows console owns a joiner. Keep room for a pending stdin
@@ -1046,7 +1126,7 @@ static int run_cli(int argc, char **argv, int embedded) {
         break;
       }
     }
-    node.stdio[0]=node.stdio[1]=node.stdio[2]=QAPLET_NODE_STDIO_ATTACH;
+    node.stdio[0]=node.stdio[1]=node.stdio[2]=gui ? QAPLET_NODE_STDIO_IGNORE : QAPLET_NODE_STDIO_ATTACH;
     size_t count=0;qaplet_string *env=NULL;
     if(!code)code=node_environment(&env,&count);
     node.env=env;node.env_count=count;
@@ -1062,11 +1142,11 @@ static int run_cli(int argc, char **argv, int embedded) {
                     : node_application_arguments(argc,argv,position+3,application+2,&raw_arguments);}
     if(!code){node.base.argv=application;node.base.argc=config.argc+2;node.host_executable=node.launcher=(qaplet_string){executable,strlen(executable)};}
     unsigned leased_stdio=0;
-    if(!code)code=prepare_node_stdio(&host,&leased_stdio);
+    if(!code && !gui)code=prepare_node_stdio(&host,&leased_stdio);
     if(!code)code=qaplet_create_m3_cli(&node,leased_stdio,&runtime,&diagnostic);
     if(code && !*message)strcpy(message,code==QAPLET_MEMORY_LIMIT ? "MEMORY_LIMIT" : "IO_ERROR (Node standard stream preparation)");
     free(raw_arguments);free(application);free(native_image);free(executable);free(entry);free(env);
-    if(!code)for(uint32_t i=0;i<3;++i){qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;host.pipes[i]=(qaplet_io_endpoint)QAPLET_IO_ENDPOINT_INIT;code=qaplet_stdio_get(runtime,i,&host.pipes[i],&info,&diagnostic);if(code)break;}
+    if(!code && !gui)for(uint32_t i=0;i<3;++i){qaplet_stdio_info info=QAPLET_STDIO_INFO_INIT;host.pipes[i]=(qaplet_io_endpoint)QAPLET_IO_ENDPOINT_INIT;code=qaplet_stdio_get(runtime,i,&host.pipes[i],&info,&diagnostic);if(code)break;}
   }else{
     code=qaplet_create_m2(&config,&m2,&runtime,&diagnostic);
   }
@@ -1172,6 +1252,14 @@ int main(int argc, char **argv) {
      (!strcmp(argv[1],"pack") || !strcmp(argv[1],"compile") ||
       !strcmp(argv[1],"inspect") || !strcmp(argv[1],"verify"))){
     if(argc>255)return invalid_arguments();
+#ifndef QAPLET_APP_MODES
+    /* Reject disabled modes before the STORE worker reads any inputs.
+     * Only option positions count. A resource may be named "--mode". */
+    if (!strcmp(argv[3], "--store") && (!strcmp(argv[1], "compile") || !strcmp(argv[1], "pack"))) {
+      for (int i = 5; i < argc; i += 2)
+        if (!strcmp(argv[i], "--mode")) return invalid_arguments();
+    }
+#endif
     char *args[259]={argv[0],"run","/zip/tools/resource-cli.qjb","--"};
     for(int i=1;i<argc;++i)args[3+i]=argv[i];
     return run_cli(argc+3,args,1);

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-(function (EventEmitter, makeStream, defer, start, windows, maximumArgs, abort, limits, buffer) {
+(function (EventEmitter, makeStream, defer, start, windows, maximumArgs, abort, limits, buffer, setWindowIdentity) {
   'use strict';
   const apply = Reflect.apply;
   const then = Promise.prototype.then;
@@ -19,7 +19,7 @@
   const {set, subarray} = Bytes.prototype;
   const ErrorType = Error, Range = RangeError;
   const defaultSignal = windows ? 9 : 15;
-  let connect, sendSignal, groupGrace;
+  let connect, sendSignal, groupGrace, identify;
 
   // Reserve both fields before a grouped spawn. Publishing exit facts must
   // not extend a user-held child or invoke inherited setters during cleanup.
@@ -58,6 +58,7 @@
         if (!native || !hasOwn(native, 'groupGrace')) return false;
         return native.groupGrace(ms);
       };
+      if (setWindowIdentity) identify = child => setWindowIdentity(child.#process);
       sendSignal = (child, number) => {
         if (!child.#process?.kill(number)) return false;
         child.killed = true;
@@ -440,5 +441,7 @@
     });
   }
 
-  return { ChildProcess, spawn, execFile };
+  // The module only receives api. Desktop captures the original spawn and
+  // can identify its own live child without accepting an application PID.
+  return {api: {ChildProcess, spawn, execFile}, desktop: {spawn, identify}};
 })

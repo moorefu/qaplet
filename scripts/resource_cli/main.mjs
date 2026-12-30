@@ -12,6 +12,10 @@ import {copy, extract, hostLayout, plan, read, requireValue, scan, validate, val
 // WSL can dispatch an MZ child to Windows and lose its Linux cwd and pipes.
 // Pass the absolute APE as a script, never a shell command string.
 const interop = process.platform === 'linux' && existsSync('/proc/sys/fs/binfmt_misc/WSLInterop');
+class UsageError extends Error {
+  constructor() { super('INVALID_ARGUMENT'); }
+}
+
 function invoke(...args) {
   return new Promise((resolve, reject) => {
     const program = interop ? '/bin/sh' : process.execPath;
@@ -120,7 +124,7 @@ function publishPair(destination, layout, asset, publish) {
   }
 }
 
-async function build(command, source, asset, destination, entry, external) {
+async function build(command, source, asset, destination, entry, external, modeArgs) {
   const compile = command === 'compile';
   requireValue(lstatSync(source).isDirectory(), 'Expected an application directory');
   requireValue(compile || destination.endsWith('.qjb'), 'Expected .qjb output');
@@ -150,7 +154,7 @@ async function build(command, source, asset, destination, entry, external) {
       await invoke('verify', qjb, '--portable');
       if (!compile) return qjb;
       const host = join(scratch, stem + '.com');
-      await invoke('compile', qjb, '-o', host);
+      await invoke('compile', qjb, ...modeArgs, '-o', host);
       return host;
     }
     if (!compile) {
@@ -193,7 +197,14 @@ async function inspectApp(input, verify) {
     const host = join(scratch, 'host.com');
     withFile(input, (fd, size) => output(qjb, dest => extract(fd, size, dest)));
     const {data, record, sidecar} = await packageIndex(qjb);
-    await invoke('compile', qjb, '-o', host);
+    // This only selects the reference template. validateEmbedded below
+    // compares every byte of its host prefix, including the entire PE header.
+    const gui = withFile(input, (fd, size) => {
+      const pe = read(fd, 60, 4).readUInt32LE(0);
+      requireValue(pe >= 64 && pe + 94 <= Math.min(size, 1 << 20), 'Invalid host PE offset');
+      return read(fd, pe + 92, 2).readUInt16LE(0) === 2;
+    });
+    await invoke('compile', qjb, ...(gui ? ['--mode', 'gui'] : []), '-o', host);
     const index = withFile(input, (fd, size) => withFile(host, (template, length) =>
       validateEmbedded(fd, size, template, length, record, verify)));
     if (sidecar !== undefined) {
@@ -231,6 +242,13 @@ async function inspect(input, verify) {
 async function main() {
   const [cmd, input, option, ...args] = process.argv.slice(2);
   const standalone = option === '--assets';
+  if (standalone) {
+    // A token following -o names a file, even if it looks like an option.
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === '-o') i++;
+      else if (args[i] === '--mode') throw new UsageError();
+    }
+  }
   let index;
   if (cmd === 'inspect' || cmd === 'verify') {
     requireValue(standalone && (!args.length || (args.length === 1 &&
@@ -245,10 +263,17 @@ async function main() {
       external = args[2];
       args.splice(1, 2);
     }
+    // Validate the explicit mode before scanning STORE inputs. Child failures
+    // (including ordinary pack errors) keep their original STORE status.
+    const mode = args.findIndex((arg, i) => i % 2 && arg === '--mode');
+    if (mode >= 0 && (cmd !== 'compile' || mode !== args.length - 4 || args.at(-2) !== '-o' ||
+        !['cli', 'gui', 'service'].includes(args[mode + 1])))
+      throw new UsageError();
+    const modeArgs = mode < 0 ? [] : args.splice(mode, 2);
     const entry = args.length === 5 && args[1] === '--entry';
     requireValue(option === '--store' && (entry || args.length === 3) && args.at(-2) === '-o',
-      'Expected --store file [--external file] [--entry script] -o output');
-    index = await build(cmd, input, args[0], args.at(-1), entry ? args[2] : undefined, external);
+      'Expected --store file [--external file] [--entry script] [--mode cli|gui|service] -o output');
+    index = await build(cmd, input, args[0], args.at(-1), entry ? args[2] : undefined, external, modeArgs);
   }
   const [record] = index.entries;
   const side = index.sidecar?.entries[0];
@@ -265,5 +290,5 @@ async function main() {
 try { await main(); }
 catch (error) {
   console.error('qaplet: ' + error.message);
-  process.exitCode = 1;
+  process.exitCode = error instanceof UsageError ? 2 : 1;
 }

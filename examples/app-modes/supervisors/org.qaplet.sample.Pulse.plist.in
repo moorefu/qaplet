@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>org.qaplet.sample.Pulse</string>
+    <key>ProgramArguments</key>
+    <array><string>/bin/bash</string><string>@DIR@/pulse.com</string></array>
+    <key>WorkingDirectory</key><string>@DIR@</string>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><false/>
+    <key>StandardOutPath</key><string>@DIR@/pulse.out.log</string>
+    <key>StandardErrorPath</key><string>@DIR@/pulse.err.log</string>
+</dict>
+</plist>

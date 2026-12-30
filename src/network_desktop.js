@@ -4,6 +4,8 @@
 
   const host = '127.0.0.1';
   const shutdownGrace = 2000;
+  // Capture the timer pair before application code can replace the globals.
+  const {setTimeout, clearTimeout} = globalThis;
   const random = () => Buffer.from(nonce()).toString('hex');
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const fail = (code, message) => Object.assign(new Error(message), {code});
@@ -74,14 +76,20 @@
       await removeProfile(profile);
       return;
     }
-    let closed = false, spawned = false, failedStart = false, exited = false, timer;
+    let closing = false, closed = false, spawned = false, failedStart = false, exited = false, timer, identity;
     const joined = new Promise(resolve => {
       child.once('spawn', () => { spawned = true; });
       child.once('error', () => { failedStart = !spawned && child.pid === undefined; });
       child.once('exit', () => { exited = true; });
       child.once('close', () => { closed = true; resolve(false); });
     });
+    function cancelIdentity() {
+      closing = true;
+      if (identity) clearTimeout(identity);
+      identity = undefined;
+    }
     async function stop() {
+      cancelIdentity();
       if (!exited && !failedStart) child.kill('SIGKILL');
       await joined;
       if (!exited && !failedStart)
@@ -95,8 +103,17 @@
       const ready = await Promise.race([opened, joined,
         new Promise(resolve => { timer = setTimeout(resolve, 12000, false); })]);
       if (!ready || closed) return;
+      // The first response can finish before the browser displays its window.
+      // A missing shell identity must not prevent the page from running.
+      if (mode === 'desktop' && childProcess.identify) {
+        try {
+          identity = setTimeout(() => {
+            if (!closing && !closed && !exited) childProcess.identify(child);
+          }, 650);
+        } catch { /* No timer capacity. Use the browser's window identity. */ }
+      }
       transferred = true;
-      return {mode, file, pid: child.pid, profile, joined, stop};
+      return {mode, file, pid: child.pid, profile, joined, cancelIdentity, stop};
     } finally {
       if (timer) clearTimeout(timer);
       if (!transferred) await stop();
@@ -157,6 +174,7 @@
     function shutdown(reason) {
       if (!closing) {
         closing = true;
+        browser?.cancelIdentity();
         unlisten?.();
         if (heartbeat) clearTimeout(heartbeat);
         // Stop admitting work before notifying the application. A failing

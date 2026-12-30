@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>@NAME@ · Qaplet</title>
+<link href="mark.png" rel="icon" type="image/png">
+<link href="styles.css" rel="stylesheet">
+<body class="@NAME@">
+<header><div><img width="32" height="32" src="mark.png" alt="">@NAME@</div><button id="close">Close app</button></header>
+<main>
+  <h1>@PURPOSE@</h1>
+  <p>@CAPTION@</p>
+  <div id="face"><output id="time">@CLOCK@</output><strong id="state" aria-live="polite">Ready</strong></div>
+  <nav><button id="toggle" class="primary">Start</button><button id="reset">Reset</button></nav>
+</main>
+<footer>Qaplet Desktop <span id="connection">Connecting</span></footer>
+<script src="start.js"></script>
+</body></html>

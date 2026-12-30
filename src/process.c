@@ -315,6 +315,9 @@ static process_slot *lookup_locked(qaplet_runtime *r,const qaplet_process *token
   process_slot *s=&r->process_pool->slots[token->slot];
   return s->active && s->accepted && !s->released && s->generation==token->generation ? s : NULL;
 }
+#if defined(QAPLET_APP_MODES) && defined(__x86_64__)
+#include "desktop_window.h"
+#endif
 static void retire_locked(qaplet_runtime *r,process_slot *s) {
   for(int i=0;i<3;++i)qaplet_io_detach_locked(r,&s->stdio[i]);
   s->active=0; --r->process_snapshot.processes;
