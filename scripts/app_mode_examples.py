@@ -103,7 +103,10 @@ def build_into(tool_dir, target):
     def run(*args, expected=0, diagnostic=None):
         p = subprocess.run(["bash", tool, *args], capture_output=True, timeout=30)
         require(p.returncode == expected, f"{args} -> {p.returncode} {p.stderr[:256]!r}")
-        if diagnostic is not None:
+        if expected == 2:
+            require(not p.stdout and p.stderr.splitlines() == [b"qaplet: INVALID_ARGUMENT"],
+                    f"Expected one usage diagnostic for {args}")
+        elif diagnostic is not None:
             require(not p.stdout and diagnostic in p.stderr, f"wrong diagnostic for {args}")
         return p.stdout
 

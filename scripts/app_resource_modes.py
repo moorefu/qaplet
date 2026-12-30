@@ -12,10 +12,14 @@ import zipfile
 
 
 def exercise(cli, root):
-    def run(*args, rejection=None, launch=False):
+    def run(*args, rejection=None, launch=False, usage=False):
         exe = root / "a.com" if launch else cli
         shell = [] if os.name == "nt" else ["bash"]
         proc = subprocess.run([*shell, exe, *args], cwd=root, timeout=60, capture_output=True)
+        if usage:
+            if proc.returncode != 2 or proc.stdout or proc.stderr.splitlines() != [b"qaplet: INVALID_ARGUMENT"]:
+                raise ValueError(("Expected one usage diagnostic", args, proc.returncode, proc.stderr[:250]))
+            return
         if (proc.returncode != int(rejection is not None) or
                 (rejection is not None and (proc.stdout or rejection not in proc.stderr))):
             raise ValueError((args, proc.returncode, proc.stdout[:250], proc.stderr[:250]))
@@ -85,12 +89,16 @@ writeFileSync('receipt.json', JSON.stringify(result));
                 (root / "assets.qap").unlink()
         if resource == "external":
             (root / "assets.qap").unlink()
-    for verb, flags in [("pack", ["--mode", "gui"]), ("compile", ["--mode", "invalid"]),
-                        ("compile", ["--mode", "gui", "--mode", "cli"])]:
-        reason = b"INVALID_ARGUMENT" if "invalid" in flags else b"Expected --store file"
-        run(verb, "app", "--store", "inside", *flags, "-o", "bad.qjb", rejection=reason)
-        if (root / "bad.qjb").exists() or (root / "assets.qap").exists():
-            raise ValueError("Invalid options left an output")
+    for layout in ([], ["--store", "inside"], ["--store", "inside", "--external", "outside"]):
+        for verb, flags in (("pack", ["--mode", "gui"]), ("compile", ["--mode", "invalid"]),
+                            ("compile", ["--mode"]), ("compile", ["--mode", "gui", "--mode", "cli"])):
+            run(verb, "app", *layout, *flags, "-o", "bad.qjb", usage=True)
+            if (root / "bad.qjb").exists() or (root / "assets.qap").exists():
+                raise ValueError("Invalid options left an output")
+    run("compile", "app", "--store", "inside", "--bad", "file", "-o", "bad.qjb",
+        rejection=b"Expected --store file")
+    if (root / "bad.qjb").exists() or (root / "assets.qap").exists():
+        raise ValueError("Invalid STORE options left an output")
 
 
 if __name__ == "__main__":

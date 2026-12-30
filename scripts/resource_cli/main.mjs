@@ -12,12 +12,17 @@ import {copy, extract, hostLayout, plan, read, requireValue, scan, validate, val
 // WSL can dispatch an MZ child to Windows and lose its Linux cwd and pipes.
 // Pass the absolute APE as a script, never a shell command string.
 const interop = process.platform === 'linux' && existsSync('/proc/sys/fs/binfmt_misc/WSLInterop');
+class UsageError extends Error {
+  constructor() { super('INVALID_ARGUMENT'); }
+}
+
 function invoke(...args) {
   return new Promise((resolve, reject) => {
     const program = interop ? '/bin/sh' : process.execPath;
     if (interop) args.unshift(process.execPath);
     execFile(program, args, {encoding: 'utf8', maxBuffer: 1024 ** 2}, (error, stdout, stderr) => {
-      if (error) reject(new Error(stderr || error.message));
+      if (error?.code === 2 && stderr.trimEnd() === 'qaplet: INVALID_ARGUMENT') reject(new UsageError());
+      else if (error) reject(new Error(stderr || error.message));
       else resolve(stdout);
     });
   });
@@ -252,9 +257,12 @@ async function main() {
       external = args[2];
       args.splice(1, 2);
     }
-    // Delegate selection to the same compiler used for ordinary QJBs.
-    const modeArgs = cmd === 'compile' && args.length >= 5 && args.at(-4) === '--mode'
-      ? args.splice(-4, 2) : [];
+    // Only option positions can select a mode. Reject duplicate or misplaced
+    // flags before staging any files. The ordinary compiler checks the value.
+    const mode = args.findIndex((arg, i) => i % 2 && arg === '--mode');
+    if (mode >= 0 && (cmd !== 'compile' || mode !== args.length - 4 || args.at(-2) !== '-o'))
+      throw new UsageError();
+    const modeArgs = mode < 0 ? [] : args.splice(mode, 2);
     const entry = args.length === 5 && args[1] === '--entry';
     requireValue(option === '--store' && (entry || args.length === 3) && args.at(-2) === '-o',
       'Expected --store file [--external file] [--entry script] [--mode cli|gui|service] -o output');
@@ -275,5 +283,5 @@ async function main() {
 try { await main(); }
 catch (error) {
   console.error('qaplet: ' + error.message);
-  process.exitCode = 1;
+  process.exitCode = error instanceof UsageError ? 2 : 1;
 }
