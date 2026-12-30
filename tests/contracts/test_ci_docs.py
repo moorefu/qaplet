@@ -99,6 +99,23 @@ exit 1
             with self.subTest(path=path), self.assertRaises(ValueError):
                 ci_docs.check(self.root, [path])
 
+    def test_application_readmes_track_version_and_offline_guide(self):
+        import shutil
+
+        files = [*ci_docs.READMES, "docs/INDEX.md", "CHANGELOG.md"]
+        ci_docs.check(ROOT, files)
+        source = ROOT / "README.md"
+        prose, blocks = ci_docs._markdown(source, strict=True)
+        links = list(ci_docs._links(prose))
+        self.write("VERSION", "4.2.1-rc.7+driver")
+        guide = "docs/guides/portable-applications.md"
+        self.write(guide, (ROOT / guide).read_text(encoding="utf-8"))
+        with self.assertRaisesRegex(ValueError, "4.2.1"):
+            ci_docs._application_readme(self.root, "README.md", prose, links, blocks)
+        shutil.copyfile(ROOT / "VERSION", self.root / "VERSION")
+        with self.assertRaisesRegex(ValueError, "Quick start"):
+            ci_docs._application_readme(self.root, "README.md", prose, links, blocks[::-1])
+
     def test_release_notes_checked_independently(self):
         text = f"""# Changelog
 Next `v0.2.0-alpha.1` and stable `v0.1.0`

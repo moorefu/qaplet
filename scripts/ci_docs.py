@@ -166,19 +166,52 @@ def _examples(root, blocks):
              '"$TOOLCHAIN/bin/ape-x86_64.elf" "$HOST" "$SDK/modules/application-node.mjs" stdout')
 
 
+def _application_readme(root, name, prose, links, blocks):
+    from version import product_version
+
+    current = product_version(root)
+    _require(prose, f"# Qaplet v{current} — Portable Application Runtime",
+             f"qaplet {current} (Embed SDK ABI 1)", "process.version", "process.versions.qaplet")
+    _require(links, "VERSION", "README.md" if name == "README.zh-CN.md" else "README.zh-CN.md")
+    for component, guide in (("qaplet", "portable-applications"), ("desktop-starter", "desktop-starter"),
+                             ("data-explorer", "data-explorer")):
+        _require(prose, f"{component}-{current}.zip")
+        _require(links, f"docs/guides/{guide}.md")
+    _, examples = _markdown(_local(root, "docs/guides/portable-applications.md"), strict=False)
+    if [language for language, _ in blocks] != ["powershell", "bash"] or blocks != examples[:2]:
+        raise ValueError("Quick start differs from the included application guide")
+    for _, body in blocks:
+        _require(body, "--version", "pack pulse", "verify quick.qjb --portable", "compile quick.qjb", "--check")
+
+
 def _preview(root, name, prose, links, blocks):
     if name not in (*READMES, "CHANGELOG.md", "docs/INDEX.md", ROADMAP):
+        return
+    if name in READMES and (root / "VERSION").is_file():
+        _application_readme(root, name, prose, links, blocks)
         return
     _require(links, TAG)
     _require(prose, f"[v{VERSION}", "Runtime Preview")
     if re.search(r"\bABI (?!1\b)\d|0\.1\.0-alpha\.(?!1\b)\d", prose):
         raise ValueError("conflicting first preview version or ABI")
+    current = (root / "VERSION").is_file()
     for link in links:
+        if current and link == RELEASE + "tag/v0.2.0-alpha.2":
+            continue
         if link.startswith(RELEASE) and link not in (TAG, DOWNLOAD + ARCHIVE, DOWNLOAD + "SHA256SUMS",
                                                      RELEASE + "tag/v0.2.0-alpha.1",
                                                      RELEASE + "download/v0.2.0-alpha.1/qaplet-0.2.0-alpha.1.zip",
                                                      RELEASE + "download/v0.2.0-alpha.1/SHA256SUMS"):
             raise ValueError(f"unexpected preview URL {link!r}")
+    if current and name in ("docs/INDEX.md", "CHANGELOG.md"):
+        _require(links, RELEASE + "tag/v0.2.0-alpha.1", RELEASE + "tag/v0.2.0-alpha.2")
+        _require(prose, "Embed SDK ABI 1", "capabilities --json")
+        if name == "docs/INDEX.md":
+            _require(links, "../README.md", "../README.zh-CN.md")
+        else:
+            _require(links, DOWNLOAD + ARCHIVE)
+            _require(prose, "Networking, native Node add-ons and standalone packaging are outside this first preview")
+        return
     if name not in READMES:
         _require(prose, "`v0.2.0-alpha.1`", "`v0.1.0`")
     if name == "docs/INDEX.md":
