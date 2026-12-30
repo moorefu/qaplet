@@ -327,7 +327,7 @@ def replay_network(archive, root, source, sealed, version, programs):
                                   differential=parse_evidence_json(differential.read_bytes()), version=version)
 
 
-def supplements(root, plan, gate, sealed, paths, expected, replay, version, programs):
+def supplements(root, plan, gate, sealed, paths, expected, replay, version, programs, release_commit):
     from verification_evidence import check_negatives, check_variants, replay_pages
     from verification_release import check_originals
 
@@ -338,6 +338,9 @@ def supplements(root, plan, gate, sealed, paths, expected, replay, version, prog
                         archive=dict(sha256=file_digest(sdk), size_bytes=sdk.stat().st_size))
         check_originals(plan, gate, root, sealed, [selected], set(expected))
         replay_network(paths["offline-trial"], root, plan["source"], sealed, version, programs)
+        if release_commit != ALPHA3_COMMIT:
+            from verification_product import readback
+            readback(sealed, plan["targets"], root / "results", root / "network-kit/combined")
         return
     check_negatives(root, plan, sealed)
     check_variants(plan, root, sealed.file_sha)
@@ -422,7 +425,8 @@ def original_payload(paths, plan, gate, replay, recipe, supply, expected, produc
         with tempfile.TemporaryDirectory() as scratch:
             replay_native(proof, Path(scratch), plan, sealed, rows, catalog)
             supplements(Path(scratch), plan, gate, sealed, paths, expected, replay,
-                        "qaplet " + manifest["release_version"][1:] + " (Embed SDK ABI 1)", manifest["programs"])
+                        "qaplet " + manifest["release_version"][1:] + " (Embed SDK ABI 1)",
+                        manifest["programs"], manifest["release_commit"])
         require(seen == expected and len(seen) == replay["receipt_count"], "original receipt count differs")
     with zipfile.ZipFile(paths[supply]) as sdk:
         prefix = "sdk/" if supply == "portable-supply" else ""
