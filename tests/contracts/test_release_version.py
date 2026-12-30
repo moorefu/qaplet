@@ -20,6 +20,7 @@ INSTALLER = "0.2.0-alpha.3"
 
 def copy_scripts(root):
     shutil.copytree(ROOT / "scripts", root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copyfile(ROOT / "VERSION", root / "VERSION")
     (root / "tests/fixtures/node-exceptions").mkdir(parents=True, exist_ok=True)
 
 
@@ -92,6 +93,54 @@ class RuntimeVersionContract(unittest.TestCase):
         self.assertEqual(result["sdk_abi"], 1)
         self.check(ROOT, "--alpha", code=int(version != ALPHA))
 
+    def test_rehearsal_requires_exact_source_and_optional_tag_before_acquisition(self):
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import release_version
+            import verification_release
+            from version import product_version, tag
+        value, commit = product_version(), "a" * 40
+
+        def source(repo, *args):
+            self.assertEqual(repo, ROOT)
+            return {("rev-parse", "HEAD"): commit.encode(), ("show", "HEAD:VERSION"): (ROOT / "VERSION").read_bytes()}[args]
+
+        with patch.object(release_version, "git_read", side_effect=source):
+            check = release_version.check_request
+            check(value, commit)
+            check(value, commit, tag())
+            check(value, commit, ref="refs/tags/" + tag(), sha=commit)
+            for bad, proposed in ((tag(), None), (value + " ", None), ("1.02.3", None),
+                                  (value, value), (value, tag() + "\n"), (value, "v99.99.99")):
+                with self.subTest(version=bad, tag=proposed), self.assertRaises(ValueError):
+                    check(bad, commit, proposed)
+            for ref, sha in (("refs/tags/v99.99.99", commit), ("refs/tags/" + tag(), "b" * 40)):
+                with self.assertRaises(ValueError):
+                    check(value, commit, tag(), ref=ref, sha=sha)
+            with self.assertRaises(ValueError):
+                check(value, "b" * 40)
+            with tempfile.TemporaryDirectory() as folder:
+                args = ["verification_release.py", "assemble", "--version", value, "--tag", value, "--rehearse",
+                        "--commit", commit, "--run-id", "1", "--attempt", "1", "--run", "absent",
+                        "--catalog", "absent", "--output", str(Path(folder, "inventory"))]
+                with patch.object(sys, "argv", args), patch.object(verification_release, "acquire") as acquire:
+                    self.assertEqual(verification_release.main(), 1)
+                    acquire.assert_not_called()
+                report = json.loads(Path(folder, "inventory-assembly.json").read_bytes())
+                self.assertIn("Tag", report["reason"])
+
+    def test_workflow_checks_selected_source_before_downloading_provider_archives(self):
+        job = json.loads((ROOT / ".github/workflows/release.yml").read_bytes())["jobs"]["candidate-assemble"]
+        checkout, = [step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout")]
+        self.assertEqual(checkout["with"]["ref"], "${{ inputs.source_commit }}")
+        runs = [step.get("run", "") for step in job["steps"]]
+        guard, = [cmd for cmd in runs if "release_version.py" in cmd]
+        assemble, = [cmd for cmd in runs if "verification_release.py" in cmd]
+        self.assertLess(runs.index(guard), runs.index(assemble))
+        for cmd in (guard, assemble):
+            for flag in ('--version "$VERSION"', '--commit "$SOURCE"', '--tag="$TAG"'):
+                self.assertIn(flag, cmd)
+
     def test_embedded_cli_payload_is_the_complete_matrix(self):
         raw = (ROOT / "compat/matrix.json").read_bytes()
         matrix = json.loads(raw)
@@ -121,8 +170,8 @@ class RuntimeVersionContract(unittest.TestCase):
         matrix = (supplied / "sdk/compat/matrix.json").read_bytes()
         original = json.loads(matrix)["identity"]["version"]
         self.assertEqual(manifest["version"], original)
-        self.assertIn(original, ("0.1.0", ALPHA, PORTABLE, DX, INSTALLER))
         selected = self.check(ROOT)
+        self.assertIn(original, ("0.1.0", ALPHA, PORTABLE, DX, INSTALLER, selected["version"]))
         if original == selected["version"]:
             check_package(producer, supplied)
             import local_check
@@ -189,11 +238,11 @@ class RuntimeVersionContract(unittest.TestCase):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             from release_version import check_documents, check_source
             facts = check_source()
-        self.assertEqual(facts["version"], INSTALLER)
+        self.assertEqual(facts["version"], (ROOT / "VERSION").read_text(encoding="ascii").removesuffix("\n"))
         releases = ROOT / "docs/releases"
         notes = (releases / ("v" + INSTALLER) / "RELEASE-NOTES.md").read_text(encoding="utf-8")
         self.assertTrue(notes.startswith(f"# Qaplet v{INSTALLER} · Offline Installer Preview\n"))
-        self.assertIn(f"`{facts['cli_version_contract'].rstrip()}`", notes)
+        self.assertIn(f"`qaplet {INSTALLER} (Embed SDK ABI 1)`", notes)
         notes = (releases / ("v" + DX) / "RELEASE-NOTES.md").read_text(encoding="utf-8")
         self.assertTrue(notes.startswith(f"# Qaplet v{DX} · Developer Experience Preview\n"))
         self.assertIn(f"`qaplet {DX} (Embed SDK ABI 1)`", notes)
@@ -269,8 +318,11 @@ class RuntimeVersionContract(unittest.TestCase):
             self.check(root)
             matrix["identity"]["version"] = "99.0.0"
             (root / "compat/matrix.json").write_text(json.dumps(matrix), encoding="utf-8")
+            self.assertIn("VERSION", self.check(root, code=1)["reason"])
+            (root / "VERSION").write_bytes(b"99.0.0\n")
             self.assertIn("drift", self.check(root, code=1)["reason"])
             regenerate()
+            self.assertEqual(self.check(root)["version"], "99.0.0")
             self.assertIn("version", self.check(root, "--alpha", code=1)["reason"].lower())
 
 

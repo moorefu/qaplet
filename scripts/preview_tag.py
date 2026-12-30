@@ -14,6 +14,8 @@ import subprocess
 import tempfile
 import zipfile
 
+import ci_network
+from version import check_tag, check_version, parse_version, ROOT
 from tag_routing import file_digest, git, identity, require, sha
 from verification_release import check_qualification
 from workflow_support import parse_evidence_json
@@ -21,9 +23,16 @@ from workflow_support import parse_evidence_json
 CASES = ("tag", "inputs", "qualification", "main", "inventory", "cli_version", "cli_pack", "cli_verify", "cli_run")
 PROFILE = "Network + Installer"
 REPOSITORY = "moorefu/qaplet"
+ALPHA3_COMMIT = "1a2dded2e07cc84502cd9ed6aa8c10b1025e2584"
 
 
 def route(ref):
+    if not ref.startswith("refs/tags/v"):
+        return "unsupported"
+    try:
+        parse_version(ref.removeprefix("refs/tags/v"))
+    except ValueError:
+        return "unsupported"
     if re.fullmatch(r"refs/tags/v[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta)\.[1-9][0-9]*", ref):
         return "preview"
     if re.fullmatch(r"refs/tags/v[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*", ref):
@@ -54,6 +63,7 @@ def live_context(plan, target):
     for key, env in (("commit", "SHA"), ("ref", "REF"), ("run_id", "RUN_ID"),
                      ("attempt", "RUN_ATTEMPT"), ("repository", "REPOSITORY"), ("event", "EVENT_NAME")):
         require(source[key] == os.environ["GITHUB_" + env], "wrong execution context")
+    check_tag(source["ref"].removeprefix("refs/tags/"))
     selection(plan, target)
     require(source["commit"] == git("rev-parse", "HEAD").decode().strip()
             and source["workflow"] == file_digest(Path(".github/workflows/ci.yml")), "wrong active workflow")
@@ -81,6 +91,8 @@ def desktop_inventory(manifest, admission):
         require(type(toolbox) is bool and admission.get("include_toolbox") is toolbox,
                 "explicit matching Beta Toolbox decision required")
     applications = {"desktop", "starter"}
+    if "-beta." in version:
+        applications.add("data-explorer")
     filename = "toolbox-" + version[1:] + ".zip"
     if toolbox:
         applications.add("toolbox")
@@ -89,7 +101,14 @@ def desktop_inventory(manifest, admission):
     for names in (manifest["attachments"], admission["publication_inputs"]):
         require({name for name in names if name.lower().startswith("toolbox-")}
                 == ({filename} if toolbox else set()), "wrong Toolbox attachment")
-    return {filename} if toolbox else set()
+    attachments = {filename} if toolbox else set()
+    if "data-explorer" in applications:
+        explorer = "data-explorer-" + version[1:] + ".zip"
+        for names in (manifest["attachments"], admission["publication_inputs"]):
+            require({name for name in names if name.lower().startswith("data-explorer-")}
+                    == {explorer}, "wrong Data Explorer attachment")
+        attachments.add(explorer)
+    return attachments
 
 
 def packaging_policy(manifest, admission):
@@ -111,11 +130,12 @@ def gui_inputs(manifest, admission):
     version = manifest["release_version"][1:]
     gui = admission["external_windows_gui"]
     # Only the immutable Alpha.3 observation predates per-window artifact bindings.
-    if manifest["release_commit"] == "1a2dded2e07cc84502cd9ed6aa8c10b1025e2584" and version == "0.3.0-alpha.3":
+    if manifest["release_commit"] == ALPHA3_COMMIT and version == "0.3.0-alpha.3":
         require(sha(json.dumps(gui, sort_keys=True, separators=(",", ":")).encode()) ==
                 "4cc8c55df4d408fb1930a3bcd6470abc4f8192838471a7db79d5308221279c7e", "changed historical GUI")
         return
-    names = {"desktop": "qaplet", "starter": "desktop-starter", "toolbox": "toolbox"}
+    names = {"desktop": "qaplet", "starter": "desktop-starter", "toolbox": "toolbox",
+             "data-explorer": "data-explorer"}
     for app, observation in gui.items():
         name = f"{names[app]}-{version}.zip"
         require(observation.get("application") == app and observation.get("attachment") == name
@@ -126,8 +146,7 @@ def gui_inputs(manifest, admission):
 def tag_inputs(plan, admission, manifest, builder, *, before_tag=False):
     source = plan["source"]
     version = admission["release_version"]
-    require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta)\.[1-9][0-9]*", version),
-            "not a preview tag")
+    require(route("refs/tags/" + version) == "preview", "not a preview tag")
     require(plan["gate_scope"] == plan["verification_level"] == "release"
             and source["event"] == "push" and source["repository"] == REPOSITORY
             and source["ref"] == "refs/tags/" + version, "not a release tag push")
@@ -135,6 +154,15 @@ def tag_inputs(plan, admission, manifest, builder, *, before_tag=False):
                 "qualified_merge_commit", "source_tree", "product_profile", "sdk_profile", "sdk_version",
                 "sdk_sha256", "artifact_sha256", "qualification_run_id", "qualification_attempt"):
         require(manifest[key] == admission[key], "different " + key)
+    historical = manifest["release_commit"] == ALPHA3_COMMIT
+    if historical:
+        require(not before_tag and os.environ.get("GITHUB_ACTIONS") != "true"
+                and version == "v0.3.0-alpha.3" and manifest["sdk_version"] == "0.2.0-alpha.3"
+                and source["run_id"] == "52107140061" and source["attempt"] == "1",
+                "historical Alpha.3 observation only")
+    else:
+        check_tag(version)
+        check_version(manifest["sdk_version"])
     desktop_inventory(manifest, admission)
     require(admission["kind"] == "independent-preview-admission"
             and admission["status"] == "PREVIEW_ADMISSION_PASSED" and admission["preview_ready"] is True
@@ -150,6 +178,9 @@ def tag_inputs(plan, admission, manifest, builder, *, before_tag=False):
                 "wrong ABI or stable release")
     commits = [manifest[k] for k in ("release_commit", "product_source_commit", "qualified_merge_commit")]
     require(all(re.fullmatch("[a-f0-9]{40}", c) for c in commits), "invalid commit")
+    if not historical:
+        require(git("show", commits[0] + ":VERSION") == (ROOT / "VERSION").read_bytes(),
+                "release VERSION differs from checkout")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         # PR test merges can become unreachable after merging. Only fetch the approved object.
         if subprocess.run(["git", "cat-file", "-e", commits[2] + "^{commit}"], check=False).returncode:
@@ -175,9 +206,10 @@ def tag_inputs(plan, admission, manifest, builder, *, before_tag=False):
     packaging_policy(manifest, admission)
     gui_inputs(manifest, admission)
     recipe = manifest["build_recipe"]
+    options = [] if historical else ["--large-archives", "--app-modes"]
     require(recipe["builder"] == file_digest(builder)
             and recipe["command"] == ["python3", "-B", "scripts/qjb_preview.py", "build",
-                                      "--m4-provider", "--installer", "--check-builtins", "-o", "OUT"]
+                                      "--m4-provider", "--installer", *options, "--check-builtins", "-o", "OUT"]
             and recipe["input_summary"]["toolchain_lock_digest"] == facts["inputs"]
             and recipe["input_summary"]["toolchain_archive_digest"] ==
             manifest["toolchain_identity"]["cosmocc"]["archive"]["sha256"], "different build recipe")
@@ -261,7 +293,6 @@ def check_offline_programs(files, offline):
 
 def replay_network(archive, root, source, sealed, version, programs):
     """The network kit is an independent upload, not the SDK supplier."""
-    import ci_network
     import sdk
     from ci_evidence import unpack
 
@@ -293,7 +324,6 @@ def replay_network(archive, root, source, sealed, version, programs):
 
 
 def supplements(root, plan, gate, sealed, paths, expected, replay, version, programs):
-    from ci_network import replay_offline
     from verification_evidence import check_negatives, check_variants, replay_pages
     from verification_release import check_originals
 
@@ -313,8 +343,8 @@ def supplements(root, plan, gate, sealed, paths, expected, replay, version, prog
     if "windows_trial" in plan["artifacts"]:
         offline = root / "isolated"
         receipt = parse_evidence_json((offline / "variant.json").read_bytes())
-        trial = replay_offline(offline, plan["source"], plan["plan_id"], sealed.file_sha,
-                               receipt["input_digest"], version=version)
+        trial = ci_network.replay_offline(offline, plan["source"], plan["plan_id"], sealed.file_sha,
+                                          receipt["input_digest"], version=version)
         require(trial == parse_evidence_json((offline / "offline.json").read_bytes())
                 and trial["candidate_identity"]["profile"] == "network", "wrong main offline trial")
 
@@ -665,6 +695,9 @@ def read_originals(plan, pin, now, approval_path, manifest_path, builder, origin
     require(re.fullmatch("[0-9a-f]{64}", pin), "missing approval")
     approval = checked(approval_path, pin)
     manifest = checked(manifest_path, approval["original_release_manifest_sha256"])
+    if manifest["release_commit"] == ALPHA3_COMMIT:
+        from preview_history import ORIGINALS
+        require(pin == ORIGINALS["v0.3.0-alpha.3"][3], "wrong historical admission")
     facts = tag_inputs(plan, approval, manifest, builder, before_tag=before_tag)
     product = product_sdk or originals.parent / "qaplet-sdk.zip"
     require(product.is_file() and not product.is_symlink(), "missing approved product SDK")

@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import zipfile
 from pathlib import Path
@@ -14,7 +15,7 @@ from pathlib import Path
 from build_ape import BuildError
 from release_alpha import check_distribution
 from release_checksums import ORIGINALS, LIBRARIES, DOCUMENTS, notice_inputs, rehearsal_notes, verify_rehearsal
-from release_version import check_source
+from release_version import check_request, check_source
 from verification_lineage import ProducerManifest, _digest, build_lineage
 from verification_model import SCHEMA_VERSION
 from verification_plan import build_semantic_plan, matrix
@@ -285,6 +286,7 @@ def main() -> int:
     parser.add_argument("operation", choices=("assemble",))
     parser.add_argument("--rehearse", action="store_true", help="Check the supplied SDK without release admission")
     parser.add_argument("--version", required=True)
+    parser.add_argument("--tag", help="Optional proposed v-prefixed tag")
     parser.add_argument("--run", type=Path, required=True)
     parser.add_argument("--catalog", type=Path, required=True)
     parser.add_argument("--commit", required=True)
@@ -302,6 +304,10 @@ def main() -> int:
         print(json.dumps(dict(status="fail", reason=str(error))))
         return 1
     try:
+        if not args.rehearse:
+            raise ValueError("independent release manifest evidence is required")
+        check_request(args.version, args.commit, args.tag, ref=os.getenv("GITHUB_REF", ""),
+                      sha=os.getenv("GITHUB_SHA", ""))
         args.sdk = args.output.parent / "sdk"
         args.plan = args.output.parent / "bundle/plan.json"
         run = parse_evidence_json(args.run.read_bytes())

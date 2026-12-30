@@ -11,7 +11,7 @@ import sys
 import tempfile
 import zipfile
 
-from preview_tag import REPOSITORY, checked, file_digest, git, identity, require, selection, sha, version_check
+from preview_tag import ALPHA3_COMMIT, REPOSITORY, checked, file_digest, git, identity, require, selection, sha, version_check
 from tag_routing import check_runs, inventory
 from workflow_support import parse_evidence_json
 
@@ -105,7 +105,7 @@ def ecosystem(plan, target, root, pin):
 def desktop(plan, target, root, pin, product_sdk, network_supply):
     # The SDK checks its three generated version inputs against the verifier checkout.
     # Keep the original package verifier and all its source inputs together.
-    commit = "1a2dded2e07cc84502cd9ed6aa8c10b1025e2584"
+    commit = ALPHA3_COMMIT
     require(plan["source"]["commit"] == commit, "wrong historical verifier source")
     reader = Path(__file__).resolve().parent
     with tempfile.TemporaryDirectory() as folder:
@@ -119,14 +119,17 @@ import importlib.util, json, sys
 from datetime import datetime, timezone
 from pathlib import Path
 sys.path[:0] = sys.argv[1:3]
-# Use today's detached receipt reader alongside the tag's SDK verifier.
+# The original SDK verifier uses the tag's own Network version. Only
+# preview_tag needs the current detached network archive reader.
+import ci_network as pinned
 spec = importlib.util.spec_from_file_location("ci_network", Path(sys.argv[2]) / "ci_network.py")
 reader = importlib.util.module_from_spec(spec)
 sys.modules["ci_network"] = reader
 spec.loader.exec_module(reader)
 from preview_tag import evaluate
+sys.modules["ci_network"] = pinned
 import sdk
-if sdk.ROOT.resolve() != Path(sys.argv[1]).parent.resolve():
+if sdk.ROOT.resolve() != Path(sys.argv[1]).parent.resolve() or pinned.ROOT != sdk.ROOT:
     raise ValueError("unexpected SDK reader")
 result = evaluate(json.load(sys.stdin), sys.argv[3], Path(sys.argv[4]), sys.argv[5], datetime.now(timezone.utc),
                   product_sdk=Path(sys.argv[6]), network_supply=Path(sys.argv[7]))
