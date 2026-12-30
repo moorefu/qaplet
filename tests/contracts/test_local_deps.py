@@ -29,7 +29,7 @@ class LocalDepsTest(unittest.TestCase):
         self.cache = self.base / ".cache"
         self.source = self.base / "engine"
         self.source.mkdir()
-        (self.source / "VERSION").write_text("engine-version")
+        (self.source / "VERSION").write_text("engine-version", encoding="ascii")
         self.report = dict(source=dict(path=str(self.source), sha256="source"),
                            input_lock=dict(input_id="lock"),
                            native_toolchain=dict(tree="/compiler", recipe="native", layout_sha256="layout",
@@ -49,11 +49,11 @@ class LocalDepsTest(unittest.TestCase):
 
     def test_independent_digest_after_product_version_change(self):
         product = self.base / "VERSION"
-        product.write_text("first")
+        product.write_text("first", encoding="ascii")
         seed = self.seed()
         self.assertFalse(seed["release_ready"])
         self.assertEqual(len(seed["files"]), 10)
-        product.write_text("second")
+        product.write_text("second", encoding="ascii")
         other = self.open(seed["sha256"])
         self.assertIn('-DCONFIG_VERSION="engine-version"', other.flags)
         with patch.object(local_deps, "run") as compile_command:
@@ -70,7 +70,7 @@ class LocalDepsTest(unittest.TestCase):
             changed[section][key] = "different"
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "inputs"):
                 self.open(seed["sha256"], changed)
-        (self.source / "VERSION").write_text("other-engine-version")
+        (self.source / "VERSION").write_text("other-engine-version", encoding="ascii")
         with self.assertRaisesRegex(ValueError, "inputs"):
             self.open(seed["sha256"])
 

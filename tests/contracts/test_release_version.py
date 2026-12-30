@@ -143,7 +143,7 @@ class RuntimeVersionContract(unittest.TestCase):
         hosted = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
                       GITHUB_WORKFLOW_REF="moorefu/qaplet/.github/workflows/release.yml@refs/heads/main",
                       GITHUB_WORKFLOW_SHA=commit, GITHUB_SHA=commit)
-        with patch.object(release, "os") as host:
+        with patch.object(release, "os") as host, patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             host.getenv.side_effect = hosted.get
             release.check_rehearsal_run(args, run)
             for change in (dict(event="pull_request"), dict(event="push"), dict(head_branch="other"),
