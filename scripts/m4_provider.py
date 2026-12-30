@@ -87,7 +87,9 @@ endif()
     # Cosmoranlib locates the target ranlib by name. Use this exact tree.
     base = dict(local.environment, TMPDIR=str(output)) if local else os.environ
     env = dict(base, PATH=str(tree / "bin") + os.pathsep + base["PATH"])
-    subprocess.run(["cmake", "-G", "Ninja", "-S", src, "-B", build_dir,
+    cmake, ninja = (local.tools["cmake"], local.tools["ninja"]) if local else ("cmake", "ninja")
+    subprocess.run([cmake, "-G", "Ninja", "-S", src, "-B", build_dir,
+                    *([f"-DCMAKE_MAKE_PROGRAM={ninja}"] if local else []),
                     f"-DCMAKE_PROJECT_INCLUDE={allocator.resolve()}",
                     f"-DQAPLET_TLS_MEMORY_HEADER={ROOT / 'src/tls_memory.h'}",
                     f"-DCMAKE_C_COMPILER={tree}/bin/cosmocc",
@@ -97,7 +99,7 @@ endif()
                     "-DCMAKE_BUILD_TYPE=MinSizeRel", "-DCMAKE_C_FLAGS=" + " ".join(flags),
                     "-DENABLE_TESTING=OFF", "-DENABLE_PROGRAMS=OFF", "-DGEN_FILES=OFF",
                     "-DMBEDTLS_FATAL_WARNINGS=OFF", "-DUSE_SHARED_MBEDTLS_LIBRARY=OFF"], check=True, env=env)
-    subprocess.run(["ninja", "-C", build_dir, "-j6"], check=True, env=env)
+    subprocess.run([ninja, "-C", build_dir, "-j6"], check=True, env=env)
     # CMake copies only one architecture to library/. Use the original pair.
     for lib in libs:
         for arch in (lib, lib.parent / ".aarch64" / lib.name):

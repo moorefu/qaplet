@@ -34,6 +34,15 @@ def _plain(path):
         raise ValueError(f"Missing or aliased local dependency: {path}")
 
 
+def _host_tool(cache, name):
+    selected = shutil.which(name)
+    if selected:
+        tool = Path(selected).resolve(strict=True)
+        if tool.is_relative_to(cache / "host") or tool == Path("/usr/bin") / name:
+            return tool
+    raise ValueError(f"Expected {name} on PATH under .cache/host or /usr/bin")
+
+
 def _digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -56,8 +65,10 @@ class LocalDeps:
         self.recipe = [ROOT / "scripts" / (name + ".py") for name in scripts]
         if profile.get("m4"):
             import m4_provider
+            self.tools = {name: _host_tool(cache, name) for name in ("cmake", "ninja")}
+            profile = dict(profile, host_tools={name: str(tool) for name, tool in self.tools.items()})
             self.recipe.extend([Path(m4_provider.__file__), m4_provider.LOCK, ROOT / "src/tls_memory.h",
-                                Path("/usr/bin/cmake"), Path("/usr/bin/ninja")])
+                                *self.tools.values()])
             self.paths += _dual(Path("lib") / name for name in m4_provider.ARCHIVES)
         if profile.get("installer"):
             import installer_deps

@@ -127,14 +127,17 @@ class LocalDepsTest(unittest.TestCase):
 
     def test_combined_requires_all_three_locked_families(self):
         self.profile = dict(builder="qjb_preview", installer=True, m4=True)
-        real = local_deps.sha256
-
-        def digest(path):
-            return str(path) if path.name in ("cmake", "ninja") else real(path)
-
-        with patch.object(local_deps, "sha256", side_effect=digest):
+        host = self.cache / "host"
+        host.mkdir(parents=True)
+        for tool in ("cmake", "ninja"):
+            (host / tool).write_bytes(tool.encode())
+        with patch.object(local_deps.shutil, "which", side_effect=lambda name: str(host / name)):
             seed = self.seed()
             self.assertEqual(len(seed["files"]), 20)
+            (host / "ninja").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "inputs"):
+                self.open(seed["sha256"])
+            (host / "ninja").write_bytes(b"ninja")
             cached = self.open(seed["sha256"])
             with patch.object(m4_provider, "unpack", return_value=self.source) as unpack, \
                     patch.object(m4_provider.subprocess, "run") as build:
