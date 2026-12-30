@@ -1392,6 +1392,8 @@ def example_cases(args, report, directory, artifact, modules, loader):
 
 
 def build(args, report, directory):
+    import capabilities
+    capabilities.generate(check=True)
     if report["host"]["os"] != "Linux" or platform.freedesktop_os_release().get("ID") != "ubuntu":
         raise BuildError("SDK distributions are built on Ubuntu only", "blocked")
     capture_consumer_inputs(report, directory)
@@ -1486,10 +1488,16 @@ def build(args, report, directory):
              "-ffile-prefix-map=" + str(ROOT) + "=qaplet", "-ffile-prefix-map=" + str(source) + "=quickjs",
              "-ffile-prefix-map=" + str(work) + "=build", *args.cflag]
     report["build_directory"] = str(work)
-    _, revision, _ = run(report, directory, "git-revision", ["git", "rev-parse", "HEAD"], 10)
-    _, dirty, _ = run(report, directory, "git-status", ["git", "status", "--porcelain"], 10)
-    report["sdk_recipe"] = {**recipe_identity(files, report["input_lock"]["input_id"], args.cflag), "git_commit": revision.strip(),
-                            "working_tree_dirty": bool(dirty.strip())}
+    # A source archive must never borrow the revision of an enclosing repository.
+    revision = dirty = None
+    if (ROOT / ".git").exists():
+        _, revision, _ = run(report, directory, "git-revision", ["git", "rev-parse", "HEAD"], 10)
+        _, changed, _ = run(report, directory, "git-status", ["git", "status", "--porcelain"], 10)
+        revision, dirty = revision.strip(), bool(changed.strip())
+    elif report.get("ci", {}).get("commit"):
+        raise BuildError("CI SDK production requires a checkout")
+    report["sdk_recipe"] = {**recipe_identity(files, report["input_lock"]["input_id"], args.cflag),
+                            "git_commit": revision, "working_tree_dirty": dirty}
     # The SDK recipe is additive. It does not mutate or extend the frozen M0 lock.
     report["build"] = {"flags": flags, "recipe_files": files, "sdk_recipe_id": report["sdk_recipe"]["sha256"],
                        "quickjs_sources": list(SOURCES), "portable_helpers_sha256": helpers["sha256"],
