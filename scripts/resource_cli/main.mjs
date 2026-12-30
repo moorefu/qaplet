@@ -21,8 +21,7 @@ function invoke(...args) {
     const program = interop ? '/bin/sh' : process.execPath;
     if (interop) args.unshift(process.execPath);
     execFile(program, args, {encoding: 'utf8', maxBuffer: 1024 ** 2}, (error, stdout, stderr) => {
-      if (error?.code === 2 && stderr.trimEnd() === 'qaplet: INVALID_ARGUMENT') reject(new UsageError());
-      else if (error) reject(new Error(stderr || error.message));
+      if (error) reject(new Error(stderr || error.message));
       else resolve(stdout);
     });
   });
@@ -257,10 +256,11 @@ async function main() {
       external = args[2];
       args.splice(1, 2);
     }
-    // Only option positions can select a mode. Reject duplicate or misplaced
-    // flags before staging any files. The ordinary compiler checks the value.
+    // Validate the explicit mode before scanning STORE inputs. Child failures
+    // (including ordinary pack errors) keep their original STORE status.
     const mode = args.findIndex((arg, i) => i % 2 && arg === '--mode');
-    if (mode >= 0 && (cmd !== 'compile' || mode !== args.length - 4 || args.at(-2) !== '-o'))
+    if (mode >= 0 && (cmd !== 'compile' || mode !== args.length - 4 || args.at(-2) !== '-o' ||
+        !['cli', 'gui', 'service'].includes(args[mode + 1])))
       throw new UsageError();
     const modeArgs = mode < 0 ? [] : args.splice(mode, 2);
     const entry = args.length === 5 && args[1] === '--entry';

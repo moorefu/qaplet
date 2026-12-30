@@ -61,12 +61,12 @@ for (const scenario of ['replaced', 'early', 'delayed', 'close-only', 'normal'])
   const {desktop} = factory({createServer: () => server}, browser, {}, {existsSync: () => true},
     {tmpdir: () => '.'}, {isAbsolute: () => true, resolve: () => 'profile'}, Buffer,
     () => Buffer.alloc(16), {}, (_profile, create) => { if (!create) removed++; });
-  const app = await desktop.createDesktop({browserPath: '/browser'});
-  const action = [...timers].find(item => item.ms === 650);
-  assert.ok(action);
   if (scenario === 'replaced') {
     globals.clearTimeout = globals.setTimeout = () => { throw Error('replaced timer'); };
   }
+  const app = await desktop.createDesktop({browserPath: '/browser'});
+  const action = [...timers].find(item => item.ms === 650);
+  assert.ok(action);
   if (scenario === 'normal') {
     timers.delete(action);
     action.fn();

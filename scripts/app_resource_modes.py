@@ -95,9 +95,15 @@ writeFileSync('receipt.json', JSON.stringify(result));
             run(verb, "app", *layout, *flags, "-o", "bad.qjb", usage=True)
             if (root / "bad.qjb").exists() or (root / "assets.qap").exists():
                 raise ValueError("Invalid options left an output")
-    run("compile", "app", "--store", "inside", "--bad", "file", "-o", "bad.qjb",
-        rejection=b"Expected --store file")
-    if (root / "bad.qjb").exists() or (root / "assets.qap").exists():
+    for options in ([], ["--entry", "main.mjs"], ["--external", "outside"]):
+        run("compile", "app", "--store", "missing", *options, "--mode", "bogus", "-o", "out.com", usage=True)
+    # A failed delegated pack remains a STORE error even if it reports usage.
+    for mode in ([], ["--mode", "gui"]):
+        run("compile", "app", "--store", "inside", "--entry", "-bad", *mode, "-o", "out.com",
+            rejection=b"INVALID_ARGUMENT")
+    for flags in (["--bad", "file"], ["--entry"], ["--entry", "main.mjs", "--entry", "main.mjs"]):
+        run("compile", "app", "--store", "inside", *flags, "-o", "out.com", rejection=b"Expected --store file")
+    if (root / "out.com").exists() or (root / "assets.qap").exists():
         raise ValueError("Invalid STORE options left an output")
 
 
