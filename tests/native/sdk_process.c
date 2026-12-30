@@ -67,6 +67,12 @@ static void prepare(qaplet_process_options *options,const char *mode) {
   for (size_t i=0;i<7;++i) arguments[n++]=(qaplet_string){special[i],strlen(special[i])};
   options->argv=arguments; options->argc=n;
 }
+/* The teardown cases close stdout without consuming a ready byte. Keep
+ * stdin open without racing that close with an unsolicited SIGPIPE on POSIX.
+ * The standalone Windows child uses its existing --hang protocol. */
+static void prepare_silent_child(qaplet_process_options *options) {
+  prepare(options,IsWindows() ? "--hang" : "--wait-stdin");
+}
 static int close_barrier(qaplet_runtime *runtime) {
   qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
   CHECK(qaplet_close(runtime,NULL)==QAPLET_OK);
@@ -85,7 +91,7 @@ static int finish(qaplet_runtime *runtime) {
 static int pipe_defaults(void) {
   qaplet_config b=QAPLET_CONFIG_INIT; qaplet_m2_config m=QAPLET_M2_CONFIG_INIT;
   qaplet_runtime *r=NULL; CHECK(qaplet_create_m2(&b,&m,&r,NULL)==QAPLET_OK);
-  qaplet_process_options o; prepare(&o,"--hang");
+  qaplet_process_options o; prepare_silent_child(&o);
   for (int i=0;i<3;++i) o.stdio[i]=QAPLET_PROCESS_PIPE;
   qaplet_process p=QAPLET_PROCESS_INIT; qaplet_process_status s=QAPLET_PROCESS_STATUS_INIT;
   CHECK(spawn_ok(r,&o,&p,&s,NULL)==QAPLET_OK);
@@ -163,7 +169,7 @@ static int node_child_retirement(int execfile) {
   const char *routes[]={"natural","exit","stop","failed","close"};
   for(unsigned route=0;route<sizeof(routes)/sizeof(*routes);++route){
     qaplet_process_options launch;
-    prepare(&launch,"--hang");
+    prepare_silent_child(&launch);
     const char *api=execfile ? "execFile" : "spawn";
     qaplet_string argv[18]={{native_executable,strlen(native_executable)},{routes[route],strlen(routes[route])},{api,strlen(api)}};
     memcpy(argv+3,launch.argv+1,(launch.argc-1)*sizeof(*argv));
@@ -704,6 +710,8 @@ static int pipe_control(void){
   qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;CHECK(qaplet_run(r,&drive,NULL)==QAPLET_OK && drive.reason==QAPLET_DRIVE_IDLE);
   CHECK(qaplet_process_release(r,&p,NULL)==QAPLET_OK);
   qaplet_process next=QAPLET_PROCESS_INIT;double until=milliseconds()+5000;qaplet_code accepted;
+  prepare_silent_child(&options);
+  for(int i=0;i<3;++i)options.stdio[i]=QAPLET_PROCESS_PIPE;
   do{accepted=qaplet_process_spawn(r,&options,&next,&s,NULL);if(accepted!=QAPLET_RESOURCE_LIMIT)break;sched_yield();}while(milliseconds()<until);
   CHECK(accepted==QAPLET_OK && next.generation!=p.generation);
   qaplet_io_operation rejected=QAPLET_IO_OPERATION_INIT;CHECK(qaplet_io_read(r,&ep[1],1,&rejected,NULL)==QAPLET_INVALID_HANDLE);
@@ -1371,10 +1379,11 @@ static int js_basic(int quiet) {
   int cleanup=finish(r);CHECK(!cleanup);CHECK(passed);if(!quiet)puts("M2 process JS basic: explicit spawn; owner exit/reap Promise; managed closure; result and cleanup: pass");return 0;
 }
 static int js_issue(void) {
-  qaplet_process_options o;prepare(&o,"--hang");qaplet_config b=QAPLET_CONFIG_INIT;b.argv=o.argv;b.argc=o.argc;b.limits.execution_timeout_ms=1000;
+  qaplet_process_options o;prepare_silent_child(&o);qaplet_config b=QAPLET_CONFIG_INIT;b.argv=o.argv;b.argc=o.argc;b.limits.execution_timeout_ms=1000;
   qaplet_m2_config m=QAPLET_M2_CONFIG_INIT;qaplet_runtime *r=NULL;CHECK(qaplet_create_m2(&b,&m,&r,NULL)==QAPLET_OK);
   const char *source="Promise.all([import('qaplet:process'),import('qaplet:runtime')]).then(async ([{spawn},{argv}])=>{const p=spawn(argv[0],{argv:[...argv]});"
-    "const w=p.stdin.write(new Uint8Array([1]));p.stdin.finish();if((await w.promise).bytesWritten!==1)throw Error('write');p.stdout.close();p.stderr.close();await p.exited;await p.closed;return 42})";
+    "const w=p.stdin.write(new Uint8Array([1]));p.stdin.finish();if((await w.promise).bytesWritten!==1)throw Error('write');p.stdout.close();p.stderr.close();"
+    "const exit=await p.exited;if(!exit.reaped||exit.exitCode!==37)throw Error('exit');await p.closed;return 42})";
   qaplet_progress p=QAPLET_PROGRESS_INIT;qaplet_code code=qaplet_eval(r,source,strlen(source),&p,NULL);qaplet_drive_result drive=QAPLET_DRIVE_RESULT_INIT;
   if(!code)code=qaplet_run(r,&drive,NULL);qaplet_result result=QAPLET_RESULT_INIT;int passed=code==QAPLET_OK && drive.phase==QAPLET_PHASE_DONE && qaplet_get_result(r,&result,NULL)==QAPLET_OK && result.type==QAPLET_VALUE_DOUBLE && result.number==42;
   int cleanup=finish(r);CHECK(!cleanup);CHECK(passed);
@@ -1673,7 +1682,12 @@ static int child(int argc,char **argv) {
     if (n!=sizeof(expected) || memcmp(data,expected,sizeof(expected)) || read(0,data,sizeof(data))!=0) return 98;
     return write(1,expected,sizeof(expected))==sizeof(expected) && write(2,errors,sizeof(errors))==sizeof(errors) ? 37 : 98;
   }
-  if (!strcmp(mode,"--hang")) { CHECK(write(1,"R",1)==1); char byte; while (read(0,&byte,1)>0) {} return 37; }
+  if (!strcmp(mode,"--hang") || !strcmp(mode,"--wait-stdin")) {
+    if (!strcmp(mode,"--hang")) CHECK(write(1,"R",1)==1);
+    char byte;
+    while (read(0,&byte,1)>0) {}
+    return 37;
+  }
   if (!strcmp(mode,"--empty")) { extern char **environ; return environ[0] ? 98 : 37; }
   if (!strcmp(mode,"--snapshot")) return getenv("QAPLET_SNAPSHOT") && !strcmp(getenv("QAPLET_SNAPSHOT"),"frozen") && !getenv("QAPLET_AFTER_CREATE") ? 37 : 98;
   if (argc!=10) return 98;
