@@ -213,8 +213,7 @@ def tag_inputs(plan, admission, manifest, builder, *, before_tag=False):
     if historical:
         flags = ("--m4-provider", "--installer", "--check-builtins")
     else:
-        from verification_product import PROFILE
-        flags = PROFILE
+        from verification_product import PROFILE as flags
     require(recipe["builder"] == file_digest(builder)
             and recipe["command"] == ["python3", "-B", "scripts/qjb_preview.py", "build",
                                       *flags, "-o", "OUT"]
