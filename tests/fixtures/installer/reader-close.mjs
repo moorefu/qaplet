@@ -36,4 +36,22 @@ for (const count of [1, 3]) {
     }
   }
 }
+// A failed open can contain close and fallback-close failures, while
+// rollback carries {path,cause} reports and an independent reader may fail.
+const opening = Object.assign(new Error('opening', {cause:new Error('close', {cause:new Error('fallback')})}),
+  {code:'EIO', entry:'archive', cleanupError:new Error('cancel cleanup'),
+   cleanupErrors:[{path:'stage', cause:new Error('rollback')}]});
+let report;
+try {
+  await withReaders([{close() { throw sync; }}], () => { throw opening; });
+} catch (error) { report = diagnostic(error); }
+check(report.reason === 'opening' && report.code === 'EIO' && report.entry === 'archive');
+check(report.causes.join() === 'close,fallback' && report.closeErrors.join() === sync.message);
+check(report.cleanupErrors.join() === 'cancel cleanup,rollback' && !report.truncated);
+const cyclic = new Error('cycle');
+cyclic.cause = cyclic;
+cyclic.entry = cyclic;
+cyclic.cleanupError = 123n;
+check(JSON.parse(JSON.stringify(diagnostic(cyclic))).truncated);
+check(diagnostic({message:'x'.repeat(600), cleanupErrors:Array(40).fill({cause:cyclic})}).truncated);
 console.log('reader close ok');

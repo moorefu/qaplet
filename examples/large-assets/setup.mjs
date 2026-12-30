@@ -26,8 +26,11 @@ async function bootstrap(args) {
 
 try { console.log(JSON.stringify(await bootstrap(process.argv.slice(2)))); }
 catch (error) {
-  const {reason, closeErrors} = diagnostic(error);
+  const {reason, causes, closeErrors, cleanupErrors, truncated} = diagnostic(error);
   console.error(reason);
+  for (const message of causes ?? []) console.error('Caused by', message);
+  for (const message of cleanupErrors ?? []) console.error('Cleanup failed', message);
   for (const message of closeErrors ?? []) console.error('Reader close failed', message);
+  if (truncated) console.error('Additional diagnostics omitted');
   process.exitCode = 1;
 }
