@@ -84,7 +84,8 @@ def acquire(args, run):
     head = dict(ref=run["head_branch"], sha=run["head_sha"])
     sdk_role, = (name for name in SUPPLIES if name.endswith("-sdk"))
     destinations = {f"{role}-{args.commit}-{args.attempt}": path
-                    for role, path in (("evidence-bundle", args.plan.parent), (sdk_role, args.sdk))}
+                    for role, path in (("evidence-bundle", args.plan.parent), (sdk_role, args.sdk),
+                                       ("offline-trial", args.output.parent / "network"))}
     names = list(destinations)
     rows, _ = catalogue_rows(identity(args.catalog.resolve()), args.catalog.resolve().parent, unique_names=set(names))
     selected = select(context, head, rows, names)
@@ -251,7 +252,19 @@ def assemble(plan, gate, args, run, selected):
     replay = build_lineage(plan, args.plan.parent / "results/linux-x64", supply)
     if lineage != replay or replay["all_checks_pass"] is not True or replay["required_checks_pass"] is not True:
         raise ValueError("independent producer lineage differs")
-    dependencies = check_originals(plan, gate, args.plan.parent, supply, selected, pending)
+    from verification_product import readback
+    network = args.output.parent / "network"
+    product_name = f"offline-trial-{args.commit}-{args.attempt}"
+    product_archive, = (item for item in selected if item["name"] == product_name)
+    retained = [item for item in selected if item["name"] != product_name]
+    dependencies = check_originals(plan, gate, args.plan.parent, supply, retained, pending)
+    product = readback(supply, plan["targets"], args.plan.parent / "results", network / "combined")
+    windows = parse_evidence_json((args.plan.parent / "windows/receipt.json").read_bytes())
+    if (windows["manifest"] != identity(network / "manifest.json")["sha256"]
+            or windows["profiles"]["combined"]["installer/codec"]["images"]["combined/qaplet-one.com"]
+            != product["inputs"]["qaplet-one.com"]):
+        raise ValueError("Product differs from the original Windows qualification")
+    product["archive"] = product_archive
     raw = (args.sdk / "build.json").read_bytes()
     build = parse_evidence_json(raw)
     ci = build["ci"]
@@ -267,7 +280,7 @@ def assemble(plan, gate, args, run, selected):
     manifest = dict(schema_version=SCHEMA_VERSION, artifact_kind="rehearsal", profile="embed-sdk",
                     version=args.version, source=plan["source"], plan_id=plan["plan_id"], gate_sha256=_digest(gate),
                     supply_sha256=supply.file_sha, files={name: facts[role] for role, name in ORIGINALS},
-                    sdk_abi=facts["sdk_abi"], originals=selected, release_ready=False, publish_authorized=False)
+                    sdk_abi=facts["sdk_abi"], originals=selected, qualified_product=product, release_ready=False, publish_authorized=False)
     for _, name in ORIGINALS:
         shutil.copyfile(args.sdk / "artifacts" / name, args.output / name)
     candidate_documents(args.output, args.sdk / "artifacts", manifest, build, dependencies, facts)
@@ -278,7 +291,7 @@ def assemble(plan, gate, args, run, selected):
     members = {**manifest["files"], **manifest["documents"], "manifest.json": identity(args.output / "manifest.json")}
     (args.output / "SHA256SUMS").write_bytes("".join(
         f"{item['sha256']}  {name}\n" for name, item in members.items()).encode("ascii"))
-    verify_rehearsal(args.output, args.sdk, gate, selected, supply.file_sha)
+    verify_rehearsal(args.output, args.sdk, gate, selected, supply.file_sha, product)
     return manifest
 
 

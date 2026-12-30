@@ -160,6 +160,7 @@ def readback(producer, targets, results, combined):
     inspect_product(combined)
     identities = {name: _sha256(combined / name) for name in FILES}
     reference = None
+    receipts = {}
     if not targets:
         raise ValueError("No native product observations")
     for target in targets:
@@ -174,3 +175,6 @@ def readback(producer, targets, results, combined):
         if reference is not None and reference != artifacts:
             raise ValueError("Application bytes differ across native product runs")
         reference = artifacts
+        receipts[target] = _sha256(directory / "release_product.json")
+    return dict(version=product_version(), recipe=list(PROFILE), inputs=identities,
+                images=reference[0], qjb=reference[1], observations=receipts)

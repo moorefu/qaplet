@@ -97,7 +97,9 @@ class ReleaseChecksums(unittest.TestCase):
         folder.mkdir()
         for name in (*DOCUMENTS, *(name for _, name in ORIGINALS), "SHA256SUMS"):
             (folder / name).write_bytes(b"wrong")
+        product = dict(version=package["version"])
         record = dict(schema_version=SCHEMA_VERSION, artifact_kind="rehearsal", profile="embed-sdk",
+                      qualified_product=product,
                       release_ready=False, publish_authorized=False, source=gate["source"], originals=[],
                       plan_id="plan", supply_sha256="supply", gate_sha256=_digest(gate), sdk_abi=package["abi_version"],
                       files={name: {} for _, name in ORIGINALS}, documents=dict.fromkeys(DOCUMENTS,
@@ -107,9 +109,12 @@ class ReleaseChecksums(unittest.TestCase):
             body = dict(record, version=version)
             (folder / "manifest.json").write_text(json.dumps(dict(body, manifest_sha256=_digest(body))), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, reason):
-                verify_rehearsal(folder, supplier, gate, [], "supply")
+                verify_rehearsal(folder, supplier, gate, [], "supply", product)
 
         rejected("wrong", "Wrong rehearsal identity")
+        record["qualified_product"] = dict(version="wrong")
+        rejected(package["version"], "Wrong rehearsal identity")
+        record["qualified_product"] = product
         rejected(package["version"], "Incorrect release notes")
         (folder / "assembly.json").touch()
         rejected(package["version"], "Unexpected candidate inventory")
