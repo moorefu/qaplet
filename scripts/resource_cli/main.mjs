@@ -242,6 +242,13 @@ async function inspect(input, verify) {
 async function main() {
   const [cmd, input, option, ...args] = process.argv.slice(2);
   const standalone = option === '--assets';
+  if (standalone) {
+    // A token following -o names a file, even if it looks like an option.
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === '-o') i++;
+      else if (args[i] === '--mode') throw new UsageError();
+    }
+  }
   let index;
   if (cmd === 'inspect' || cmd === 'verify') {
     requireValue(standalone && (!args.length || (args.length === 1 &&
