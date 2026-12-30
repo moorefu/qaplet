@@ -1507,6 +1507,11 @@ def build(args, report, directory):
     report["build"]["sha256"] = digest(report["build"])
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / "qaplet-host.build-commands.log"))
+    local = None
+    if getattr(args, "local_deps", None) is not None:
+        from local_deps import LocalDeps
+        from product_workspace import build_cache
+        local = LocalDeps(build_cache(ROOT), args.local_deps, work, report, dict(builder="sdk"))
     objects = []
     for index, path in enumerate([
         ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c",
@@ -1522,8 +1527,11 @@ def build(args, report, directory):
         ROOT / "src/node_package_resolver.c", *(source / name for name in SOURCES),
     ]):
         obj = work / (path.stem + ".o")
-        run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
-            args.compile_timeout, work, environment)
+        if local and path.parent == source:
+            local.quickjs(report, directory, "sdk-compile-" + str(index), path, obj, args.compile_timeout)
+        else:
+            run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
+                args.compile_timeout, work, environment)
         objects.append(obj)
     child_flags = ["-Os", "-mcmodel=large", "-mabi=ms", "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-pie", "-fno-asynchronous-unwind-tables", "-mno-red-zone"]
     run(report, directory, "process-child-compile", [tree / "bin/x86_64-linux-cosmo-gcc", *child_flags, "-c", distribution / "process-child.c", "-o", work / "process-child.o"], args.compile_timeout, work, environment)
@@ -1577,6 +1585,8 @@ def build(args, report, directory):
     recheck(report["native_toolchain"], original, component("cosmocc", purpose=consumption_purpose("build", args.controlled_probe)))
     if recipe() != files:
         raise BuildError("SDK recipe/source changed during build")
+    if local:
+        report.update(scope="local-build", local_deps=local.finish(), release_ready=False)
     report.update(status="pass", reason="Static SDK ZIP and audited CLI/C Host/application fat APEs built on Ubuntu; runtime evidence is separate")
 
 
@@ -1803,6 +1813,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=30)
     parser.add_argument("--compile-timeout", type=int, default=300)
     parser.add_argument("--cflag", action="append", default=[])
+    parser.add_argument("--local-deps", metavar="seed|SHA256",
+                        help="Development build only. Seed or reuse your own pinned QuickJS objects")
     parser.add_argument("--controlled-probe", action="store_true",
                         help="explicit candidate producer/consumer; ordinary SDK use requires pinned inputs")
     args = parser.parse_args()
@@ -1813,6 +1825,14 @@ def main():
     if not 1 <= args.timeout <= 300 or not 1 <= args.compile_timeout <= 900:
         parser.error("Invalid execution/compile timeout")
     directory = args.report.resolve().parent / "evidence" / str(uuid.uuid4())
+    if args.local_deps is not None:
+        if args.operation != "build" or args.controlled_probe or args.cflag:
+            parser.error("--local-deps requires an ordinary local build without custom flags or probes")
+        from local_deps import validate
+        try:
+            validate(cache, args.local_deps, [args.report, directory, args.output_dir, args.build_dir])
+        except ValueError as error:
+            parser.error(str(error))
     if args.operation != "build":
         try:
             # Only run consumes explicit files. Matrix and guest selection retain nested manifests.

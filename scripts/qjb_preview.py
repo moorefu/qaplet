@@ -267,7 +267,7 @@ def link_network_probes(report, logs, compiler, flags, archive, work, env, outpu
 
 
 def build(output, *, node_crypto=False, check_builtins=False, installer=False, large_archives=False,
-          m4=False, app_modes=False):
+          m4=False, app_modes=False, local_deps=None):
     import capabilities
     capabilities.generate(check=True)
     if large_archives and not installer:
@@ -279,11 +279,14 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, l
     import sdk
     from product_workspace import build_cache
 
+    cache = build_cache(ROOT)
+    if local_deps is not None:
+        from local_deps import LocalDeps, validate
+        validate(cache, local_deps, [output])
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     logs = output / "logs"
     logs.mkdir()
-    cache = build_cache(ROOT)
     args = argparse.Namespace(source_cache=cache / "quickjs",
                               toolchain_cache=cache / "toolchains/cosmocc",
                               helper_source_cache=cache / "sources/ape-loader",
@@ -304,10 +307,15 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, l
                  f"-ffile-prefix-map={engine}=quickjs"]
         if app_modes:
             flags.append("-DQAPLET_APP_MODES")
+        local = None
+        if local_deps is not None:
+            profile = dict(builder="qjb_preview", node_crypto=node_crypto, m4=m4, installer=installer,
+                           large_archives=large_archives, app_modes=app_modes, check_builtins=check_builtins)
+            local = LocalDeps(cache, local_deps, work, report, profile)
         provider = []
         if m4:
             import m4_provider
-            options, provider = m4_provider.build(work, cache, tree)
+            options, provider = m4_provider.build(work, cache, tree, local=local)
             flags.extend([*options, "-DQAPLET_M4_TLS", "-DQAPLET_TCP_M2"])
         else:
             crypto_sha256.inputs()
@@ -330,7 +338,7 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, l
                 flags.append("-DQAPLET_LARGE_ARCHIVES")
             import installer_deps
             prefix = work / "installer"
-            manifest = installer_deps.prepare(cache, prefix)
+            manifest = local.installer(cache, prefix) if local else installer_deps.prepare(cache, prefix)
             (logs / "installer.json").write_text(json.dumps(manifest, indent=2) + "\n")
             flags.extend(["-DQAPLET_INSTALLER", "-I" + str(prefix / "include")])
             sources.extend(ROOT / "src" / name for name in
@@ -360,8 +368,11 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, l
                 extra = ["-D_COSMO_SOURCE", "-DLIBARCHIVE_STATIC", "-include", "stdbool.h"]
             if path.parent == vendor or path.name in ("crypto_sha256.c", "qjb_verify.c"):
                 extra = ["-D_COSMO_SOURCE", "-include", "stdbool.h"]
-            ape.run(report, logs, "compile-" + path.stem,
-                    [tree / "bin/cosmocc", *flags, *extra, "-c", path, "-o", obj], 180, work, env)
+            if local and path.parent == engine:
+                local.quickjs(report, logs, "compile-" + path.stem, path, obj, 180)
+            else:
+                ape.run(report, logs, "compile-" + path.stem,
+                        [tree / "bin/cosmocc", *flags, *extra, "-c", path, "-o", obj], 180, work, env)
             objects.append(obj)
         archive = work / "runtime.a"
         ape.run(report, logs, "archive", [tree / "bin/cosmoar", "rcsD", archive, *objects], 120, work, env)
@@ -415,6 +426,10 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, l
         if m4:
             m4_provider.inventory(output, logs)
         qjb_embed.embed_tool(output / "qaplet.com", output / "app-host.com", output / "qaplet-one.com")
+        if local:
+            ape.verify_inputs(args, report, logs, stage="after")
+            ape.recheck_native_toolchain(report["native_toolchain"], original, ape.component("cosmocc"))
+            (logs / "local-deps.json").write_text(json.dumps(local.finish(), indent=2) + "\n")
 
 
 def compile_app(host, package, output):
@@ -432,6 +447,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     if (ROOT / "src/qjb_app.c").is_file():
         producer = commands.add_parser("build", help="Build both hosts with pinned inputs from .cache")
+        producer.add_argument("--local-deps", metavar="seed|SHA256",
+                              help="Development only. Seed or reuse your own pinned third-party objects")
         producer.add_argument("--large-archives", action="store_true",
                               help="Allow a larger explicit Runtime archive profile (requires --installer)")
         producer.add_argument("--app-modes", action="store_true", help="Enable CLI, GUI and foreground service compile modes")
@@ -450,7 +467,7 @@ def main():
         if args.command == "build":
             build(args.output, node_crypto=args.node_crypto, check_builtins=args.check_builtins,
                   installer=args.installer, large_archives=args.large_archives, m4=args.m4_provider,
-                  app_modes=args.app_modes)
+                  app_modes=args.app_modes, local_deps=args.local_deps)
         else:
             compile_app(args.host, args.package, args.output)
     except (OSError, RuntimeError, ValueError, qjb.QjbError, ape.BuildError) as exc:
