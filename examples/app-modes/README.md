@@ -88,6 +88,6 @@ printf 'stop\n' | bash ./service/pulse.com --control
 bash ./qaplet-one.com compile service/pulse.qjb --mode service -o worker.com
 ~~~
 
-不带参数的 Pulse 一直在前台运行，向标准输出写入 JSON 行。启动写 ready，每隔 30 秒写 healthy，收到停止请求后清除定时器并写 stopping、stopped，返回 0。使用 --control 时，监督者通过私有标准输入管道发送一行 stop（LF 或 CRLF 结尾）。空管道直接关闭也正常停止。非法输入、截断指令或缺少行尾返回 2，停止原因为 invalid_control。--fail 模拟启动失败并向标准错误写 startup_failed，返回 1。Windows 日志中的 pid 为运行时编号，系统监督者应保留实际启动的进程句柄。
+不带参数的 Pulse 一直在前台运行，向标准输出写入 JSON 行。启动写 ready，每隔 30 秒写 healthy，收到停止请求后清除定时器并写 stopping、stopped，返回 0。使用 --control 时，监督者通过私有标准输入管道发送一行 stop（LF 或 CRLF 结尾）。空管道直接关闭也正常停止。首行决定退出码，后续命令即使与首行合并送达也会忽略。首行非法、截断或缺少行尾返回 2，停止原因为 invalid_control。--fail 模拟启动失败并向标准错误写 startup_failed，返回 1。Windows 日志中的 pid 为运行时编号，系统监督者应保留实际启动的进程句柄。
 
 --mode service 与 CLI 使用相同前台宿主，保持标准流与退出码。请为服务选择合适的入口，编译选项不会改变应用的 JS 逻辑。supervisors 目录提供 systemd 和 launchd 模板。@DIR@ 应指向 service 子目录，须按目标系统配置权限、工作路径、日志、停止超时与重启策略。没有安装或注册任何系统服务。Windows SCM 的 ServiceMain、状态上报和 STOP/SHUTDOWN 分发需要单独的原生适配器，本包不直接充当 SCM 服务。不要从服务会话启动 GUI。

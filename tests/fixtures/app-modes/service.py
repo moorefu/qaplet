@@ -25,13 +25,21 @@ def verify(kit, *, heartbeat=False):
         (["--control", "--control"], 2, None, None),
         (["--control"], 0, "control", b"stop\n"),
         (["--control"], 0, "control", b"stop\r\n"),
+        (["--control"], 0, "control", b"stop\nstop\n"),
+        (["--control"], 0, "control", (b"stop\n", b"stop\n")),
+        (["--control"], 0, "control", b"stop\r\ninvalid\n"),
+        (["--control"], 2, "invalid_control", b"invalid\nstop\n"),
+        (["--control"], 2, "invalid_control", b"stop\rX\nstop\n"),
         (["--control"], 2, "invalid_control", b"other\n"),
         *[(["--control"], 2, "invalid_control", b"stop\r"[:n]) for n in range(1, 6)],
         (["--control"], 0, "eof", b""),
         *([([], 0, "SIGTERM", None), ([], 0, "SIGINT", None)] if os.name == "posix" else [])
     ]:
         sample = heartbeat and control == b"stop\n"
-        split = control == b"stop\r\n"
+        two_lines = isinstance(control, tuple)
+        if two_lines:
+            control = b"".join(control)
+        split = control == b"stop\r\n" or two_lines
         with subprocess.Popen([*command, *args], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE) as p:
             with ThreadPoolExecutor(1) as pool:
@@ -48,22 +56,26 @@ def verify(kit, *, heartbeat=False):
                     if sample:
                         first += pool.submit(p.stdout.readline).result(timeout=38)
                     if split:
-                        # Split the CRLF across two writes. The worker must not
-                        # accept the prefix as a completed stop instruction.
-                        p.stdin.write(control[:-1])
+                        # The first LF is conclusive. A final CR alone must wait.
+                        prefix = b"stop\n" if two_lines else control[:-1]
+                        p.stdin.write(prefix)
                         p.stdin.flush()
-                        try:
-                            p.wait(timeout=.15)
-                        except subprocess.TimeoutExpired:
-                            pass
+                        if two_lines:
+                            # A late second command may encounter a closed pipe.
+                            p.wait(timeout=8)
                         else:
-                            raise ValueError("Stopped before receiving LF")
+                            try:
+                                p.wait(timeout=.15)
+                            except subprocess.TimeoutExpired:
+                                pass
+                            else:
+                                raise ValueError("Stopped before receiving LF")
                     stop = time.monotonic()
                     if sample and stop - started < 25:
                         raise ValueError("Unexpected early heartbeat")
                     if reason in ("SIGTERM", "SIGINT"):
                         p.send_signal(getattr(signal, reason))
-                    out, err = p.communicate(control[-1:] if split else control, timeout=8)
+                    out, err = p.communicate(control[len(prefix):] if split else control, timeout=8)
                 finally:
                     if p.poll() is None:
                         p.kill()

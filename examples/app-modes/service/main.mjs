@@ -30,7 +30,10 @@ if (args.length > 1 || (args.length && !['--control', '--check', '--fail'].inclu
     let line = '';
     process.stdin.on('data', chunk => {
       if (stopping) return;
-      line += chunk.toString();
+      // The first command owns shutdown, even when the pipe coalesces writes.
+      const text = chunk.toString();
+      const end = text.indexOf('\n');
+      line += end < 0 ? text : text.slice(0, end + 1);
       if (line === 'stop\n' || line === 'stop\r\n') stop('control');
       else if (!'stop\n'.startsWith(line) && !'stop\r\n'.startsWith(line)) {
         stop('invalid_control', 2);
