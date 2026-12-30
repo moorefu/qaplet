@@ -23,7 +23,7 @@ These commands create a 64 MiB dataset and two executables in a fresh directory.
 ```powershell
 New-Item -ItemType Directory -Path trial
 Set-Location trial
-..\qaplet.com run --compat=node ../explorer/generate.mjs -- readings.jsonl 64
+..\qaplet.com --timeout-ms 180000 run --compat=node ../explorer/generate.mjs -- readings.jsonl 64
 ..\qaplet.com compile ../explorer/app --store readings.jsonl -o embedded.com
 ..\qaplet.com verify embedded.com --assets
 ..\qaplet.com pack ../explorer/app --store readings.jsonl -o viewer.qjb
@@ -35,9 +35,10 @@ Set-Location ..
 ```
 
 ```bash
+chmod u+x ./qaplet.com
 mkdir trial
 cd trial
-bash ../qaplet.com run --compat=node ../explorer/generate.mjs -- readings.jsonl 64
+bash ../qaplet.com --timeout-ms 180000 run --compat=node ../explorer/generate.mjs -- readings.jsonl 64
 bash ../qaplet.com compile ../explorer/app --store readings.jsonl -o embedded.com
 bash ../qaplet.com verify embedded.com --assets
 bash ../qaplet.com pack ../explorer/app --store readings.jsonl -o viewer.qjb
