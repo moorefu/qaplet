@@ -11,6 +11,8 @@ import sys
 import tempfile
 import unittest
 
+from git_fixture import fixture_clone, isolated_git_module as setUpModule
+
 ROOT = Path(__file__).resolve().parents[2]
 ALPHA = "0.1.0-alpha.1"
 PORTABLE = "0.2.0-alpha.1"
@@ -48,10 +50,10 @@ class RuntimeVersionContract(unittest.TestCase):
         return report
 
     def test_invalid_matrix_writes_failure_reports(self):
-        # SDK workspace discovery needs a Git checkout. Keep the broken inputs in a copy.
-        (ROOT / "out").mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=ROOT / "out") as directory:
+        # Exercise matrix validation inside a private checkout, including on Actions.
+        with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            fixture_clone(root)
             copy_scripts(root)
             matrix = root / "compat/matrix.json"
             matrix.parent.mkdir()
@@ -66,7 +68,8 @@ class RuntimeVersionContract(unittest.TestCase):
                                                       "--toolchain-archive", "unused"])):
                     with self.subTest(case=case, tool=tool):
                         result = subprocess.run([sys.executable, "-B", f"scripts/{tool}.py", *args],
-                                                cwd=root, capture_output=True, timeout=30)
+                                                cwd=root, capture_output=True, timeout=30,
+                                                env={**os.environ, "GITHUB_ACTIONS": "true"})
                         self.assertEqual(result.returncode, 1)
                         self.assertTrue(result.stdout, result.stderr)
                         report = json.loads(result.stdout)
