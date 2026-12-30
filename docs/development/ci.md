@@ -23,13 +23,19 @@ PR 打开（含 Draft）、更新提交或重新打开时运行相同的选择�
 ```sh
 gh workflow run ci.yml --ref BRANCH -f delivery_intent=integration
 gh workflow run ci.yml --ref BRANCH -f delivery_intent=development_full
-gh workflow run ci.yml --ref BRANCH -f delivery_intent=qualification
+gh workflow run ci.yml --ref BRANCH -f delivery_intent=qualification -f platform_scope=product
 ```
 
-Integration 检查三个平台的目标行为。Development Full 用于合入前扩大开发覆盖。稳定候选再跑五平台 Qualification。资格成功后，将下面的 RUN、N、SHA、VERSION 分别替换为同一次成功资格的运行号、尝试号、完整受测提交和源码版本。演练只读，不创建标签或发布。
+Integration 检查三个平台的目标行为。Development Full 用于合入前扩大开发覆盖。发行演练使用当前 main 提交的独立五平台 Qualification。单独执行下列命令一次，等待成功并核实供件。
 
 ```sh
-gh workflow run release.yml --ref BRANCH -f qualification_run_id=RUN -f attempt=N -f source_commit=SHA -f version=VERSION -f rehearse=true
+gh workflow run ci.yml --ref main -f delivery_intent=qualification -f platform_scope=all
+```
+
+资格成功后保持 main 指向同一提交，将下面的 RUN、N、SHA、VERSION 分别替换为同一次成功资格的运行号、尝试号、完整受测提交和源码版本。演练只读，不创建标签或发布。
+
+```sh
+gh workflow run release.yml --ref main -f qualification_run_id=RUN -f attempt=N -f source_commit=SHA -f version=VERSION -f rehearse=true
 ```
 
 失败时先用 `gh run view RUN --attempt N` 找到首个失败 Job，再用 `gh run view RUN --attempt N --log-failed` 查看原始步骤。若只有门禁失败，下载该次 evidence-bundle，按 `plan.json` 确认目标和合同，在 `gate.json` 定位具体失败，再对照对应回执、原始日志和 `hosted/manifest.json`。缺件先查 Producer 和上传步骤，排队单独看 Job 的创建与启动时间。修复后按受影响范围验证。不得拼接不同运行、提交或尝试的制品。
@@ -39,9 +45,9 @@ gh workflow run release.yml --ref BRANCH -f qualification_run_id=RUN -f attempt=
 
 `profile=embed-sdk` 的三份原件为默认 CLI、SDK ZIP 和 ARM64 ELF loader。README 的 Installer 预览使用另一个内嵌应用宿主的 CLI，仍需 `portable-preview.yml` 核对其冻结清单。
 
-手动运行 `release.yml` 时选择已包含本版装配器的完整 Qualification，指定受测提交、run ID、成功 attempt 和源码版本，保持 `rehearse` 启用。PR 使用受测合并提交。工作流按 ID 下载同轮证据和 SDK，重算两份 ZIP 的字节数和 SHA-256 后再解包。装配器复核五端收据、应用、实测页大小与对应原件、生产作业上传的 SDK 归档身份、Windows 试用、离线重建、ABI 和分发成员。
+手动运行 `release.yml` 时选择已包含本版装配器的完整 Qualification，指定受测提交、run ID、成功 attempt 和源码版本，保持 `rehearse` 启用。仅接受手动主线五平台运行，版本须为对应提交 VERSION 的裸值。工作流按 ID 下载同轮 evidence-bundle、SDK 和 offline-trial，重算三份 ZIP 的字节数和 SHA-256 后再解包。对照扩展产品及其内嵌 Host 逐端核对三种启动模式的原始回执。装配器复核五端收据、应用、实测页大小与对应原件、生产作业上传的 SDK 归档身份、Windows 试用、离线重建、ABI 和分发成员。
 
-成功时保留 30 天的演练件。三份原件、`manifest.json`、`SBOM.json`、`SOURCES.json`、`LICENSES.json`、`THIRD-PARTY-NOTICES.txt`、`provenance.json` 和 `RELEASE-NOTES.md` 共十份文件列入 `SHA256SUMS`。保留工作流日志中独立输出的 `checksums_sha256` 和两个提供方原 ZIP。先用 `sha256sum SHA256SUMS` 与该值比对，再执行 `sha256sum --strict -c SHA256SUMS`。装配器另行核验目录恰有这十一件、没有别名，并对照原供件、公开版本、ABI、来源锁、许可原文和资格身份。运行诊断 `inventory-assembly.json` 留在候选目录外。未通过时只选择诊断上传。
+成功时保留 30 天的演练件。三份原件、`manifest.json`、`SBOM.json`、`SOURCES.json`、`LICENSES.json`、`THIRD-PARTY-NOTICES.txt`、`provenance.json` 和 `RELEASE-NOTES.md` 共十份文件列入 `SHA256SUMS`。保留工作流日志中独立输出的 `checksums_sha256` 和三个提供方原 ZIP。先用 `sha256sum SHA256SUMS` 与该值比对，再执行 `sha256sum --strict -c SHA256SUMS`。装配器另行核验目录恰有这十一件、没有别名，并对照原供件、公开版本、ABI、来源锁、许可原文和资格身份。运行诊断 `inventory-assembly.json` 留在候选目录外。未通过时只选择诊断上传。
 
 演练保持 `release_ready=false`、`publish_authorized=false` 和 `redistribution_approved=false`。关闭演练应失败。旧 RC 调度保留至全部独有职责已实测交接。
 

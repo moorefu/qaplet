@@ -11,6 +11,8 @@ import sys
 import tempfile
 import unittest
 
+from git_fixture import fixture_clone, isolated_git_module as setUpModule
+
 ROOT = Path(__file__).resolve().parents[2]
 ALPHA = "0.1.0-alpha.1"
 PORTABLE = "0.2.0-alpha.1"
@@ -20,6 +22,7 @@ INSTALLER = "0.2.0-alpha.3"
 
 def copy_scripts(root):
     shutil.copytree(ROOT / "scripts", root / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copyfile(ROOT / "VERSION", root / "VERSION")
     (root / "tests/fixtures/node-exceptions").mkdir(parents=True, exist_ok=True)
 
 
@@ -47,10 +50,10 @@ class RuntimeVersionContract(unittest.TestCase):
         return report
 
     def test_invalid_matrix_writes_failure_reports(self):
-        # SDK workspace discovery needs a Git checkout. Keep the broken inputs in a copy.
-        (ROOT / "out").mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=ROOT / "out") as directory:
+        # Exercise matrix validation inside a private checkout, including on Actions.
+        with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            fixture_clone(root)
             copy_scripts(root)
             matrix = root / "compat/matrix.json"
             matrix.parent.mkdir()
@@ -65,7 +68,8 @@ class RuntimeVersionContract(unittest.TestCase):
                                                       "--toolchain-archive", "unused"])):
                     with self.subTest(case=case, tool=tool):
                         result = subprocess.run([sys.executable, "-B", f"scripts/{tool}.py", *args],
-                                                cwd=root, capture_output=True, timeout=30)
+                                                cwd=root, capture_output=True, timeout=30,
+                                                env={**os.environ, "GITHUB_ACTIONS": "true"})
                         self.assertEqual(result.returncode, 1)
                         self.assertTrue(result.stdout, result.stderr)
                         report = json.loads(result.stdout)
@@ -91,6 +95,109 @@ class RuntimeVersionContract(unittest.TestCase):
         self.assertEqual(result["cli_version_contract"], f"qaplet {version} (Embed SDK ABI 1)\n")
         self.assertEqual(result["sdk_abi"], 1)
         self.check(ROOT, "--alpha", code=int(version != ALPHA))
+
+    def test_rehearsal_requires_exact_source_and_optional_tag_before_acquisition(self):
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import release_version
+            import verification_release
+            from version import product_version, tag
+        value, commit = product_version(), "a" * 40
+
+        def source(repo, *args):
+            self.assertEqual(repo, ROOT)
+            return {("rev-parse", "HEAD"): commit.encode(), ("show", "HEAD:VERSION"): (ROOT / "VERSION").read_bytes()}[args]
+
+        with patch.object(release_version, "git_read", side_effect=source):
+            check = release_version.check_request
+            check(value, commit)
+            check(value, commit, tag())
+            check(value, commit, ref="refs/tags/" + tag(), sha=commit)
+            for bad, proposed in ((tag(), None), (value + " ", None), ("1.02.3", None),
+                                  (value, value), (value, tag() + "\n"), (value, "v99.99.99")):
+                with self.subTest(version=bad, tag=proposed), self.assertRaises(ValueError):
+                    check(bad, commit, proposed)
+            for ref, sha in (("refs/tags/v99.99.99", commit), ("refs/tags/" + tag(), "b" * 40)):
+                with self.assertRaises(ValueError):
+                    check(value, commit, tag(), ref=ref, sha=sha)
+            with self.assertRaises(ValueError):
+                check(value, "b" * 40)
+            with tempfile.TemporaryDirectory() as folder:
+                args = ["verification_release.py", "assemble", "--version", value, "--tag", value, "--rehearse",
+                        "--commit", commit, "--run-id", "1", "--attempt", "1", "--run", "absent",
+                        "--catalog", "absent", "--output", str(Path(folder, "inventory"))]
+                with patch.object(sys, "argv", args), patch.object(verification_release, "acquire") as acquire:
+                    self.assertEqual(verification_release.main(), 1)
+                    acquire.assert_not_called()
+                report = json.loads(Path(folder, "inventory-assembly.json").read_bytes())
+                self.assertIn("Tag", report["reason"])
+
+    def test_rehearsal_binds_manual_main_run_and_five_host_plan(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import verification_release as release
+
+        commit, other = "a"*40, "b"*40
+        args = SimpleNamespace(commit=commit, run_id="42", attempt="2", rehearse=True, version="1.0.0")
+        run = dict(id=42, run_attempt=2, repository=dict(full_name="moorefu/qaplet", id=1440808250),
+                   workflow_id=463757936, path=".github/workflows/ci.yml", status="completed", conclusion="success",
+                   event="workflow_dispatch", head_branch="main", head_sha=commit)
+        hosted = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
+                      GITHUB_WORKFLOW_REF="moorefu/qaplet/.github/workflows/release.yml@refs/heads/main",
+                      GITHUB_WORKFLOW_SHA=commit, GITHUB_SHA=commit)
+        with patch.object(release, "os") as host, patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            host.getenv.side_effect = hosted.get
+            release.check_rehearsal_run(args, run)
+            for change in (dict(event="pull_request"), dict(event="push"), dict(head_branch="other"),
+                           dict(head_sha=other), dict(run_attempt=1), dict(workflow_id=1), dict(path="other")):
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "manual qualification"):
+                    release.acquire(args, dict(run, **change))
+            for key in hosted.keys() - {"GITHUB_ACTIONS"}:
+                with self.subTest(key=key), patch.dict(hosted, {key: other}), self.assertRaisesRegex(
+                        ValueError, "release workflow"):
+                    release.check_rehearsal_run(args, run)
+
+        digest = hashlib.sha256(b"blob").hexdigest()
+        source = dict(event="workflow_dispatch", ref="refs/heads/main", head=commit, base="", tree="t",
+                      workflow=digest, inputs=digest)
+        plan = dict(source=source, platform_scope="all")
+        blobs = {"HEAD": commit.encode(), "HEAD^{tree}": b"t", "HEAD:.github/workflows/ci.yml": b"blob",
+                 "HEAD:toolchains/qaplet.lock.json": b"blob"}
+        with patch.object(release, "os") as host, patch.object(release, "check_qualification"), \
+                patch.object(release, "git_read", side_effect=lambda repo, cmd, arg: blobs[arg]), \
+                patch.object(release, "check_source", return_value=dict(version="2.0.0")):
+            host.getenv.side_effect = {}.get
+            with self.assertRaisesRegex(ValueError, "version differs"):
+                release.assemble(plan, {}, args, run, [])
+            for bad in (dict(source=source), dict(plan, platform_scope="product"),
+                        *(dict(plan, source=dict(source, **change)) for change in (
+                            dict(event="pull_request"), dict(ref="refs/pull/1/merge"), dict(head=other),
+                            dict(base=other), dict(workflow="wrong"), dict(inputs="wrong")))):
+                with self.subTest(plan=bad), self.assertRaisesRegex(ValueError, "five-platform"):
+                    release.assemble(bad, {}, args, run, [])
+
+    def test_repeated_release_inputs_cannot_override_invalid_values(self):
+        for script, operation in (("release_version", []), ("verification_release", ["assemble"])):
+            for flag in ("--tag", "--version", "--commit"):
+                with self.subTest(script=script, flag=flag):
+                    result = subprocess.run([sys.executable, "-B", f"scripts/{script}.py", *operation,
+                                             flag, "wrong", flag, "replacement"],
+                                            cwd=ROOT, capture_output=True, timeout=30)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(b"Duplicate release input", result.stderr)
+
+    def test_workflow_checks_selected_source_before_downloading_provider_archives(self):
+        job = json.loads((ROOT / ".github/workflows/release.yml").read_bytes())["jobs"]["candidate-assemble"]
+        checkout, = [step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout")]
+        self.assertEqual(checkout["with"]["ref"], "${{ inputs.source_commit }}")
+        runs = [step.get("run", "") for step in job["steps"]]
+        guard, = [cmd for cmd in runs if "release_version.py" in cmd]
+        assemble, = [cmd for cmd in runs if "verification_release.py" in cmd]
+        self.assertLess(runs.index(guard), runs.index(assemble))
+        for cmd in (guard, assemble):
+            for flag in ('--version "$VERSION"', '--commit "$SOURCE"', '--tag="$TAG"'):
+                self.assertIn(flag, cmd)
 
     def test_embedded_cli_payload_is_the_complete_matrix(self):
         raw = (ROOT / "compat/matrix.json").read_bytes()
@@ -121,8 +228,8 @@ class RuntimeVersionContract(unittest.TestCase):
         matrix = (supplied / "sdk/compat/matrix.json").read_bytes()
         original = json.loads(matrix)["identity"]["version"]
         self.assertEqual(manifest["version"], original)
-        self.assertIn(original, ("0.1.0", ALPHA, PORTABLE, DX, INSTALLER))
         selected = self.check(ROOT)
+        self.assertIn(original, ("0.1.0", ALPHA, PORTABLE, DX, INSTALLER, selected["version"]))
         if original == selected["version"]:
             check_package(producer, supplied)
             import local_check
@@ -189,11 +296,11 @@ class RuntimeVersionContract(unittest.TestCase):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             from release_version import check_documents, check_source
             facts = check_source()
-        self.assertEqual(facts["version"], INSTALLER)
+        self.assertEqual(facts["version"], (ROOT / "VERSION").read_text(encoding="ascii").removesuffix("\n"))
         releases = ROOT / "docs/releases"
         notes = (releases / ("v" + INSTALLER) / "RELEASE-NOTES.md").read_text(encoding="utf-8")
         self.assertTrue(notes.startswith(f"# Qaplet v{INSTALLER} · Offline Installer Preview\n"))
-        self.assertIn(f"`{facts['cli_version_contract'].rstrip()}`", notes)
+        self.assertIn(f"`qaplet {INSTALLER} (Embed SDK ABI 1)`", notes)
         notes = (releases / ("v" + DX) / "RELEASE-NOTES.md").read_text(encoding="utf-8")
         self.assertTrue(notes.startswith(f"# Qaplet v{DX} · Developer Experience Preview\n"))
         self.assertIn(f"`qaplet {DX} (Embed SDK ABI 1)`", notes)
@@ -269,8 +376,11 @@ class RuntimeVersionContract(unittest.TestCase):
             self.check(root)
             matrix["identity"]["version"] = "99.0.0"
             (root / "compat/matrix.json").write_text(json.dumps(matrix), encoding="utf-8")
+            self.assertIn("VERSION", self.check(root, code=1)["reason"])
+            (root / "VERSION").write_bytes(b"99.0.0\n")
             self.assertIn("drift", self.check(root, code=1)["reason"])
             regenerate()
+            self.assertEqual(self.check(root)["version"], "99.0.0")
             self.assertIn("version", self.check(root, "--alpha", code=1)["reason"].lower())
 
 

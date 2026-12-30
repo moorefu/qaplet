@@ -65,6 +65,7 @@ if ($CleanupOnly) {
     return
 }
 if (!$Evidence) { throw 'Evidence path required' }
+if (!$env:QAPLET_TRIAL_VERSION) { throw 'Expected QAPLET_TRIAL_VERSION from ci_network' }
 
 # ci_network owns the deadline and Job. Only its post-retirement call may remove rules.
 $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore)
@@ -205,7 +206,7 @@ foreach ($mode in $plans.Keys) {
     $trial = @{ cli_sha256 = Get-PreviewDigest $cli $true; rules = @{}; examples = @{} }
     $trial.rules.cli = Protect-PreviewImage $cli $ranges $names["$mode-cli"]
     $trial.version = Invoke-PreviewImage $cli @('--version')
-    if ($trial.version -cne 'qaplet 0.3.0-alpha.3 (Embed SDK ABI 1)') { throw 'Wrong ABI' }
+    if ($trial.version -cne $env:QAPLET_TRIAL_VERSION) { throw 'Wrong product version or ABI' }
     foreach ($app in $plans[$mode]) {
         $result = New-PreviewPackage $app
         $image = Join-Path $work "$app.com"

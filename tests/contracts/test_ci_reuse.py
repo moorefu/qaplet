@@ -38,7 +38,7 @@ def fixture(root, os_name='Windows', ci=None, commit='a' * 40, profile='engine')
     build = {'sdk_recipe_id': recipe['sha256'], 'recipe_files': recipe['files']}
     build['sha256'] = sdk.digest(build)
     inputs = []
-    for name in (sdk.MATRIX_SOURCE, 'src/version_generated.h', 'src/capabilities_generated.h'):
+    for name in (*sdk.VERSION_INPUTS, sdk.MATRIX_SOURCE, 'src/version_generated.h', 'src/capabilities_generated.h'):
         retained = artifacts.parent / 'consumer-inputs' / name
         retained.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, retained)

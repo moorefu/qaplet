@@ -48,7 +48,8 @@ def _change_scopes(paths: list[str]) -> tuple[str, ...]:
                 "tests/native/dns", "tests/native/tls", "tests/contracts/test_network",
                 "scripts/qjb_preview", "scripts/npm_inputs")):
             scopes.add("network")
-        elif normalized.startswith(("src/", "include/", "types/")):
+        elif normalized in {"VERSION", "compat/matrix.json", "scripts/version.py"} or normalized.startswith(
+                ("src/", "include/", "types/")):
             scopes.add("runtime")
         elif normalized.startswith(("toolchains/", "third_party/", "patches/")):
             scopes.add("toolchain")
@@ -142,7 +143,7 @@ def integration_environments(change, targets, chosen, risks):
     requested = change.get("environment_checks") if manual else None
     if requested not in (None, "auto", "page-size", "windows-offline", "both"):
         raise ValueError("Unknown integration environment")
-    common = ("toolchains/cosmocc", "toolchains/qaplet.lock", "toolchains/startup-loaders",
+    common = ("VERSION", "scripts/version.py", "compat/matrix.json", "toolchains/cosmocc", "toolchains/qaplet.lock", "toolchains/startup-loaders",
               "scripts/build_ape", "scripts/ape_helpers", "scripts/startup", "scripts/qjb",
               "scripts/fetch_locked_toolchain", "src/ape", "src/startup", "src/zip", "src/qjb",
               "src/runtime.", "src/runtime_internal", "src/resource", "src/loader", "patches/cosmo",
@@ -488,6 +489,11 @@ def main() -> int:
                 legacy["environment_checks"] = inputs.get("environment_checks")
                 legacy["page_size"] = inputs.get("page_size", "65536")
             elif args.event_name == "push":
+                if args.ref.startswith("refs/tags/"):
+                    from release_version import check_request
+                    from version import product_version
+                    check_request(product_version(), _git("rev-parse", "HEAD"),
+                                  ref=args.ref, sha=os.environ.get("GITHUB_SHA"))
                 payload = json.loads(args.event_json.read_bytes())
                 message = (payload.get("head_commit") or {}).get("message", "")
                 if message.rstrip().endswith("\n\nVerification-Intent: integration"):

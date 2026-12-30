@@ -77,7 +77,7 @@ def check_dependencies(components, sources, dependencies):
                 item["hashes"] == [{"alg": "SHA-256", "content": digest}], "SBOM dependency differs: " + key)
 
 
-def verify_rehearsal(directory, supplier, gate, selected, supply_sha):
+def verify_rehearsal(directory, supplier, gate, selected, supply_sha, product):
     """Read back the on-disk inventory against the three original files and public ABI."""
     from release_version import ROOT, check_sbom, check_source
     from verification_model import SCHEMA_VERSION
@@ -94,7 +94,8 @@ def verify_rehearsal(directory, supplier, gate, selected, supply_sha):
     package = parse_evidence_json((supplier / "artifacts/sdk/manifest.json").read_bytes())
     require(set(record) == {"schema_version", "artifact_kind", "profile", "release_ready", "publish_authorized",
                             "plan_id", "source", "originals", "gate_sha256", "supply_sha256", "version",
-                            "sdk_abi", "documents", "files", "manifest_sha256"}
+                            "sdk_abi", "documents", "files", "manifest_sha256", "qualified_product"}
+            and record["qualified_product"] == product and product["version"] == package["version"]
             and record["schema_version"] == SCHEMA_VERSION
             and record["artifact_kind"] == "rehearsal" and record["profile"] == "embed-sdk" and record["release_ready"] is False
             and record["source"] == gate["source"] and record["originals"] == selected

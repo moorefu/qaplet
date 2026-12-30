@@ -15,6 +15,7 @@ import uuid
 
 from network_observations import check_suite
 from network_process import capture, run_child
+from version import product_version
 from workflow_support import acquire_archive, read_json, workspace
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -190,12 +191,12 @@ def build(*, shared=None, fetch=True):
     shutil.copy(scratch / 'owners/isolation.com', KIT)
     for profile in PROFILES:
         work = scratch / profile
-        optional = ['--installer'] if profile == 'combined' else []
+        from verification_product import PROFILE
+        flags = PROFILE if profile == 'combined' else ('--m4-provider', '--check-builtins')
         if shared and profile == 'network':
             work = shared
         else:
-            run(sys.executable, 'scripts/qjb_preview.py', 'build', '--m4-provider', *optional,
-                '--check-builtins', '-o', work, timeout=1100)
+            run(sys.executable, 'scripts/qjb_preview.py', 'build', *flags, '-o', work, timeout=1100)
         dest = KIT / profile
         dest.mkdir()
         for name in ('qaplet-one.com', 'tls-client.com', 'app-host.com', 'matrix.json'):
@@ -221,7 +222,7 @@ def check_supply(expected=None):
     return digest
 
 
-VERSION = 'qaplet 0.3.0-alpha.3 (Embed SDK ABI 1)'
+VERSION = f'qaplet {product_version()} (Embed SDK ABI 1)'
 PROBES = ('crypto_provider', 'dns_lookup', 'tcp_client', 'tcp_transport')
 SSE = 'SSE line, event, UTF-8, CRLF and callback close passed'
 
@@ -365,7 +366,7 @@ def replay_receipt(host, digest, data, origin, kit, *, differential, trial=None,
 
 def windows_trial(evidence, *, independent=False):
     cmd = ['pwsh', '-NoProfile', '-File', WINDOWS_TRIAL, '-Evidence', evidence]
-    env = dict(os.environ, NETWORK_TRIAL_ID=uuid.uuid4().hex)
+    env = dict(os.environ, NETWORK_TRIAL_ID=uuid.uuid4().hex, QAPLET_TRIAL_VERSION=VERSION)
 
     def cleanup():
         result = capture([*cmd, '-CleanupOnly'], timeout=60, env=env)
@@ -639,7 +640,14 @@ def build_profile(supply, *, qualification=False, fetch=True, windows_offline=Fa
     run(sys.executable, 'scripts/qjb_preview.py', 'build', '--m4-provider',
         '--check-builtins', '-o', work, timeout=1100)
     if qualification:
+        from verification_product import FILES, inspect_product
         build(shared=work, fetch=fetch)
+        # Stage the actual extended product in the sealed supply for every native consumer.
+        combined = KIT / 'combined'
+        inspect_product(combined)
+        (supply / 'product').mkdir()
+        for name in FILES:
+            shutil.copyfile(combined / name, supply / 'product' / name)
     if windows_offline:
         offline_supply(KIT / 'combined' if qualification else work, combined=qualification)
     profile = supply / 'network'

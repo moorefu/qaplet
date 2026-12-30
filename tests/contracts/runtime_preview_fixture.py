@@ -54,6 +54,8 @@ def runtime_preview_tree(root):
     (root / "tests/fixtures/node-exceptions").mkdir(parents=True)
     (root / "compat").mkdir(parents=True)
     (root / "compat/matrix.json").write_bytes(raw)
+    # This fixture predates VERSION. Only the digest-checked Alpha input may supply it.
+    (root / "VERSION").write_bytes((matrix["identity"]["version"] + "\n").encode("ascii"))
     for payload in (archive, declarations):
         with zipfile.ZipFile(io.BytesIO(payload)) as frozen:
             frozen.extractall(root)

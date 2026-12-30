@@ -42,8 +42,9 @@ def runtime_identity():
     try:
         raw = (ROOT / MATRIX_SOURCE).read_bytes()
         version = parse_evidence_json(raw)["identity"]["version"]
-        if not isinstance(version, str) or not version:
-            raise ValueError("Expected a nonempty Runtime version")
+        from version import product_version
+        if version != product_version(ROOT):
+            raise ValueError("Capability matrix differs from VERSION")
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise ValueError(f"Invalid Runtime identity in {MATRIX_SOURCE}: {error}") from error
     return {"version": version, "matrix_sha256": hashlib.sha256(raw).hexdigest()}
@@ -288,6 +289,8 @@ RECIPE += ("src/node_path_url.c", "src/node_path_url.h", "src/node_path_prelude.
 RECIPE += ("src/node_url_intrinsics.js", "src/node_url_facade.js", "src/node_url_bundle.js", "src/node_url_source.h", "scripts/node_url_bundle.py", "scripts/node_url_transform.cjs", "scripts/node_url_inputs.py", "types/node-url.d.ts")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "third_party/node-url").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-path-url").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
+VERSION_INPUTS = ("VERSION", "scripts/version.py")
+RECIPE += VERSION_INPUTS + ("scripts/product_workspace.py",)
 RECIPE += ("src/capabilities.c", "src/capabilities_generated.h", "src/version_generated.h", MATRIX_SOURCE,
            "compat/matrix.schema.json", "scripts/capabilities.py", "scripts/sdk_capabilities.py", "types/node-module.d.ts",
            "types/node-errors.d.ts")
@@ -709,7 +712,8 @@ def package_consume(args, report, directory):
         output.mkdir(parents=True, exist_ok=True)
     # This is a one-use real application fixture, not a reusable input/cache.
     external = Path(tempfile.mkdtemp(prefix="qaplet-sdk-consumer-"))
-    if external.is_relative_to(ROOT) or external.is_relative_to(Path(workspace(ROOT)["main_checkout"])):
+    checkout = Path(workspace(ROOT)["main_checkout"]) if os.path.lexists(ROOT / ".git") else ROOT
+    if external.resolve().is_relative_to(ROOT) or external.resolve().is_relative_to(checkout):
         raise BuildError("Package consumer must be outside the source tree")
     source = "application-node.c" if args.operation == "node-example-consume" else "application.c"
     report["external_consumer"] = {"directory": str(external), "package": identity(supplied / producer["package"]["file"]),
@@ -1018,7 +1022,7 @@ def seal_package(report, output):
 def check_package_version(manifest, members, producer):
     recipe = producer["sdk_recipe"]
     recipe_files = recipe["files"]
-    version_inputs = (MATRIX_SOURCE, "src/version_generated.h", "src/capabilities_generated.h")
+    version_inputs = VERSION_INPUTS + (MATRIX_SOURCE, "src/version_generated.h", "src/capabilities_generated.h")
     if manifest.get("version") != runtime_identity()["version"]:
         raise BuildError("SDK package has an unsupported SDK version")
     # The archive and extracted bytes have already been verified against members.
@@ -1389,6 +1393,8 @@ def example_cases(args, report, directory, artifact, modules, loader):
 
 
 def build(args, report, directory):
+    import capabilities
+    capabilities.generate(check=True)
     if report["host"]["os"] != "Linux" or platform.freedesktop_os_release().get("ID") != "ubuntu":
         raise BuildError("SDK distributions are built on Ubuntu only", "blocked")
     capture_consumer_inputs(report, directory)
@@ -1483,10 +1489,16 @@ def build(args, report, directory):
              "-ffile-prefix-map=" + str(ROOT) + "=qaplet", "-ffile-prefix-map=" + str(source) + "=quickjs",
              "-ffile-prefix-map=" + str(work) + "=build", *args.cflag]
     report["build_directory"] = str(work)
-    _, revision, _ = run(report, directory, "git-revision", ["git", "rev-parse", "HEAD"], 10)
-    _, dirty, _ = run(report, directory, "git-status", ["git", "status", "--porcelain"], 10)
-    report["sdk_recipe"] = {**recipe_identity(files, report["input_lock"]["input_id"], args.cflag), "git_commit": revision.strip(),
-                            "working_tree_dirty": bool(dirty.strip())}
+    # A source archive must never borrow the revision of an enclosing repository.
+    revision = dirty = None
+    if (ROOT / ".git").exists():
+        _, revision, _ = run(report, directory, "git-revision", ["git", "rev-parse", "HEAD"], 10)
+        _, changed, _ = run(report, directory, "git-status", ["git", "status", "--porcelain"], 10)
+        revision, dirty = revision.strip(), bool(changed.strip())
+    elif report.get("ci"):
+        raise BuildError("CI SDK production requires a checkout")
+    report["sdk_recipe"] = {**recipe_identity(files, report["input_lock"]["input_id"], args.cflag),
+                            "git_commit": revision, "working_tree_dirty": dirty}
     # The SDK recipe is additive. It does not mutate or extend the frozen M0 lock.
     report["build"] = {"flags": flags, "recipe_files": files, "sdk_recipe_id": report["sdk_recipe"]["sha256"],
                        "quickjs_sources": list(SOURCES), "portable_helpers_sha256": helpers["sha256"],
@@ -1495,6 +1507,11 @@ def build(args, report, directory):
     report["build"]["sha256"] = digest(report["build"])
     environment = dict(os.environ, TMPDIR=str(work / "tmp"), SOURCE_DATE_EPOCH="0", LC_ALL="C", TZ="UTC",
                        BUILDLOG=str(output / "qaplet-host.build-commands.log"))
+    local = None
+    if getattr(args, "local_deps", None) is not None:
+        from local_deps import LocalDeps
+        from product_workspace import build_cache
+        local = LocalDeps(build_cache(ROOT), args.local_deps, work, report, dict(builder="sdk"))
     objects = []
     for index, path in enumerate([
         ROOT / "src/runtime.c", ROOT / "src/node_resources.c", ROOT / "src/node_abort.c",
@@ -1510,8 +1527,11 @@ def build(args, report, directory):
         ROOT / "src/node_package_resolver.c", *(source / name for name in SOURCES),
     ]):
         obj = work / (path.stem + ".o")
-        run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
-            args.compile_timeout, work, environment)
+        if local and path.parent == source:
+            local.quickjs(report, directory, "sdk-compile-" + str(index), path, obj, args.compile_timeout)
+        else:
+            run(report, directory, "sdk-compile-" + str(index), [tree / "bin/cosmocc", *flags, "-c", path, "-o", obj],
+                args.compile_timeout, work, environment)
         objects.append(obj)
     child_flags = ["-Os", "-mcmodel=large", "-mabi=ms", "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-pie", "-fno-asynchronous-unwind-tables", "-mno-red-zone"]
     run(report, directory, "process-child-compile", [tree / "bin/x86_64-linux-cosmo-gcc", *child_flags, "-c", distribution / "process-child.c", "-o", work / "process-child.o"], args.compile_timeout, work, environment)
@@ -1565,6 +1585,8 @@ def build(args, report, directory):
     recheck(report["native_toolchain"], original, component("cosmocc", purpose=consumption_purpose("build", args.controlled_probe)))
     if recipe() != files:
         raise BuildError("SDK recipe/source changed during build")
+    if local:
+        report.update(scope="local-build", local_deps=local.finish(), release_ready=False)
     report.update(status="pass", reason="Static SDK ZIP and audited CLI/C Host/application fat APEs built on Ubuntu; runtime evidence is separate")
 
 
@@ -1761,7 +1783,8 @@ def consume(args, report, directory):
 
 
 def main():
-    cache = Path(workspace(ROOT)["cache_root"])
+    from product_workspace import build_cache
+    cache = build_cache(ROOT)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("build", "run", *CONSUMERS, "matrix"))
     parser.add_argument("--profile", choices=("fast", "cross"), default="cross")
@@ -1790,6 +1813,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=30)
     parser.add_argument("--compile-timeout", type=int, default=300)
     parser.add_argument("--cflag", action="append", default=[])
+    parser.add_argument("--local-deps", metavar="seed|SHA256",
+                        help="Development build only. Seed or reuse your own pinned QuickJS objects")
     parser.add_argument("--controlled-probe", action="store_true",
                         help="explicit candidate producer/consumer; ordinary SDK use requires pinned inputs")
     args = parser.parse_args()
@@ -1800,6 +1825,14 @@ def main():
     if not 1 <= args.timeout <= 300 or not 1 <= args.compile_timeout <= 900:
         parser.error("Invalid execution/compile timeout")
     directory = args.report.resolve().parent / "evidence" / str(uuid.uuid4())
+    if args.local_deps is not None:
+        if args.operation != "build" or args.controlled_probe or args.cflag:
+            parser.error("--local-deps requires an ordinary local build without custom flags or probes")
+        from local_deps import validate
+        try:
+            validate(cache, args.local_deps, [args.report, directory, args.output_dir, args.build_dir])
+        except ValueError as error:
+            parser.error(str(error))
     if args.operation != "build":
         try:
             # Only run consumes explicit files. Matrix and guest selection retain nested manifests.

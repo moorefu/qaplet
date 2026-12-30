@@ -388,6 +388,15 @@ def run(plan: Mapping[str, Any], target: str, contract_ids: list[str], results_d
             pass
         if target == "linux-arm64" and contract_id == "runtime.startup" and status == "pass":
             host.update(arm_facts(parse_evidence_json((results_dir / lineage["raw_report"]["path"]).read_bytes())))
+        if status == "pass" and "qualified_applications" in contract.evidence and "evidence_bundle" in plan["artifacts"]:
+            from verification_product import consume, startup_cases
+            try:
+                origin = context["producer"]
+                origin.verify_selection(plan)
+                lineage["qualified_applications"] = consume(origin, target, results_dir / "_executions")
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+                status, conclusion = "fail", "qualified application startup: " + str(error)
+            cases.update(startup_cases(status))
         receipt = EvidenceReceipt(contract_id=contract_id, delivery_intent=intent, target=target,
                                   source_commit=source_commit or str(plan.get("source", {}).get("commit", "")),
                                   producer_manifest=producer_manifest, executor=contract.executor,

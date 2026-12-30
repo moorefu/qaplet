@@ -1,78 +1,68 @@
-# Qaplet
+# Qaplet — Portable Application Runtime
 
 [English](README.md) · 简体中文
 
-Qaplet 基于 Bellard QuickJS 和 Cosmopolitan Libc。你可以将 JavaScript 应用打包为由 CLI 运行的 QJB 文件，也可以把它编译成独立可执行文件，或在 C 程序中嵌入运行时。
+Qaplet 基于 Bellard QuickJS 和 Cosmopolitan Libc。可以把 JavaScript 源码和本地依赖打成 QJB，编译为独立应用，或将运行时嵌入 C 程序。CLI 内置配套宿主，示例可离线运行，无需 Node.js、npm 或编译器。
 
-## 离线安装器预览 · v0.2.0-alpha.3
+## 选择应用包
 
-**本地候选版，仅面向 Windows x64 和 Linux x64。** 待维护者核定。已发布版本见[历史下载](#历史下载)。
+Windows x64 和 Ubuntu x64 共用以下应用包。请将 `<version>` 替换为对应源码版本 [VERSION](VERSION) 中的值。使用前请确认对应版本可用，并用独立取得的可信摘要核对 ZIP。每个包都解压到单独的新目录，目录应私有且可写。
 
-候选版选用了 Installer 构建配置。独立开发工具 `qaplet.com` 内嵌配套的应用宿主，使用本地源码和备好的依赖即可离线构建应用，无需另备宿主、Node.js、npm、Python 或编译器。默认 Embed SDK 保持 ABI 1，未启用 Installer。
+| 包名 | 入门指南 |
+| --- | --- |
+| `qaplet-<version>.zip` | [CLI、桌面控制台、Pulse 前台服务和安装器](docs/guides/portable-applications.md) |
+| `desktop-starter-<version>.zip` | [运行并重建专注计时器](docs/guides/desktop-starter.md) |
+| `data-explorer-<version>.zip` | [浏览本地记录，构建 64 MiB 的 STORE 示例](docs/guides/data-explorer.md) |
 
-**只使用可信代码和归档。** 应用可以访问宿主机文件和进程，没有沙箱隔离。使用前请根据可信来源的摘要校验文件。摘要无法证明发布者身份。请先备份数据，在支持硬链接的本地文件系统上新建私有目录，避免其他程序同时写入。
+**只运行可信代码。** 应用可访问本机文件和进程。包未签名，包内校验清单可发现内容变化，不能证明发布者身份。保留第三方许可及声明。打包会包含隐藏文件，请将密钥和链接移出源码目录。
 
-### 不用 Salt 也能试用
+## 五分钟快速开始
 
-在开发包的解压目录中操作，输出文件名不要与现有文件重名。PowerShell 下使用 `.\qaplet.com` 和 `.\my-app.com`。Linux 需启用 IPv4 回环，为加载器准备可写且允许执行的私有缓存目录，并先运行 `chmod +x *.com`。若 WSL 启用了 Windows 互操作，请在每条 `.com` 命令前加 `bash` 以使用 Linux 环境。
-
-~~~sh
-./qaplet.com --version
-./qaplet.com verify commander.qjb
-./qaplet.com run commander.qjb -- -s examples/onedir-bootstrap/README.md -o upper.txt
-./my-app.com --version
-./qaplet.com verify bootstrap.qjb
-./qaplet.com pack examples/onedir-bootstrap -o local.qjb
-./qaplet.com compile local.qjb -o local.com
-~~~
-
-CLI 预期显示 `qaplet 0.2.0-alpha.3 (Embed SDK ABI 1)`。Commander 会输出 `converted`，并将转换成大写的文本写入 `upper.txt`。独立应用显示的是自身版本 `1.0.0`。最后两条命令用新文件名重新构建 Onedir 示例。
-
-| 示例 | 用 `qaplet.com run 文件名 -- …` 运行 | 独立运行 |
-| --- | --- | --- |
-| 选择 Salt Onedir 版本 | `bootstrap.qjb` | `bootstrap.com` |
-| Commander 文件转换 | `commander.qjb` | `my-app.com` |
-| Clack 配置向导 | `wizard.qjb` | `wizard.com new-config.json` |
-| 复制两个包内文件 | `install.qjb` | `install.com first-copy` |
-
-请在交互式终端使用向导，另选新文件名，保存时可能覆盖文件。Install Bootstrap 需要新的目录名，失败后只能尽力清理。
-
-### 选择本地 Salt Onedir 版本
-
-**Salt 原件需自行准备。** 将对应系统的两份原始归档放在应用旁边。Windows 下建议使用短路径。确认 `box` 目录尚不存在，按系统选择一组命令，任一步失败就停止。
+从解压后的**主包根目录**开始，按平台选择一组命令。遇到错误请停止，每次使用新的输出名称。Linux 需要启用 IPv4 回环，并提供可写、可执行的加载器缓存目录。WSL 下用 Bash 明确选择 Linux 加载器。
 
 **Windows x64 · PowerShell**
 
-~~~powershell
-.\qaplet.com run bootstrap.qjb -- install box 3006.23 salt-3006.23-onedir-windows-amd64.zip
-.\bootstrap.com status box
-.\bootstrap.com upgrade box 3008.6 salt-3008.6-onedir-windows-amd64.zip
-.\bootstrap.com health box
-.\bootstrap.com rollback box
-.\bootstrap.com switch box 3008.6
-~~~
+```powershell
+.\qaplet.com --version
+.\qaplet.com eval --source '6 * 7'
+.\qaplet.com run --compat=node pulse/main.mjs -- --check
+.\qaplet.com pack pulse -o quick.qjb
+.\qaplet.com inspect quick.qjb --json
+.\qaplet.com verify quick.qjb --portable
+.\qaplet.com run quick.qjb -- --check
+.\qaplet.com compile quick.qjb --mode cli -o quick.com
+.\quick.com --check
+```
 
-**Linux x64 · Bash**
+**Ubuntu x64 · Bash**
 
-~~~sh
-./qaplet.com run bootstrap.qjb -- install box 3006.23 salt-3006.23-onedir-linux-x86_64.tar.xz
-./bootstrap.com status box
-./bootstrap.com upgrade box 3008.6 salt-3008.6-onedir-linux-x86_64.tar.xz
-./bootstrap.com health box
-./bootstrap.com rollback box
-./bootstrap.com switch box 3008.6
-~~~
+```bash
+bash ./qaplet.com --version
+bash ./qaplet.com eval --source '6 * 7'
+bash ./qaplet.com run --compat=node pulse/main.mjs -- --check
+bash ./qaplet.com pack pulse -o quick.qjb
+bash ./qaplet.com inspect quick.qjb --json
+bash ./qaplet.com verify quick.qjb --portable
+bash ./qaplet.com run quick.qjb -- --check
+bash ./qaplet.com compile quick.qjb --mode cli -o quick.com
+bash ./quick.com --check
+```
 
-查看 JSON 中的 `current` 和 `path`。升级后选中 3008.6，回滚后回到 3006.23，再次切换到 3008.6 时无需重新解包。示例按预设的 SHA-256 校验归档，并在切换前检查关键文件。它不会启动 Salt、注册服务或修改系统设置。`health` 只检查文件布局和版本。
+前两行应分别输出 `qaplet <version> (Embed SDK ABI 1)` 和 `42`。三次运行 Pulse 都应按顺序输出 `ready`、`stopping`、`stopped` 三个 JSON 事件。`--` 后的参数交给应用。CLI 可直接运行 QJB。也可以把 `quick.com` 单独复制到其他目录运行。
 
-若操作中断，请先运行 `status box`。仅当 `current` 非空时运行 `health box`。用 `recover box` 处理未完成的操作。首次安装未提交时，恢复后用原始归档重试。遇到 `MANUAL_REPAIR_REQUIRED` 时请停止并人工检查。中断后可能遗留未使用的目录。Windows 不支持目录同步，恢复机制无法保证断电后数据完整。状态记录和配置管理详见 [Onedir 指南](examples/onedir-bootstrap/README.md)。
+## 继续试用
 
-### 适用范围与限制
+- **桌面应用** — 在主包打开 `console/desktop.com`，或在计时器包打开 `starter/starter.exe`。Windows 需要 Edge 或 Chrome，图形 Linux 需要 Chrome 或 Chromium。不要分享本机启动地址，使用页面按钮关闭应用。
+- **前台服务** — `pulse.com` 每 30 秒输出一次心跳。用 Ctrl+C 停止，或在 `--control` 模式下写入一行 `stop`。编译选项 `--mode service` 不会注册系统服务。
+- **离线安装** — 进入 `large` 目录，运行本目录的 `setup.com --check`。示例解压前会用固定的 SHA-256 检查 ZIP。支持的格式和限制见[安装器指南](docs/development/installer.md)。
+- **大资源** — Data Explorer 可以分页读取 CSV 和 JSON Lines。外置版需要工作目录里的配套 `assets.qap`，内嵌版带有自己的数据。参阅 [M7 示例](examples/data-explorer/README.md)。
+- **兼容范围** — 用 `qaplet.com capabilities --json` 查询实际构建。Node.js 兼容性有限。普通可移植 QJB 仅支持 STORE 条目和 ASCII 路径，上限 16 MiB。[QJB v1](docs/specifications/qjb-v1.md) 与 [Embed SDK ABI 1](examples/SDK-README.md) 各自独立版本化。
 
-- 在 Node 模式下，ES 模块可以通过 [Installer 模块](docs/development/installer.md)执行部分文件系统、压缩和归档操作。Node.js 兼容性有限，运行 `./qaplet.com capabilities --json` 可查看当前构建的能力。
-- 可移植 QJB 上限为 16 MiB，只支持 ASCII 路径和 STORE 条目。安装归档须放在包外。打包会包含隐藏文件，请将密钥等敏感信息和链接移出源码目录。
-- 包未签名，也没有签名构建证明。预编译 libc 和随附 zlib 的确切源码对应关系尚未证实。Unicode 历史许可条款仍待核实。请一并保留[安装器声明](docs/third-party/installer/README.md)和基础许可及声明。
-- 回退 CLI 时请换回完整的上一版开发包和配套应用，并从备份恢复用户文件。Salt 回滚只改变 `box` 下选中的版本。
+## 从 v0.3.0-alpha.3 升级
+
+先停止应用，备份用户数据，保留整套旧包。检查新 CLI 版本，重新打包源码与依赖并重新编译独立程序，更新内嵌宿主。桌面应用请检查[共享 HTTP 适配器](examples/desktop-shared/http.mjs)，保留关闭回调。确认配置、数据读取和退出行为后再切换。回退时请一起恢复程序、QJB 和配套资源。详见[升级步骤](docs/guides/portable-applications.md)。
+
+仓库根目录的 [VERSION](VERSION) 标识源码版本。在 Node 兼容模式下，`process.version` 带前缀 `v`，`process.versions.qaplet` 为裸版本号。应用可以提供自己的版本。独立的 Salt 安装流程见 [Onedir 指南](examples/onedir-bootstrap/README.md)。
 
 ## 历史下载
 

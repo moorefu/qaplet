@@ -43,3 +43,6 @@ examples/install-bootstrap/assets/welcome.txt text eol=lf
 # Network examples are rebuilt from the same bytes by native consumers.
 examples/local-service/index.html text eol=lf
 scripts/m44/isolation/build.sh text eol=lf
+VERSION text eol=lf
+# Historical fixture readers verify the exact committed declaration bytes.
+tests/fixtures/runtime-preview-alpha1/types/*.d.ts text eol=lf

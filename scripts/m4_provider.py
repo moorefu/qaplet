@@ -12,7 +12,7 @@ import tarfile
 
 import build_ape as ape
 from foundation import ROOT
-from workflow_support import workspace
+from product_workspace import build_cache
 
 LOCK = ROOT / "toolchains/m4-tls-candidate.lock.json"
 FLAGS = ["-DMBEDTLS_THREADING_C", "-DMBEDTLS_THREADING_PTHREAD"]
@@ -59,9 +59,17 @@ def unpack(archive, dest):
     return dest / top
 
 
-def build(output, cache, tree):
+ARCHIVES = ("library/libmbedtls.a", "library/libmbedx509.a", "tf-psa-crypto/core/libtfpsacrypto.a")
+
+
+def build(output, cache, tree, *, local=None):
     src = unpack(cache / "sources/mbedtls-4.1.2/mbedtls-4.1.2.tar.bz2", output / "upstream")
     build_dir = output / "lib"
+    libs = [build_dir / name for name in ARCHIVES]
+    options = [*FLAGS, "-DQAPLET_PSA_PROVIDER", f"-I{src}/include",
+               f"-I{src}/tf-psa-crypto/include", f"-I{src}/tf-psa-crypto/drivers/builtin/include"]
+    if local and local.reuse:
+        return options, libs
     # ASN.1 and PEM share allocations with X.509. The platform zeroize/free
     # helper handles both TLS and PSA, so all targets need a compatible free.
     allocator = output / "tls-memory.cmake"
@@ -77,8 +85,11 @@ endif()
     flags = [*FLAGS, "-ffunction-sections", "-fdata-sections",
              f"-ffile-prefix-map={src}=mbedtls"]
     # Cosmoranlib locates the target ranlib by name. Use this exact tree.
-    env = dict(os.environ, PATH=str(tree / "bin") + os.pathsep + os.environ["PATH"])
-    subprocess.run(["cmake", "-G", "Ninja", "-S", src, "-B", build_dir,
+    base = dict(local.environment, TMPDIR=str(output)) if local else os.environ
+    env = dict(base, PATH=str(tree / "bin") + os.pathsep + base["PATH"])
+    cmake, ninja = (local.tools["cmake"], local.tools["ninja"]) if local else ("cmake", "ninja")
+    subprocess.run([cmake, "-G", "Ninja", "-S", src, "-B", build_dir,
+                    *([f"-DCMAKE_MAKE_PROGRAM={ninja}"] if local else []),
                     f"-DCMAKE_PROJECT_INCLUDE={allocator.resolve()}",
                     f"-DQAPLET_TLS_MEMORY_HEADER={ROOT / 'src/tls_memory.h'}",
                     f"-DCMAKE_C_COMPILER={tree}/bin/cosmocc",
@@ -88,16 +99,13 @@ endif()
                     "-DCMAKE_BUILD_TYPE=MinSizeRel", "-DCMAKE_C_FLAGS=" + " ".join(flags),
                     "-DENABLE_TESTING=OFF", "-DENABLE_PROGRAMS=OFF", "-DGEN_FILES=OFF",
                     "-DMBEDTLS_FATAL_WARNINGS=OFF", "-DUSE_SHARED_MBEDTLS_LIBRARY=OFF"], check=True, env=env)
-    subprocess.run(["ninja", "-C", build_dir, "-j6"], check=True, env=env)
+    subprocess.run([ninja, "-C", build_dir, "-j6"], check=True, env=env)
     # CMake copies only one architecture to library/. Use the original pair.
-    libs = [build_dir / "library/libmbedtls.a", build_dir / "library/libmbedx509.a",
-            build_dir / "tf-psa-crypto/core/libtfpsacrypto.a"]
     for lib in libs:
         for arch in (lib, lib.parent / ".aarch64" / lib.name):
             if not arch.is_file() or not arch.stat().st_size:
                 raise ValueError(f"Missing provider archive: {arch}")
-    return [*FLAGS, "-DQAPLET_PSA_PROVIDER", f"-I{src}/include",
-            f"-I{src}/tf-psa-crypto/include", f"-I{src}/tf-psa-crypto/drivers/builtin/include"], libs
+    return options, libs
 
 
 # The three CMake archives implement two upstream components.
@@ -223,7 +231,7 @@ def inventory(output, maps):
     lock_bytes = LOCK.read_bytes()
     lock = json.loads(lock_bytes)
     top = lock["archive"].removesuffix(".tar.bz2")
-    cache = Path(workspace(ROOT)["cache_root"])
+    cache = build_cache(ROOT)
     archive = checked_archive(cache / "sources" / top / lock["archive"], lock)
     files = {LOCK.name: lock_bytes, "sources/" + lock["archive"]: archive}
     components = []
@@ -272,7 +280,7 @@ if __name__ == "__main__":
     parser.add_argument("-o", "--output", type=Path, required=True)
     out = parser.parse_args().output.resolve()
     out.mkdir(parents=True)
-    cache = Path(workspace(ROOT)["cache_root"])
+    cache = build_cache(ROOT)
     args = argparse.Namespace(toolchain_cache=cache / "toolchains/cosmocc",
                               timeout=90, compile_timeout=180)
     report = dict(report_id="m4-provider", commands=[], input_reports={}, host=ape.host_facts())

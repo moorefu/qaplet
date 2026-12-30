@@ -185,6 +185,22 @@ def run_cases(report, directory, relocated, host, loader, timeout, inputs):
     report['relocated_after'] = {name: verify_bytes(path, inputs[name]) for name, path in paths.items()}
 
 
+def replay_scope(producer):
+    """An archive can exercise its own sealed example, never certify a clean checkout."""
+    identity = producer['sdk_recipe']
+    if os.path.lexists(ROOT / '.git'):
+        if identity['working_tree_dirty'] is not False:
+            raise ValueError('A clean Ubuntu SDK build is required')
+        return 'relocated-node-sdk', Path(workspace(ROOT)['main_checkout'])
+    from sdk import recipe
+    if (os.getenv('GITHUB_ACTIONS') or os.getenv('CI') or producer.get('ci')
+            or producer['scope'] != 'build' or (identity['working_tree_dirty'] is not None and identity['working_tree_dirty'] is not False)
+            or (identity['working_tree_dirty'] is None) != (identity['git_commit'] is None)
+            or recipe() != identity['files']):
+        raise ValueError('Local source archive and SDK recipe differ')
+    return 'local-archive-node-sdk', ROOT
+
+
 def main():
     from sdk import check_package
     parser = argparse.ArgumentParser(description=__doc__)
@@ -207,8 +223,9 @@ def main():
         if platform.system() not in ('Linux', 'Windows'):
             raise BuildError('Relocated Node SDK replay requires Linux or Windows supervision', 'blocked')
         producer, built = read_json(args.build_report), read_json(args.host_report)
-        if (producer['status'], producer['host']['os'], producer['sdk_recipe']['working_tree_dirty'],
-                built['status'], built['host']['os'], built['scope']) != ('pass', 'Linux', False, 'pass', 'Linux', 'node-example-consume'):
+        report['scope'], checkout = replay_scope(producer)
+        if (producer['status'], producer['host']['os'], built['status'], built['host']['os'],
+                built['scope']) != ('pass', 'Linux', 'pass', 'Linux', 'node-example-consume'):
             raise ValueError('A clean Ubuntu SDK and successful Ubuntu package-only example are required')
         report['supplier'] = verify_bytes(args.build_report, built['producer_report'])
         report['host_supplier'] = identity(args.host_report)
@@ -228,7 +245,7 @@ def main():
         inputs = selected_inputs(producer['package'], host, report['loader'] if loader else None)
         with tempfile.TemporaryDirectory(prefix='qaplet SDK relocated ', dir=args.temp_root) as external:
             work = Path(external).resolve()
-            if any(work.is_relative_to(base) for base in (ROOT, Path(workspace(ROOT)['main_checkout']), args.artifact_dir.resolve())):
+            if any(work.is_relative_to(base) for base in (ROOT, checkout, args.artifact_dir.resolve())):
                 raise ValueError('Execution directory must be outside source and distribution directories')
             report['execution_directory'] = str(work)
             with ZipFile(archive) as sealed:

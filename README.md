@@ -1,78 +1,68 @@
-# Qaplet
+# Qaplet — Portable Application Runtime
 
 English · [简体中文](README.zh-CN.md)
 
-Qaplet runs JavaScript with Bellard QuickJS and Cosmopolitan Libc. You can package an app as a QJB file for the CLI, compile it into a standalone executable or embed the runtime in C.
+Qaplet runs JavaScript with Bellard QuickJS and Cosmopolitan Libc. Pack source and local dependencies into a QJB, compile a standalone application or embed the runtime in C. The CLI includes the matching application host. End users can run these examples offline without Node.js, npm or a compiler.
 
-## Offline Installer Preview · v0.2.0-alpha.3
+## Choose a kit
 
-**Local candidate for Windows x64 and Linux x64.** Pending maintainer approval. [Earlier downloads](#earlier-downloads) are listed separately.
+For Windows x64 and Ubuntu x64, replace `<version>` with the value in [VERSION](VERSION) for the selected source revision. Check availability and the independent checksum for the exact archive before use. Extract each ZIP into its own new, private, writable directory.
 
-The candidate uses the opt-in Installer build. Its standalone developer CLI, `qaplet.com`, embeds the matching application host. You can build offline from local sources and prepared dependencies without a separate host, Node.js, npm, Python or a compiler. The default Embed SDK stays at ABI 1 with Installer disabled.
+| Kit | Start here |
+| --- | --- |
+| `qaplet-<version>.zip` | [CLI, Desktop Console, Pulse service and Installer](docs/guides/portable-applications.md) |
+| `desktop-starter-<version>.zip` | [Run and rebuild the focus timer](docs/guides/desktop-starter.md) |
+| `data-explorer-<version>.zip` | [Browse local records and build a 64 MiB STORE example](docs/guides/data-explorer.md) |
 
-**Use only trusted code and archives.** Apps can access host files and processes. There is no sandbox. Check supplied hashes against trusted values before use. These checks cannot authenticate the publisher. Keep backups and use a new private local directory with hard links and no other writers.
+**Run trusted code only.** Apps can access host files and processes. Packages are unsigned. The bundled checksums detect changes and cannot authenticate the publisher. Keep third-party notices with the software. Keep secrets and links outside the source directory. Packing includes hidden files.
 
-### Try the candidate without Salt
+## Five-minute quick start
 
-Start in the extracted kit directory. Use fresh output names. In PowerShell, use `.\qaplet.com` and `.\my-app.com`. On Linux, enable IPv4 loopback, provide a writable, executable private loader cache and run `chmod +x *.com` first. With WSL interop, prefix each `.com` command with `bash` to run on Linux.
-
-~~~sh
-./qaplet.com --version
-./qaplet.com verify commander.qjb
-./qaplet.com run commander.qjb -- -s examples/onedir-bootstrap/README.md -o upper.txt
-./my-app.com --version
-./qaplet.com verify bootstrap.qjb
-./qaplet.com pack examples/onedir-bootstrap -o local.qjb
-./qaplet.com compile local.qjb -o local.com
-~~~
-
-Expect `qaplet 0.2.0-alpha.3 (Embed SDK ABI 1)` from the CLI. Commander prints `converted` and writes uppercase text to `upper.txt`. Its standalone app reports its own version, `1.0.0`. The last two commands rebuild the Onedir example under new names.
-
-| Example | Run with `qaplet.com run FILE -- …` | Standalone |
-| --- | --- | --- |
-| Salt Onedir version selection | `bootstrap.qjb` | `bootstrap.com` |
-| Commander file conversion | `commander.qjb` | `my-app.com` |
-| Clack configuration wizard | `wizard.qjb` | `wizard.com new-config.json` |
-| Copy two packaged files | `install.qjb` | `install.com first-copy` |
-
-Use a real terminal and a new filename for the wizard. Saving can overwrite a file. Install Bootstrap needs a new directory name and offers best-effort cleanup only.
-
-### Select a local Salt Onedir version
-
-Salt is **supplied separately**. Place the two original archives for your OS beside the apps. Use a short path on Windows. Choose one sequence below and stop on error. Start with no `box` directory.
+Start in the extracted **main kit**. Run the block for your platform. Stop on errors and use fresh output names. On Linux allow IPv4 loopback and a writable, executable loader cache. The Bash commands also select the Linux loader under WSL.
 
 **Windows x64 · PowerShell**
 
-~~~powershell
-.\qaplet.com run bootstrap.qjb -- install box 3006.23 salt-3006.23-onedir-windows-amd64.zip
-.\bootstrap.com status box
-.\bootstrap.com upgrade box 3008.6 salt-3008.6-onedir-windows-amd64.zip
-.\bootstrap.com health box
-.\bootstrap.com rollback box
-.\bootstrap.com switch box 3008.6
-~~~
+```powershell
+.\qaplet.com --version
+.\qaplet.com eval --source '6 * 7'
+.\qaplet.com run --compat=node pulse/main.mjs -- --check
+.\qaplet.com pack pulse -o quick.qjb
+.\qaplet.com inspect quick.qjb --json
+.\qaplet.com verify quick.qjb --portable
+.\qaplet.com run quick.qjb -- --check
+.\qaplet.com compile quick.qjb --mode cli -o quick.com
+.\quick.com --check
+```
 
-**Linux x64 · Bash**
+**Ubuntu x64 · Bash**
 
-~~~sh
-./qaplet.com run bootstrap.qjb -- install box 3006.23 salt-3006.23-onedir-linux-x86_64.tar.xz
-./bootstrap.com status box
-./bootstrap.com upgrade box 3008.6 salt-3008.6-onedir-linux-x86_64.tar.xz
-./bootstrap.com health box
-./bootstrap.com rollback box
-./bootstrap.com switch box 3008.6
-~~~
+```bash
+bash ./qaplet.com --version
+bash ./qaplet.com eval --source '6 * 7'
+bash ./qaplet.com run --compat=node pulse/main.mjs -- --check
+bash ./qaplet.com pack pulse -o quick.qjb
+bash ./qaplet.com inspect quick.qjb --json
+bash ./qaplet.com verify quick.qjb --portable
+bash ./qaplet.com run quick.qjb -- --check
+bash ./qaplet.com compile quick.qjb --mode cli -o quick.com
+bash ./quick.com --check
+```
 
-Check the JSON `current` and `path` fields. The upgrade selects 3008.6, rollback returns to 3006.23 and switch selects 3008.6 again without extracting it. The example checks the archive against a pinned SHA-256 and checks key files before changing its selection. It never starts Salt, registers a service or edits system settings. A successful `health` checks the layout and version only.
+Expect `qaplet <version> (Embed SDK ABI 1)` and `42`. The three Pulse runs print `ready`, `stopping` and `stopped` as JSON events. `--` passes the remaining arguments to the application. The CLI runs the QJB directly. You can copy `quick.com` alone into another directory.
 
-After interruption, run `status box` first. Run `health box` only when `current` is set. Use `recover box` to resolve pending work. If the first install never committed, retry it with the original archive after recovery. Stop for manual inspection on `MANUAL_REPAIR_REQUIRED`. Unused directories can remain. Windows lacks directory sync and recovery does not guarantee durability after power loss. See the [Onedir guide](examples/onedir-bootstrap/README.md) for journal and configuration handling.
+## What to try next
 
-### Scope and limits
+- **Desktop** — Open `console/desktop.com` in the main kit or `starter/starter.exe` in the timer kit. Use Edge or Chrome on Windows, Chrome or Chromium in a graphical Linux session. Keep the local session URL private. Close the app using the page control.
+- **Service** — `pulse.com` stays in the foreground and writes a heartbeat every 30 seconds. Use Ctrl+C or send a line containing `stop` to `--control`. Compilation with `--mode service` does not register a system service.
+- **Installer** — In the `large` directory, run `.\setup.com --check` or `bash ./setup.com --check`. The app verifies the ZIP against its pinned SHA-256 before extraction. The [Installer guide](docs/development/installer.md) covers supported formats and limits.
+- **Large resources** — Data Explorer reads CSV and JSON Lines in pages. Keep `assets.qap` paired with the external edition in the working directory. The embedded edition includes its data. See the [M7 example](examples/data-explorer/README.md).
+- **Compatibility** — Inspect `qaplet.com capabilities --json` for the actual build. Node.js compatibility is partial. Ordinary portable QJB packages use STORE entries and ASCII paths and are limited to 16 MiB. [QJB v1](docs/specifications/qjb-v1.md) and [Embed SDK ABI 1](examples/SDK-README.md) have separate version contracts.
 
-- The [Installer modules](docs/development/installer.md) expose selected filesystem, compression and archive operations in Node-mode ES modules. Check `./qaplet.com capabilities --json` for the actual build. Node.js compatibility is partial.
-- Portable QJB is limited to 16 MiB and ASCII paths with STORE entries. Keep installation archives outside it. Keep secrets and links out of the source directory. Hidden files are included.
-- Packages are unsigned. There is no signed build attestation. Exact libc and bundled zlib source correspondence remains unproven. Historical Unicode terms remain under review. Keep the [Installer notices](docs/third-party/installer/README.md) with the base licenses and notices.
-- For a CLI rollback, return to the complete previous kit and its apps. Restore user files from backup. Salt rollback changes only the selection under `box`.
+## Upgrade from v0.3.0-alpha.3
+
+Stop running applications and back up user data. Keep the previous kit intact. Check the new CLI version, repack sources with their dependencies and recompile standalone programs to update the embedded host. For Desktop, review the [shared HTTP adapter](examples/desktop-shared/http.mjs) and keep the shutdown callback. Check configuration, data reads and shutdown before switching. Roll back programs, QJBs and sidecars as a set. See the [upgrade steps](docs/guides/portable-applications.md).
+
+The root [VERSION](VERSION) identifies this source tree. In Node compatibility mode, `process.version` includes a leading `v` and `process.versions.qaplet` contains the bare version. Applications can expose their own version. The [Onedir guide](examples/onedir-bootstrap/README.md) covers the separate Salt installation workflow.
 
 ## Earlier downloads
 

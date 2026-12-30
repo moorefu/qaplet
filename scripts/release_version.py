@@ -8,9 +8,24 @@ from pathlib import Path
 import re
 
 import capabilities
-from workflow_support import parse_evidence_json
+from version import ReleaseInput, check_tag, check_version
+from workflow_support import git_read, parse_evidence_json
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def check_request(version, commit, tag=None, *, ref="", sha=""):
+    """Validate the selected source before acquiring any provider archives."""
+    check_version(version)
+    if (git_read(ROOT, "rev-parse", "HEAD").decode().strip() != commit
+            or git_read(ROOT, "show", "HEAD:VERSION") != (ROOT / "VERSION").read_bytes()):
+        raise ValueError("VERSION or checkout differs from selected commit")
+    if tag is not None:
+        check_tag(tag)
+    if ref.startswith("refs/tags/"):
+        check_tag(ref.removeprefix("refs/tags/"))
+        if sha != commit:
+            raise ValueError("Tag ref differs from selected commit")
 
 
 def check_source():
@@ -19,7 +34,7 @@ def check_source():
     # The official check includes both the embedded JSON (with its matrix digest)
     # and the version header used by the CLI and node:process.
     capabilities.generate(check=True)
-    version = matrix["identity"]["version"]
+    version = check_version(matrix["identity"]["version"])
 
     import sdk
     abi = sdk.RUNTIME_METADATA["abi_version"]
@@ -75,11 +90,18 @@ def check_documents(directory, facts):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--alpha", action="store_true", help="Also require the R1-04 target version")
+    parser.add_argument("--version", action=ReleaseInput, help="Exact bare VERSION for a release rehearsal")
+    parser.add_argument("--commit", action=ReleaseInput, help="Exact commit checked out for the rehearsal")
+    parser.add_argument("--tag", action=ReleaseInput, help="Optional proposed v-prefixed tag")
     args = parser.parse_args()
     report = dict(scope="runtime-version-source", status="fail", preview_ready=False, release_ready=False)
     try:
+        if any(value is not None for value in (args.version, args.commit, args.tag)):
+            import os
+            check_request(args.version, args.commit, args.tag, ref=os.getenv("GITHUB_REF", ""),
+                          sha=os.getenv("GITHUB_SHA", ""))
         report.update(check_source())
         if args.alpha:
             from release_alpha import TARGET

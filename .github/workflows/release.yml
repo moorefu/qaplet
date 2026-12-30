@@ -7,7 +7,8 @@
         "attempt": {"description": "Exact successful qualification attempt", "required": true, "type": "string"},
         "rehearse": {"description": "Rehearse without release admission", "required": true, "type": "boolean", "default": true},
         "source_commit": {"description": "Exact source commit proven by the qualification gate", "required": true, "type": "string"},
-        "version": {"description": "Candidate version", "required": true, "type": "string"}
+        "version": {"description": "Exact bare VERSION in the selected source commit", "required": true, "type": "string"},
+        "tag": {"description": "Optional proposed v-prefixed tag matching VERSION", "required": false, "type": "string"}
       }
     }
   },
@@ -15,11 +16,16 @@
   "jobs": {
     "candidate-assemble": {
       "runs-on": "ubuntu-24.04",
+      "env": {"SOURCE": "${{ inputs.source_commit }}", "VERSION": "${{ inputs.version }}", "TAG": "${{ inputs.tag }}"},
       "steps": [
+        {"name": "Require an exact source commit and rehearsal", "env": {"REHEARSE": "${{ inputs.rehearse }}"},
+         "run": "set -euo pipefail\n[[ \"$SOURCE\" =~ ^[0-9a-f]{40}$ && \"$REHEARSE\" == true ]]"},
         {"uses": "actions/checkout@v7", "with": {"persist-credentials": false, "ref": "${{ inputs.source_commit }}"}},
         {"uses": "actions/setup-python@v7", "with": {"python-version": "3.13"}},
-        {"name": "Verify the provider archives and read back the rehearsal", "env": {"GITHUB_TOKEN": "${{ github.token }}", "SOURCE": "${{ inputs.source_commit }}", "RUN": "${{ inputs.qualification_run_id }}", "ATTEMPT": "${{ inputs.attempt }}", "VERSION": "${{ inputs.version }}"},
-         "run": "set -euo pipefail\n[[ \"$RUN\" =~ ^[0-9]+$ && \"$ATTEMPT\" =~ ^[0-9]+$ ]]\ngh api \"repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT\" > \"$RUNNER_TEMP/run.json\"\ngh api --paginate --slurp \"repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?per_page=100\" | jq '{total_count: .[0].total_count, artifacts: [.[].artifacts[]]}' > \"$RUNNER_TEMP/catalog.json\"\npython scripts/verification_release.py assemble --run \"$RUNNER_TEMP/run.json\" --catalog \"$RUNNER_TEMP/catalog.json\" ${{ inputs.rehearse && '--rehearse' || '' }} --commit \"$SOURCE\" --run-id \"$RUN\" --attempt \"$ATTEMPT\" --version \"$VERSION\" --output out/verification/inventory"},
+        {"name": "Check version and optional tag against the selected source",
+         "run": "set -euo pipefail\npython scripts/release_version.py --version \"$VERSION\" --commit \"$SOURCE\" ${TAG:+--tag=\"$TAG\"}"},
+        {"name": "Verify the provider archives and read back the rehearsal", "env": {"GITHUB_TOKEN": "${{ github.token }}", "RUN": "${{ inputs.qualification_run_id }}", "ATTEMPT": "${{ inputs.attempt }}"},
+         "run": "set -euo pipefail\n[[ \"$RUN\" =~ ^[0-9]+$ && \"$ATTEMPT\" =~ ^[0-9]+$ ]]\ngh api \"repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT\" > \"$RUNNER_TEMP/run.json\"\ngh api --paginate --slurp \"repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?per_page=100\" | jq '{total_count: .[0].total_count, artifacts: [.[].artifacts[]]}' > \"$RUNNER_TEMP/catalog.json\"\npython scripts/verification_release.py assemble --run \"$RUNNER_TEMP/run.json\" --catalog \"$RUNNER_TEMP/catalog.json\" ${{ inputs.rehearse && '--rehearse' || '' }} --commit \"$SOURCE\" --run-id \"$RUN\" --attempt \"$ATTEMPT\" --version \"$VERSION\" ${TAG:+--tag=\"$TAG\"} --output out/verification/inventory"},
         {"id": "checksums", "name": "Recheck the assembled candidate", "working-directory": "out/verification/inventory", "run": "set -euo pipefail\npython3 -c 'import json; print(json.load(open(\"../inventory-assembly.json\"))[\"checksums_sha256\"], \" SHA256SUMS\")' | sha256sum --strict -c -\nsha256sum --strict -c SHA256SUMS"},
         {"if": "${{ always() }}", "uses": "actions/upload-artifact@v7", "with": {"name": "rehearsal-${{ inputs.version }}-${{ inputs.source_commit }}-${{ inputs.attempt }}", "path": "${{ steps.checksums.outcome == 'success' && 'out/verification/inventory/' || 'out/verification/inventory-assembly.json' }}", "if-no-files-found": "error", "retention-days": 30}}
       ]

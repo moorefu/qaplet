@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import zipfile
 from pathlib import Path
@@ -14,7 +15,8 @@ from pathlib import Path
 from build_ape import BuildError
 from release_alpha import check_distribution
 from release_checksums import ORIGINALS, LIBRARIES, DOCUMENTS, notice_inputs, rehearsal_notes, verify_rehearsal
-from release_version import check_source
+from release_version import check_request, check_source
+from version import ReleaseInput
 from verification_lineage import ProducerManifest, _digest, build_lineage
 from verification_model import SCHEMA_VERSION
 from verification_plan import build_semantic_plan, matrix
@@ -66,23 +68,34 @@ def check_qualification(plan, evidence, commit, run_id, attempt):
     return receipts
 
 
+def check_rehearsal_run(args, run):
+    # A PR's artifact head may differ from its tested merge. A main dispatch has only one SHA.
+    if (run["repository"]["full_name"] != "moorefu/qaplet" or run["path"] != ".github/workflows/ci.yml"
+            or run["repository"]["id"] != 1440808250 or run["workflow_id"] != 463757936
+            or str(run["id"]) != args.run_id or str(run["run_attempt"]) != args.attempt
+            or run["status"] != "completed" or run["conclusion"] != "success"
+            or run["event"] != "workflow_dispatch" or run["head_branch"] != "main"
+            or run["head_sha"] != args.commit):
+        raise ValueError("successful manual qualification of the selected main commit required")
+    if os.getenv("GITHUB_ACTIONS") == "true" and (
+            os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" or os.getenv("GITHUB_REF") != "refs/heads/main"
+            or os.getenv("GITHUB_WORKFLOW_REF") != "moorefu/qaplet/.github/workflows/release.yml@refs/heads/main"
+            or os.getenv("GITHUB_SHA") != args.commit or os.getenv("GITHUB_WORKFLOW_SHA") != args.commit):
+        raise ValueError("release workflow must be dispatched from the qualified main commit")
+
+
 def acquire(args, run):
     import ci_evidence
     from ci_m3_replay import select
     from evidence_m3_native_provider import SUPPLIES, catalogue_rows
-    if (run["repository"]["full_name"] != "moorefu/qaplet" or run["path"] != ".github/workflows/ci.yml"
-            or str(run["id"]) != args.run_id or str(run["run_attempt"]) != args.attempt
-            or run["status"] != "completed" or run["conclusion"] != "success"
-            or run["event"] not in ("workflow_dispatch", "pull_request")):
-        raise ValueError("successful qualification attempt required")
+    check_rehearsal_run(args, run)
     context = dict(repository=run["repository"]["full_name"], repository_id=run["repository"]["id"],
-                   run_id=run["id"], attempt=run["run_attempt"])
-    if run["event"] == "workflow_dispatch":
-        context["dispatch_event"] = True
+                   run_id=run["id"], attempt=run["run_attempt"], dispatch_event=True)
     head = dict(ref=run["head_branch"], sha=run["head_sha"])
     sdk_role, = (name for name in SUPPLIES if name.endswith("-sdk"))
     destinations = {f"{role}-{args.commit}-{args.attempt}": path
-                    for role, path in (("evidence-bundle", args.plan.parent), (sdk_role, args.sdk))}
+                    for role, path in (("evidence-bundle", args.plan.parent), (sdk_role, args.sdk),
+                                       ("offline-trial", args.output.parent / "network"))}
     names = list(destinations)
     rows, _ = catalogue_rows(identity(args.catalog.resolve()), args.catalog.resolve().parent, unique_names=set(names))
     selected = select(context, head, rows, names)
@@ -238,8 +251,12 @@ def assemble(plan, gate, args, run, selected):
     if (git_read(repo, "rev-parse", "HEAD").decode().strip() != args.commit or
             git_read(repo, "rev-parse", "HEAD^{tree}").decode().strip() != source["tree"]):
         raise ValueError("checkout differs from qualified source")
-    if run["event"] != source["event"] or run["head_sha"] != source["head"]:
-        raise ValueError("qualification provider head or event differs")
+    check_rehearsal_run(args, run)
+    if (plan.get("platform_scope") != "all" or source["event"] != run["event"]
+            or source["ref"] != "refs/heads/main" or source["base"] != "" or source["head"] != args.commit
+            or source["workflow"] != hashlib.sha256(git_read(repo, "show", "HEAD:.github/workflows/ci.yml")).hexdigest()
+            or source["inputs"] != hashlib.sha256(git_read(repo, "show", "HEAD:toolchains/qaplet.lock.json")).hexdigest()):
+        raise ValueError("five-platform qualification plan differs from the selected main source")
     facts = check_source()
     if facts["version"] != args.version:
         raise ValueError("version differs from checkout")
@@ -249,7 +266,19 @@ def assemble(plan, gate, args, run, selected):
     replay = build_lineage(plan, args.plan.parent / "results/linux-x64", supply)
     if lineage != replay or replay["all_checks_pass"] is not True or replay["required_checks_pass"] is not True:
         raise ValueError("independent producer lineage differs")
-    dependencies = check_originals(plan, gate, args.plan.parent, supply, selected, pending)
+    from verification_product import readback
+    network = args.output.parent / "network"
+    product_name = f"offline-trial-{args.commit}-{args.attempt}"
+    product_archive, = (item for item in selected if item["name"] == product_name)
+    retained = [item for item in selected if item["name"] != product_name]
+    dependencies = check_originals(plan, gate, args.plan.parent, supply, retained, pending)
+    product = readback(supply, plan["targets"], args.plan.parent / "results", network / "combined")
+    windows = parse_evidence_json((args.plan.parent / "windows/receipt.json").read_bytes())
+    if (windows["manifest"] != identity(network / "manifest.json")["sha256"]
+            or windows["profiles"]["combined"]["installer/codec"]["images"]["combined/qaplet-one.com"]
+            != product["inputs"]["qaplet-one.com"]):
+        raise ValueError("Product differs from the original Windows qualification")
+    product["archive"] = product_archive
     raw = (args.sdk / "build.json").read_bytes()
     build = parse_evidence_json(raw)
     ci = build["ci"]
@@ -265,7 +294,7 @@ def assemble(plan, gate, args, run, selected):
     manifest = dict(schema_version=SCHEMA_VERSION, artifact_kind="rehearsal", profile="embed-sdk",
                     version=args.version, source=plan["source"], plan_id=plan["plan_id"], gate_sha256=_digest(gate),
                     supply_sha256=supply.file_sha, files={name: facts[role] for role, name in ORIGINALS},
-                    sdk_abi=facts["sdk_abi"], originals=selected, release_ready=False, publish_authorized=False)
+                    sdk_abi=facts["sdk_abi"], originals=selected, qualified_product=product, release_ready=False, publish_authorized=False)
     for _, name in ORIGINALS:
         shutil.copyfile(args.sdk / "artifacts" / name, args.output / name)
     candidate_documents(args.output, args.sdk / "artifacts", manifest, build, dependencies, facts)
@@ -276,20 +305,21 @@ def assemble(plan, gate, args, run, selected):
     members = {**manifest["files"], **manifest["documents"], "manifest.json": identity(args.output / "manifest.json")}
     (args.output / "SHA256SUMS").write_bytes("".join(
         f"{item['sha256']}  {name}\n" for name, item in members.items()).encode("ascii"))
-    verify_rehearsal(args.output, args.sdk, gate, selected, supply.file_sha)
+    verify_rehearsal(args.output, args.sdk, gate, selected, supply.file_sha, product)
     return manifest
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("operation", choices=("assemble",))
     parser.add_argument("--rehearse", action="store_true", help="Check the supplied SDK without release admission")
-    parser.add_argument("--version", required=True)
+    parser.add_argument("--version", action=ReleaseInput, required=True)
+    parser.add_argument("--tag", action=ReleaseInput, help="Optional proposed v-prefixed tag")
     parser.add_argument("--run", type=Path, required=True)
     parser.add_argument("--catalog", type=Path, required=True)
-    parser.add_argument("--commit", required=True)
-    parser.add_argument("--run-id", required=True)
-    parser.add_argument("--attempt", required=True)
+    parser.add_argument("--commit", action=ReleaseInput, required=True)
+    parser.add_argument("--run-id", action=ReleaseInput, required=True)
+    parser.add_argument("--attempt", action=ReleaseInput, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     # A failed attempt must not replace an earlier inventory or any selected input.
@@ -302,6 +332,10 @@ def main() -> int:
         print(json.dumps(dict(status="fail", reason=str(error))))
         return 1
     try:
+        if not args.rehearse:
+            raise ValueError("independent release manifest evidence is required")
+        check_request(args.version, args.commit, args.tag, ref=os.getenv("GITHUB_REF", ""),
+                      sha=os.getenv("GITHUB_SHA", ""))
         args.sdk = args.output.parent / "sdk"
         args.plan = args.output.parent / "bundle/plan.json"
         run = parse_evidence_json(args.run.read_bytes())

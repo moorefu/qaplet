@@ -32,6 +32,8 @@ class PreviewTag(unittest.TestCase):
                               ("rc.1", "rc_rehearsal"), ("rc.0", "unsupported")):
             self.assertEqual(preview.route("refs/tags/v1.0.0-" + suffix), route)
         self.assertEqual(preview.route("refs/tags/v1.0.0"), "stable")
+        for invalid in ("v01.0.0", "v0.03.0-beta.1", "v0.3.00-rc.1", "v1.0.0-alpha.01", "v1.0.0-beta.1+extra"):
+            self.assertEqual(preview.route("refs/tags/" + invalid), "unsupported")
         self.assertEqual(preview.route("refs/heads/v1.0.0-alpha.1"), "unsupported")
         with self.assertRaisesRegex(ValueError, "local replay"):
             preview.live_context(self.plan, "linux-x64")
@@ -143,15 +145,32 @@ class PreviewTag(unittest.TestCase):
 
     def test_beta_packaging_choice_precedes_build(self):
         policy = ROOT / 'scripts/catalog/preview-packaging.json'
+        from unittest.mock import call
+        from version import tag
+        self.assertEqual(set(json.loads(policy.read_bytes())), {"include_toolbox"})
+        version = (ROOT / 'VERSION').read_bytes()
+        commit = 'a'*40
+        path = commit + ':scripts/catalog/preview-packaging.json'
         for choice in (False, True):
-            raw = json.dumps(dict(json.loads(policy.read_bytes()), include_toolbox=choice)).encode()
+            raw = json.dumps(dict(include_toolbox=choice)).encode()
             pin = preview.sha(raw)
-            m = dict(release_version='v0.3.0-beta.1', release_commit='a'*40,
+            m = dict(release_version=tag(), release_commit=commit,
                      build_recipe={'packaging_sha256': pin}, include_toolbox=choice)
-            a = dict(packaging_sha256=pin, include_toolbox=choice)
-            with patch.object(preview, 'git', return_value=raw) as show:
+            a = dict(release_version=tag(), packaging_sha256=pin, include_toolbox=choice)
+            inputs = {commit + ':VERSION': version, path: raw}
+            with patch.object(preview, 'git', side_effect=lambda _, key: inputs[key]) as show:
                 preview.packaging_policy(m, a)
-                show.assert_called_once_with('show', 'a'*40 + ':scripts/catalog/preview-packaging.json')
+                self.assertEqual(show.call_args_list, [call('show', commit + ':VERSION'), call('show', path)])
+                with self.assertRaisesRegex(ValueError, 'VERSION'):
+                    preview.packaging_policy(m, dict(a, release_version='v1.2.3-beta.1'))
+                for invalid in (b'1.2.3-beta.1\n', b'0.03.0-beta.1\n', version + b'\n', b'v' + version, b' ' + version):
+                    with patch.dict(inputs, {commit + ':VERSION': invalid}), self.assertRaises(ValueError):
+                        preview.packaging_policy(m, a)
+                duplicate = json.dumps(dict(include_toolbox=choice, release_version=tag())).encode()
+                digest = preview.sha(duplicate)
+                with patch.dict(inputs, {path: duplicate}), self.assertRaisesRegex(ValueError, 'packaging policy'):
+                    preview.packaging_policy(dict(m, build_recipe=dict(packaging_sha256=digest)),
+                                             dict(a, packaging_sha256=digest))
                 with self.assertRaises(ValueError):
                     preview.packaging_policy(dict(m, include_toolbox=not choice), dict(a, include_toolbox=not choice))
                 with self.assertRaises(ValueError):
@@ -160,7 +179,7 @@ class PreviewTag(unittest.TestCase):
                     preview.packaging_policy(dict(m, build_recipe=dict(packaging_sha256='f'*64)), a)
 
     def test_gui_input_bound_to_application_and_bytes(self):
-        names = {'desktop': 'qaplet', 'starter': 'desktop-starter', 'toolbox': 'toolbox'}
+        names = {'desktop': 'qaplet', 'starter': 'desktop-starter', 'toolbox': 'toolbox', 'data-explorer': 'data-explorer'}
         gui = {k: dict(application=k, attachment=f'{v}-0.3.0-beta.1.zip', sha256=preview.sha(k.encode()))
                for k, v in names.items()}
         hashes = {x['attachment']: x['sha256'] for x in gui.values()}
@@ -172,23 +191,24 @@ class PreviewTag(unittest.TestCase):
                 preview.gui_inputs(m, dict(a, external_windows_gui=dict(gui, starter=wrong)))
 
     def test_frozen_set_rejects_additional_internal_files(self):
-        m = dict(release_version='v0.3.0-beta.1', include_toolbox=False, sdk_version='0.2.0-alpha.3')
-        a = dict(m, publication_inputs={}, external_windows_gui={'desktop': {}, 'starter': {}})
+        m = dict(release_version='v0.3.0-beta.1', include_toolbox=False, sdk_version='0.3.0-beta.1')
+        a = dict(m, publication_inputs={'data-explorer-0.3.0-beta.1.zip': {}},
+                 external_windows_gui={'desktop': {}, 'starter': {}, 'data-explorer': {}})
         expected = ('qaplet-0.3.0-beta.1.zip', 'desktop-starter-0.3.0-beta.1.zip', 'README.md', 'SBOM.json',
                     'SOURCES.json', 'THIRD-PARTY-NOTICES.md', 'npm-compatibility.csv', 'CHANGELOG.md',
-                    'RELEASE-NOTES.md', 'qaplet-sdk-0.2.0-alpha.3.zip')
+                    'RELEASE-NOTES.md', 'qaplet-sdk-0.3.0-beta.1.zip', 'data-explorer-0.3.0-beta.1.zip')
         for stray in ('old.zip', 'SHA256SUMS'):
             with self.assertRaisesRegex(ValueError, 'wrong frozen inventory'):
                 preview.inventory(dict(m, attachments=dict.fromkeys((*expected, stray), 'a'*64)), a, self.root)
 
-    def test_pinned_network_version_and_detached_beta_are_distinct(self):
+    def test_pinned_network_version_and_historical_alpha_are_distinct(self):
         import ci_network as network
-        beta = 'qaplet 0.3.0-beta.1 (Embed SDK ABI 1)'
+        alpha = 'qaplet 0.3.0-alpha.3 (Embed SDK ABI 1)'
         for profile in ('combined', 'network'):
-            result = dict(exit=0, output=beta)
-            network.check_record(profile, 'version', result, version=beta)
+            result = dict(exit=0, output=alpha)
+            network.check_record(profile, 'version', result, version=alpha)
             with self.assertRaisesRegex(ValueError, 'Unexpected version'):
-                network.check_record(profile, 'version', dict(result, output=network.VERSION), version=beta)
+                network.check_record(profile, 'version', dict(result, output=network.VERSION), version=alpha)
             with self.assertRaisesRegex(ValueError, 'Unexpected version'):
                 network.check_record(profile, 'version', result)
 
@@ -233,7 +253,9 @@ class PreviewTag(unittest.TestCase):
         name = "toolbox-0.3.0-beta.1.zip"
         for include in (True, False):
             files = {name: {}} if include else {}
-            gui = dict(desktop={}, starter={})
+            explorer = "data-explorer-0.3.0-beta.1.zip"
+            files[explorer] = {}
+            gui = {"desktop": {}, "starter": {}, "data-explorer": {}}
             if include:
                 gui["toolbox"] = {}
             common = dict(release_version="v0.3.0-beta.1", include_toolbox=include)
@@ -245,7 +267,11 @@ class PreviewTag(unittest.TestCase):
                     preview.desktop_inventory(dict(manifest, include_toolbox=bad), approval)
                 with self.assertRaises(ValueError):
                     preview.desktop_inventory(manifest, dict(approval, include_toolbox=bad))
-            wrong = {} if include else {name: {}}
+            for missing in (dict(manifest, attachments={name: {}} if include else {}),
+                            dict(manifest, attachments={**files, "Data-Explorer-old.zip": {}})):
+                with self.assertRaisesRegex(ValueError, "Data Explorer"):
+                    preview.desktop_inventory(missing, approval)
+            wrong = {explorer: {}} if include else {name: {}, explorer: {}}
             with self.assertRaises(ValueError):
                 preview.desktop_inventory(dict(manifest, attachments=wrong), approval)
             with self.assertRaises(ValueError):
@@ -415,6 +441,18 @@ class PreviewTag(unittest.TestCase):
                 with self.subTest(target=target), self.assertRaisesRegex(ValueError, "missing evidence"):
                     preview.validate_receipt(dict(admission_sha256="a"*64, runs=[1, 2], cli="d"*64),
                                              self.plan, target)
+
+    def test_preview_ref_and_private_sdk_must_match_current_product(self):
+        from version import tag, product_version
+        fields = ("release_channel", "product_source_commit", "qualified_merge_commit", "source_tree",
+                  "product_profile", "sdk_profile", "sdk_sha256", "artifact_sha256", "qualification_run_id",
+                  "qualification_attempt")
+        for ref, sdk in ((tag(), "0.2.0-alpha.3"), ("v1.2.3-alpha.1", product_version())):
+            request = dict.fromkeys(fields)
+            request.update(release_version=ref, release_commit="a"*40, sdk_version=sdk)
+            plan = dict(self.plan, source=dict(self.plan["source"], ref="refs/tags/" + ref))
+            with self.subTest(ref=ref, sdk=sdk), self.assertRaisesRegex(ValueError, "VERSION"):
+                preview.tag_inputs(plan, request, request, None)
 
     def test_ordinary_and_stable_events_do_not_use_preview_admission(self):
         for version in ("v0.3.0", "v0.3.0-rc.1", "v0.3.0-alpha.4"):

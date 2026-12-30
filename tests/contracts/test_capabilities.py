@@ -131,7 +131,7 @@ class CapabilitySourceContract(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         matrix = json.loads((ROOT / 'compat/matrix.json').read_text(encoding='utf-8'))
-        files = ['scripts/capabilities.py', 'scripts/node_abort_types.py', 'compat/matrix.json', 'compat/matrix.schema.json',
+        files = ['VERSION', 'scripts/version.py', 'scripts/capabilities.py', 'scripts/node_abort_types.py', 'compat/matrix.json', 'compat/matrix.schema.json',
                  'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
                  'scripts/node_buffer_types.py', 'scripts/node_buffer_source.py', 'scripts/node_path_url_types.py', 'scripts/node_files_types.py',
                  'scripts/node_timers_types.py', 'scripts/node_stream_types.py', 'scripts/node_readline_types.py', 'scripts/node_util_types.py',
@@ -346,7 +346,7 @@ class CapabilitySourceContract(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             matrix = json.loads((ROOT / 'compat/matrix.json').read_text(encoding='utf-8'))
-            files = ['scripts/capabilities.py', 'scripts/node_abort_types.py', 'compat/matrix.json', 'compat/matrix.schema.json',
+            files = ['VERSION', 'scripts/version.py', 'scripts/capabilities.py', 'scripts/node_abort_types.py', 'compat/matrix.json', 'compat/matrix.schema.json',
                      'toolchains/node-oracle.lock.json', 'third_party/quickjs/source.lock.json',
                  'scripts/node_buffer_types.py', 'scripts/node_buffer_source.py', 'scripts/node_path_url_types.py', 'scripts/node_files_types.py',
                  'scripts/node_timers_types.py', 'scripts/node_stream_types.py', 'scripts/node_readline_types.py', 'scripts/node_util_types.py',

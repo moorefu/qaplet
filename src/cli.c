@@ -1064,7 +1064,8 @@ static int run_cli(int argc, char **argv, int embedded) {
     return finish(write_output(1,text,strlen(text)) ? 1 : 0);
   }
   if (argc-position==1 && !strcmp(argv[position],"--version")) {
-    char text[64];snprintf(text,sizeof(text),"qaplet %s (Embed SDK ABI %u)\n",QAPLET_RUNTIME_VERSION,QAPLET_ABI_VERSION);
+    static char text[sizeof(QAPLET_RUNTIME_VERSION) + 64];
+    snprintf(text,sizeof(text),"qaplet %s (Embed SDK ABI %u)\n",QAPLET_RUNTIME_VERSION,QAPLET_ABI_VERSION);
     return finish(write_output(1,text,strlen(text)) ? 1 : 0);
   }
   if(is_run && position+1<argc && !strncmp(argv[position+1],"--compat=",9)){
