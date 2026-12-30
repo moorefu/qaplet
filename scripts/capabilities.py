@@ -76,7 +76,7 @@ _CODEC_MODE = '"gzip" | "gunzip" | "xz"'
 _CODEC_OPTIONS = '{ maxOutputBytes?: number; signal?: AbortSignal }'
 _ARCHIVE_LIMITS = ('{ maxInputBytes?: number; maxDecodedBytes?: number; maxFileBytes?: number; '
                    'maxEntries?: number; maxDepth?: number; maxXzMemoryBytes?: number }')
-_ARCHIVE_OPTIONS = (_ARCHIVE_LIMITS + ' & { allowSymlinks?: boolean; maxBytes?: number; '
+_ARCHIVE_OPTIONS = (_ARCHIVE_LIMITS + ' & { allowSymlinks?: boolean; maxBytes?: number; maxNodes?: number; '
                     'signal?: AbortSignal; onEntry?: (entry: { name: string; type: "file" | "dir" | "symlink"; '
                     'size: number; target: string | null; mode: number }) => void }')
 _ARCHIVE_INSPECT = (_ARCHIVE_OPTIONS + ' & ({ policy?: "portable"; destination?: string; sha256?: string } | '

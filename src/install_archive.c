@@ -263,7 +263,9 @@ static int zip_directory(reader *s) {
     return -1;
   s->zip_count = u16(end+10);
   uint64_t cursor = u32(end+16), limit = s->expected-sizeof end, pos = 0;
-  if (s->zip_count > s->limits[NODES]) {
+  /* Check the instance record ceiling here. A narrower node quota
+   * is evaluated in entry order by the path visitor before creation. */
+  if (s->zip_count > s->limits[ENTRIES]) {
     s->code = "ERR_ARCHIVE_LIMIT";
     return -1;
   }

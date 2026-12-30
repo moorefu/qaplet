@@ -14,7 +14,7 @@ function refuse(action) {
 const hashes = JSON.parse(readFileSync('inputs.json', 'utf8'));
 for (const field of ['maxEntries', 'maxFileBytes']) {
   const marker = new Error('option getter');
-  for (const key of ['maxInputBytes', 'maxDecodedBytes', 'maxDepth', 'maxXzMemoryBytes']) {
+  for (const key of ['maxInputBytes', 'maxDecodedBytes', 'maxDepth', 'maxXzMemoryBytes', 'maxNodes']) {
     const options = {sha256:hashes['ok.zip'], [field]:-1, get [key]() { throw marker; }};
     for (const attempt of [() => inspectSync('ok.zip', options),
                            () => extractSync('ok.zip', 'partial', options)]) {
@@ -29,7 +29,24 @@ for (const file of ['ok.zip', 'ok.tar', 'ok.tar.gz', 'ok.tar.xz']) {
   const sha256 = hashes[file];
   const found = inspectSync(file, {sha256});
   check(found.files === 2 && found.bytes === 70002, 'inspect ' + file);
-  const options = {sha256};
+  const options = {sha256, maxEntries:2, maxNodes:3};
+  const marker = new Error('node getter');
+  for (const field of ['maxDepth', 'maxXzMemoryBytes', 'maxBytes']) {
+    const error = refuse(() => inspectSync(file, {[field]:-1, get maxNodes() { throw marker; }}));
+    check(error instanceof RangeError && error.code === 'ERR_ARCHIVE_LIMIT', 'quota before nodes ' + field);
+  }
+  check(inspectSync(file, {maxEntries:2}).entries === 2, 'record quota excludes implicit parents');
+  for (const maxNodes of [0, 1, 2]) {
+    for (const apply of [opts => inspectSync(file, opts),
+                         opts => inspectSync(file, {...opts, policy:'target', destination:'partial'}),
+                         opts => extractSync(file, 'partial', opts)]) {
+      const seen = [];
+      const error = refuse(() => apply({...options, maxNodes, onEntry({name}) { seen.push(name); }}));
+      check(error instanceof RangeError && error.code === 'ERR_ARCHIVE_LIMIT' &&
+            error.entry === (maxNodes ? 'sub/f' : 'a') && !error.cleanupError &&
+            seen.join() === (maxNodes ? 'a' : ''), 'implicit parent quota ' + file + ' ' + maxNodes);
+    }
+  }
   const report = extractSync(file, 'installed', options);
   check(report.sha256 === sha256 && readFileSync('installed/sub/f').length === 70000, file);
   refuse(() => extractSync(file, 'installed', options));

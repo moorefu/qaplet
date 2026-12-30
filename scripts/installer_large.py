@@ -107,7 +107,7 @@ def run(binary, factory, large):
                                'maxDepth', 'maxXzMemoryBytes'], limits):
             budget('forbidden', key, str(value + 1))
         budget('components', '48' if large else '32')
-        for mode in ['operation', 'reentry', 'default']:
+        for mode in ['operation', 'nodes', 'reentry', 'default']:
             budget(mode)
         if large:
             budget('large')

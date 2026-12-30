@@ -667,7 +667,7 @@ static const builtin_factory install_codec_factory = {
   "qaplet:compression", "<qaplet:compression>", install_codec_source, sizeof install_codec_source - 1,
   install_codec_args, 5, install_codec_exports, 2
 };
-/* src/install_archive.js | 13481 bytes | a199ea7ad6d481fb6dbb876c3be6aff61243d56ca902ed4f65bfd12408f0f4ca */
+/* src/install_archive.js | 13592 bytes | f22b07e13a2921886adcfff1f97a5bc4cbc19f71ccc03e01b8e53d1e0fdc9d96 */
 static const char install_archive_source[] =
   "// SPDX-License-Identifier: MIT\012"
   "((walk, budget, cleanup, fs, resources) => {\012"
@@ -776,10 +776,11 @@ static const char install_archive_source[] =
   "      maxFileBytes: instance.maxFileBytes,\012"
   "      maxEntries: instance.maxEntries,\012"
   "      maxDepth: limit(options.maxDepth, instance.maxDepth),\012"
-  "      maxXzMemoryBytes: limit(options.maxXzMemoryBytes, instance.maxXzMemoryBytes),\012"
-  "      maxNodes: instance.maxEntries\012"
+  "      maxXzMemoryBytes: limit(options.maxXzMemoryBytes, instance.maxXzMemoryBytes)\012"
   "    };\012"
   "    const sizeLimit = limit(maxBytes, instance.maxDecodedBytes);\012"
+  "    // Keep the legacy record quota independent of implicit parent directories.\012"
+  "    limits.maxNodes = limit(options.maxNodes, instance.maxEntries);\012"
   "    const paths = new MapClass();\012"
   "    const links = [];\012"
   "    const root = {name:'', type:'dir'};\012"

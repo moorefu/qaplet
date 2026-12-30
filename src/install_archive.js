@@ -105,10 +105,11 @@
       maxFileBytes: instance.maxFileBytes,
       maxEntries: instance.maxEntries,
       maxDepth: limit(options.maxDepth, instance.maxDepth),
-      maxXzMemoryBytes: limit(options.maxXzMemoryBytes, instance.maxXzMemoryBytes),
-      maxNodes: instance.maxEntries
+      maxXzMemoryBytes: limit(options.maxXzMemoryBytes, instance.maxXzMemoryBytes)
     };
     const sizeLimit = limit(maxBytes, instance.maxDecodedBytes);
+    // Keep the legacy record quota independent of implicit parent directories.
+    limits.maxNodes = limit(options.maxNodes, instance.maxEntries);
     const paths = new MapClass();
     const links = [];
     const root = {name:'', type:'dir'};

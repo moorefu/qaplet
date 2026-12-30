@@ -16,6 +16,8 @@ declare module "qaplet:archive" {
     destination?: string;
     allowSymlinks?: boolean;
     maxBytes?: number;
+    /** Distinct paths including implicit parents, capped by the Runtime maxEntries. */
+    maxNodes?: number;
     signal?: AbortSignal;
     onEntry?: (entry: {
       name: string; type: "file" | "dir" | "symlink"; size: number;
