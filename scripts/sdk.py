@@ -1494,7 +1494,7 @@ def build(args, report, directory):
         _, revision, _ = run(report, directory, "git-revision", ["git", "rev-parse", "HEAD"], 10)
         _, changed, _ = run(report, directory, "git-status", ["git", "status", "--porcelain"], 10)
         revision, dirty = revision.strip(), bool(changed.strip())
-    elif report.get("ci", {}).get("commit"):
+    elif report.get("ci"):
         raise BuildError("CI SDK production requires a checkout")
     report["sdk_recipe"] = {**recipe_identity(files, report["input_lock"]["input_id"], args.cflag),
                             "git_commit": revision, "working_tree_dirty": dirty}
