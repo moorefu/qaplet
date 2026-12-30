@@ -17,7 +17,7 @@ import verification_product as profile
 from version import product_version
 
 
-TEMPLATES = dict(cli=b"cli", service=b"cli", gui=b"gui")
+TEMPLATES = dict(cli=b"cli", service=b"cli", gui=b"gui", directory=b"central")
 
 
 def observations():
@@ -40,11 +40,35 @@ def observations():
         run(cli, ["compile", "app.qjb", "--mode", name, "-o", name + ".com"])
         run(name + ".com", [])
         images[name] = dict(sha256=("a" if name == "gui" else "b") * 64,
-                            version=product_version(), prefix=hashlib.sha256(TEMPLATES[name]).hexdigest())
+                            version=product_version(), directory=hashlib.sha256(b"central").hexdigest(),
+                            prefix=hashlib.sha256(TEMPLATES[name]).hexdigest())
     return dict(images=images, commands=calls, qjb="c" * 64)
 
 
 class ProductProof(unittest.TestCase):
+    def test_relocated_sdk_cannot_certify_an_archive_as_a_clean_checkout(self):
+        import sdk
+        import sdk_node_example as replay
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(replay, "ROOT", Path(tmp)), \
+                patch.object(sdk, "recipe", return_value=["locked"]), patch.object(replay, "workspace") as query, \
+                patch.object(replay.os, "getenv", return_value=None) as read:
+            recipe = dict(working_tree_dirty=None, git_commit=None, files=["locked"])
+            build = dict(sdk_recipe=recipe, scope="build")
+            self.assertEqual(replay.replay_scope(build), ("local-archive-node-sdk", Path(tmp)))
+            for delta in (dict(ci={"commit": "a" * 40}), dict(scope="local-build"),
+                          dict(sdk_recipe=dict(recipe, files=["wrong"])),
+                          dict(sdk_recipe=dict(recipe, working_tree_dirty=True))):
+                with self.assertRaises(ValueError):
+                    replay.replay_scope({**build, **delta})
+            read.return_value = "true"
+            with self.assertRaises(ValueError):
+                replay.replay_scope(build)
+            (Path(tmp) / ".git").mkdir()
+            with self.assertRaises(ValueError):
+                replay.replay_scope(build)
+            query.assert_not_called()
+
     def test_startup_binds_the_bundled_arm64_loader(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -75,6 +99,7 @@ class ProductProof(unittest.TestCase):
         with self.assertRaises(ValueError):
             profile.validate(bad, TEMPLATES)
         for name, field, value in (("service", "version", "stale"), ("gui", "prefix", "f" * 64),
+                                   ("gui", "directory", "e" * 64),
                                    ("cli", "sha256", ""), ("gui", "sha256", "b" * 64)):
             bad = deepcopy(good)
             bad["images"][name][field] = value
@@ -92,7 +117,11 @@ class ProductProof(unittest.TestCase):
             sub = root / "win-x64/_executions"
             sub.mkdir(parents=True)
             (sub / "runtime_startup.json").write_text(json.dumps(
-                dict(host=dict(os="Windows", execution_arch="x86_64"))), encoding="ascii")
+                dict(host=dict(os="Windows", execution_arch="x86_64"),
+                     loader=dict(route="Windows PE CreateProcess", status="not_applicable"))), encoding="ascii")
+            with self.assertRaises(ValueError):
+                profile.loader_path("win-x64", dict(host=dict(os="Windows", execution_arch="x86_64"),
+                                                    loader={"sha256": "a" * 64}))
             record = dict(origin=profile.binding(producer, "win-x64", sub), observed=observations())
             path = sub / "release_product.json"
             path.write_text(json.dumps(record), encoding="ascii")

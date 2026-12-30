@@ -54,6 +54,8 @@ def loader_path(target, raw):
     if (raw["host"]["os"], raw["host"]["execution_arch"]) != (system, arch):
         raise ValueError("Wrong product test machine")
     if system == "Windows":
+        if raw.get("loader") != {"status": "not_applicable", "route": "Windows PE CreateProcess"} or raw.get("loader_manifest"):
+            raise ValueError("Expected direct Windows PE execution")
         return None
     # Follow runtime.startup's bundled loader, including the 4 KiB native row.
     if target == "linux-arm64" and raw["host"]["page_size"] not in (4096, 65536):
@@ -85,7 +87,11 @@ def prefixes(folder):
         stream.seek(0)
         data = stream.read(start)
     gui = data[:subsystem] + b"\x02\x00" + data[subsystem + 2:]
-    return {"gui": gui, "cli": data, "service": data}
+    with zipfile.ZipFile(host) as archive:
+        directory = host.read_bytes()[start:-22]  # ZIP32 with no comment, checked above.
+        if start != archive.start_dir:
+            raise ValueError("Unexpected host central directory")
+    return {"gui": gui, "cli": data, "service": data, "directory": directory}
 
 
 def exercise(folder, loader, work):
@@ -118,11 +124,18 @@ def exercise(folder, loader, work):
             prefix = templates[mode]
             if stream.read(len(prefix)) != prefix:
                 raise ValueError("Compiled image changed the " + mode + " host prefix")
+            with zipfile.ZipFile(stream) as archive:
+                stream.seek(archive.start_dir)
+                central = templates["directory"]
+                if stream.read(len(central)) != central:
+                    raise ValueError("Compiled image changed the host central directory")
+                if archive.read("qaplet/app.qjb") != (work / "app.qjb").read_bytes():
+                    raise ValueError("Compiled image changed the embedded QJB")
         image.chmod(image.stat().st_mode | 0o100)
         execute(image)
         marker = work / "observed.txt"
         images[mode] = dict(version=marker.read_bytes().decode("ascii"), prefix=hashlib.sha256(prefix).hexdigest(),
-                            sha256=_sha256(image))
+                            directory=hashlib.sha256(central).hexdigest(), sha256=_sha256(image))
         marker.unlink()
     return dict(commands=commands, images=images, qjb=_sha256(work / "app.qjb"))
 
@@ -151,7 +164,9 @@ def validate(observed, templates):
     if (set(images) != set(MODES) or images["cli"] != images["service"]
             or images["gui"]["sha256"] == images["cli"]["sha256"]
             or any(images[m]["version"] != product_version()
-                   or images[m]["prefix"] != hashlib.sha256(templates[m]).hexdigest() for m in MODES)):
+                   or images[m]["prefix"] != hashlib.sha256(templates[m]).hexdigest()
+                   or images[m]["directory"] != hashlib.sha256(templates["directory"]).hexdigest()
+                   for m in MODES)):
         raise ValueError("Wrong application host identity or subsystem")
 
 
