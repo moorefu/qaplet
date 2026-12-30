@@ -39,3 +39,15 @@ out/release-product/qaplet-one.com --version
 普通产品资格和完整平台资格都要求消费同一份扩展产品 CLI、内嵌 Host 与矩阵。在各原生目标实际编译运行三种显式启动模式，读取外置 STORE 样本，核查模式、版本、退出状态、摘要与供件归属。基础 SDK 重建和其他平台合同仍单独执行。资格成功不能代替许可核定或正式发行授权。
 
 回退时按提交恢复 VERSION 与相应派生输出，重建受影响产品，独立核对输入和版本。保留原始资格及历史发行材料。
+
+## 仅本地增量验证
+
+日常开发中若下一次只改产品版本，在修改前给上述扩展产品构建命令追加 `--local-deps seed`，记录 `out/release-product/logs/local-deps.json` 中的 sha256。独立 SDK 另用一组输出和摘要。
+
+```sh
+python3 scripts/sdk.py build --output-dir out/sdk-seed/artifacts --report out/sdk-seed/build.json --local-deps seed
+```
+
+SDK 的摘要位于报告的 local_deps.sha256。升级后按上节重新生成，在同一检出中保持原配方、换用空输出目录，将 seed 换成本人保存的相应摘要。复用键绑定检出、锁定依赖、编译器和配方。两个入口各自检查双架构对象，重新编译产品源。输入变更、摘要错误或文件缺失均须重新生成种子。勿采用外部提供的缓存或摘要。
+
+这项优化仅用于开发复验。常规命令仍独立编译，正式资格和可复现构建不得使用本地种子。
