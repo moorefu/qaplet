@@ -130,6 +130,14 @@ archive validation. Stable releases still require a separate stable contract.
 
 ## Before tagging
 
+The read-only `release.yml` rehearsal accepts the selected commit's bare
+`version`. The proposed `tag` is optional. When supplied it must equal
+`v` followed by that exact version. A dispatch on an existing tag must
+also match its name and target commit. A branch rehearsal needs no Git
+tag. Run `python3 scripts/version.py --check-tag "$TAG"` to compare a
+proposed tag with the checkout without creating a ref.
+
+
 Before creating an alpha or beta tag, use a clean checkout of the intended
 mainline release commit on both x64 hosts. Fetch the qualified merge object
 and origin/main beforehand. Stage the reviewed originals exactly as the
@@ -200,7 +208,11 @@ replace an Actions receipt, grant qualification or permit publishing.
 
 ## Beta desktop inventory
 
-The application ZIP and Desktop Starter are required. For a Beta preview,
+The application ZIP contains Desktop Console. Beta also requires the
+Desktop Starter and Data Explorer ZIPs. Bind Windows GUI evidence for
+`desktop`, `starter` and `data-explorer` to the corresponding
+`qaplet`, `desktop-starter` and `data-explorer` archive names.
+For a Beta preview,
 record the same explicit JSON boolean `include_toolbox` in the manifest and
 the independently approved admission. When true, include the versioned
 Toolbox ZIP in both inventories and its matching Windows GUI evidence.
@@ -209,8 +221,12 @@ or incomplete GUI record blocks admission. Alpha desktop inputs keep their
 original required Toolbox coverage. The ecosystem Alpha.2 replay has its
 own frozen inventory. A replay cannot authorize a new release.
 
-Commit the Beta choice in `scripts/catalog/preview-packaging.json` before
-building. The initial Beta.1 policy keeps Toolbox separate. Changing it
+Commit only the boolean `include_toolbox` in
+`scripts/catalog/preview-packaging.json` before building. Read the bare
+SemVer from the release commit's root `VERSION`. The checkout must match
+the committed bytes. Both preview inputs must declare the exact same
+version with a single leading `v`. The private SDK uses the bare version
+and ABI 1. The initial Beta.1 policy keeps Toolbox separate. Changing it
 requires qualifying the new source tree. Hash the exact committed file
 bytes into `build_recipe.packaging_sha256` and the independent approval's
 `packaging_sha256`. Each new `external_windows_gui` record binds

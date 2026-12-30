@@ -114,12 +114,19 @@ def desktop_inventory(manifest, admission):
 def packaging_policy(manifest, admission):
     """Read the attachment decision from the qualified source, before any artifact exists."""
     version = manifest["release_version"]
+    if manifest["release_commit"] == ALPHA3_COMMIT:
+        return
+    source = git("show", manifest["release_commit"] + ":VERSION")
+    declared = parse_version(source.decode("ascii").removesuffix("\n"))
+    require(source == (ROOT / "VERSION").read_bytes()
+            and version == admission["release_version"] == "v" + declared,
+            "release VERSION differs from checkout or preview inputs")
     if "-beta." not in version:
         return
     path = "scripts/catalog/preview-packaging.json"
     raw = git("show", manifest["release_commit"] + ":" + path)
     policy = parse_evidence_json(raw)
-    require(set(policy) == {"release_version", "include_toolbox"} and policy["release_version"] == version
+    require(set(policy) == {"include_toolbox"}
             and type(policy["include_toolbox"]) is bool
             and policy["include_toolbox"] is manifest["include_toolbox"] is admission["include_toolbox"]
             and sha(raw) == manifest["build_recipe"]["packaging_sha256"] == admission["packaging_sha256"],
@@ -178,9 +185,6 @@ def tag_inputs(plan, admission, manifest, builder, *, before_tag=False):
                 "wrong ABI or stable release")
     commits = [manifest[k] for k in ("release_commit", "product_source_commit", "qualified_merge_commit")]
     require(all(re.fullmatch("[a-f0-9]{40}", c) for c in commits), "invalid commit")
-    if not historical:
-        require(git("show", commits[0] + ":VERSION") == (ROOT / "VERSION").read_bytes(),
-                "release VERSION differs from checkout")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         # PR test merges can become unreachable after merging. Only fetch the approved object.
         if subprocess.run(["git", "cat-file", "-e", commits[2] + "^{commit}"], check=False).returncode:

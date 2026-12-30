@@ -145,15 +145,32 @@ class PreviewTag(unittest.TestCase):
 
     def test_beta_packaging_choice_precedes_build(self):
         policy = ROOT / 'scripts/catalog/preview-packaging.json'
+        from unittest.mock import call
+        from version import tag
+        self.assertEqual(set(json.loads(policy.read_bytes())), {"include_toolbox"})
+        version = (ROOT / 'VERSION').read_bytes()
+        commit = 'a'*40
+        path = commit + ':scripts/catalog/preview-packaging.json'
         for choice in (False, True):
-            raw = json.dumps(dict(json.loads(policy.read_bytes()), include_toolbox=choice)).encode()
+            raw = json.dumps(dict(include_toolbox=choice)).encode()
             pin = preview.sha(raw)
-            m = dict(release_version='v0.3.0-beta.1', release_commit='a'*40,
+            m = dict(release_version=tag(), release_commit=commit,
                      build_recipe={'packaging_sha256': pin}, include_toolbox=choice)
-            a = dict(packaging_sha256=pin, include_toolbox=choice)
-            with patch.object(preview, 'git', return_value=raw) as show:
+            a = dict(release_version=tag(), packaging_sha256=pin, include_toolbox=choice)
+            inputs = {commit + ':VERSION': version, path: raw}
+            with patch.object(preview, 'git', side_effect=lambda _, key: inputs[key]) as show:
                 preview.packaging_policy(m, a)
-                show.assert_called_once_with('show', 'a'*40 + ':scripts/catalog/preview-packaging.json')
+                self.assertEqual(show.call_args_list, [call('show', commit + ':VERSION'), call('show', path)])
+                with self.assertRaisesRegex(ValueError, 'VERSION'):
+                    preview.packaging_policy(m, dict(a, release_version='v1.2.3-beta.1'))
+                for invalid in (b'1.2.3-beta.1\n', b'0.03.0-beta.1\n', version + b'\n', b'v' + version, b' ' + version):
+                    with patch.dict(inputs, {commit + ':VERSION': invalid}), self.assertRaises(ValueError):
+                        preview.packaging_policy(m, a)
+                duplicate = json.dumps(dict(include_toolbox=choice, release_version=tag())).encode()
+                digest = preview.sha(duplicate)
+                with patch.dict(inputs, {path: duplicate}), self.assertRaisesRegex(ValueError, 'packaging policy'):
+                    preview.packaging_policy(dict(m, build_recipe=dict(packaging_sha256=digest)),
+                                             dict(a, packaging_sha256=digest))
                 with self.assertRaises(ValueError):
                     preview.packaging_policy(dict(m, include_toolbox=not choice), dict(a, include_toolbox=not choice))
                 with self.assertRaises(ValueError):
