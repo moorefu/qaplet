@@ -461,8 +461,12 @@ qaplet_code qaplet_node_child_process_init(qaplet_runtime *r) {
                   JS_DupValue(c,r->node_abort_service),limits,JS_DupValue(c,r->node_buffer_stream),
 #if defined(QAPLET_APP_MODES) && defined(__x86_64__)
                   IsWindows() ? JS_NewCFunction(c,desktop_window,"",1) : JS_UNDEFINED
+#else
+                  JS_UNDEFINED
 #endif
   };
+  _Static_assert(sizeof(args)/sizeof(*args) == QAPLET_CHILD_FACTORY_ARITY,
+                 "child process service count");
   JSValue value=JS_EXCEPTION;
   const unsigned length=sizeof(args)/sizeof(*args);
   int failed=0;

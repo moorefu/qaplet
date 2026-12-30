@@ -12,6 +12,10 @@
       "namedExports": ["createHash"]
     }
   ],
+  "childProcess": {
+    "parameters": ["EventEmitter", "makeStream", "defer", "start", "windows", "maximumArgs", "abort", "limits", "buffer"],
+    "optional": ["setWindowIdentity"]
+  },
   "installer": [
     {
       "id": "qaplet:fs",

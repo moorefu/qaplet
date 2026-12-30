@@ -274,7 +274,7 @@ RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "te
 RECIPE += ("src/node_warnings.c", "src/node_warnings.h", "src/node_checkpoints.c", "src/node_checkpoints.h", "scripts/node_checkpoints_acceptance.py", "scripts/sdk_node_checkpoints.py", "types/node-checkpoints.d.ts", "docs/development/node-checkpoints.md")
 RECIPE += ("scripts/m3_checkpoint_cli.py",)
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-checkpoints").rglob("*")) if path.is_file())
-RECIPE += ("src/node_process.c", "src/node_process_view.c", "src/node_process.h", "src/node_process.js", "src/node_process_source.h", "scripts/embed_node_process.py", "types/node-process.d.ts", "types/node-os.d.ts")
+RECIPE += ("src/node_process.c", "src/node_process_view.c", "src/node_process.h", "src/node_process.js", "src/node_process_source.h", "scripts/embed_node_process.py", "src/builtins.json", "types/node-process.d.ts", "types/node-os.d.ts")
 RECIPE += ("src/node_child_process.js", "src/node_child_process_source.h", "types/node-child_process.d.ts",
            "tests/fixtures/node-oracle/child-process-flood.mjs", "tests/fixtures/node-oracle/child-process-context.mjs",
            "tests/fixtures/node-oracle/child-process-stdio.mjs", "tests/fixtures/node-oracle/child-process-suite.json",
@@ -630,6 +630,8 @@ def recipe():
     generate(check=True)
     from embed_cjs_lexer import generate as cjs_lexer_source
     cjs_lexer_source(check=True)
+    from embed_node_process import generate as process_source
+    process_source(check=True)
     from embed_node_path_url import generate as path_url_source
     from embed_node_util import generate as util_source
     from node_url_inputs import check as url_inputs
