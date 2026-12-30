@@ -77,7 +77,7 @@ class ProductVersion(unittest.TestCase):
                     qjb_preview.crypto_headers(Path(tmp), m4=network, installer=installer, large_archives=large)
                     matrix = json.loads((Path(tmp) / "matrix.json").read_bytes())
                     self.assertEqual(matrix["identity"]["version"], current)
-                    self.assertIn(f'"{current}"', (Path(tmp) / "version_generated.h").read_text())
+                    self.assertIn(f'"{current}"', (Path(tmp) / "version_generated.h").read_text(encoding="ascii"))
 
     def test_dirty_matrix_cannot_drive_an_sdk(self):
         with tempfile.TemporaryDirectory() as tmp:
