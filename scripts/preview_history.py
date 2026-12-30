@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Read the two historical preview decisions without issuing a gate receipt."""
 import argparse
+from datetime import datetime, timezone
 import io
 import json
 import os
@@ -28,6 +29,19 @@ ORIGINALS = {
 }
 CONTRACT = "packaging.release_manifest"
 MISSING = "contract has no migrated real executor"
+
+
+def frozen_plan_time(catalog, source):
+    """Observe Alpha.3 when its tag plan was recorded in the digest-pinned bundle."""
+    name = f"verification-plan-{source['commit']}-{source['attempt']}"
+    item, = [row for row in catalog["artifacts"] if row["name"] == name]
+    run = item["workflow_run"]
+    require(str(run["id"]) == source["run_id"] and run["head_sha"] == source["commit"]
+            and "refs/tags/" + run["head_branch"] == source["ref"] and item["expired"] is False,
+            "different historical plan provider")
+    instant = datetime.strptime(item["created_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    require(instant < datetime.fromisoformat(item["expires_at"].replace("Z", "+00:00")), "expired tag plan")
+    return instant
 
 
 def failed_tag(version, ci):
@@ -64,7 +78,8 @@ def failed_tag(version, ci):
             require(row["contract_id"] == failed["contract_id"] == CONTRACT and failed["blocking"] is True
                     and row["status"] == failed["status"] == "blocked" and row["target"] == platform
                     and row["conclusion"] == failed["reason"] == MISSING, "missing blocked receipt")
-    return plan, gate["failures"]
+        observed = frozen_plan_time(read("provider-catalog.json"), source) if version == "v0.3.0-alpha.3" else None
+    return plan, gate["failures"], observed
 
 
 def ecosystem(plan, target, root, pin):
@@ -102,7 +117,7 @@ def ecosystem(plan, target, root, pin):
                 artifact=m["artifact_sha256"], sdk=m["sdk_sha256"]), version_check(cli, version, target)
 
 
-def desktop(plan, target, root, pin, product_sdk, network_supply):
+def desktop(plan, target, root, pin, product_sdk, network_supply, observed):
     # The SDK checks its three generated version inputs against the verifier checkout.
     # Keep the original package verifier and all its source inputs together.
     commit = ALPHA3_COMMIT
@@ -116,7 +131,7 @@ def desktop(plan, target, root, pin, product_sdk, network_supply):
         # original SDK and native contract modules on this process's search path.
         command = """
 import importlib.util, json, sys
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 sys.path[:0] = sys.argv[1:3]
 # The original SDK verifier uses the tag's own Network version. Only
@@ -131,29 +146,31 @@ sys.modules["ci_network"] = pinned
 import sdk
 if sdk.ROOT.resolve() != Path(sys.argv[1]).parent.resolve() or pinned.ROOT != sdk.ROOT:
     raise ValueError("unexpected SDK reader")
-result = evaluate(json.load(sys.stdin), sys.argv[3], Path(sys.argv[4]), sys.argv[5], datetime.now(timezone.utc),
+# evaluate enforces completion <= observation < expiry on the original evidence.
+result = evaluate(json.load(sys.stdin), sys.argv[3], Path(sys.argv[4]), sys.argv[5], datetime.fromisoformat(sys.argv[8]),
                   product_sdk=Path(sys.argv[6]), network_supply=Path(sys.argv[7]))
-print(json.dumps(result))
+print(json.dumps({k: result[k] for k in ("evidence", "version_stdout_sha256", "cli_smoke")}))
 """
         raw = subprocess.check_output([sys.executable, "-IB", "-c", command, str(snapshot / "scripts"),
                                        str(reader), target, str(root.resolve()), pin, str(product_sdk),
-                                       str(network_supply)], input=json.dumps(plan).encode())
+                                       str(network_supply), observed.isoformat()], input=json.dumps(plan).encode())
         return parse_evidence_json(raw)
 
 
 def observe(version, target, ci, root, product_sdk=None, network_supply=None):
     require(os.environ.get("GITHUB_ACTIONS") != "true", "local historical observation only")
-    plan, failures = failed_tag(version, ci)
+    plan, failures, observed = failed_tag(version, ci)
     run, artifact_id, digest, pin = ORIGINALS[version]
     if version == "v0.3.0-alpha.2":
         evidence, output = ecosystem(plan, target, root, pin)
         smoke = None
     else:
         require(product_sdk is not None and network_supply is not None, "missing historical SDK or network kit")
-        local = desktop(plan, target, root, pin, product_sdk, network_supply)
+        local = desktop(plan, target, root, pin, product_sdk, network_supply, observed)
         evidence, output = local["evidence"], local["version_stdout_sha256"]
         smoke = local["cli_smoke"]
     return dict(status="observed", route="historical_replay", historical_gate="fail", tag=version,
+                historical_as_of=observed.isoformat() if observed else None,
                 source=plan["source"], plan_id=plan["plan_id"], failures=failures, target=target,
                 original=dict(run_id=run, artifact_id=artifact_id, sha256=digest), admission_sha256=pin,
                 evidence=evidence, local_version_stdout_sha256=output, local_cli_smoke=smoke,

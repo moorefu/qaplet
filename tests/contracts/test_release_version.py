@@ -129,6 +129,51 @@ class RuntimeVersionContract(unittest.TestCase):
                 report = json.loads(Path(folder, "inventory-assembly.json").read_bytes())
                 self.assertIn("Tag", report["reason"])
 
+    def test_rehearsal_binds_manual_main_run_and_five_host_plan(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import verification_release as release
+
+        commit, other = "a"*40, "b"*40
+        args = SimpleNamespace(commit=commit, run_id="42", attempt="2", rehearse=True, version="1.0.0")
+        run = dict(id=42, run_attempt=2, repository=dict(full_name="moorefu/qaplet", id=1440808250),
+                   workflow_id=463757936, path=".github/workflows/ci.yml", status="completed", conclusion="success",
+                   event="workflow_dispatch", head_branch="main", head_sha=commit)
+        hosted = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
+                      GITHUB_WORKFLOW_REF="moorefu/qaplet/.github/workflows/release.yml@refs/heads/main",
+                      GITHUB_WORKFLOW_SHA=commit, GITHUB_SHA=commit)
+        with patch.object(release, "os") as host:
+            host.getenv.side_effect = hosted.get
+            release.check_rehearsal_run(args, run)
+            for change in (dict(event="pull_request"), dict(event="push"), dict(head_branch="other"),
+                           dict(head_sha=other), dict(run_attempt=1), dict(workflow_id=1), dict(path="other")):
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "manual qualification"):
+                    release.acquire(args, dict(run, **change))
+            for key in hosted.keys() - {"GITHUB_ACTIONS"}:
+                with self.subTest(key=key), patch.dict(hosted, {key: other}), self.assertRaisesRegex(
+                        ValueError, "release workflow"):
+                    release.check_rehearsal_run(args, run)
+
+        digest = hashlib.sha256(b"blob").hexdigest()
+        source = dict(event="workflow_dispatch", ref="refs/heads/main", head=commit, base="", tree="t",
+                      workflow=digest, inputs=digest)
+        plan = dict(source=source, platform_scope="all")
+        blobs = {"HEAD": commit.encode(), "HEAD^{tree}": b"t", "HEAD:.github/workflows/ci.yml": b"blob",
+                 "HEAD:toolchains/qaplet.lock.json": b"blob"}
+        with patch.object(release, "os") as host, patch.object(release, "check_qualification"), \
+                patch.object(release, "git_read", side_effect=lambda repo, cmd, arg: blobs[arg]), \
+                patch.object(release, "check_source", return_value=dict(version="2.0.0")):
+            host.getenv.side_effect = {}.get
+            with self.assertRaisesRegex(ValueError, "version differs"):
+                release.assemble(plan, {}, args, run, [])
+            for bad in (dict(source=source), dict(plan, platform_scope="product"),
+                        *(dict(plan, source=dict(source, **change)) for change in (
+                            dict(event="pull_request"), dict(ref="refs/pull/1/merge"), dict(head=other),
+                            dict(base=other), dict(workflow="wrong"), dict(inputs="wrong")))):
+                with self.subTest(plan=bad), self.assertRaisesRegex(ValueError, "five-platform"):
+                    release.assemble(bad, {}, args, run, [])
+
     def test_repeated_release_inputs_cannot_override_invalid_values(self):
         for script, operation in (("release_version", []), ("verification_release", ["assemble"])):
             for flag in ("--tag", "--version", "--commit"):

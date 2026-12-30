@@ -68,19 +68,29 @@ def check_qualification(plan, evidence, commit, run_id, attempt):
     return receipts
 
 
+def check_rehearsal_run(args, run):
+    # A PR's artifact head may differ from its tested merge. A main dispatch has only one SHA.
+    if (run["repository"]["full_name"] != "moorefu/qaplet" or run["path"] != ".github/workflows/ci.yml"
+            or run["repository"]["id"] != 1440808250 or run["workflow_id"] != 463757936
+            or str(run["id"]) != args.run_id or str(run["run_attempt"]) != args.attempt
+            or run["status"] != "completed" or run["conclusion"] != "success"
+            or run["event"] != "workflow_dispatch" or run["head_branch"] != "main"
+            or run["head_sha"] != args.commit):
+        raise ValueError("successful manual qualification of the selected main commit required")
+    if os.getenv("GITHUB_ACTIONS") == "true" and (
+            os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch" or os.getenv("GITHUB_REF") != "refs/heads/main"
+            or os.getenv("GITHUB_WORKFLOW_REF") != "moorefu/qaplet/.github/workflows/release.yml@refs/heads/main"
+            or os.getenv("GITHUB_SHA") != args.commit or os.getenv("GITHUB_WORKFLOW_SHA") != args.commit):
+        raise ValueError("release workflow must be dispatched from the qualified main commit")
+
+
 def acquire(args, run):
     import ci_evidence
     from ci_m3_replay import select
     from evidence_m3_native_provider import SUPPLIES, catalogue_rows
-    if (run["repository"]["full_name"] != "moorefu/qaplet" or run["path"] != ".github/workflows/ci.yml"
-            or str(run["id"]) != args.run_id or str(run["run_attempt"]) != args.attempt
-            or run["status"] != "completed" or run["conclusion"] != "success"
-            or run["event"] not in ("workflow_dispatch", "pull_request")):
-        raise ValueError("successful qualification attempt required")
+    check_rehearsal_run(args, run)
     context = dict(repository=run["repository"]["full_name"], repository_id=run["repository"]["id"],
-                   run_id=run["id"], attempt=run["run_attempt"])
-    if run["event"] == "workflow_dispatch":
-        context["dispatch_event"] = True
+                   run_id=run["id"], attempt=run["run_attempt"], dispatch_event=True)
     head = dict(ref=run["head_branch"], sha=run["head_sha"])
     sdk_role, = (name for name in SUPPLIES if name.endswith("-sdk"))
     destinations = {f"{role}-{args.commit}-{args.attempt}": path
@@ -241,8 +251,12 @@ def assemble(plan, gate, args, run, selected):
     if (git_read(repo, "rev-parse", "HEAD").decode().strip() != args.commit or
             git_read(repo, "rev-parse", "HEAD^{tree}").decode().strip() != source["tree"]):
         raise ValueError("checkout differs from qualified source")
-    if run["event"] != source["event"] or run["head_sha"] != source["head"]:
-        raise ValueError("qualification provider head or event differs")
+    check_rehearsal_run(args, run)
+    if (plan.get("platform_scope") != "all" or source["event"] != run["event"]
+            or source["ref"] != "refs/heads/main" or source["base"] != "" or source["head"] != args.commit
+            or source["workflow"] != hashlib.sha256(git_read(repo, "show", "HEAD:.github/workflows/ci.yml")).hexdigest()
+            or source["inputs"] != hashlib.sha256(git_read(repo, "show", "HEAD:toolchains/qaplet.lock.json")).hexdigest()):
+        raise ValueError("five-platform qualification plan differs from the selected main source")
     facts = check_source()
     if facts["version"] != args.version:
         raise ValueError("version differs from checkout")
