@@ -4,6 +4,8 @@
 
   const host = '127.0.0.1';
   const shutdownGrace = 2000;
+  // Capture the timer pair before application code can replace the globals.
+  const {setTimeout, clearTimeout} = globalThis;
   const random = () => Buffer.from(nonce()).toString('hex');
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const fail = (code, message) => Object.assign(new Error(message), {code});
@@ -74,7 +76,7 @@
       await removeProfile(profile);
       return;
     }
-    let closed = false, spawned = false, failedStart = false, exited = false, timer, identity;
+    let closing = false, closed = false, spawned = false, failedStart = false, exited = false, timer, identity;
     const joined = new Promise(resolve => {
       child.once('spawn', () => { spawned = true; });
       child.once('error', () => { failedStart = !spawned && child.pid === undefined; });
@@ -82,6 +84,7 @@
       child.once('close', () => { closed = true; resolve(false); });
     });
     function cancelIdentity() {
+      closing = true;
       if (identity) clearTimeout(identity);
       identity = undefined;
     }
@@ -105,7 +108,7 @@
       if (mode === 'desktop' && childProcess.identify) {
         try {
           identity = setTimeout(() => {
-            if (!closed && !exited) childProcess.identify(child);
+            if (!closing && !closed && !exited) childProcess.identify(child);
           }, 650);
         } catch { /* No timer capacity. Use the browser's window identity. */ }
       }
