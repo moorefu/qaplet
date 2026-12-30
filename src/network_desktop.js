@@ -81,8 +81,12 @@
       child.once('exit', () => { exited = true; });
       child.once('close', () => { closed = true; resolve(false); });
     });
-    async function stop() {
+    function cancelIdentity() {
       if (identity) clearTimeout(identity);
+      identity = undefined;
+    }
+    async function stop() {
+      cancelIdentity();
       if (!exited && !failedStart) child.kill('SIGKILL');
       await joined;
       if (!exited && !failedStart)
@@ -106,7 +110,7 @@
         } catch { /* No timer capacity. Use the browser's window identity. */ }
       }
       transferred = true;
-      return {mode, file, pid: child.pid, profile, joined, stop};
+      return {mode, file, pid: child.pid, profile, joined, cancelIdentity, stop};
     } finally {
       if (timer) clearTimeout(timer);
       if (!transferred) await stop();
@@ -167,6 +171,7 @@
     function shutdown(reason) {
       if (!closing) {
         closing = true;
+        browser?.cancelIdentity();
         unlisten?.();
         if (heartbeat) clearTimeout(heartbeat);
         // Stop admitting work before notifying the application. A failing
