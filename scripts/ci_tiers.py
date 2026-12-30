@@ -357,7 +357,8 @@ def classify(paths):
     groups = set()
     scopes = dict.fromkeys(("m0", "foundation", "svc_scm", "svc_job", "workflow_tools"), False)
     rank, reasons, windows_only = 0, [], bool(paths)
-    shared = {"scripts/build_ape.py", "scripts/ape_helpers.py", "scripts/native_toolchain.py",
+    shared = {"VERSION", "scripts/version.py", "scripts/capabilities.py", "compat/matrix.json",
+              "scripts/build_ape.py", "scripts/ape_helpers.py", "scripts/native_toolchain.py",
               "scripts/input_lock.py", "scripts/nightly_toolchain.py", "scripts/fetch_locked_toolchain.py",
               "scripts/workflow_support.py", "scripts/evidence.py", "scripts/foundation.py", "scripts/startup.py"}
     private_scm = {"apps/svc/probes/scm_main.c", "apps/svc/probes/scm_callbacks.c", "apps/svc/probes/scm_abi.h",

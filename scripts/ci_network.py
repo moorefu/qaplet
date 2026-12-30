@@ -191,12 +191,12 @@ def build(*, shared=None, fetch=True):
     shutil.copy(scratch / 'owners/isolation.com', KIT)
     for profile in PROFILES:
         work = scratch / profile
-        optional = ['--installer'] if profile == 'combined' else []
+        from verification_product import PROFILE
+        flags = PROFILE if profile == 'combined' else ('--m4-provider', '--check-builtins')
         if shared and profile == 'network':
             work = shared
         else:
-            run(sys.executable, 'scripts/qjb_preview.py', 'build', '--m4-provider', *optional,
-                '--check-builtins', '-o', work, timeout=1100)
+            run(sys.executable, 'scripts/qjb_preview.py', 'build', *flags, '-o', work, timeout=1100)
         dest = KIT / profile
         dest.mkdir()
         for name in ('qaplet-one.com', 'tls-client.com', 'app-host.com', 'matrix.json'):
@@ -640,7 +640,14 @@ def build_profile(supply, *, qualification=False, fetch=True, windows_offline=Fa
     run(sys.executable, 'scripts/qjb_preview.py', 'build', '--m4-provider',
         '--check-builtins', '-o', work, timeout=1100)
     if qualification:
+        from verification_product import FILES, inspect_product
         build(shared=work, fetch=fetch)
+        # Stage the actual extended product in the sealed supply for every native consumer.
+        combined = KIT / 'combined'
+        inspect_product(combined)
+        (supply / 'product').mkdir()
+        for name in FILES:
+            shutil.copyfile(combined / name, supply / 'product' / name)
     if windows_offline:
         offline_supply(KIT / 'combined' if qualification else work, combined=qualification)
     profile = supply / 'network'

@@ -454,6 +454,11 @@ def main() -> int:
             result = {"schema_version": SCHEMA_VERSION, "plan_id": plan.get("plan_id"), "target": args.target,
                       "receipts": run(plan, args.target, ids, args.results_dir, args.source_commit,
                                       args.producer_manifest, args.dry_run, args.execute, context, args.plan)}
+            if args.collect and args.execute and not args.dry_run and "evidence_bundle" in plan["artifacts"]:
+                from verification_product import consume
+                producer = ProducerManifest(Path(args.producer_manifest), plan["source"]["commit"], plan["plan_id"])
+                producer.verify_selection(plan)
+                consume(producer, args.target, args.results_dir / "_executions")
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)
             args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")

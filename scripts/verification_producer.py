@@ -108,11 +108,12 @@ def _build_script_digest(root: Path) -> str:
     from verification_public_c import DRIVERS
     paths = [
         "GNUmakefile", "Makefile", "scripts/verification_producer.py", "scripts/build_supply.sh", "scripts/offline_integrity.py",
+        "VERSION", "scripts/version.py", "scripts/capabilities.py", "compat/matrix.json",
         "scripts/build_ape.py", "scripts/startup_loaders.py", "scripts/sdk.py",
         "scripts/probe_cli.py", "scripts/m2_waker.py", "scripts/m2_stdio.py", "scripts/m2_process.py",
         "scripts/fetch_locked_toolchain.py", "scripts/quickjs_source.py", "scripts/verification_public_c.py",
         "scripts/sdk_node_endurance.py", "scripts/sdk_node_mixed.py", "scripts/sdk_m2_cycles.py",
-        "scripts/catalog/workloads.json", "scripts/ci_network.py", "scripts/qjb_preview.py", "scripts/m4_provider.py",
+        "scripts/catalog/workloads.json", "scripts/ci_network.py", "scripts/verification_product.py", "scripts/qjb_preview.py", "scripts/m4_provider.py",
         "toolchains/m4-tls-candidate.lock.json", "scripts/native_io.py", "scripts/m2_tty.py", "scripts/catalog/contracts.json",
         *("scripts/" + Path(inspect.getfile(client.run)).name for client in DRIVERS.values()),
     ]

@@ -620,6 +620,10 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                 if producer is None:
                     raise ValueError("missing or invalid producer manifest")
                 producer.verify_plan(plan)
+                if full:
+                    from ci_network import KIT
+                    from verification_product import readback as read_product
+                    read_product(producer, plan["targets"], results_dir, KIT / "combined")
                 check_variants(plan, results_dir.parent, producer.file_sha)
                 if not single and not extension:
                     check_negatives(results_dir.parent, plan, producer)
