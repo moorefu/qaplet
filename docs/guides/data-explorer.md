@@ -10,9 +10,13 @@ Windows 需要已安装的 Edge 或 Chrome，图形 Linux 需要 Chrome 或 Chro
 
 ## Browse / 浏览
 
-Open `explorer/explorer.com` on Windows or run `bash ./explorer/explorer.com` on Linux. Select **Next**, filter for `North Pier`, then choose **Close**. The embedded 1 MiB JSON Lines sample shows ten rows at a time. **Open file** accepts local UTF-8 CSV or JSON Lines. See `explorer/README.md` for row and header limits.
+Open `explorer/explorer.com` on Windows or run `bash ./explorer/explorer.com` on Linux. Select **Next**, filter for `North Pier`, then choose **Close**. The embedded 1 MiB JSON Lines sample shows ten rows at a time. **Open file** accepts local UTF-8 CSV or JSON Lines.
 
-在 Windows 打开 `explorer/explorer.com`，Linux 用 Bash 启动。点下一页，按 `North Pier` 筛选，最后关闭。内嵌示例为 1 MiB，每页最多十条。也可打开本地 UTF-8 CSV 或 JSON Lines。行长和表头限制见 `explorer/README.md`。
+在 Windows 打开 `explorer/explorer.com`，Linux 用 Bash 启动。点下一页，按 `North Pier` 筛选，最后关闭。内嵌示例为 1 MiB，每页最多十条。也可打开本地 UTF-8 CSV 或 JSON Lines。
+
+Use LF or CRLF line endings. Each record can use up to 8 KiB, including any trailing CR. For JSON Lines, put one object on each nonblank line. For CSV, use a header of at most 1 KiB with up to 128 unique, nonblank names. Match the header’s field count in every record. Each row must fit in 12 KiB after conversion to JSON.
+
+文件用 LF 或 CRLF 换行。每条记录最多 8 KiB，行尾的 CR 也计入。JSON Lines 每个非空行写一个对象。CSV 表头最多 1 KiB，列名最多 128 个，不能留空或重复。每条记录的字段数须与表头一致，转换为 JSON 后不能超过 12 KiB。
 
 ## Build with M7 STORE resources / 构建大资源应用
 
