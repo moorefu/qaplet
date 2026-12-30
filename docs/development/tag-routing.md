@@ -100,7 +100,7 @@ once. The first attempt must succeed and produce `preview-<pin>`. A rerun,
 expired artifact, changed source or missing permission blocks retrieval.
 
 The private artifact root holds PREVIEW-ADMISSION.json, RELEASE-MANIFEST.json,
-the exact builder.py as inert evidence, the ten proposed public files in
+the exact builder.py as inert evidence, the approved public inventory in
 public/, the product qaplet-sdk.zip and original metadata in
 ci/attempts/RUN-ATTEMPT/. Keep both sets of GitHub run, job and artifact
 catalog JSON, plan and gate. Omit ci/RUN/ from this transport. Each tag

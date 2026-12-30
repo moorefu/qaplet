@@ -10,7 +10,7 @@ import tempfile
 import urllib.request
 
 import ci_evidence
-from preview_tag import REPOSITORY, checked, route
+from preview_tag import REPOSITORY, checked, offline_original, route
 from tag_routing import require
 from version import tag
 from workflow_support import parse_evidence_json
@@ -94,11 +94,18 @@ def restore(root, pin, now):
         directory = root / "ci" / run
         directory.mkdir()
         for role in ("verification-plan", "evidence-bundle", *roles):
-            row = manifest["replays"][run]["originals"][role]
+            name = f"{role}-{commit}-{attempt}"
+            replay = manifest["replays"][run]
+            if role == "offline-trial":
+                path = f"ci/attempts/{run}-{attempt}/{run}-artifacts.json"
+                catalog = checked(root / path, manifest["evidence_inventory"][path])
+                record = offline_original(catalog, replay, name)
+                row = dict(artifact_id=record["id"], sha256=record["digest"][7:], expires_at=record["expires_at"])
+            else:
+                row = replay["originals"][role]
             artifact_id = row["artifact_id"]
             require(positive(artifact_id), "invalid original artifact ID")
             item = metadata(endpoint(REPOSITORY, f"artifacts/{artifact_id}"))
-            name = f"{role}-{commit}-{attempt}"
             require(item["id"] == artifact_id and item["name"] == name and item["expired"] is False
                     and item["workflow_run"]["id"] == int(run) and item["workflow_run"]["head_sha"] == commit
                     and item["expires_at"] == row["expires_at"]
@@ -114,6 +121,8 @@ def main(step):
     require(env["GITHUB_ACTIONS"] == "true" and env["GITHUB_EVENT_NAME"] == "push"
             and env["GITHUB_REPOSITORY"] == REPOSITORY and env["GITHUB_REF"] == "refs/tags/" + tag()
             and route(env["GITHUB_REF"]) == "preview", "release preview tag push required")
+    if step == "context":
+        return
     pin = env["QAPLET_PREVIEW_PIN"]
     require(re.fullmatch("[0-9a-f]{64}", pin) and env["GITHUB_TOKEN"], "missing supplier pin or read access")
     root = Path(env["RUNNER_TEMP"]) / "approved-preview"

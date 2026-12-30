@@ -14,7 +14,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import preview_supplier as stage
-from version import tag
+from preview_tag import offline_original
 
 
 def digest(data):
@@ -46,6 +46,11 @@ class PreviewSupplier(unittest.TestCase):
                                            expired=False, expires_at=expiry, size_in_bytes=len(payload),
                                            workflow_run=dict(id=int(run), head_sha="a"*40))
                 self.expected[self.root / "ci" / run / (name + ".zip")] = payload
+        self.catalog = dict(artifacts=[self.inputs[54]])
+        path = "ci/attempts/32-1/32-artifacts.json"
+        catalog = json.dumps(self.catalog).encode()
+        self.manifest["evidence_inventory"] = {path: digest(catalog)}
+        self.trial = self.manifest["replays"]["32"]["originals"].pop("offline-trial")
         raw = json.dumps(self.manifest).encode()
         admission = json.dumps(dict(original_release_manifest_sha256=digest(raw), release_commit="a"*40)).encode()
         self.pin = digest(admission)
@@ -53,7 +58,7 @@ class PreviewSupplier(unittest.TestCase):
         with zipfile.ZipFile(self.packet, "x") as z:
             z.writestr("PREVIEW-ADMISSION.json", admission)
             z.writestr("RELEASE-MANIFEST.json", raw)
-            z.writestr("ci/attempts/observation.json", "{}")
+            z.writestr(path, catalog)
         archive = self.packet.read_bytes()
         self.origin = dict(repository="moorefu/test-private", repository_id=17, workflow_id=15,
                            commit="f"*40, sha256=digest(archive))
@@ -97,6 +102,20 @@ class PreviewSupplier(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             stage.restore(self.root, self.pin, self.now)
 
+    def test_offline_trial_must_match_reviewed_catalog(self):
+        replay = self.manifest["replays"]["32"]
+        name = self.inputs[54]["name"]
+        self.assertEqual(offline_original(self.catalog, replay, name), self.inputs[54])
+        replay["originals"]["offline-trial"] = self.trial
+        self.assertEqual(offline_original(self.catalog, replay, name), self.inputs[54])
+        for key, value in (("artifact_id", 999), ("expires_at", "2027-01-01T00:00:00Z"), ("sha256", "0"*64)):
+            replay["originals"]["offline-trial"] = dict(self.trial, **{key: value})
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "conflicting offline trial"):
+                offline_original(self.catalog, replay, name)
+        for count in (0, 2):
+            with self.assertRaisesRegex(ValueError, "missing or duplicate"):
+                offline_original(dict(artifacts=[self.inputs[54]] * count), replay, name)
+
     def test_independent_pin_and_commit(self):
         self.stage_packet()
         with self.assertRaisesRegex(ValueError, "changed PREVIEW-ADMISSION"):
@@ -135,10 +154,13 @@ class PreviewSupplier(unittest.TestCase):
             download.assert_not_called()
             (self.root / "ci" / "32").rmdir()
 
-    def test_tag_only_access(self):
+    @patch.object(stage, "tag", return_value="v9.8.7-beta.1")
+    def test_tag_only_access(self, preview_tag):
         env = dict(GITHUB_ACTIONS="true", GITHUB_REPOSITORY=stage.REPOSITORY, GITHUB_EVENT_NAME="push",
-                   GITHUB_REF="refs/tags/"+tag(), QAPLET_PREVIEW_PIN=self.pin, GITHUB_TOKEN="test-only",
+                   GITHUB_REF="refs/tags/"+preview_tag(), QAPLET_PREVIEW_PIN=self.pin, GITHUB_TOKEN="test-only",
                    RUNNER_TEMP=str(self.temp))
+        with patch.dict(os.environ, dict(env, GITHUB_TOKEN="")):
+            stage.main("context")
         for key, value in (("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_REF", "refs/heads/main"),
                            ("GITHUB_REPOSITORY", "someone/fork"), ("GITHUB_ACTIONS", "false"),
                            ("GITHUB_TOKEN", "")):
@@ -152,7 +174,12 @@ class PreviewSupplier(unittest.TestCase):
         self.assertEqual(json.dumps(workflow).count("secrets.QAPLET_PREVIEW_READ"), 2)
         action = "./.github/actions/preview-supplier"
         for job in ("consumers", "build"):
-            step, = [s for s in workflow["jobs"][job]["steps"] if s.get("uses") == action]
+            steps = workflow["jobs"][job]["steps"]
+            step, = [s for s in steps if s.get("uses") == action]
+            guard = steps[steps.index(step) - 1]
+            self.assertEqual(guard["if"], step["if"])
+            self.assertEqual(guard["run"], "python -B scripts/preview_supplier.py context")
+            self.assertNotIn("secrets.", json.dumps(guard))
             for clause in ("github.event_name == 'push'", "github.ref_type == 'tag'",
                            "github.repository == 'moorefu/qaplet'", "'-alpha.'", "'-beta.'"):
                 self.assertIn(clause, step["if"])
