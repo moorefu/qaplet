@@ -22,7 +22,8 @@ export async function withReaders(opened, operation) {
 // carry both an async close failure and its synchronous fallback in cause.
 export function diagnostic(error) {
   const maxFailures = 32;
-  const seen = new Set();
+  const active = new Set();
+  let visits = 0;
   let primary = error;
   const closeErrors = [], cleanupErrors = [], causes = [];
   let truncated = false;
@@ -37,7 +38,7 @@ export function diagnostic(error) {
   }
   function message(value) {
     return text(field(value, 'message')) ?? text(value) ??
-      (value !== null && ['object', 'function'].includes(typeof value) ? 'Unknown failure' : text(String(value)));
+      (value !== null && (typeof value === 'object' || typeof value === 'function') ? 'Unknown failure' : text(String(value)));
   }
   function visitList(items, list, layer = false) {
     if (!Array.isArray(items)) return;
@@ -48,9 +49,15 @@ export function diagnostic(error) {
     }
   }
   function visit(value, list) {
-    if (seen.has(value)) { truncated = true; return; }
-    if (seen.size === maxFailures) { truncated = true; return; }
-    seen.add(value);
+    // Several operations may throw the same cancellation reason. Only a
+    // reference on the current path denotes a cycle.
+    if (active.has(value) || visits >= maxFailures) { truncated = true; return; }
+    ++visits;
+    active.add(value);
+    try { describe(value, list); }
+    finally { active.delete(value); }
+  }
+  function describe(value, list) {
     if (value instanceof CloseFailure) {
       // Inner operations finish before their enclosing reader scope closes.
       if (Object.hasOwn(value, 'cause')) {

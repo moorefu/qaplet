@@ -64,6 +64,14 @@ const layers = diagnostic(nested);
 check(layers.code === primary.code && layers.entry === primary.entry &&
       layers.reason === primary.message && !layers.truncated);
 check(layers.closeErrors.join() === 'async close,synchronous close');
+const cancelled = {close() { throw primary; }};
+try {
+  await withReaders([cancelled, {close() { throw sync; }}], () =>
+    withReaders([cancelled], () => { throw primary; }));
+} catch (error) { nested = error; }
+const repeated = diagnostic(nested);
+check(repeated.reason === 'cancelled' && repeated.code === 'ABORT_ERR' && !repeated.truncated);
+check(repeated.closeErrors.join() === 'cancelled,cancelled,synchronous close');
 nested.cause = nested;
 check(diagnostic(nested).truncated);
 check(diagnostic(10n ** 520n).truncated);
