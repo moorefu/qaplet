@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -15,14 +16,21 @@ class PackagedIdentity(unittest.TestCase):
     def test_network_preview_version_and_offline_trial_agree(self):
         import ci_network
         import qjb_preview
+        from version import product_version
 
         matrix = json.loads((ROOT / "compat/matrix.json").read_bytes())
         qjb_preview.add_network_capabilities(matrix)
-        version = matrix["identity"]["version"]
-        self.assertEqual(version, "0.3.0-alpha.3")
+        version = product_version()
+        self.assertEqual(matrix["identity"]["version"], version)
         self.assertEqual(ci_network.VERSION, f"qaplet {version} (Embed SDK ABI 1)")
+        with patch.dict("os.environ", QAPLET_TRIAL_VERSION="stale"), \
+                patch.object(ci_network, "capture", return_value=dict(exit=0, output="")) as probe:
+            ci_network.windows_trial("result.json")
+        self.assertEqual(probe.call_args_list[0].kwargs["env"]["QAPLET_TRIAL_VERSION"], ci_network.VERSION)
         windows = (ROOT / ci_network.WINDOWS_TRIAL).read_text(encoding="utf-8")
-        self.assertIn(f"$trial.version -cne '{ci_network.VERSION}'", windows)
+        self.assertIn("$trial.version -cne $env:QAPLET_TRIAL_VERSION", windows)
+        with self.assertRaisesRegex(ValueError, "Unexpected version"):
+            ci_network.check_record("combined", "version", dict(exit=0, output="qaplet stale (Embed SDK ABI 1)"))
 
     def test_project_slug_preserves_scoped_package_identity(self):
         self.assertEqual(project_slug("@clack/prompts"), "_at_clack__prompts")
