@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import zipfile
@@ -76,6 +77,7 @@ def exercise(folder, loader, work):
     folder = folder.resolve()
     offset = inspect_product(folder)
     cli = folder / FILES[0]
+    cli.chmod(cli.stat().st_mode | 0o100)
     app = work / "app"
     app.mkdir()
     (app / "main.mjs").write_bytes(SOURCE.encode())
@@ -99,6 +101,7 @@ def exercise(folder, loader, work):
         with image.open("rb") as stream:
             stream.seek(offset)
             subsystem = int.from_bytes(stream.read(2), "little")
+        image.chmod(image.stat().st_mode | 0o100)
         execute(image)
         marker = work / "observed.txt"
         images[mode] = dict(version=marker.read_bytes().decode("ascii"), subsystem=subsystem,
@@ -118,7 +121,16 @@ def validate(observed):
             or any(type(c["exit"]) is not int or c["exit"] != 0 or c["stderr"] for c in calls)
             or calls[0]["stdout"] != f"qaplet {product_version()} (Embed SDK ABI 1)"):
         raise ValueError("Incomplete or unsuccessful product executions")
+    for row, integrity in zip(calls[1:3], ("written", "matches-unsigned-qjb")):
+        expected = dict(command=row["args"][0], name="data", size=3, offset="0000000000065536",
+                        store="assets.qap", zip64=True, compression="STORE", readAt=True, stream=True,
+                        block=262144, integrity=integrity, sha256=hashlib.sha256(b"M7\n").hexdigest())
+        if parse_evidence_json(row["stdout"].encode()) != expected:
+            raise ValueError("Unexpected STORE evidence")
     images = observed["images"]
+    for digest in [observed["qjb"], *(item["sha256"] for item in images.values())]:
+        if not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("Missing application digest")
     if (set(images) != set(MODES) or images["cli"] != images["service"]
             or images["gui"]["sha256"] == images["cli"]["sha256"]
             or any(images[m]["version"] != product_version()
@@ -148,6 +160,8 @@ def readback(producer, targets, results, combined):
     inspect_product(combined)
     identities = {name: _sha256(combined / name) for name in FILES}
     reference = None
+    if not targets:
+        raise ValueError("No native product observations")
     for target in targets:
         directory = results / target / "_executions"
         receipt = parse_evidence_json((directory / "release_product.json").read_bytes())

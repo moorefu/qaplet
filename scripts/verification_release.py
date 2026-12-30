@@ -15,7 +15,8 @@ from pathlib import Path
 from build_ape import BuildError
 from release_alpha import check_distribution
 from release_checksums import ORIGINALS, LIBRARIES, DOCUMENTS, notice_inputs, rehearsal_notes, verify_rehearsal
-from release_version import ReleaseInput, check_request, check_source
+from release_version import check_request, check_source
+from version import ReleaseInput
 from verification_lineage import ProducerManifest, _digest, build_lineage
 from verification_model import SCHEMA_VERSION
 from verification_plan import build_semantic_plan, matrix

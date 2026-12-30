@@ -454,7 +454,7 @@ def main() -> int:
             result = {"schema_version": SCHEMA_VERSION, "plan_id": plan.get("plan_id"), "target": args.target,
                       "receipts": run(plan, args.target, ids, args.results_dir, args.source_commit,
                                       args.producer_manifest, args.dry_run, args.execute, context, args.plan)}
-            if args.collect and args.execute and not args.dry_run and "evidence_bundle" in plan["artifacts"]:
+            if args.collect and args.execute and not args.dry_run and "evidence_bundle" in plan.get("artifacts", ()):
                 from verification_product import consume
                 producer = ProducerManifest(Path(args.producer_manifest), plan["source"]["commit"], plan["plan_id"])
                 producer.verify_selection(plan)

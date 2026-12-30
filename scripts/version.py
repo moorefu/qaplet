@@ -16,6 +16,15 @@ _SEMVER = re.compile(
 )
 
 
+class ReleaseInput(argparse.Action):
+    """Each declared identity must have a single value."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest) is not None:
+            parser.error(f"Duplicate release input: {option_string}")
+        setattr(namespace, self.dest, values)
+
+
 def parse_version(text):
     if not isinstance(text, str) or not _SEMVER.fullmatch(text):
         raise ValueError("Expected one ASCII SemVer without a v prefix")
@@ -58,13 +67,13 @@ def archive_name(component="qaplet"):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     action = parser.add_mutually_exclusive_group()
     for flag in ("json", "tag", "check", "generate"):
         action.add_argument("--" + flag, action="store_true")
-    action.add_argument("--check-tag")
-    action.add_argument("--check-version")
-    action.add_argument("--archive", metavar="COMPONENT")
+    action.add_argument("--check-tag", action=ReleaseInput)
+    action.add_argument("--check-version", action=ReleaseInput)
+    action.add_argument("--archive", action=ReleaseInput, metavar="COMPONENT")
     args = parser.parse_args()
     try:
         version = product_version()

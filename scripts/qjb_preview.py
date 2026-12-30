@@ -277,13 +277,13 @@ def build(output, *, node_crypto=False, check_builtins=False, installer=False, l
         raise ValueError("--check-builtins requires --node-crypto")
     import crypto_sha256
     import sdk
-    from workflow_support import workspace
+    from product_workspace import build_cache
 
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     logs = output / "logs"
     logs.mkdir()
-    cache = Path(workspace(ROOT)["cache_root"])
+    cache = build_cache(ROOT)
     args = argparse.Namespace(source_cache=cache / "quickjs",
                               toolchain_cache=cache / "toolchains/cosmocc",
                               helper_source_cache=cache / "sources/ape-loader",

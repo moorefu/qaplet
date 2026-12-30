@@ -12,7 +12,7 @@ import tarfile
 
 import build_ape as ape
 from foundation import ROOT
-from workflow_support import workspace
+from product_workspace import build_cache
 
 LOCK = ROOT / "toolchains/m4-tls-candidate.lock.json"
 FLAGS = ["-DMBEDTLS_THREADING_C", "-DMBEDTLS_THREADING_PTHREAD"]
@@ -223,7 +223,7 @@ def inventory(output, maps):
     lock_bytes = LOCK.read_bytes()
     lock = json.loads(lock_bytes)
     top = lock["archive"].removesuffix(".tar.bz2")
-    cache = Path(workspace(ROOT)["cache_root"])
+    cache = build_cache(ROOT)
     archive = checked_archive(cache / "sources" / top / lock["archive"], lock)
     files = {LOCK.name: lock_bytes, "sources/" + lock["archive"]: archive}
     components = []
@@ -272,7 +272,7 @@ if __name__ == "__main__":
     parser.add_argument("-o", "--output", type=Path, required=True)
     out = parser.parse_args().output.resolve()
     out.mkdir(parents=True)
-    cache = Path(workspace(ROOT)["cache_root"])
+    cache = build_cache(ROOT)
     args = argparse.Namespace(toolchain_cache=cache / "toolchains/cosmocc",
                               timeout=90, compile_timeout=180)
     report = dict(report_id="m4-provider", commands=[], input_reports={}, host=ape.host_facts())

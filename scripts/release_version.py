@@ -8,19 +8,10 @@ from pathlib import Path
 import re
 
 import capabilities
-from version import check_tag, check_version
+from version import ReleaseInput, check_tag, check_version
 from workflow_support import git_read, parse_evidence_json
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-class ReleaseInput(argparse.Action):
-    """Each declared identity must have a single value."""
-
-    def __call__(self, parser, namespace, values, option_string=None):
-        if getattr(namespace, self.dest) is not None:
-            parser.error(f"Duplicate release input: {option_string}")
-        setattr(namespace, self.dest, values)
 
 
 def check_request(version, commit, tag=None, *, ref="", sha=""):

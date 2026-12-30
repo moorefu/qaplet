@@ -290,7 +290,7 @@ RECIPE += ("src/node_url_intrinsics.js", "src/node_url_facade.js", "src/node_url
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "third_party/node-url").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-path-url").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
 VERSION_INPUTS = ("VERSION", "scripts/version.py")
-RECIPE += VERSION_INPUTS
+RECIPE += VERSION_INPUTS + ("scripts/product_workspace.py",)
 RECIPE += ("src/capabilities.c", "src/capabilities_generated.h", "src/version_generated.h", MATRIX_SOURCE,
            "compat/matrix.schema.json", "scripts/capabilities.py", "scripts/sdk_capabilities.py", "types/node-module.d.ts",
            "types/node-errors.d.ts")
@@ -1772,7 +1772,8 @@ def consume(args, report, directory):
 
 
 def main():
-    cache = Path(workspace(ROOT)["cache_root"])
+    from product_workspace import build_cache
+    cache = build_cache(ROOT)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("build", "run", *CONSUMERS, "matrix"))
     parser.add_argument("--profile", choices=("fast", "cross"), default="cross")
