@@ -575,8 +575,19 @@ declare module "node:perf_hooks" {{
 def generate(check=False, root=ROOT):
     from node_buffer_source import generate as buffer_source
     if root==ROOT:buffer_source(check)
-    raw = (root / 'compat/matrix.json').read_bytes()
-    matrix = validate(json.loads(raw), root)
+    from version import product_version
+    source = root / 'compat/matrix.json'
+    raw = source.read_bytes()
+    matrix = json.loads(raw)
+    current = product_version(root)
+    if matrix['identity']['version'] != current:
+        if check:
+            raise ValueError('VERSION differs from compat/matrix.json')
+        matrix['identity']['version'] = current
+        raw = (json.dumps(matrix, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
+    matrix = validate(matrix, root)
+    if not check and source.read_bytes() != raw:
+        source.write_bytes(raw)
     for name, value in outputs(matrix, raw).items():
         path = root / name
         if check:

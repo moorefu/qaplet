@@ -157,7 +157,6 @@ def add_installer_capabilities(matrix, *, large_archives=False):
 
 def add_network_capabilities(matrix):
     import capabilities
-    matrix["identity"]["version"] = "0.3.0-alpha.3"
     case = "network-client"
     matrix["cases"].append(dict(id=case, source="tests/fixtures/network/client.mjs",
                                 seam="Opt-in local client, explicit PEM trust, bounded HTTP/1.1"))
@@ -269,6 +268,8 @@ def link_network_probes(report, logs, compiler, flags, archive, work, env, outpu
 
 def build(output, *, node_crypto=False, check_builtins=False, installer=False, large_archives=False,
           m4=False, app_modes=False):
+    import capabilities
+    capabilities.generate(check=True)
     if large_archives and not installer:
         raise ValueError("--large-archives requires --installer")
     node_crypto = node_crypto or installer or m4

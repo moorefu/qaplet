@@ -2,7 +2,7 @@
   "schema": "qaplet.capabilities.v1",
   "identity": {
     "runtime": "qaplet",
-    "version": "0.2.0-alpha.3",
+    "version": "0.3.0-beta.1",
     "engine": "QuickJS",
     "engine_commit": "05ea3cca30c3219fa6fa279ddddad37bb1b6c40f"
   },

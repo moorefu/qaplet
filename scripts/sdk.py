@@ -42,8 +42,9 @@ def runtime_identity():
     try:
         raw = (ROOT / MATRIX_SOURCE).read_bytes()
         version = parse_evidence_json(raw)["identity"]["version"]
-        if not isinstance(version, str) or not version:
-            raise ValueError("Expected a nonempty Runtime version")
+        from version import product_version
+        if version != product_version(ROOT):
+            raise ValueError("Capability matrix differs from VERSION")
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise ValueError(f"Invalid Runtime identity in {MATRIX_SOURCE}: {error}") from error
     return {"version": version, "matrix_sha256": hashlib.sha256(raw).hexdigest()}
@@ -288,6 +289,8 @@ RECIPE += ("src/node_path_url.c", "src/node_path_url.h", "src/node_path_prelude.
 RECIPE += ("src/node_url_intrinsics.js", "src/node_url_facade.js", "src/node_url_bundle.js", "src/node_url_source.h", "scripts/node_url_bundle.py", "scripts/node_url_transform.cjs", "scripts/node_url_inputs.py", "types/node-url.d.ts")
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "third_party/node-url").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
 RECIPE += tuple(path.relative_to(ROOT).as_posix() for path in sorted((ROOT / "tests/fixtures/node-path-url").rglob("*"), key=lambda path: path.relative_to(ROOT).parts) if path.is_file())
+VERSION_INPUTS = ("VERSION", "scripts/version.py")
+RECIPE += VERSION_INPUTS
 RECIPE += ("src/capabilities.c", "src/capabilities_generated.h", "src/version_generated.h", MATRIX_SOURCE,
            "compat/matrix.schema.json", "scripts/capabilities.py", "scripts/sdk_capabilities.py", "types/node-module.d.ts",
            "types/node-errors.d.ts")
@@ -1018,7 +1021,7 @@ def seal_package(report, output):
 def check_package_version(manifest, members, producer):
     recipe = producer["sdk_recipe"]
     recipe_files = recipe["files"]
-    version_inputs = (MATRIX_SOURCE, "src/version_generated.h", "src/capabilities_generated.h")
+    version_inputs = VERSION_INPUTS + (MATRIX_SOURCE, "src/version_generated.h", "src/capabilities_generated.h")
     if manifest.get("version") != runtime_identity()["version"]:
         raise BuildError("SDK package has an unsupported SDK version")
     # The archive and extracted bytes have already been verified against members.
