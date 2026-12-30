@@ -160,4 +160,3 @@ def readback(producer, targets, results, combined):
         if reference is not None and reference != artifacts:
             raise ValueError("Application bytes differ across native product runs")
         reference = artifacts
-

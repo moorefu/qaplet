@@ -489,6 +489,11 @@ def main() -> int:
                 legacy["environment_checks"] = inputs.get("environment_checks")
                 legacy["page_size"] = inputs.get("page_size", "65536")
             elif args.event_name == "push":
+                if args.ref.startswith("refs/tags/"):
+                    from release_version import check_request
+                    from version import product_version
+                    check_request(product_version(), _git("rev-parse", "HEAD"),
+                                  ref=args.ref, sha=os.environ.get("GITHUB_SHA"))
                 payload = json.loads(args.event_json.read_bytes())
                 message = (payload.get("head_commit") or {}).get("message", "")
                 if message.rstrip().endswith("\n\nVerification-Intent: integration"):
