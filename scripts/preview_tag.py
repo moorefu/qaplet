@@ -213,8 +213,7 @@ def tag_inputs(plan, admission, manifest, builder, *, before_tag=False):
     if historical:
         flags = ("--m4-provider", "--installer", "--check-builtins")
     else:
-        from verification_product import PROFILE
-        flags = PROFILE
+        from verification_product import PROFILE as flags
     require(recipe["builder"] == file_digest(builder)
             and recipe["command"] == ["python3", "-B", "scripts/qjb_preview.py", "build",
                                       *flags, "-o", "OUT"]
@@ -551,6 +550,21 @@ def main_receipts(plan, gate):
     return native
 
 
+def offline_original(catalog, replay, name):
+    """The reviewed catalog is authoritative, including for older proofs without a replay copy."""
+    rows = [row for row in catalog["artifacts"] if row["name"] == name]
+    require(len(rows) == 1, "missing or duplicate offline trial")
+    item = rows[0]
+    require(type(item["id"]) is int and item["id"] > 0 and re.fullmatch(r"sha256:[a-f0-9]{64}", item["digest"]),
+            "invalid offline trial identity")
+    pin = dict(artifact_id=item["id"], expires_at=item["expires_at"], sha256=item["digest"][7:])
+    if "offline-trial" in replay["originals"]:
+        copy = replay["originals"]["offline-trial"]
+        require(type(copy["artifact_id"]) is int and all(copy[k] == v for k, v in pin.items()),
+                "conflicting offline trial identity")
+    return item
+
+
 def original_run(ci, manifest, kind, facts, now, product_sdk, network_supply):
     proof = manifest[kind]
     source = proof["source"]
@@ -600,7 +614,7 @@ def original_run(ci, manifest, kind, facts, now, product_sdk, network_supply):
     if qualifier:
         name = f"offline-trial-{commit}-{attempt}"
         network = network_supply or ci / run / (name + ".zip")
-        item, = [row for row in catalog["artifacts"] if row["name"] == name]
+        item = offline_original(catalog, replay, name)
         require(item["workflow_run"]["id"] == record["id"] and item["workflow_run"]["head_sha"] == head
                 and item["expired"] is False and now < datetime.fromisoformat(item["expires_at"].replace("Z", "+00:00"))
                 and item["size_in_bytes"] == network.stat().st_size

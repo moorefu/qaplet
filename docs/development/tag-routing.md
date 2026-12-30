@@ -76,19 +76,42 @@ the archived plan locally. It cannot repair an earlier tag run.
 The candidate adds a read-only compatibility executor to the existing
 release contract on Windows and Linux x64. The ordinary tag selection,
 semantic gate and stable publishing checks stay enabled. Configure a
-separate, reviewed evidence archive in this repository and pin these
-repository variables outside the tag source before tagging.
+review packet in an access-controlled private repository under the same
+owner. Only the two native preview jobs and the independent gate stage it,
+on an actual preview tag push. Set these repository variables outside the
+tag source after independent review.
 
-* QAPLET_PREVIEW_RUN_ID identifies the producer of the review package.
-* QAPLET_PREVIEW_ARTIFACT_ID identifies its single immutable Actions artifact.
+* QAPLET_PREVIEW_RUN_ID identifies the successful supplier dispatch.
+* QAPLET_PREVIEW_ARTIFACT_ID identifies its immutable Actions artifact.
 * QAPLET_PREVIEW_PIN is the independently reviewed SHA-256 of
   PREVIEW-ADMISSION.json. Never derive this value in the consumer job.
+* QAPLET_PREVIEW_ORIGIN is a JSON object. Record the supplier's full
+  `repository`, numeric `repository_id` and `workflow_id`, exact 40-character
+  `commit` and the provider archive's lowercase `sha256`. Read them from the
+  approved supplier run and compare the downloaded ZIP independently.
+  The archive digest and the admission pin refer to different files.
 
-The package root holds PREVIEW-ADMISSION.json, RELEASE-MANIFEST.json,
-the exact builder.py as inert evidence, the ten public files in public/
-and the originals from ci/attempts/RUN-ATTEMPT/ and ci/RUN/ named by
-the manifest. Include the GitHub run, job and artifact catalog JSON, plan
-and gate for each of two distinct runs. On the exact two-parent release
+Use a short-lived Actions read-only secret named `QAPLET_PREVIEW_READ`
+scoped to the one private repository. Do not put credentials in the
+packet, commands or logs. Grant access only for the release window and
+revoke it afterwards. The protected source for the supplier is a reviewed
+commit on its main branch. Dispatch `.github/workflows/preview-supplier.yml`
+once. The first attempt must succeed and produce `preview-<pin>`. A rerun,
+expired artifact, changed source or missing permission blocks retrieval.
+
+The private artifact root holds PREVIEW-ADMISSION.json, RELEASE-MANIFEST.json,
+the exact builder.py as inert evidence, the approved public inventory in
+public/, the product qaplet-sdk.zip and original metadata in
+ci/attempts/RUN-ATTEMPT/. Keep both sets of GitHub run, job and artifact
+catalog JSON, plan and gate. Omit ci/RUN/ from this transport. Each tag
+reader retrieves those seven archives directly under the product
+repository's own read token. It checks the immutable IDs, sizes, SHA-256
+digests and expiry against the reviewed manifest and provider, then
+replays the same original files as the offline preflight. Keep the
+review directory under runner temporary storage outside uploaded results.
+Missing provider originals block reuse even if a local copy survives.
+
+On the exact two-parent release
 commit on main, dispatch Semantic verification with delivery_intent
 qualification and platform_scope all before tagging. Use that commit as
 qualified_merge_commit as well as release_commit. The dispatch has an
@@ -99,14 +122,15 @@ product source. A three-host PR or Darwin-only run cannot supply this proof.
 Earlier five-host PR plans without platform_scope retain their separate
 test merge, product head and required build identity.
 
-Include both verification plans, evidence bundles, the qualified SDK,
+For offline preflight, retain both verification plans, evidence bundles, the qualified SDK,
 offline-trial and main portable
 supply ZIPs. Keep the independently approved qaplet-sdk.zip at package root.
 Each of the three SDK ZIPs must match its own recorded digest. Compare every
 member with the product SDK, allowing only source_commit in sdk/manifest.json
 to vary between the recorded sources.
-Do not include private evidence or secrets in any hosted review package.
-If a complete public-safe package cannot be staged, keep the gate blocked.
+Never upload the private supplier packet or the independent SDK to public
+Actions storage. The ordinary qualification SDK remains a separate CI
+verification input. The independent archive grants no right to redistribute it.
 
 Only a desktop preview with admitted external GUI receipts can use this
 profile. Both native hosts check --version and use the admitted CLI to pack,
@@ -142,7 +166,9 @@ Before creating an alpha or beta tag, use a clean checkout of the intended
 mainline release commit on both x64 hosts. Fetch the qualified merge object
 and origin/main beforehand. Stage the reviewed originals exactly as the
 workflow would. Set QAPLET_PREVIEW_ROOT to the staged directory, and set
-the three variables above to the independently approved values. On each
+the three existing run, artifact and pin variables to their approved values.
+The additional origin binding and read access are for hosted staging.
+Restore ci/RUN/ locally using the same selected provider ZIPs. On each
 host run the following command with the proposed version (including v),
 linux-x64 or win-x64, and a fresh report outside the originals.
 

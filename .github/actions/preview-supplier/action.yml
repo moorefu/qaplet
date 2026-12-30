@@ -1,0 +1,52 @@
+{
+  "name": "Load reviewed preview evidence",
+  "description": "Stage a verified private packet and restore pinned Actions originals outside the uploaded results.",
+  "inputs": {
+    "run-id": {
+      "description": "Approved independent supplier run",
+      "required": true
+    },
+    "artifact-ids": {
+      "description": "One immutable supplier artifact ID",
+      "required": true
+    },
+    "origin": {
+      "description": "Reviewed private workflow, commit and archive identity",
+      "required": true
+    },
+    "pin": {
+      "description": "Independent admission digest",
+      "required": true
+    },
+    "read-token": {
+      "description": "Read-only access to the supplier repository",
+      "required": true
+    }
+  },
+  "runs": {
+    "using": "composite",
+    "steps": [
+      {
+        "name": "Check private supplier and unpack review packet",
+        "shell": "bash",
+        "env": {
+          "GITHUB_TOKEN": "${{ inputs.read-token }}",
+          "QAPLET_PREVIEW_ORIGIN": "${{ inputs.origin }}",
+          "QAPLET_PREVIEW_PIN": "${{ inputs.pin }}",
+          "QAPLET_PREVIEW_RUN_ID": "${{ inputs.run-id }}",
+          "QAPLET_PREVIEW_ARTIFACT_ID": "${{ inputs.artifact-ids }}"
+        },
+        "run": "python -B scripts/preview_supplier.py supplier"
+      },
+      {
+        "name": "Restore exact original verification archives",
+        "shell": "bash",
+        "env": {
+          "GITHUB_TOKEN": "${{ github.token }}",
+          "QAPLET_PREVIEW_PIN": "${{ inputs.pin }}"
+        },
+        "run": "python -B scripts/preview_supplier.py originals"
+      }
+    ]
+  }
+}

@@ -249,6 +249,71 @@ class PreviewTag(unittest.TestCase):
             saved.unlink()
 
 
+    def test_preview_product_profile_and_compiler_flags_are_independent(self):
+        from verification_product import PROFILE as build_flags
+
+        version = "1.2.3-beta.1"
+        ref = "v" + version
+        head, product, base = "a"*40, "b"*40, "c"*40
+        locks = {name: name.encode() for name in ("toolchains/qaplet.lock.json",
+                                                  "toolchains/cosmocc.lock.json",
+                                                  "third_party/quickjs/source.lock.json")}
+        digests = {key: preview.sha(data) for key, data in locks.items()}
+        facts = dict(base=base, tree="d"*40, inputs=digests["toolchains/qaplet.lock.json"], workflow="e"*64)
+        plan = dict(self.plan, source=dict(self.plan["source"], **facts, ref="refs/tags/" + ref))
+        policy = b'{"include_toolbox": false}'
+        pin = preview.sha(policy)
+        (self.root / "VERSION").write_bytes(version.encode())
+        source = {head + ":" + path: body for path, body in locks.items()}
+        source[head + ":VERSION"] = version.encode()
+        source[head + ":scripts/catalog/preview-packaging.json"] = policy
+        builder = self.root / "builder.py"
+        builder.write_bytes(b"# fixture")
+        recipe = dict(builder=preview.file_digest(builder), packaging_sha256=pin,
+                      command=["python3", "-B", "scripts/qjb_preview.py", "build", *build_flags, "-o", "OUT"],
+                      input_summary=dict(toolchain_lock_digest=facts["inputs"], toolchain_archive_digest="f"*64))
+        common = dict(release_version=ref, release_channel="preview", release_commit=head,
+                      qualified_merge_commit=head, product_source_commit=product, source_tree=facts["tree"],
+                      product_profile="Network + Installer", sdk_version=version, sdk_profile="default",
+                      sdk_abi=1, sdk_sha256="0"*64, artifact_sha256="1"*64, qualification_run_id=7,
+                      qualification_attempt=1, include_toolbox=False, release_ready=False)
+        gui = {}
+        files = {}
+        for index, (app, prefix) in enumerate((("desktop", "qaplet"), ("starter", "desktop-starter"),
+                                               ("data-explorer", "data-explorer")), 1):
+            name = f"{prefix}-{version}.zip"
+            files[name] = str(index)*64
+            gui[app] = dict(application=app, attachment=name, sha256=files[name], frames=["4"*64, "5"*64])
+        approval = dict(common, external_windows_gui=gui, kind="independent-preview-admission",
+                        status="PREVIEW_ADMISSION_PASSED", preview_ready=True, windows_gui_status="pass",
+                        sdk_public=False, ordered_parents=[base, product], packaging_sha256=pin,
+                        publication_inputs={n: dict(sha256=h) for n, h in files.items()})
+        manifest = dict(common, parents=[base, product], dependency_locks=digests, attachments=files,
+                        toolchain_identity={"cosmocc": {"archive": {"sha256": "f"*64}}}, build_recipe=recipe)
+
+        def git(*args):
+            if args == ("tag", "--list", ref):
+                return b""
+            if args == ("rev-parse", "HEAD"):
+                return head.encode()
+            self.assertEqual(args[0], "show")
+            return source[args[1]]
+
+        with patch("version.product_version", return_value=version), patch.object(preview, "ROOT", self.root), \
+                patch.object(preview, "git", side_effect=git), \
+                patch("tag_routing.mainline_identity", return_value=facts):
+            def check(a, m):
+                return preview.tag_inputs(plan, a, m, builder, before_tag=True)
+
+            self.assertEqual(check(approval, manifest), facts)
+            with self.assertRaisesRegex(ValueError, "preview has not been admitted"):
+                check(dict(approval, sdk_public=True), manifest)
+            with self.assertRaisesRegex(ValueError, "preview has not been admitted"):
+                check(dict(approval, product_profile=build_flags), dict(manifest, product_profile=build_flags))
+            with self.assertRaisesRegex(ValueError, "different build recipe"):
+                partial = [arg for arg in recipe["command"] if arg != "--large-archives"]
+                check(approval, dict(manifest, build_recipe=dict(recipe, command=partial)))
+
     def test_beta_toolbox_requires_agreement_in_both_inventories_and_gui(self):
         name = "toolbox-0.3.0-beta.1.zip"
         for include in (True, False):
