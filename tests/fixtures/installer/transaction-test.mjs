@@ -97,6 +97,46 @@ for (const signal of [undefined, {aborted:false}]) {
   const stopped = rejected(stop, /cancelled/);
   check(reads === 1 && stopped.code === 'ABORT_ERR' && files() === baseline && request('health').current === 'one');
 }
+// Merging cancellation must not broaden policy or drop limits. The
+// archive reader accepts inherited options except for the two opt-ins.
+function rejectLayer(options, signal, code) {
+  const attempt = () => request('upgrade', {...upgrade, signal, layers:[{...layer, options}]});
+  const error = rejected(attempt, /.*/);
+  check(error.code === code && files() === baseline && request('health').current === 'one');
+}
+for (const signal of [undefined, {aborted:false}]) {
+  for (const key of ['maxBytes', 'maxInputBytes']) {
+    const options = {sha256:hashes['v1.zip']};
+    if (key === 'maxBytes') Object.setPrototypeOf(options, {maxBytes:0});
+    else Object.defineProperty(options, key, {value:1});
+    rejectLayer(Object.freeze(options), signal, 'ERR_ARCHIVE_LIMIT');
+  }
+  for (const own of [false, true]) {
+    const reads = [], local = {aborted:false};
+    const values = {
+      sha256:hashes['v1.zip'], policy:'target', allowSymlinks:true, signal:local,
+      onEntry() { local.aborted = true; }
+    };
+    const parent = {};
+    const options = Object.create(parent);
+    const order = ['policy', 'sha256', 'maxEntries', 'maxBytes', 'maxFileBytes', 'onEntry',
+      'signal', 'allowSymlinks', 'maxInputBytes', 'maxDecodedBytes', 'maxDepth', 'maxXzMemoryBytes', 'maxNodes'];
+    for (const key of order) {
+      Object.defineProperty(own ? options : parent, key, {get() {
+        check(this === options);
+        reads.push(key);
+        return values[key];
+      }});
+    }
+    Object.defineProperty(options, 'unrelated', {enumerable:true, get() { throw Error('Unused option'); }});
+    rejectLayer(Object.freeze(options), signal, 'ABORT_ERR');
+    const expected = own ? order : order.filter(k => k !== 'policy' && k !== 'allowSymlinks');
+    check(local.aborted && reads.join() === expected.join());
+  }
+  const local = {aborted:true};
+  rejectLayer(Object.freeze({sha256:hashes['v1.zip'], signal:local}), signal, 'ABORT_ERR');
+}
+console.log('layer options ok');
 rejected(() => request('upgrade', {...upgrade, interrupt:true}), /interruption/);
 const journal = () => readFileSync('instance/state.json', 'utf8');
 const pending = journal();

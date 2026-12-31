@@ -51,6 +51,23 @@ function verifyDirectory(owner) {
     throw new Error('Staging directory replaced');
 }
 
+// extractSync reads inherited options, except for its own-only policy
+// and allowSymlinks. Forward only reads it performs, with the original
+// receiver. A separate target also supports a frozen layer signal.
+function withCancellation(options, signal) {
+  if (!signal || options == null) return options;
+  return new Proxy({}, {
+    get(_, key) {
+      const value = options[key];
+      if (key !== 'signal') return value;
+      return value ? {get aborted() { return signal.aborted || value.aborted; }} : signal;
+    },
+    getOwnPropertyDescriptor(_, key) {
+      if (Object.hasOwn(options, key)) return {configurable:true};
+    }
+  });
+}
+
 function activate(profile, state, request, save) {
   const { root, action, archive, interrupt, rejectHealth } = request;
   const [current, previous] = state.history;
@@ -81,13 +98,7 @@ function activate(profile, state, request, save) {
   function unpack(input, name, options) {
     verifyDirectory(fresh);
     const path = fresh.path + '/' + name;
-    // Keep the layer's cancellation policy when adding a transaction signal.
-    if (signal) {
-      const {signal:local, ...rest} = options ?? {};
-      rest.signal = local ? {get aborted() { return signal.aborted || local.aborted; }} : signal;
-      options = rest;
-    }
-    const result = extractSync(input, path, options);
+    const result = extractSync(input, path, withCancellation(options, signal));
     // On failure the extractor alone owns its partial output. Never adopt
     // a path left by a failed extraction, including a failed first stat.
     verifyDirectory(fresh);
