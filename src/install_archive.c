@@ -29,7 +29,7 @@ static const size_t defaults[NUM_LIMITS] = {
 };
 #ifdef QAPLET_LARGE_ARCHIVES
 static const size_t ceiling[NUM_LIMITS] = {
-  1u << 30, 2u << 30, 512u << 20, INSTALL_ARCHIVE_HARD_ENTRIES, 48, 32u << 20,
+  1u << 30, 3u << 30, 640u << 20, INSTALL_ARCHIVE_HARD_ENTRIES, 48, 32u << 20,
   INSTALL_ARCHIVE_HARD_ENTRIES
 };
 #else

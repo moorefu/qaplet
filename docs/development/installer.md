@@ -50,8 +50,8 @@ extractSync('input.zip', 'new-directory', {sha256: process.argv[2]});
 | 参数 | 初始值及普通构建硬上限 | `--installer --large-archives` 硬上限 |
 |---|---:|---:|
 | `maxInputBytes` | 128 MiB | 1 GiB |
-| `maxDecodedBytes` | 256 MiB | 2 GiB |
-| `maxFileBytes` | 64 MiB | 512 MiB |
+| `maxDecodedBytes` | 256 MiB | 3 GiB |
+| `maxFileBytes` | 64 MiB | 640 MiB |
 | `maxEntries` | 12,000 | 32,768 |
 | `maxDepth` | 32 | 48 |
 | `maxXzMemoryBytes` | 16 MiB | 32 MiB |

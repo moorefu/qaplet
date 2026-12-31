@@ -101,7 +101,7 @@ def run(binary, factory, large):
         def budget(*args):
             invoke('run', '--compat=node', 'budget.mjs', '--', *args)
 
-        limits = [1024*MIB, 2048*MIB, 512*MIB, 32768, 48, 32*MIB] if large else [
+        limits = [1024*MIB, 3072*MIB, 640*MIB, 32768, 48, 32*MIB] if large else [
             128*MIB, 256*MIB, 64*MIB, 12000, 32, 16*MIB]
         for key, value in zip(['maxInputBytes', 'maxDecodedBytes', 'maxFileBytes', 'maxEntries',
                                'maxDepth', 'maxXzMemoryBytes'], limits):

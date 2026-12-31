@@ -138,7 +138,7 @@ def add_installer_capabilities(matrix, *, large_archives=False):
         if module == "qaplet:archive" and name == "configureLimits":
             limits = ("Seal once before first archive use. Default input/decoded/file/entries/depth/XZ "
                       "128 MiB/256 MiB/64 MiB/12000/32/16 MiB. " +
-                      ("Build ceilings 1 GiB/2 GiB/512 MiB/32768/48/32 MiB." if large_archives
+                      ("Build ceilings 1 GiB/3 GiB/640 MiB/32768/48/32 MiB." if large_archives
                        else "Build ceilings equal defaults."))
         entry(module, "export", name, shape, limits, declaration=declaration)
     entry("qaplet:fs", "platform", "syncDirectorySync", "profile",

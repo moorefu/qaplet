@@ -16,7 +16,7 @@ function refuse(fn, code = 'ERR_ARCHIVE_LIMIT') {
 const MiB = 1024 * 1024;
 const [mode, key, n] = process.argv.slice(2);
 const limits = {
-  maxInputBytes:1024 * MiB, maxDecodedBytes:2048 * MiB, maxFileBytes:512 * MiB,
+  maxInputBytes:1024 * MiB, maxDecodedBytes:3072 * MiB, maxFileBytes:640 * MiB,
   maxEntries:32768, maxDepth:48, maxXzMemoryBytes:32 * MiB
 };
 const options = {sha256:JSON.parse(readFileSync('inputs.json','utf8'))['ok.tar.xz']};
