@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {inspectSync, extractSync} from 'qaplet:archive';
-import {existsSync, readFileSync, statSync} from 'node:fs';
+import {existsSync, readFileSync, rmSync, statSync} from 'node:fs';
 import process from 'node:process';
 
 function check(ok, label) {
@@ -46,6 +46,12 @@ function boundary(file, key, n, reason, measurement, Kind = Error) {
         cancelled = error.code === 'ABORT_ERR' && !error.cleanupError;
       }
       check(cancelled && !existsSync(partial), 'cancel ' + key);
+      const made = extractSync(file, partial, options);
+      check(made.entries === 2 && made.bytes === 70002 && made.sha256 === sha256 &&
+            readFileSync(partial + '/a', 'utf8') === 'ok' &&
+            readFileSync(partial + '/sub/f').length === 70000, 'extract ' + key);
+      rmSync(partial, {recursive:true});
+      check(!existsSync(partial), 'release ' + key);
     }
     check(inspectSync(file).entries === 2, 'recovery ' + key);
   }
