@@ -160,7 +160,11 @@ qaplet_code qaplet_tcp_listen(qaplet_tcp *s, const qaplet_tcp_owner *owner) {
   if (code) return code;
   struct sockaddr_in local = loopback(0);
   socklen_t size = sizeof(local);
-  if (bind(s->fd, (void *)&local, size) || listen(s->fd, 1) ||
+  /* A burst of loopback clients can connect before the next accept.
+   * With only one pending slot Windows delays even the second client.
+   * Admission still checks the owner's handle and watch limits per peer. */
+  enum { pending_clients = 8 };
+  if (bind(s->fd, (void *)&local, size) || listen(s->fd, pending_clients) ||
       getsockname(s->fd, (void *)&local, &size)) return fail(s, errno);
   if (size != sizeof(local) || !local.sin_port) return fail(s, EIO);
   s->port = ntohs(local.sin_port);
