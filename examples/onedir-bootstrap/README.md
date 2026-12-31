@@ -114,3 +114,47 @@ the Salt launchers, Python 3.10 or 3.14 installation, Linux Python link
 and executable bits, package scripts and exact version marker. This is a
 file check. It neither verifies every installed byte on subsequent runs nor
 measures daemon readiness.
+
+## Reusing the file and cancellation primitives
+
+Import writeAtomicSync from journal.mjs to publish a small record in an
+existing, private local directory. Pass the directory, one portable file
+name and bytes or text. Hold an application lock for read-modify-write.
+The helper writes a new mode-0600 file, syncs and closes it, then calls
+replaceSync. It never deletes the destination first or copies across
+volumes. Replacement does not preserve the old file's mode or ACL.
+On Windows an open handle or read-only destination can block publication.
+After ERR_AFTER_REPLACE the new file is already selected. Check status and
+health, inspect the cause and any staging residue before deciding what to
+do next. If initialization, writing or a locked operation fails and cleanup also
+fails, AggregateError keeps the operation error in cause and errors[0],
+and the cleanup failure in errors[1]. A lock close failure after an
+ERR_AFTER_REPLACE preserves the code and published flag at the outer level.
+
+For a cooperative stop, pass a signal on the activation request to run.
+The same signal is checked during extraction, alongside any layer signal,
+and before committing after health checks. Synchronous extraction cannot
+run timers. A worker can poll an external cancellation marker through an
+aborted getter. The slot and payload identities are checked again after
+the final poll, including for rollback. Activation and recovery return the
+path used for health checks without calling the profile again after
+publication. A late request cannot revoke a committed selection.
+Recovery of a prior intent runs even when a new activation is cancelled.
+
+A successful journal update followed by a lock-close failure reports
+ERR_AFTER_REPLACE with published=true, even when closing was the only
+failure. Check status and health before another mutation. Repeating a
+rollback can reverse the selection. A read-only request or a recovery
+with no pending intent reports the original close error. The CLI returns
+1 for failures and includes the publication warning, primary cause and
+cleanup details in a bounded message. It does not invoke getters or
+serialize arbitrary callback exceptions.
+
+The transaction reads each applicable request field once before locking.
+Use stable readers, profiles and layer lists for the duration of the call.
+A signal's aborted state remains live. Only install and upgrade consume
+archives and layers. If activation and the previous version's health
+check both fail, the AggregateError preserves the activation as cause
+and errors[0], the verification error with its own cause as errors[1],
+and any separate cleanupErrors. Recovery alone reports the failed
+health check as the cause of MANUAL_REPAIR_REQUIRED.

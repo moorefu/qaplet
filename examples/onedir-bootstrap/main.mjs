@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import process from 'node:process';
+import { describeFailure } from './journal.mjs';
 import { run } from './transaction.mjs';
 import { salt } from './salt.mjs';
 
@@ -22,6 +23,6 @@ function parse(args) {
 try {
   console.log(JSON.stringify(run(salt, parse(process.argv.slice(2)))));
 } catch (error) {
-  console.error('Bootstrap failed: ' + error.message);
+  console.error('Bootstrap failed: ' + describeFailure(error));
   process.exitCode = 1;
 }

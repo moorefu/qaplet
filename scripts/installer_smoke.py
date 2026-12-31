@@ -97,6 +97,49 @@ def vectors(root):
     }), encoding='utf-8')
 
 
+def journal_cli(exe, root, fixtures, probe):
+    # Exercise the actual CLI, replacing only the release profile and fs services.
+    sample = fixtures.parents[2] / 'examples/onedir-bootstrap'
+    app = root / 'cli-probe'
+    app.mkdir()
+    for name in ('main.mjs', 'transaction.mjs'):
+        shutil.copyfile(sample / name, app / name)
+    (app / 'journal.mjs').write_text(probe, encoding='utf-8')
+    shutil.copyfile(fixtures / 'journal-faults.mjs', app / 'journal-faults.mjs')
+    shutil.copyfile(fixtures / 'journal-cli.mjs', app / 'salt.mjs')
+    tool = ([] if os.name == 'nt' else ['/bin/bash']) + [exe, 'run', '--compat=node', 'cli-probe/main.mjs', '--']
+
+    def invoke(action, *args, mode='', errors=()):
+        (root / 'fault-mode').write_text(mode, encoding='ascii')
+        p = subprocess.run([*tool, action, 'cli-box', *args], cwd=root, timeout=30, capture_output=True, text=True)
+        if not errors:
+            if p.returncode or p.stderr:
+                raise AssertionError((action, p.returncode, p.stderr))
+            return json.loads(p.stdout)
+        if (p.returncode != 1 or p.stdout or not p.stderr.startswith('Bootstrap failed: ') or
+                any(part not in p.stderr for part in errors) or 'unsafe' in p.stderr):
+            raise AssertionError((mode, action, p.returncode, p.stdout, p.stderr))
+        print(mode or action, p.stderr.strip())
+
+    invoke('install', 'one', 'v1.zip')
+    post = ('ERR_AFTER_REPLACE', 'published=true', 'unlock fault')
+    invoke('upgrade', 'two', 'v2.zip', mode='double', errors=(*post, 'cleanup fault'))
+    invoke('rollback', mode='unlock', errors=post)
+    if invoke('status')['current'] != 'one':
+        raise AssertionError('Committed rollback lost')
+    for mode in ('getter', 'proxy'):
+        invoke('health', mode=mode, errors=('Unknown failure', 'unlock fault'))
+    invoke('upgrade', 'two', 'v2.zip', '--interrupt', errors=('interruption',))
+    invoke('recover', mode='repair', errors=('MANUAL_REPAIR_REQUIRED', 'Invalid release', 'unlock fault'))
+    if not invoke('recover')['recovered']:
+        raise AssertionError('Pending selection lost')
+    invoke('upgrade', 'two', 'v2.zip', mode='activation',
+           errors=('MANUAL_REPAIR_REQUIRED', 'Rejected activation', 'Invalid release',
+                   'Staging residue retained', 'unlock fault'))
+    if not invoke('recover')['recovered'] or invoke('health')['current'] != 'one':
+        raise AssertionError('Old selection lost after combined failure')
+
+
 def run(binary):
     exe = Path(binary).resolve(strict=True)
     fixtures = Path(__file__).resolve().parents[1] / 'tests/fixtures/installer'
@@ -105,7 +148,17 @@ def run(binary):
         vectors(root)
         for module in ('journal.mjs', 'transaction.mjs'):
             shutil.copyfile(fixtures.parents[2] / 'examples/onedir-bootstrap' / module, root / module)
-        for name in ['fs', 'codec', 'archive', 'archive-target', 'transaction-test']:
+        # Replace the journal's fs import only in this temporary fixture.
+        journal = (root / 'journal.mjs').read_text(encoding='utf-8')
+        probe = journal.replace("from 'node:fs'", "from './journal-faults.mjs'")
+        probe = probe.replace("from 'qaplet:fs'", "from './journal-faults.mjs'")
+        (root / 'journal-probe.mjs').write_text(probe, encoding='utf-8')
+        transaction = (root / 'transaction.mjs').read_text(encoding='utf-8')
+        (root / 'transaction-probe.mjs').write_text(
+            transaction.replace("'./journal.mjs'", "'./journal-probe.mjs'"), encoding='utf-8')
+        shutil.copyfile(fixtures / 'journal-faults.mjs', root / 'journal-faults.mjs')
+        journal_cli(exe, root, fixtures, probe)
+        for name in ['fs', 'codec', 'archive', 'archive-target', 'transaction-test', 'journal-test']:
             src = root / (name + '.mjs')
             shutil.copyfile(fixtures / src.name, src)
             args = ['--', 'stream'] if name == 'codec' else []
