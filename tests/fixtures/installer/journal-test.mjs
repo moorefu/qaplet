@@ -66,7 +66,15 @@ const commitPreserved = committed instanceof AggregateError &&
   committed.cause.cause === cleanup && committed.errors[1] === unlock;
 console.log(JSON.stringify({initPreserved, commitPreserved, active:current.current, rollback:'one'}));
 check(initPreserved && commitPreserved);
+// The selected path must not be resolved again after publication.
+let pathCalls = 0;
+profile.path = path => {
+  if (++pathCalls > 1) throw Error('Repeated path after commit');
+  return path;
+};
 const onlyUnlock = rejected('rollback', {unlock});
+check(pathCalls === 1);
+profile.path = p => p;
 const selected = invoke('health', {});
 check(selected.current === 'two' && selected.previous === 'one' && selected.pending === null);
 const unlockPreserved = onlyUnlock.published === true && onlyUnlock.code === 'ERR_AFTER_REPLACE' &&

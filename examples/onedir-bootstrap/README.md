@@ -135,7 +135,10 @@ For a cooperative stop, pass a signal on the activation request to run.
 The same signal is checked during extraction, alongside any layer signal,
 and before committing after health checks. Synchronous extraction cannot
 run timers. A worker can poll an external cancellation marker through an
-aborted getter. A late request cannot revoke a committed selection.
+aborted getter. The slot and payload identities are checked again after
+the final poll, including for rollback. Activation and recovery return the
+path used for health checks without calling the profile again after
+publication. A late request cannot revoke a committed selection.
 Recovery of a prior intent runs even when a new activation is cancelled.
 
 A successful journal update followed by a lock-close failure reports

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The same transaction core as the standalone example, with no Salt inputs.
-import {readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {readFileSync, readdirSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {writeAtomicSync} from './journal.mjs';
 import {lockSync} from 'qaplet:fs';
 import process from 'node:process';
@@ -80,13 +80,47 @@ writeFileSync(marker, 'broken');
 rejected(() => request('recover'), /MANUAL_REPAIR_REQUIRED/);
 check(journal() === pending);
 writeFileSync(marker, 'one');
-check(request('recover').recovered && !request('recover').recovered);
+function once(action) {
+  let calls = 0;
+  const result = run({...profile, path(path) {
+    if (++calls > 1) throw Error('Repeated path after commit');
+    return path;
+  }}, {action, root:'instance'});
+  check(calls === 1 && result.path === initial.path);
+  return result;
+}
+check(once('recover').recovered && !request('recover').recovered);
 writeFileSync(marker, 'broken');
 const repair = rejected(() => request('upgrade', {...upgrade, rejectHealth:true}), /MANUAL_REPAIR_REQUIRED/);
 check(/health rejection/.test(repair.cause.message));
 check(request('status').pending === 'two');
 writeFileSync(marker, 'one');
 check(request('recover').recovered);
-check(request('upgrade', upgrade).current === 'two');
-check(request('rollback').current === 'one' && request('health').previous === 'two');
+// The final cancellation poll is application code, too. A synchronous
+// directory change there must be observed before publishing a selection.
+for (const action of ['upgrade', 'rollback']) {
+  if (action === 'rollback') check(request('upgrade', upgrade).current === 'two');
+  const selected = request('status').current;
+  let target, moved;
+  const changing = {...profile, health(path, release) {
+    profile.health(path, release);
+    if (release.version !== selected) target = path;
+  }};
+  const signal = {get aborted() {
+    if (target && !moved) {
+      renameSync(target, 'moved-payload');
+      moved = target;
+    }
+    return false;
+  }};
+  const options = action === 'upgrade' ? upgrade : {};
+  let error;
+  try { run(changing, {...options, action, root:'instance', signal}); }
+  catch (reason) { error = reason; }
+  check(moved && error && !error.published);
+  if (action === 'rollback') renameSync('moved-payload', moved);
+  else rmSync('moved-payload', {recursive:true});
+  check(request('health').current === selected && request('status').pending === null);
+}
+check(once('rollback').current === 'one' && request('health').previous === 'two');
 console.log('transaction ok');

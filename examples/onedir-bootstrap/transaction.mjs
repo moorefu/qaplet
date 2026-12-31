@@ -18,23 +18,24 @@ function checkArchive(path) {
   }
 }
 
-function payload(root, record) {
-  const slot = root + '/' + record.slot;
-  if (!lstatSync(slot).isDirectory() || !lstatSync(slot + '/payload').isDirectory()) {
-    throw new Error('Invalid version directory');
-  }
-  return slot + '/payload';
+function selection(root, record) {
+  const slot = directory(root + '/' + record.slot);
+  return { slot, payload:directory(slot.path + '/payload') };
 }
 
 function verifyCommitted(profile, root, state) {
   const committed = state.history[0];
-  if (committed) {
-    try {
-      const release = profile.releases.find(r => r.version === committed.version);
-      profile.health(profile.path(payload(root, committed)), release);
-    } catch {
-      throw new Error('MANUAL_REPAIR_REQUIRED: committed version failed health check');
-    }
+  if (!committed) return null;
+  try {
+    const release = profile.releases.find(r => r.version === committed.version);
+    const { slot, payload } = selection(root, committed);
+    const path = profile.path(payload.path);
+    profile.health(path, release);
+    verifyDirectory(slot);
+    verifyDirectory(payload);
+    return path;
+  } catch {
+    throw new Error('MANUAL_REPAIR_REQUIRED: committed version failed health check');
   }
 }
 
@@ -75,7 +76,7 @@ function activate(profile, state, request, save) {
   }
   checkCancelled();
   save({ ...state, pending: version });
-  let fresh;
+  let fresh, selectedPath;
   const added = [];
   function unpack(input, name, options) {
     verifyDirectory(fresh);
@@ -110,14 +111,20 @@ function activate(profile, state, request, save) {
       record = { version, slot: fresh.path.slice(root.length + 1), entries, bytes, sha256 };
     }
     checkCancelled();
-    profile.health(profile.path(payload(root, record)), release);
+    const { slot, payload } = selection(root, record);
+    selectedPath = profile.path(payload.path);
+    profile.health(selectedPath, release);
     if (rejectHealth) throw new Error('Simulated health rejection');
+    // A cancellation getter can run application code. Recheck ownership
+    // after the last callback, also for an already installed rollback.
+    checkCancelled();
     if (fresh) {
       verifyDirectory(fresh);
       for (const owner of added) verifyDirectory(owner);
+    } else {
+      verifyDirectory(slot);
+      verifyDirectory(payload);
     }
-    // The commit is synchronous. Once publication starts, report its real result.
-    checkCancelled();
   } catch (error) {
     const cleanupErrors = [];
     function attempt(path, operation) {
@@ -151,6 +158,7 @@ function activate(profile, state, request, save) {
   if (interrupt) throw new Error('Simulated interruption before commit');
   state.history = [record, ...state.history.filter(r => r.version !== version)];
   save(state);
+  return selectedPath;
 }
 
 export function run(profile, request) {
@@ -165,18 +173,20 @@ export function run(profile, request) {
     else if (!archive) throw new Error('Expected an archive');
   }
   return withJournal(root, action, profile, (state, readOnly, save) => {
+    let path = null;
     const recovered = !readOnly && state.pending !== null;
     if (recovered) {
       // Check the committed selection under the same lock before clearing intent.
-      verifyCommitted(profile, root, state);
+      path = verifyCommitted(profile, root, state);
       state.pending = null;
       save(state);
     }
     if (['install', 'upgrade', 'switch', 'rollback'].includes(action)) {
-      activate(profile, state, request, save);
+      path = activate(profile, state, request, save);
+    } else if (!recovered && state.history.length) {
+      path = profile.path(selection(root, state.history[0]).payload.path);
     }
     const [current, previous] = state.history;
-    const path = current ? profile.path(payload(root, current)) : null;
     if (action === 'health') {
       if (!current) throw new Error('Install first');
       profile.health(path, profile.releases.find(r => r.version === current.version));
