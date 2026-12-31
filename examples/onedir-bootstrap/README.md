@@ -114,3 +114,23 @@ the Salt launchers, Python 3.10 or 3.14 installation, Linux Python link
 and executable bits, package scripts and exact version marker. This is a
 file check. It neither verifies every installed byte on subsequent runs nor
 measures daemon readiness.
+
+## Reusing the file and cancellation primitives
+
+Import writeAtomicSync from journal.mjs to publish a small record in an
+existing, private local directory. Pass the directory, one portable file
+name and bytes or text. Hold an application lock for read-modify-write.
+The helper writes a new mode-0600 file, syncs and closes it, then calls
+replaceSync. It never deletes the destination first or copies across
+volumes. Replacement does not preserve the old file's mode or ACL.
+On Windows an open handle or read-only destination can block publication.
+After ERR_AFTER_REPLACE the new file is already selected. Check status and
+health, inspect the cause and any staging residue before deciding what to
+do next. If both writing and cleanup fail, AggregateError keeps both errors.
+
+For a cooperative stop, pass a signal on the activation request to run.
+The same signal is checked during extraction, alongside any layer signal,
+and before committing after health checks. Synchronous extraction cannot
+run timers. A worker can poll an external cancellation marker through an
+aborted getter. A late request cannot revoke a committed selection.
+Recovery of a prior intent runs even when a new activation is cancelled.

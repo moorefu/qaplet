@@ -7,18 +7,41 @@ import { lockSync, mkdtempSync, replaceSync, syncDirectorySync } from 'qaplet:fs
 
 const owner = 'Qaplet offline bootstrap v1\n';
 
+export function component(name) {
+  if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,126}$/i.test(name) || name.endsWith('.') ||
+      /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i.test(name)) {
+    throw new Error('Expected a portable relative name');
+  }
+}
+
 function sync(path) {
   if (process.platform !== 'win32') syncDirectorySync(path);
 }
 
+// Keep the operation error when closing or cleaning the staging directory
+// also fails. The secondary fault may need manual inspection.
+function withCleanup(operation, cleanup) {
+  let failed = false, primary;
+  try { return operation(); }
+  catch (error) {
+    failed = true;
+    primary = error;
+    throw error;
+  } finally {
+    try { cleanup(); }
+    catch (error) {
+      if (!failed) throw error;
+      throw new AggregateError([primary, error], 'Write and cleanup failed', {cause:primary});
+    }
+  }
+}
+
 function writeNew(path, data) {
   const fd = openSync(path, 'wx', 0o600);
-  try {
+  withCleanup(() => {
     writeFileSync(fd, data);
     fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
+  }, () => closeSync(fd));
 }
 
 function initialize(root, profile) {
@@ -68,17 +91,30 @@ function read(root, profile) {
   return state;
 }
 
-export function publish(root, state) {
+// Caller owns the stable private directory and serializes writers. Create
+// the temporary file under it so replacement never needs a copy fallback.
+export function writeAtomicSync(root, name, data) {
+  component(name);
   const temp = mkdtempSync(root + '/write-');
+  const path = temp + '/new';
+  let published = false;
   try {
-    writeNew(temp + '/state', JSON.stringify(state));
-    replaceSync(temp + '/state', root + '/state.json');
-    // A failure here can occur after publication. Never delete a candidate
-    // or restore the old record on an ambiguous commit.
-    sync(root);
-  } finally {
-    rmSync(temp, { recursive: true });
+    withCleanup(() => {
+      writeNew(path, data);
+      replaceSync(path, root + '/' + name);
+      published = true;
+      sync(root);
+    }, () => rmSync(temp, { recursive:true }));
+  } catch (cause) {
+    if (!published) throw cause;
+    // Do not retry the activation or discard a version already selected.
+    throw Object.assign(new Error('File replaced, check durability and cleanup', {cause}),
+                        {code:'ERR_AFTER_REPLACE', published:true});
   }
+}
+
+export function publish(root, state) {
+  writeAtomicSync(root, 'state.json', JSON.stringify(state));
 }
 
 export function withJournal(root, action, profile, operation) {
@@ -99,14 +135,7 @@ export function withJournal(root, action, profile, operation) {
   try {
     const state = read(root, profile);
     if (!readOnly && !separate && !lstatSync(identity, {throwIfNoEntry:false})) {
-      const temp = mkdtempSync(root + '/write-');
-      try {
-        writeNew(temp + '/owner', owner);
-        replaceSync(temp + '/owner', identity);
-        sync(root);
-      } finally {
-        rmSync(temp, { recursive:true });
-      }
+      writeAtomicSync(root, 'owner', owner);
     }
     return operation(state, readOnly);
   } finally {

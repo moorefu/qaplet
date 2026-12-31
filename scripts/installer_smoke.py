@@ -105,7 +105,12 @@ def run(binary):
         vectors(root)
         for module in ('journal.mjs', 'transaction.mjs'):
             shutil.copyfile(fixtures.parents[2] / 'examples/onedir-bootstrap' / module, root / module)
-        for name in ['fs', 'codec', 'archive', 'archive-target', 'transaction-test']:
+        # Replace the journal's fs import only in this temporary fixture.
+        journal = (root / 'journal.mjs').read_text(encoding='utf-8')
+        (root / 'journal-probe.mjs').write_text(
+            journal.replace("from 'node:fs'", "from './journal-faults.mjs'"), encoding='utf-8')
+        shutil.copyfile(fixtures / 'journal-faults.mjs', root / 'journal-faults.mjs')
+        for name in ['fs', 'codec', 'archive', 'archive-target', 'transaction-test', 'journal-test']:
             src = root / (name + '.mjs')
             shutil.copyfile(fixtures / src.name, src)
             args = ['--', 'stream'] if name == 'codec' else []

@@ -3,14 +3,7 @@ import process from 'node:process';
 import { lstatSync, readdirSync, rmSync } from 'node:fs';
 import { mkdtempSync } from 'qaplet:fs';
 import { extractSync } from 'qaplet:archive';
-import { publish, withJournal } from './journal.mjs';
-
-function component(name) {
-  if (!/^[a-z0-9][a-z0-9._-]{0,126}$/i.test(name) || name.endsWith('.') ||
-      /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i.test(name)) {
-    throw new Error('Expected a portable relative name');
-  }
-}
+import { component, publish, withJournal } from './journal.mjs';
 
 function checkArchive(path) {
   const parts = path.split('/');
@@ -74,13 +67,23 @@ function activate(profile, state, request) {
   if (!archive && !record) throw new Error('Version is not installed');
   if (current?.version === version) throw new Error('Already active');
 
+  const { signal } = request;
+  function checkCancelled() {
+    if (signal?.aborted) {
+      throw Object.assign(new Error('Activation cancelled'), {name:'AbortError', code:'ABORT_ERR'});
+    }
+  }
+  checkCancelled();
   publish(root, { ...state, pending: version });
   let fresh;
   const added = [];
   function unpack(input, name, options) {
     verifyDirectory(fresh);
     const path = fresh.path + '/' + name;
-    const result = extractSync(input, path, options);
+    // Keep the layer's cancellation policy when adding a transaction signal.
+    const local = options?.signal;
+    const combined = signal && local ? {get aborted() { return signal.aborted || local.aborted; }} : signal;
+    const result = extractSync(input, path, combined ? {...options, signal:combined} : options);
     // On failure the extractor alone owns its partial output. Never adopt
     // a path left by a failed extraction, including a failed first stat.
     verifyDirectory(fresh);
@@ -103,12 +106,15 @@ function activate(profile, state, request) {
       }
       record = { version, slot: fresh.path.slice(root.length + 1), entries, bytes, sha256 };
     }
+    checkCancelled();
     profile.health(profile.path(payload(root, record)), release);
     if (rejectHealth) throw new Error('Simulated health rejection');
     if (fresh) {
       verifyDirectory(fresh);
       for (const owner of added) verifyDirectory(owner);
     }
+    // The commit is synchronous. Once publication starts, report its real result.
+    checkCancelled();
   } catch (error) {
     const cleanupErrors = [];
     function attempt(path, operation) {

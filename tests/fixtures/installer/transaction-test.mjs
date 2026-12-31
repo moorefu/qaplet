@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The same transaction core as the standalone example, with no Salt inputs.
-import {readFileSync, writeFileSync} from 'node:fs';
+import {readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {writeAtomicSync} from './journal.mjs';
+import {lockSync} from 'qaplet:fs';
 import process from 'node:process';
 import {run} from './transaction.mjs';
 
@@ -25,6 +27,41 @@ check(initial.current === 'one');
 check(initial.durability === (process.platform === 'win32' ?
   'DIRECTORY_SYNC_ENOTSUP' : 'DIRECTORY_SYNC_SUPPORTED'));
 const upgrade = {version:'two', archive:'v2.zip'};
+const files = () => readdirSync('instance').sort().join();
+const text = () => readFileSync('instance/note', 'utf8');
+writeAtomicSync('instance', 'note', 'first');
+const baseline = files();
+rejected(() => writeAtomicSync('instance', '../note', 'invalid'), /portable/);
+if (process.platform === 'win32') {
+  const lock = lockSync('instance/note');
+  let error;
+  try { writeAtomicSync('instance', 'note', 'busy'); }
+  catch (reason) { error = reason; }
+  finally { lock.close(); }
+  check(error?.code && !error.published && text() === 'first' && files() === baseline);
+}
+writeAtomicSync('instance', 'note', 'second');
+check(text() === 'second' && files() === baseline);
+for (const phase of ['start', 'entry', 'health']) {
+  const signal = {aborted:phase === 'start'};
+  const cancellable = {
+    ...profile,
+    onEntry() { if (phase === 'entry') signal.aborted = true; },
+    health(path, release) {
+      profile.health(path, release);
+      if (phase === 'health' && release.version === 'two') signal.aborted = true;
+    }
+  };
+  const error = rejected(() => run(cancellable, {...upgrade, action:'upgrade', root:'instance', signal}), /cancelled/);
+  check(error.name === 'AbortError' && error.code === 'ABORT_ERR');
+  check(request('health').current === 'one' && request('status').pending === null && files() === baseline);
+}
+const layer = {
+  name:'extra', reader:'v1.zip', options:{signal:{aborted:true}, sha256:hashes['v1.zip']},
+  check() { throw Error('Cancelled layer published'); }
+};
+const stopped = rejected(() => request('upgrade', {...upgrade, signal:{aborted:false}, layers:[layer]}), /cancelled/);
+check(stopped.code === 'ABORT_ERR' && files() === baseline && request('health').current === 'one');
 rejected(() => request('upgrade', {...upgrade, interrupt:true}), /interruption/);
 const journal = () => readFileSync('instance/state.json', 'utf8');
 const pending = journal();
