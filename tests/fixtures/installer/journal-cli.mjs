@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Used only in the CLI fixture. Match the real bootstrap profile contract.
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fault } from './journal-faults.mjs';
 
 const hashes = JSON.parse(readFileSync('inputs.json', 'utf8'));
@@ -20,7 +20,11 @@ export const salt = {
       get() { throw Error('unsafe get'); },
       getOwnPropertyDescriptor() { throw Error('unsafe descriptor'); }
     });
-    if (mode === 'repair' || readFileSync(path + '/version', 'utf8') !== release.version)
+    if (mode === 'activation' && release.version === 'two') {
+      writeFileSync(path.slice(0, -'payload'.length) + 'unknown', 'keep');
+      throw Error('Rejected activation');
+    }
+    if (mode === 'activation' || mode === 'repair' || readFileSync(path + '/version', 'utf8') !== release.version)
       throw Error('Invalid release');
   }
 };

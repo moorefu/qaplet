@@ -130,9 +130,14 @@ def journal_cli(exe, root, fixtures, probe):
     for mode in ('getter', 'proxy'):
         invoke('health', mode=mode, errors=('Unknown failure', 'unlock fault'))
     invoke('upgrade', 'two', 'v2.zip', '--interrupt', errors=('interruption',))
-    invoke('recover', mode='repair', errors=('MANUAL_REPAIR_REQUIRED', 'unlock fault'))
+    invoke('recover', mode='repair', errors=('MANUAL_REPAIR_REQUIRED', 'Invalid release', 'unlock fault'))
     if not invoke('recover')['recovered']:
         raise AssertionError('Pending selection lost')
+    invoke('upgrade', 'two', 'v2.zip', mode='activation',
+           errors=('MANUAL_REPAIR_REQUIRED', 'Rejected activation', 'Invalid release',
+                   'Staging residue retained', 'unlock fault'))
+    if not invoke('recover')['recovered'] or invoke('health')['current'] != 'one':
+        raise AssertionError('Old selection lost after combined failure')
 
 
 def run(binary):

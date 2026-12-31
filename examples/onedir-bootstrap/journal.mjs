@@ -28,9 +28,11 @@ function afterReplace(error) {
 
 // Keep a trusted copy for reporting. Never enumerate an application-supplied
 // cleanupErrors array or invoke getters on a thrown object.
-const cleanupCauses = new WeakMap();
-export function withFailures(primary, failures) {
-  let error = primary;
+const failureDetails = new WeakMap();
+export function withFailures(primary, failures, repair) {
+  // Keep the activation as the primary cause. A failed verification has
+  // its own cause chain, independent of any subsequent cleanup failures.
+  let error = repair ? new AggregateError([primary, repair], repair.message, {cause:primary}) : primary;
   if (Error.isError(error)) {
     try { Object.defineProperty(error, 'cleanupErrors', {value:failures}); }
     catch { error = undefined; }
@@ -39,7 +41,10 @@ export function withFailures(primary, failures) {
     error = new Error('Activation and cleanup failed', {cause:primary});
     error.cleanupErrors = failures;
   }
-  cleanupCauses.set(error, failures.map(item => item.cause));
+  failureDetails.set(error, {
+    verification: repair ? [repair.cause] : [],
+    cleanup: failures.map(item => item.cause)
+  });
   return error;
 }
 
@@ -56,7 +61,10 @@ export function describeFailure(error) {
     if (!native) return;
     const cause = Object.getOwnPropertyDescriptor(value, 'cause');
     if (cause && Object.hasOwn(cause, 'value')) visit(cause.value, 'cause: ');
-    for (const fault of cleanupCauses.get(value) ?? []) visit(fault, 'cleanup: ');
+    const details = failureDetails.get(value);
+    if (!details) return;
+    for (const fault of details.verification) visit(fault, 'verification: ');
+    for (const fault of details.cleanup) visit(fault, 'cleanup: ');
   }
   visit(error, '');
   return parts.join(' | ');

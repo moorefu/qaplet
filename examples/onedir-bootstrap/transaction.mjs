@@ -34,8 +34,8 @@ function verifyCommitted(profile, root, state) {
     verifyDirectory(slot);
     verifyDirectory(payload);
     return path;
-  } catch {
-    throw new Error('MANUAL_REPAIR_REQUIRED: committed version failed health check');
+  } catch (cause) {
+    throw new Error('MANUAL_REPAIR_REQUIRED: committed version failed health check', {cause});
   }
 }
 
@@ -105,8 +105,9 @@ function activate(profile, state, request, save) {
       // Optional, separately authenticated components live beside the
       // primary payload. Nothing is made active until all pass health.
       for (const layer of request.layers ?? []) {
-        component(layer.name);
-        layer.check(unpack(layer.reader, layer.name, layer.options));
+        const name = layer.name;
+        component(name);
+        layer.check(unpack(layer.reader, name, layer.options));
       }
       record = { version, slot: fresh.path.slice(root.length + 1), entries, bytes, sha256 };
     }
@@ -148,8 +149,7 @@ function activate(profile, state, request, save) {
     // Keep intent pending if health verification itself fails.
     try { verifyCommitted(profile, root, state); }
     catch (repair) {
-      repair.cause = error;
-      throw withFailures(repair, cleanupErrors);
+      throw withFailures(error, cleanupErrors, repair);
     }
     attempt(root, () => save(state));
     if (cleanupErrors.length) throw withFailures(error, cleanupErrors);
@@ -162,11 +162,20 @@ function activate(profile, state, request, save) {
 }
 
 export function run(profile, request) {
-  const { root, action, archive } = request;
+  const { root, action } = request;
   component(root);
+  // Never re-read a caller's request after preflight or under the lock.
+  // Keep live objects (readers and cancellation signals) by reference.
+  const unpack = action === 'install' || action === 'upgrade';
+  const activation = unpack || action === 'switch' || action === 'rollback' ? {
+    root, action, version: action === 'rollback' ? undefined : request.version,
+    archive: unpack ? request.archive : undefined, layers: unpack ? request.layers : undefined,
+    signal: request.signal, interrupt: request.interrupt, rejectHealth: request.rejectHealth
+  } : null;
   if (!profile.releases.every(r => r.sha256)) throw new Error('Unsupported host');
-  if (action === 'install' || action === 'upgrade') {
-    if (!profile.releases.some(r => r.version === request.version)) {
+  if (unpack) {
+    const { version, archive } = activation;
+    if (!profile.releases.some(r => r.version === version)) {
       throw new Error('Unknown release');
     }
     if (typeof archive === 'string') checkArchive(archive);
@@ -181,8 +190,8 @@ export function run(profile, request) {
       state.pending = null;
       save(state);
     }
-    if (['install', 'upgrade', 'switch', 'rollback'].includes(action)) {
-      path = activate(profile, state, request, save);
+    if (activation) {
+      path = activate(profile, state, activation, save);
     } else if (!recovered && state.history.length) {
       path = profile.path(selection(root, state.history[0]).payload.path);
     }

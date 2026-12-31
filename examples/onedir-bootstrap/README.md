@@ -149,3 +149,12 @@ with no pending intent reports the original close error. The CLI returns
 1 for failures and includes the publication warning, primary cause and
 cleanup details in a bounded message. It does not invoke getters or
 serialize arbitrary callback exceptions.
+
+The transaction reads each applicable request field once before locking.
+Use stable readers, profiles and layer lists for the duration of the call.
+A signal's aborted state remains live. Only install and upgrade consume
+archives and layers. If activation and the previous version's health
+check both fail, the AggregateError preserves the activation as cause
+and errors[0], the verification error with its own cause as errors[1],
+and any separate cleanupErrors. Recovery alone reports the failed
+health check as the cause of MANUAL_REPAIR_REQUIRED.

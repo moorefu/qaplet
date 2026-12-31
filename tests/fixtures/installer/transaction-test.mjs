@@ -22,6 +22,33 @@ function rejected(fn, reason) {
   try { fn(); } catch (e) { if (reason.test(e.message)) return e; throw e; }
   throw Error('Missing transaction rejection');
 }
+// Preflight, lock, payload and publication use one request snapshot.
+const reads = {}, snapshot = {};
+const source = {root:'alpha', action:'install', version:'one', archive:'v1.zip', signal:{aborted:false},
+  layers:[], interrupt:false, rejectHealth:false};
+for (const name of Object.keys(source)) Object.defineProperty(snapshot, name, {get() {
+  reads[name] = (reads[name] ?? 0) + 1;
+  if (name === 'root' && reads[name] > 1) return 'beta';
+  return source[name];
+}});
+const beta = run(profile, {...source, root:'beta'});
+const elsewhere = readdirSync('beta').sort().join();
+const selected = run(profile, snapshot);
+check(Object.keys(source).every(name => reads[name] === 1));
+check(selected.path.startsWith('alpha/') && readdirSync('beta').sort().join() === elsewhere);
+function health(root) {
+  return run(profile, {root, action:'health', get archive() { throw Error('Unused archive'); },
+    get signal() { throw Error('Unused signal'); }, get version() { throw Error('Unused version'); }});
+}
+check(health('alpha').path === selected.path && health('beta').path === beta.path);
+const mutable = {...source, root:'gamma'};
+const changingRequest = {...profile, initialize() {
+  Object.assign(mutable, {root:'beta', action:'upgrade', version:'two', archive:'v2.zip',
+    layers:[null], signal:{aborted:true}, interrupt:true, rejectHealth:true});
+}};
+const result = run(changingRequest, mutable);
+check(result.current === 'one' && result.path === health('gamma').path &&
+      health('beta').path === beta.path && readdirSync('beta').sort().join() === elsewhere);
 const initial = request('install', {version:'one', archive:'v1.zip'});
 check(initial.current === 'one');
 check(initial.durability === (process.platform === 'win32' ?
@@ -77,7 +104,8 @@ check(request('status').pending === 'two' && request('health').current === 'one'
 check(journal() === pending);
 const marker = initial.path + '/version';
 writeFileSync(marker, 'broken');
-rejected(() => request('recover'), /MANUAL_REPAIR_REQUIRED/);
+const damaged = rejected(() => request('recover'), /MANUAL_REPAIR_REQUIRED/);
+check(damaged.cause.message === 'Wrong release');
 check(journal() === pending);
 writeFileSync(marker, 'one');
 function once(action) {
@@ -93,6 +121,8 @@ check(once('recover').recovered && !request('recover').recovered);
 writeFileSync(marker, 'broken');
 const repair = rejected(() => request('upgrade', {...upgrade, rejectHealth:true}), /MANUAL_REPAIR_REQUIRED/);
 check(/health rejection/.test(repair.cause.message));
+check(repair instanceof AggregateError && repair.errors[0] === repair.cause &&
+      repair.errors[1].cause.message === 'Wrong release');
 check(request('status').pending === 'two');
 writeFileSync(marker, 'one');
 check(request('recover').recovered);
