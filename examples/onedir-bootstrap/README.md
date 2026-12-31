@@ -126,7 +126,10 @@ volumes. Replacement does not preserve the old file's mode or ACL.
 On Windows an open handle or read-only destination can block publication.
 After ERR_AFTER_REPLACE the new file is already selected. Check status and
 health, inspect the cause and any staging residue before deciding what to
-do next. If both writing and cleanup fail, AggregateError keeps both errors.
+do next. If initialization, writing or a locked operation fails and cleanup also
+fails, AggregateError keeps the operation error in cause and errors[0],
+and the cleanup failure in errors[1]. A lock close failure after an
+ERR_AFTER_REPLACE preserves the code and published flag at the outer level.
 
 For a cooperative stop, pass a signal on the activation request to run.
 The same signal is checked during extraction, alongside any layer signal,

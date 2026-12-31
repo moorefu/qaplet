@@ -18,8 +18,19 @@ function sync(path) {
   if (process.platform !== 'win32') syncDirectorySync(path);
 }
 
-// Keep the operation error when closing or cleaning the staging directory
-// also fails. The secondary fault may need manual inspection.
+// A profile callback can throw any value. Recognize our post-replace errors
+// without reading properties on the value that escaped from the callback.
+const publishedErrors = new WeakSet();
+function afterReplace(error) {
+  publishedErrors.add(error);
+  return Object.assign(error, {code:'ERR_AFTER_REPLACE', published:true});
+}
+
+function combined(primary, cleanup) {
+  const error = new AggregateError([primary, cleanup], 'Operation and cleanup failed', {cause:primary});
+  error.cleanupErrors = [{cause:cleanup}];
+  return publishedErrors.has(primary) ? afterReplace(error) : error;
+}
 function withCleanup(operation, cleanup) {
   let failed = false, primary;
   try { return operation(); }
@@ -31,7 +42,7 @@ function withCleanup(operation, cleanup) {
     try { cleanup(); }
     catch (error) {
       if (!failed) throw error;
-      throw new AggregateError([primary, error], 'Write and cleanup failed', {cause:primary});
+      throw combined(primary, error);
     }
   }
 }
@@ -57,7 +68,8 @@ function initialize(root, profile) {
     sync(temp);
     renameSync(temp, root);
   } catch (error) {
-    rmSync(temp, {recursive:true});
+    try { rmSync(temp, {recursive:true}); }
+    catch (cleanup) { throw combined(error, cleanup); }
     throw error;
   }
   sync('.');
@@ -108,8 +120,7 @@ export function writeAtomicSync(root, name, data) {
   } catch (cause) {
     if (!published) throw cause;
     // Do not retry the activation or discard a version already selected.
-    throw Object.assign(new Error('File replaced, check durability and cleanup', {cause}),
-                        {code:'ERR_AFTER_REPLACE', published:true});
+    throw afterReplace(new Error('File replaced, check durability and cleanup', {cause}));
   }
 }
 
@@ -132,13 +143,11 @@ export function withJournal(root, action, profile, operation) {
   }
   if (!lstatSync(lock).isFile()) throw new Error('Invalid lock');
   const handle = lockSync(lock);
-  try {
+  return withCleanup(() => {
     const state = read(root, profile);
     if (!readOnly && !separate && !lstatSync(identity, {throwIfNoEntry:false})) {
       writeAtomicSync(root, 'owner', owner);
     }
     return operation(state, readOnly);
-  } finally {
-    handle.close();
-  }
+  }, () => handle.close());
 }

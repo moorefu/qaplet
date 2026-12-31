@@ -107,8 +107,12 @@ def run(binary):
             shutil.copyfile(fixtures.parents[2] / 'examples/onedir-bootstrap' / module, root / module)
         # Replace the journal's fs import only in this temporary fixture.
         journal = (root / 'journal.mjs').read_text(encoding='utf-8')
-        (root / 'journal-probe.mjs').write_text(
-            journal.replace("from 'node:fs'", "from './journal-faults.mjs'"), encoding='utf-8')
+        probe = journal.replace("from 'node:fs'", "from './journal-faults.mjs'")
+        probe = probe.replace("from 'qaplet:fs'", "from './journal-faults.mjs'")
+        (root / 'journal-probe.mjs').write_text(probe, encoding='utf-8')
+        transaction = (root / 'transaction.mjs').read_text(encoding='utf-8')
+        (root / 'transaction-probe.mjs').write_text(
+            transaction.replace("'./journal.mjs'", "'./journal-probe.mjs'"), encoding='utf-8')
         shutil.copyfile(fixtures / 'journal-faults.mjs', root / 'journal-faults.mjs')
         for name in ['fs', 'codec', 'archive', 'archive-target', 'transaction-test', 'journal-test']:
             src = root / (name + '.mjs')

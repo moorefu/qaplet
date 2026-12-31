@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { run } from './transaction-probe.mjs';
 import { fault } from './journal-faults.mjs';
 import { writeAtomicSync } from './journal-probe.mjs';
 
@@ -27,4 +28,42 @@ for (const fields of [{write:full, close}, {write:full, cleanup}]) {
 }
 const late = fail({cleanup}, 'new');
 check(late.published && late.code === 'ERR_AFTER_REPLACE' && late.cause === cleanup);
+// Inject at run() boundaries too. A lock close failure must not hide a
+// completed selection, even if cleanup after the replace already failed.
+const pins = JSON.parse(readFileSync('inputs.json', 'utf8'));
+const profile = {
+  id:'journal-test', initialize() {}, path:p => p,
+  releases:['one', 'two'].map((version, i) => ({version, sha256:pins['v' + (i + 1) + '.zip']})),
+  health(path, release) {
+    check(readFileSync(path + '/version', 'utf8') === release.version);
+  }
+};
+const root = 'bootstrap';
+function invoke(action, fields, options = {}) {
+  Object.assign(fault, {write:null, close:null, cleanup:null, unlock:null, skipCleanup:0}, fields);
+  return run(profile, {root, action, ...options});
+}
+function rejected(action, fields, options) {
+  try { invoke(action, fields, options); }
+  catch (error) { return error; }
+  throw Error('Expected a journal failure');
+}
+const install = {archive:'v1.zip', version:'one'};
+const first = rejected('install', {write:full, cleanup}, install);
+check(!existsSync(root));
+const initPreserved = first instanceof AggregateError && first.cause === full &&
+  first.errors[0] === full && first.errors[1] === cleanup;
+check(invoke('install', {}, install).current === 'one');
+const unlock = Error('unlock');
+// The first replacement records pending intent. Fail on the second.
+const committed = rejected('upgrade', {cleanup, skipCleanup:1, unlock}, {archive:'v2.zip', version:'two'});
+const current = invoke('health', {});
+check(current.current === 'two' && current.previous === 'one' && current.pending === null);
+check(!invoke('recover', {}).recovered && invoke('rollback', {}).current === 'one');
+const commitPreserved = committed instanceof AggregateError &&
+  committed.code === 'ERR_AFTER_REPLACE' && committed.published === true &&
+  committed.cause === committed.errors[0] && committed.cause.published === true &&
+  committed.cause.cause === cleanup && committed.errors[1] === unlock;
+console.log(JSON.stringify({initPreserved, commitPreserved, active:current.current, rollback:'one'}));
+check(initPreserved && commitPreserved);
 console.log('journal ok');
