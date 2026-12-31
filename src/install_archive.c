@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -65,7 +66,12 @@ typedef struct {
   qaplet_sha256 digest;
   install_decoder *decoder;
   int input, done, zip, target, sensitive;
-  const char *code;
+  const char *code, *format;
+  struct {
+    const char *reason, *name, *measurement;
+    uint64_t maximum, actual;
+  } limit;
+  unsigned index;
   char entry[MAX_NAME+1];
   size_t offset, length, read, expected, expanded, zero_tail;
   unsigned entries, zip_count;
@@ -78,8 +84,22 @@ static const char *reject(reader *s, const char *code, const char *message) {
   return message;
 }
 
+/* Preserve the first failure across parser shutdown. UINT64_MAX represents
+ * missing data, never a valid measurement (sizes originate in signed off_t). */
+static void exceeded(reader *s, const char *reason, const char *name,
+                     uint64_t maximum, uint64_t actual, const char *measurement) {
+  if (s->limit.reason) return;
+  s->code = "ERR_ARCHIVE_LIMIT";
+  s->limit.reason = reason;
+  s->limit.name = name;
+  s->limit.maximum = maximum;
+  s->limit.actual = actual;
+  s->limit.measurement = measurement;
+}
+
 static const char *descriptor_limit(reader *s) {
-  return reject(s, "ERR_ARCHIVE_LIMIT", "Archive descriptor limit");
+  exceeded(s, "DESCRIPTOR_LIMIT", NULL, UINT64_MAX, UINT64_MAX, NULL);
+  return "Archive descriptor limit";
 }
 
 static void remember(reader *s, const char *path) {
@@ -94,6 +114,29 @@ static int error_field(JSContext *c, JSValueConst e, const char *key, const char
   return JS_DefinePropertyValueStr(c, e, key, value, JS_PROP_C_W_E);
 }
 
+/* Do not round a large declared size through a JS double. Decimal strings
+ * keep error reports serializable even for values above MAX_SAFE_INTEGER. */
+static int number_field(JSContext *c, JSValueConst e, const char *key, uint64_t n) {
+  if (n == UINT64_MAX) return error_field(c, e, key, NULL);
+  if (n > 9007199254740991ull) {
+    char text[21];
+    snprintf(text, sizeof text, "%llu", (unsigned long long)n);
+    return error_field(c, e, key, text);
+  }
+  return JS_DefinePropertyValueStr(c, e, key, JS_NewInt64(c, n), JS_PROP_C_W_E);
+}
+
+static int limit_fields(JSContext *c, JSValueConst e, const reader *s) {
+  if (!s || !s->limit.reason) return 0;
+  return error_field(c, e, "reason", s->limit.reason) < 0 ||
+         error_field(c, e, "limitName", s->limit.name) < 0 ||
+         error_field(c, e, "measurement", s->limit.measurement) < 0 ||
+         error_field(c, e, "format", s->format) < 0 ||
+         number_field(c, e, "entryIndex", s->index ? s->index : UINT64_MAX) < 0 ||
+         number_field(c, e, "limit", s->limit.maximum) < 0 ||
+         number_field(c, e, "actual", s->limit.actual) < 0;
+}
+
 /* Preserve the offending name across parser cleanup. Never replace an
  * exception supplied by the JS policy or the application's callback. */
 static void archive_error(JSContext *c, reader *s, const char *message) {
@@ -102,7 +145,8 @@ static void archive_error(JSContext *c, reader *s, const char *message) {
   const char *code = s && s->code ? s->code : "ERR_ARCHIVE_FORMAT";
   if (error_field(c, e, "message", message) < 0 ||
       error_field(c, e, "code", code) < 0 ||
-      error_field(c, e, "entry", s && *s->entry ? s->entry : NULL) < 0) {
+      error_field(c, e, "entry", s && *s->entry ? s->entry : NULL) < 0 ||
+      limit_fields(c, e, s)) {
     JS_FreeValue(c, e);
     return;
   }
@@ -175,9 +219,17 @@ static la_ssize_t pump(struct archive *a, void *opaque, const void **span) {
     const unsigned char *out = s->raw + s->offset;
     size_t used = n;
     if (s->decoder) {
-      const char *error = install_decoder_step(s->decoder, out, n, !n, &used, &out, &n, &s->done);
-      if (error) {
-        if (strstr(error, "limit exceeded")) s->code = "ERR_ARCHIVE_LIMIT";
+      install_codec_limit limit;
+      if (install_decoder_step(s->decoder, out, n, !n, &used, &out, &n, &s->done, &limit)) {
+        if (limit.kind == INSTALL_CODEC_XZ)
+          exceeded(s, "MAX_XZ_MEMORY", keys[XZ_MEMORY], s->limits[XZ_MEMORY],
+                   limit.memory ? limit.memory : UINT64_MAX, "xzMemoryBytes");
+        else if (limit.kind == INSTALL_CODEC_OUTPUT)
+          /* The decoder probes exactly one extra byte at the boundary. */
+          exceeded(s, "MAX_DECODED_BYTES", keys[DECODED], s->limits[DECODED],
+                   s->limits[DECODED] + 1, "decodedBytes");
+        else if (limit.kind == INSTALL_CODEC_INPUT)
+          exceeded(s, "MAX_INPUT_BYTES", keys[INPUT], s->limits[INPUT], s->read, "inputBytes");
         return -1;
       }
     } else if (!n) s->done = 1;
@@ -187,7 +239,8 @@ static la_ssize_t pump(struct archive *a, void *opaque, const void **span) {
       continue;
     }
     if (!s->zip && n > s->limits[DECODED] - s->expanded) {
-      s->code = "ERR_ARCHIVE_LIMIT";
+      exceeded(s, "MAX_DECODED_BYTES", keys[DECODED], s->limits[DECODED],
+               s->expanded + n, "decodedBytes");
       return -1;
     }
     s->expanded += n;
@@ -232,7 +285,12 @@ static int safe_name(reader *s, const char *name, int relative) {
     if (!end) return 1;
     p = end+1;
   }
-  s->code = "ERR_ARCHIVE_LIMIT";
+  size_t actual = limit + 1;
+  for (; *p; ++p) if (*p == '/') ++actual;
+  if (relative && limit == MAX_LINK_COMPONENTS)
+    exceeded(s, "MAX_SYMLINK_COMPONENTS", "maxSymlinkComponents", limit, actual, "symlinkComponents");
+  else
+    exceeded(s, "MAX_DEPTH", keys[DEPTH], limit, actual, relative ? "symlinkComponents" : "depth");
   return 0;
 }
 
@@ -266,7 +324,7 @@ static int zip_directory(reader *s) {
   /* Check the instance record ceiling here. A narrower node quota
    * is evaluated in entry order by the path visitor before creation. */
   if (s->zip_count > s->limits[ENTRIES]) {
-    s->code = "ERR_ARCHIVE_LIMIT";
+    exceeded(s, "MAX_ENTRIES", keys[ENTRIES], s->limits[ENTRIES], s->zip_count, "entries");
     return -1;
   }
   if (cursor+u32(end+12) != limit) return -1;
@@ -282,7 +340,13 @@ static int zip_directory(reader *s) {
     if (mode && mode != 0100000 && mode != 0040000) return -1;
     unsigned n = u16(central+28);
     char first[MAX_NAME+1], second[MAX_NAME+1];
-    if (!n || n > MAX_NAME || n != u16(local+26) ||
+    s->index = i + 1;
+    if (n > MAX_NAME) {
+      if (read_at(s, first, MAX_NAME, cursor+46) == MAX_NAME) remember(s, first);
+      exceeded(s, "MAX_PATH_BYTES", "maxPathBytes", MAX_NAME, n, "pathBytes");
+      return -1;
+    }
+    if (!n || n != u16(local+26) ||
         read_at(s,first,n,cursor+46) != n || read_at(s,second,n,pos+30) != n ||
         memcmp(first,second,n) || memchr(first,0,n) ||
         zip_extra(s, cursor + 46 + n, u16(central+30)) ||
@@ -290,9 +354,13 @@ static int zip_directory(reader *s) {
     first[n - (first[n-1]=='/')] = 0;
     if (!safe_name(s, first, 0) || u32(central+24) > s->limits[FILE_BYTES]) {
       remember(s, first);
-      if (!s->code) s->code = u32(central+24) > s->limits[FILE_BYTES] ? "ERR_ARCHIVE_LIMIT" : "ERR_ARCHIVE_PATH";
+      if (u32(central+24) > s->limits[FILE_BYTES])
+        exceeded(s, "MAX_FILE_BYTES", keys[FILE_BYTES], s->limits[FILE_BYTES],
+                 u32(central+24), "declaredBytes");
+      else if (!s->code) s->code = "ERR_ARCHIVE_PATH";
       return -1;
     }
+    s->index = 0;
     pos += 30 + n + u16(local+28) + (uint64_t)u32(local+18);
     cursor += 46 + n + u16(central+30) + u16(central+32);
   }
@@ -348,7 +416,10 @@ static const char *prepare(reader *s, struct archive *a, const char *input, cons
     if (st.st_size < 0) return "Invalid archive size";
     s->expected = st.st_size;
   }
-  if (s->expected > s->limits[INPUT]) return reject(s, "ERR_ARCHIVE_LIMIT", "Archive input size limit");
+  if (s->expected > s->limits[INPUT]) {
+    exceeded(s, "MAX_INPUT_BYTES", keys[INPUT], s->limits[INPUT], s->expected, "inputBytes");
+    return "Archive input size limit";
+  }
   if (s->expected < 6) return "Truncated archive";
   if (expected) {
     int status = check_input(s,expected);
@@ -357,10 +428,13 @@ static const char *prepare(reader *s, struct archive *a, const char *input, cons
   if (qaplet_sha256_init(&s->digest) || refill(s) || s->length < 6) return "Archive header read failed";
   s->zip = !memcmp(s->raw, "PK\003\004", 4);
   if (s->zip) {
+    s->format = "zip";
     if (zip_directory(s) || archive_read_support_format_zip_streamable(a) != ARCHIVE_OK) return "Invalid or unsupported ZIP directory";
   } else {
     int xz = !memcmp(s->raw,"\3757zXZ\0",6);
-    if (xz || !memcmp(s->raw,"\037\213",2)) {
+    int gzip = !memcmp(s->raw,"\037\213",2);
+    s->format = xz ? "tar.xz" : gzip ? "tar.gz" : "tar";
+    if (xz || gzip) {
       s->decoder = install_decoder_open(s->runtime, xz, s->limits[DECODED],
                                        s->limits[INPUT], s->limits[XZ_MEMORY]);
       if (!s->decoder) return "Archive decoder initialization failed";
@@ -371,18 +445,18 @@ static const char *prepare(reader *s, struct archive *a, const char *input, cons
 }
 
 static int announce(JSContext *c, JSValueConst visit, const char *name,
-                    const char *kind, uint64_t size, const char *target, unsigned mode, int sensitive) {
+                    const char *kind, uint64_t size, const char *target, unsigned mode, int sensitive, const char *format) {
   JSValue args[] = { JS_NewString(c,name), JS_NewString(c,kind), JS_NewInt64(c,size),
                      target ? JS_NewString(c,target) : JS_NULL, JS_NewUint32(c,mode),
-                     JS_NewBool(c,sensitive) };
+                     JS_NewBool(c,sensitive), format ? JS_NewString(c,format) : JS_UNDEFINED };
   int failed = 0;
-  for (int i=0; i<6; i++) failed |= JS_IsException(args[i]);
+  for (int i=0; i<7; i++) failed |= JS_IsException(args[i]);
   if (!failed) {
-    JSValue result = JS_Call(c,visit,JS_UNDEFINED,6,args);
+    JSValue result = JS_Call(c,visit,JS_UNDEFINED,7,args);
     failed = JS_IsException(result);
     JS_FreeValue(c,result);
   }
-  for (int i=0; i<6; i++) JS_FreeValue(c,args[i]);
+  for (int i=0; i<7; i++) JS_FreeValue(c,args[i]);
   return failed;
 }
 
@@ -399,9 +473,17 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
     int dir = kind == AE_IFDIR;
     const char *link = archive_entry_symlink(entry);
     int64_t size = archive_entry_size(entry);
-    if (++s->entries > s->limits[ENTRIES] || n > MAX_NAME || size > (int64_t)s->limits[FILE_BYTES] ||
-        (size >= 0 && (uint64_t)size > s->limits[DECODED] - s->total))
-      return reject(s, "ERR_ARCHIVE_LIMIT", "Archive entry limit exceeded");
+    s->index = ++s->entries;
+    if (s->entries > s->limits[ENTRIES])
+      exceeded(s, "MAX_ENTRIES", keys[ENTRIES], s->limits[ENTRIES], s->entries, "entries");
+    else if (n > MAX_NAME)
+      exceeded(s, "MAX_PATH_BYTES", "maxPathBytes", MAX_NAME, strlen(path), "pathBytes");
+    else if (size > (int64_t)s->limits[FILE_BYTES])
+      exceeded(s, "MAX_FILE_BYTES", keys[FILE_BYTES], s->limits[FILE_BYTES], size, "declaredBytes");
+    else if (size >= 0 && (uint64_t)size > s->limits[DECODED] - s->total)
+      exceeded(s, "MAX_DECODED_BYTES", keys[DECODED], s->limits[DECODED],
+               s->total + (uint64_t)size, "declaredTotal");
+    if (s->limit.reason) return "Archive entry limit exceeded";
     if (!n || archive_entry_hardlink(entry) || archive_entry_is_encrypted(entry) ||
         archive_entry_sparse_count(entry) || (kind != AE_IFREG && !dir && kind != AE_IFLNK) ||
         (kind == AE_IFLNK) != !!link || size < 0 || ((link || dir) && size))
@@ -419,12 +501,15 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
     if (!safe_name(s, name, 0)) return reject(s, s->code ? s->code : "ERR_ARCHIVE_PATH", "Unsafe archive path");
     unsigned mode = archive_entry_perm(entry) & 0777;
     if (announce(s->runtime->context,visit,name,dir ? "dir" : link ? "symlink" : "file",
-                 size,link,mode,s->sensitive)) return "Entry callback failed";
+                 size,link,mode,s->sensitive,s->entries == 1 ? s->format : NULL)) return "Entry callback failed";
     output_handle file = -1;
     if (root != -1 && link) {
       size_t len = strlen(link) + 1;
       pending_link *p = qaplet_archive_malloc(sizeof(*p) + n + 1 + len);
-      if (!p) return reject(s, "ERR_ARCHIVE_LIMIT", "Archive link memory limit");
+      if (!p) {
+        exceeded(s, "ALLOCATION_FAILED", NULL, UINT64_MAX, UINT64_MAX, NULL);
+        return "Archive link memory limit";
+      }
       memcpy(p->path, name, n+1);
       p->target = memcpy(p->path+n+1, link, len);
       p->next = s->links;
@@ -448,6 +533,7 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
     if (error) return error;
     if (actual != size) return "Incomplete archive entry";
     s->total += actual;
+    s->index = 0;
     s->entry[0] = 0;
   }
   if (status != ARCHIVE_EOF || !s->entries || (s->zip && s->entries != s->zip_count))
@@ -594,7 +680,10 @@ JSValue install_archive_walk(JSContext *c, JSValueConst self, int argc, JSValueC
       }
     }
     if (a && archive_read_free(a) != ARCHIVE_OK) error="Archive close failed";
-    if (install_memory_leave() && s) error=reject(s, "ERR_ARCHIVE_LIMIT", "Archive memory limit or allocation failure");
+    if (install_memory_leave() && s && !s->limit.reason) {
+      exceeded(s, "ALLOCATION_FAILED", NULL, UINT64_MAX, UINT64_MAX, NULL);
+      error = "Archive memory limit or allocation failure";
+    }
     if (root!=-1 && close_output(r, root)) error="Directory close failed";
     if (s) {
       if (s->input!=-1) {

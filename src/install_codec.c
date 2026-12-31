@@ -101,7 +101,8 @@ install_decoder *install_decoder_open(qaplet_runtime *r, int xz, size_t max_outp
  * A non-NULL error retires the stream. The caller still owns close. */
 const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_t length,
                                  int operation, size_t *consumed, const uint8_t **output,
-                                 size_t *produced, int *done) {
+                                 size_t *produced, int *done, install_codec_limit *limit) {
+  *limit = (install_codec_limit){0};
   *consumed = *produced = 0;
   *output = NULL;
   *done = 0;
@@ -120,7 +121,10 @@ const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_
   }
   /* One probe byte lets a stream at the exact output limit consume its
    * trailer without publishing any excess output. */
-  if (length > s->input_left) return "Codec input limit exceeded";
+  if (length > s->input_left) {
+    limit->kind = INSTALL_CODEC_INPUT;
+    return "Codec input limit exceeded";
+  }
   size_t n = length < BLOCK ? length : BLOCK;
   size_t cap = s->output_left < BLOCK ? s->output_left + 1 : BLOCK;
   size_t read = 0, written = 0;
@@ -139,7 +143,11 @@ const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_
       x->next_in = NULL;
       read = n - x->avail_in;
       written = cap - x->avail_out;
-      if (status == LZMA_MEMLIMIT_ERROR) return "XZ memory limit exceeded";
+      if (status == LZMA_MEMLIMIT_ERROR) {
+        limit->kind = INSTALL_CODEC_XZ;
+        limit->memory = lzma_memusage(x);
+        return "XZ memory limit exceeded";
+      }
       if (status == LZMA_MEM_ERROR) return "Codec allocation failed";
       if (status != LZMA_OK && status != LZMA_STREAM_END)
         return "Invalid or unsupported XZ stream";
@@ -167,7 +175,10 @@ const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_
       return "Truncated or stalled codec stream";
   }
   if (s->ended && read != length) return "Trailing codec data";
-  if (written > s->output_left) return "Codec output limit exceeded";
+  if (written > s->output_left) {
+    limit->kind = INSTALL_CODEC_OUTPUT;
+    return "Codec output limit exceeded";
+  }
   s->input_left -= read;
   s->output_left -= written;
   *consumed = read;
@@ -224,7 +235,7 @@ static JSValue step(JSContext *c, install_decoder *s, const uint8_t *bytes,
   size_t read, written;
   int done;
   const char *error = install_decoder_step(s, bytes, length, operation, &read,
-                                           &output, &written, &done);
+                                           &output, &written, &done, &(install_codec_limit){0});
   if (error) return JS_ThrowInternalError(c, "%s", error);
   JSValue result = JS_NewObjectProto(c, JS_NULL);
   if (JS_IsException(result)) return result;
