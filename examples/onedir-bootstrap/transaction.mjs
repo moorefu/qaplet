@@ -3,7 +3,7 @@ import process from 'node:process';
 import { lstatSync, readdirSync, rmSync } from 'node:fs';
 import { mkdtempSync } from 'qaplet:fs';
 import { extractSync } from 'qaplet:archive';
-import { component, publish, withJournal } from './journal.mjs';
+import { component, withFailures, withJournal } from './journal.mjs';
 
 function checkArchive(path) {
   const parts = path.split('/');
@@ -50,7 +50,7 @@ function verifyDirectory(owner) {
     throw new Error('Staging directory replaced');
 }
 
-function activate(profile, state, request) {
+function activate(profile, state, request, save) {
   const { root, action, archive, interrupt, rejectHealth } = request;
   const [current, previous] = state.history;
   if (action === 'rollback' && !previous) throw new Error('No previous version');
@@ -74,16 +74,19 @@ function activate(profile, state, request) {
     }
   }
   checkCancelled();
-  publish(root, { ...state, pending: version });
+  save({ ...state, pending: version });
   let fresh;
   const added = [];
   function unpack(input, name, options) {
     verifyDirectory(fresh);
     const path = fresh.path + '/' + name;
     // Keep the layer's cancellation policy when adding a transaction signal.
-    const local = options?.signal;
-    const combined = signal && local ? {get aborted() { return signal.aborted || local.aborted; }} : signal;
-    const result = extractSync(input, path, combined ? {...options, signal:combined} : options);
+    if (signal) {
+      const {signal:local, ...rest} = options ?? {};
+      rest.signal = local ? {get aborted() { return signal.aborted || local.aborted; }} : signal;
+      options = rest;
+    }
+    const result = extractSync(input, path, options);
     // On failure the extractor alone owns its partial output. Never adopt
     // a path left by a failed extraction, including a failed first stat.
     verifyDirectory(fresh);
@@ -139,23 +142,15 @@ function activate(profile, state, request) {
     try { verifyCommitted(profile, root, state); }
     catch (repair) {
       repair.cause = error;
-      repair.cleanupErrors = cleanupErrors;
-      throw repair;
+      throw withFailures(repair, cleanupErrors);
     }
-    attempt(root, () => publish(root, state));
-    if (cleanupErrors.length) {
-      try { Object.defineProperty(error, 'cleanupErrors', { value: cleanupErrors }); }
-      catch {
-        const failure = new Error('Activation and cleanup failed', { cause: error });
-        failure.cleanupErrors = cleanupErrors;
-        throw failure;
-      }
-    }
+    attempt(root, () => save(state));
+    if (cleanupErrors.length) throw withFailures(error, cleanupErrors);
     throw error;
   }
   if (interrupt) throw new Error('Simulated interruption before commit');
   state.history = [record, ...state.history.filter(r => r.version !== version)];
-  publish(root, state);
+  save(state);
 }
 
 export function run(profile, request) {
@@ -169,16 +164,16 @@ export function run(profile, request) {
     if (typeof archive === 'string') checkArchive(archive);
     else if (!archive) throw new Error('Expected an archive');
   }
-  return withJournal(root, action, profile, (state, readOnly) => {
+  return withJournal(root, action, profile, (state, readOnly, save) => {
     const recovered = !readOnly && state.pending !== null;
     if (recovered) {
       // Check the committed selection under the same lock before clearing intent.
       verifyCommitted(profile, root, state);
       state.pending = null;
-      publish(root, state);
+      save(state);
     }
     if (['install', 'upgrade', 'switch', 'rollback'].includes(action)) {
-      activate(profile, state, request);
+      activate(profile, state, request, save);
     }
     const [current, previous] = state.history;
     const path = current ? profile.path(payload(root, current)) : null;

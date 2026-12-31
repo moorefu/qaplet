@@ -66,4 +66,22 @@ const commitPreserved = committed instanceof AggregateError &&
   committed.cause.cause === cleanup && committed.errors[1] === unlock;
 console.log(JSON.stringify({initPreserved, commitPreserved, active:current.current, rollback:'one'}));
 check(initPreserved && commitPreserved);
+const onlyUnlock = rejected('rollback', {unlock});
+const selected = invoke('health', {});
+check(selected.current === 'two' && selected.previous === 'one' && selected.pending === null);
+const unlockPreserved = onlyUnlock.published === true && onlyUnlock.code === 'ERR_AFTER_REPLACE' &&
+  onlyUnlock.cause === unlock;
+const readOnly = rejected('status', {unlock});
+const noChange = rejected('recover', {unlock});
+check(readOnly === unlock && noChange === unlock && !readOnly.published);
+check(invoke('status', {}).current === 'two');
+const before = readdirSync('.').sort().join();
+const profileError = Error('profile');
+let caught;
+try {
+  run({...profile, get id() { throw profileError; }}, {root:'bad-profile', action:'install', ...install});
+} catch (error) { caught = error; }
+const noResidue = caught === profileError && readdirSync('.').sort().join() === before;
+console.log(JSON.stringify({unlockPreserved, noResidue, readOnly:!readOnly.published}));
+check(unlockPreserved && noResidue);
 console.log('journal ok');

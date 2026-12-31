@@ -26,12 +26,49 @@ function afterReplace(error) {
   return Object.assign(error, {code:'ERR_AFTER_REPLACE', published:true});
 }
 
+// Keep a trusted copy for reporting. Never enumerate an application-supplied
+// cleanupErrors array or invoke getters on a thrown object.
+const cleanupCauses = new WeakMap();
+export function withFailures(primary, failures) {
+  let error = primary;
+  if (Error.isError(error)) {
+    try { Object.defineProperty(error, 'cleanupErrors', {value:failures}); }
+    catch { error = undefined; }
+  } else error = undefined;
+  if (!error) {
+    error = new Error('Activation and cleanup failed', {cause:primary});
+    error.cleanupErrors = failures;
+  }
+  cleanupCauses.set(error, failures.map(item => item.cause));
+  return error;
+}
+
+export function describeFailure(error) {
+  const parts = [], seen = new Set();
+  function visit(value, label) {
+    if (parts.length >= 16 || seen.has(value)) return;
+    seen.add(value);
+    const native = Error.isError(value);
+    const message = native ? Object.getOwnPropertyDescriptor(value, 'message')?.value : value;
+    const text = typeof message === 'string' ? message.slice(0, 512).replace(/[\x00-\x1f\x7f]/g, ' ') : 'Unknown failure';
+    const status = publishedErrors.has(value) ? 'ERR_AFTER_REPLACE published=true ' : '';
+    parts.push(label + status + text);
+    if (!native) return;
+    const cause = Object.getOwnPropertyDescriptor(value, 'cause');
+    if (cause && Object.hasOwn(cause, 'value')) visit(cause.value, 'cause: ');
+    for (const fault of cleanupCauses.get(value) ?? []) visit(fault, 'cleanup: ');
+  }
+  visit(error, '');
+  return parts.join(' | ');
+}
+
 function combined(primary, cleanup) {
   const error = new AggregateError([primary, cleanup], 'Operation and cleanup failed', {cause:primary});
-  error.cleanupErrors = [{cause:cleanup}];
+  withFailures(error, [{cause:cleanup}]);
   return publishedErrors.has(primary) ? afterReplace(error) : error;
 }
-function withCleanup(operation, cleanup) {
+
+function withCleanup(operation, cleanup, didPublish) {
   let failed = false, primary;
   try { return operation(); }
   catch (error) {
@@ -41,8 +78,9 @@ function withCleanup(operation, cleanup) {
   } finally {
     try { cleanup(); }
     catch (error) {
-      if (!failed) throw error;
-      throw combined(primary, error);
+      if (failed) throw combined(primary, error);
+      if (didPublish?.()) throw afterReplace(new Error('State replaced, lock cleanup failed', {cause:error}));
+      throw error;
     }
   }
 }
@@ -58,8 +96,8 @@ function writeNew(path, data) {
 function initialize(root, profile) {
   // Publish a fully initialized, nonempty root. Racing installers cannot
   // rename another nonempty root over it. Never adopt an existing directory.
-  const temp = mkdtempSync('init-');
   const state = { format: 1, profile: profile.id, history: [], pending: null };
+  const temp = mkdtempSync('init-');
   try {
     profile.initialize(temp);
     writeNew(temp + '/owner', owner);
@@ -142,12 +180,19 @@ export function withJournal(root, action, profile, operation) {
     throw new Error('Unrecognized bootstrap root');
   }
   if (!lstatSync(lock).isFile()) throw new Error('Invalid lock');
+  // Track actual state writes, not the action name. A recover with no
+  // pending intent and a read-only query have nothing to publish.
+  let published = false;
+  function save(next) {
+    publish(root, next);
+    published = true;
+  }
   const handle = lockSync(lock);
   return withCleanup(() => {
     const state = read(root, profile);
     if (!readOnly && !separate && !lstatSync(identity, {throwIfNoEntry:false})) {
       writeAtomicSync(root, 'owner', owner);
     }
-    return operation(state, readOnly);
-  }, () => handle.close());
+    return operation(state, readOnly, save);
+  }, () => handle.close(), () => published);
 }

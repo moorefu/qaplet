@@ -137,3 +137,12 @@ and before committing after health checks. Synchronous extraction cannot
 run timers. A worker can poll an external cancellation marker through an
 aborted getter. A late request cannot revoke a committed selection.
 Recovery of a prior intent runs even when a new activation is cancelled.
+
+A successful journal update followed by a lock-close failure reports
+ERR_AFTER_REPLACE with published=true, even when closing was the only
+failure. Check status and health before another mutation. Repeating a
+rollback can reverse the selection. A read-only request or a recovery
+with no pending intent reports the original close error. The CLI returns
+1 for failures and includes the publication warning, primary cause and
+cleanup details in a bounded message. It does not invoke getters or
+serialize arbitrary callback exceptions.

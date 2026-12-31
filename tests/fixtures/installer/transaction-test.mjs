@@ -57,11 +57,19 @@ for (const phase of ['start', 'entry', 'health']) {
   check(request('health').current === 'one' && request('status').pending === null && files() === baseline);
 }
 const layer = {
-  name:'extra', reader:'v1.zip', options:{signal:{aborted:true}, sha256:hashes['v1.zip']},
+  name:'extra', reader:'v1.zip',
   check() { throw Error('Cancelled layer published'); }
 };
-const stopped = rejected(() => request('upgrade', {...upgrade, signal:{aborted:false}, layers:[layer]}), /cancelled/);
-check(stopped.code === 'ABORT_ERR' && files() === baseline && request('health').current === 'one');
+for (const signal of [undefined, {aborted:false}]) {
+  let reads = 0;
+  const options = {sha256:hashes['v1.zip'], get signal() {
+    if (++reads !== 1) throw Error('Layer signal read twice');
+    return {aborted:true};
+  }};
+  const stop = () => request('upgrade', {...upgrade, signal, layers:[{...layer, options}]});
+  const stopped = rejected(stop, /cancelled/);
+  check(reads === 1 && stopped.code === 'ABORT_ERR' && files() === baseline && request('health').current === 'one');
+}
 rejected(() => request('upgrade', {...upgrade, interrupt:true}), /interruption/);
 const journal = () => readFileSync('instance/state.json', 'utf8');
 const pending = journal();
