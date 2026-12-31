@@ -102,6 +102,44 @@ Linux 在新目录的打开句柄下独占创建两个仅大小写不同的探�
 
 Linux 目标模式仍须另传 `allowSymlinks:true`。链接内容最长 768 字节、最多 32 个路径分量，允许相对的 `.` 和 `..`。先在完整归档目录树内逐段解析链接，再按解析后的位置处理下一个分量。每条链最多展开 32 次，最终对象须在树内且拼写精确。绝对路径、越界、悬空、循环及通过链接写入子项均拒绝。只对链接目标启用这项规则，归档条目名称仍拒绝 `.`、`..`。所有目录和文件按根句柄逐段创建，不跟随已存在的链接。校验摘要及链接图后才创建链接，成功返回前按父目录在前的顺序复核目标节点类型。
 
+### 读取归档限额诊断
+
+在 CLI、编译应用和嵌入同一 Installer 模块的宿主中，捕获 JavaScript 异常即可读取 `ArchiveLimitError`（见 `types/installer/qaplet-archive.d.ts`）。公开 C ABI 不变。不要解析消息字符串。应用应按来源和可用资源预先核定预算，不能根据报错自动扩大额度或重试。
+
+```js
+import {inspectSync} from 'qaplet:archive';
+
+export function inspect(file, sha256) {
+  try {
+    return inspectSync(file, {sha256});
+  } catch (error) {
+    if (error.code === 'ERR_ARCHIVE_LIMIT') {
+      const {reason, entry, entryIndex, format, limitName, limit, actual, measurement} = error;
+      console.error(JSON.stringify({reason, entry, entryIndex, format, limitName, limit, actual, measurement}));
+    }
+    throw error;
+  }
+}
+```
+
+`reason` 区分原因，`limitName` 标识实际生效的限制，`limit` 为上限，`actual` 为首次触发时的测量值。未知字段为 `null`。原生整数超过 `Number.MAX_SAFE_INTEGER` 时用十进制字符串。`entryIndex` 是从 1 开始的归档条目序号，不计隐式父目录。`format` 表示检测的读取路径（`tar`、`tar.gz`、`tar.xz` 或 `zip`），超输入限额时尚未读取格式。ZIP 目录预检可先于逐项回调拒绝。一个条目超出多项限制时只报告最先触发的一项。
+
+| `reason` | `measurement` 与含义 |
+|---|---|
+| `MAX_INPUT_BYTES` | `inputBytes` 为输入文件或受管资源长度 |
+| `MAX_FILE_BYTES` | `declaredBytes` 为当前文件声明值 |
+| `MAX_DECODED_BYTES` | `declaredTotal` 为已完成文件内容加当前声明，`decodedBytes` 为实际读取到的 TAR 字节，含头和填充。压缩流可在上限后探测一个字节 |
+| `MAX_BYTES` | `declaredTotal` 为操作的文件内容累计声明值 |
+| `MAX_ENTRIES`、`MAX_NODES` | `entries` 为归档记录数或 ZIP 目录声明数，`nodes` 为包含隐式目录的路径节点数 |
+| `MAX_DEPTH`、`MAX_PATH_BYTES` | `depth` 为路径分量数，`pathBytes` 为条目路径字节数，固定上限 768。ZIP 目录超长名称也按该限额报告 |
+| `MAX_XZ_MEMORY` | `xzMemoryBytes` 为 XZ 解码器报告的所需内存 |
+| `MAX_SYMLINK_COMPONENTS`、`MAX_SYMLINK_EXPANSIONS` | `symlinkComponents` 为目标分量数，`symlinkExpansions` 为解析次数，各固定上限 32。操作深度更小时先触发 `MAX_DEPTH`，仍计 `symlinkComponents` |
+| `INVALID_LIMIT` | `requestedLimit` 为请求的配置值，非安全整数记为 `null` |
+| `CONFIG_SEALED`、`CONFIGURING` | 实例已封存或正在配置 |
+| `DESCRIPTOR_LIMIT`、`DESTINATION_LIMIT`、`ALLOCATION_FAILED` | 分别为描述符、目标资源或归档内存分配失败，无法归因的数值记为 `null` |
+
+`maxPathBytes`、`maxSymlinkComponents`、`maxSymlinkExpansions` 只用于诊断，不能配置。提高字节预算不会改变重复条目、路径、摘要或链接策略。即使文件内容不同，同一路径出现两次仍然拒绝。
+
 解包策略错误在 `error.code` 提供稳定分类，`error.entry` 给出失败条目名，尚未取得名称时为 `null`。过长名称最多报告前 768 字节。回调抛出的异常和宿主文件系统错误保留自身语义。下表列出常见分类。
 
 | 错误码 | 原因 |
