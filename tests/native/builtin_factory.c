@@ -27,6 +27,71 @@ JSValue __wrap_JS_NewStringLen(JSContext *c, const char *text, size_t length) {
   return JS_Throw(c, JS_DupValue(c, original_error));
 }
 
+/* Fail one real codec allocation, without exhausting the JS heap used to
+ * report the error. These wrappers are linked only into the factory probe. */
+enum { CODEC_NONE, CODEC_OPEN, CODEC_STEP };
+static int fault_phase, active_phase;
+void *__real_js_malloc_rt(JSRuntime *, size_t);
+void *__wrap_js_malloc_rt(JSRuntime *rt, size_t size) {
+  if (fault_phase && fault_phase == active_phase) {
+    fault_phase = CODEC_NONE;
+    return NULL;
+  }
+  return __real_js_malloc_rt(rt, size);
+}
+
+install_decoder *__real_install_decoder_open(qaplet_runtime *, int, size_t, size_t,
+                                             size_t, install_codec_limit *);
+install_decoder *__wrap_install_decoder_open(qaplet_runtime *r, int xz, size_t output,
+                                             size_t input, size_t memory, install_codec_limit *limit) {
+  active_phase = CODEC_OPEN;
+  install_decoder *decoder = __real_install_decoder_open(r, xz, output, input, memory, limit);
+  active_phase = CODEC_NONE;
+  return decoder;
+}
+
+const char *__real_install_decoder_step(install_decoder *, const uint8_t *, size_t, int,
+                                        size_t *, const uint8_t **, size_t *, int *, install_codec_limit *);
+const char *__wrap_install_decoder_step(install_decoder *s, const uint8_t *data, size_t length,
+                                        int op, size_t *used, const uint8_t **output, size_t *written,
+                                        int *done, install_codec_limit *limit) {
+  active_phase = CODEC_STEP;
+  const char *error = __real_install_decoder_step(s, data, length, op, used, output, written, done, limit);
+  active_phase = CODEC_NONE;
+  return error;
+}
+
+static void archive_codec_faults(qaplet_runtime *r, JSValueConst inspect, const char *name) {
+  JSContext *c = r->context;
+  uint64_t files = r->node_files_current, handles = r->native_handles;
+  JSValue file = JS_NewString(c, name);
+  for (int phase = CODEC_OPEN; phase <= CODEC_STEP; ++phase) {
+    fault_phase = phase;
+    CHECK(JS_IsException(JS_Call(c, inspect, JS_UNDEFINED, 1, &file)) && !fault_phase);
+    JSValue error = JS_GetException(c);
+    const char *keys[] = {"code", "reason", "limit", "actual"};
+    const char *expected[] = {"ERR_ARCHIVE_LIMIT", "ALLOCATION_FAILED"};
+    for (int i = 0; i < 4; ++i) {
+      JSValue field = JS_GetPropertyStr(c, error, keys[i]);
+      if (i < 2) {
+        const char *value = JS_ToCString(c, field);
+        CHECK(value && !strcmp(value, expected[i]));
+        JS_FreeCString(c, value);
+      } else CHECK(JS_IsNull(field));
+      JS_FreeValue(c, field);
+    }
+    JS_FreeValue(c, error);
+    CHECK(!r->archive_busy && !r->native_reserved_handles);
+    CHECK(r->node_files_current == files && r->native_handles == handles);
+    JSValue report = JS_Call(c, inspect, JS_UNDEFINED, 1, &file);
+    CHECK(JS_IsObject(report));
+    JS_FreeValue(c, report);
+    CHECK(r->node_files_current == files && r->native_handles == handles);
+  }
+  JS_FreeValue(c, file);
+  printf("%s allocation failures during open and decode released all handles\\n", name);
+}
+
 static void archive_fields(qaplet_runtime *r) {
   JSContext *c = r->context;
   int index = installer_index("qaplet:archive");
@@ -43,6 +108,8 @@ static void archive_fields(qaplet_runtime *r) {
     JS_FreeValue(c, original_error);
   }
   JS_FreeValue(c, file);
+  archive_codec_faults(r, inspect, "archive-test.tar.gz");
+  archive_codec_faults(r, inspect, "archive-test.tar.xz");
   JS_FreeValue(c, inspect);
   puts("archive field allocation failures preserve exception identity");
 }

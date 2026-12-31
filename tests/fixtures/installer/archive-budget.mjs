@@ -16,13 +16,16 @@ function refuse(fn, code = 'ERR_ARCHIVE_LIMIT') {
 const MiB = 1024 * 1024;
 const [mode, key, n] = process.argv.slice(2);
 const limits = {
-  maxInputBytes:1024 * MiB, maxDecodedBytes:2048 * MiB, maxFileBytes:512 * MiB,
+  maxInputBytes:1024 * MiB, maxDecodedBytes:3072 * MiB, maxFileBytes:640 * MiB,
   maxEntries:32768, maxDepth:48, maxXzMemoryBytes:32 * MiB
 };
 const options = {sha256:JSON.parse(readFileSync('inputs.json','utf8'))['ok.tar.xz']};
 if (mode === 'forbidden') {
-  refuse(() => configureLimits({[key]:Number(n)}));
-  refuse(() => configureLimits({}));
+  const invalid = refuse(() => configureLimits({[key]:Number(n)}));
+  check(invalid instanceof RangeError && invalid.reason === 'INVALID_LIMIT' &&
+        invalid.limitName === key && invalid.actual === Number(n) &&
+        invalid.limit === Number(n) - 1, 'build ceiling ' + key);
+  check(refuse(() => configureLimits({})).reason === 'CONFIG_SEALED', 'sealed');
 } else if (mode === 'nodes') {
   try { configureLimits({maxNodes:1}); throw Error('maxNodes accepted'); }
   catch (error) { check(error instanceof TypeError, 'operation-only option'); }
@@ -30,11 +33,15 @@ if (mode === 'forbidden') {
   refuse(() => configureLimits({}));
 } else if (mode === 'reentry') {
   configureLimits({get maxEntries() {
-    refuse(() => inspectSync('ok.tar'));
-    refuse(() => configureLimits({}));
+    check(refuse(() => inspectSync('ok.tar')).reason === 'CONFIGURING', 'config in progress');
+    check(refuse(() => configureLimits({})).reason === 'CONFIG_SEALED', 'sealed');
     return 1;
   }});
-  refuse(() => inspectSync('ok.tar'));
+  for (const file of ['ok.tar', 'ok.zip']) {
+    const error = refuse(() => inspectSync(file));
+    check(error.reason === 'MAX_ENTRIES' && error.actual === 2 && error.limit === 1 &&
+          error.entryIndex === (file === 'ok.zip' ? null : 2), 'native record limit');
+  }
 } else if (mode === 'components') {
   configureLimits({maxDepth:Number(key)});
   const hashes = JSON.parse(readFileSync('components.json', 'utf8'));

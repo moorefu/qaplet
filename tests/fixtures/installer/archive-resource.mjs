@@ -30,7 +30,9 @@ try {
     refuse(() => extractSync(reader,'partial',{}), 'ERR_ARCHIVE_DIGEST');
     refuse(() => extractSync(reader,'partial',{sha256:'0'.repeat(64)}), 'ERR_ARCHIVE_DIGEST');
     const before = reader.resourceUsage().readBytes;
-    refuse(() => inspectSync(reader,{maxInputBytes:1}), 'ERR_ARCHIVE_LIMIT');
+    const limit = refuse(() => inspectSync(reader,{maxInputBytes:1}), 'ERR_ARCHIVE_LIMIT');
+    check(limit.reason === 'MAX_INPUT_BYTES' && limit.actual > 1 && limit.format === null &&
+          limit.measurement === 'inputBytes' && limit.entryIndex === null, 'resource input limit');
     check(reader.resourceUsage().readBytes === before, 'oversized preflight read');
     const pending = reader.read(0n, 5n);
     refuse(() => inspectSync(reader), 'ERR_QAPLET_LIMIT');

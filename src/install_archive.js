@@ -24,12 +24,26 @@
     throw error;
   }
   const {keys, freeze} = Object;
+  // Match native errors without invoking inherited setters on Error.prototype.
+  function quota(reason, message, Kind = Error, limitName = null, limit = null, actual = null,
+                 measurement = null, entry = null, entryIndex = null, format = null) {
+    const error = new Kind(message);
+    const fields = {__proto__:null, code:'ERR_ARCHIVE_LIMIT', reason, entry, entryIndex, format,
+                    limitName, limit, actual, measurement};
+    const names = keys(fields);
+    for (let i = 0; i < names.length; ++i) {
+      const key = names[i];
+      defineProperty(error, key, {__proto__:null, value:fields[key],
+                                 configurable:true, writable:true, enumerable:true});
+    }
+    throw error;
+  }
   const {borrow} = resources;
   const build = budget(true), defaults = budget(false);
   let instance = defaults;
   let sealed = false;
   function configureLimits(options) {
-    if (sealed) reject('ERR_ARCHIVE_LIMIT', null, 'Archive configuration is sealed');
+    if (sealed) quota('CONFIG_SEALED', 'Archive configuration is sealed');
     // Seal before accessing any getters. A reentrant operation must not run
     // under the old budget and leave a pending increase behind it.
     sealed = true;
@@ -44,7 +58,7 @@
         if (!hasOwn(next, name)) throw new TypeError('Unknown archive limit');
         const value = options[name];
         if (value === undefined) throw new TypeError('Expected an explicit limit');
-        next[name] = limit(value, build[name]);
+        next[name] = limit(value, build[name], name);
       }
       instance = freeze(next);
       return instance;
@@ -52,13 +66,14 @@
   }
   let configuring = false;
   function start() {
-    if (configuring) reject('ERR_ARCHIVE_LIMIT', null, 'Archive configuration in progress');
+    if (configuring) quota('CONFIGURING', 'Archive configuration in progress');
     sealed = true;
   }
-  function limit(value, ceiling) {
+  function limit(value, ceiling, name) {
     if (value === undefined) return ceiling;
     if (!isSafeInteger(value) || value < 0 || value > ceiling)
-      reject('ERR_ARCHIVE_LIMIT', null, 'Invalid archive limit', RangeError);
+      quota('INVALID_LIMIT', 'Invalid archive limit', RangeError, name, ceiling,
+            isSafeInteger(value) ? value : null, 'requestedLimit');
     return value;
   }
   function hostPath(file) {
@@ -95,25 +110,25 @@
       throw new TypeError('Invalid archive options');
     // Keep validation order observable to option getters. Native preflight
     // uses instance ceilings; the visitor applies narrower per-entry quotas.
-    const maxInputBytes = limit(options.maxInputBytes, instance.maxInputBytes);
-    const maxDecodedBytes = limit(options.maxDecodedBytes, instance.maxDecodedBytes);
-    const fileLimit = limit(maxFileBytes, instance.maxFileBytes);
-    const countLimit = limit(maxEntries, instance.maxEntries);
+    const maxInputBytes = limit(options.maxInputBytes, instance.maxInputBytes, 'maxInputBytes');
+    const maxDecodedBytes = limit(options.maxDecodedBytes, instance.maxDecodedBytes, 'maxDecodedBytes');
+    const fileLimit = limit(maxFileBytes, instance.maxFileBytes, 'maxFileBytes');
+    const countLimit = limit(maxEntries, instance.maxEntries, 'maxEntries');
     const limits = {__proto__: null,
       maxInputBytes,
       maxDecodedBytes,
       maxFileBytes: instance.maxFileBytes,
       maxEntries: instance.maxEntries,
-      maxDepth: limit(options.maxDepth, instance.maxDepth),
-      maxXzMemoryBytes: limit(options.maxXzMemoryBytes, instance.maxXzMemoryBytes)
+      maxDepth: limit(options.maxDepth, instance.maxDepth, 'maxDepth'),
+      maxXzMemoryBytes: limit(options.maxXzMemoryBytes, instance.maxXzMemoryBytes, 'maxXzMemoryBytes')
     };
-    const sizeLimit = limit(maxBytes, instance.maxDecodedBytes);
+    const sizeLimit = limit(maxBytes, instance.maxDecodedBytes, 'maxBytes');
     // Keep the legacy record quota independent of implicit parent directories.
-    limits.maxNodes = limit(options.maxNodes, instance.maxEntries);
+    limits.maxNodes = limit(options.maxNodes, instance.maxEntries, 'maxNodes');
     const paths = new MapClass();
     const links = [];
     const root = {name:'', type:'dir'};
-    let sensitive = false;
+    let sensitive = false, format = null;
     function key(path) { return sensitive ? path : lower(path); }
     let entries = 0, bytes = 0, files = 0, directories = 0;
     function checkSignal(entry = null) {
@@ -125,10 +140,19 @@
         throw error;
       }
     }
-    function accept(name, type, size, target, mode, caseSensitive) {
+    function accept(name, type, size, target, mode, caseSensitive, firstFormat) {
       sensitive = caseSensitive;
-      if (++entries > countLimit || size > fileLimit || (bytes += size) > sizeLimit)
-        reject('ERR_ARCHIVE_LIMIT', name, 'Archive quota exceeded', RangeError);
+      if (!entries) format = firstFormat;
+      if (++entries > countLimit)
+        quota('MAX_ENTRIES', 'Archive quota exceeded', RangeError, 'maxEntries',
+              countLimit, entries, 'entries', name, entries, format);
+      if (size > fileLimit)
+        quota('MAX_FILE_BYTES', 'Archive quota exceeded', RangeError, 'maxFileBytes',
+              fileLimit, size, 'declaredBytes', name, entries, format);
+      bytes += size;
+      if (bytes > sizeLimit)
+        quota('MAX_BYTES', 'Archive quota exceeded', RangeError, 'maxBytes',
+              sizeLimit, bytes, 'declaredTotal', name, entries, format);
       let index = -1, parent = root;
       do {
         index = indexOf(name, '/', index + 1);
@@ -142,7 +166,8 @@
           reject('ERR_ARCHIVE_CONFLICT', name, 'Duplicate or conflicting archive path');
         if (!node) {
           if (count(paths) >= limits.maxNodes)
-            reject('ERR_ARCHIVE_LIMIT', name, 'Archive tree limit exceeded', RangeError);
+            quota('MAX_NODES', 'Archive tree limit exceeded', RangeError, 'maxNodes',
+                  limits.maxNodes, count(paths) + 1, 'nodes', name, entries, format);
           node = {__proto__:null, name:path, parent, type:'parent'};
           set(paths, id, node);
         }
@@ -151,6 +176,7 @@
       } while (index >= 0);
       if (type === 'symlink') {
         parent.target = target;
+        parent.entryIndex = entries;
         push(links, parent);
       } else if (type === 'dir') directories++;
       else files++;
@@ -164,7 +190,9 @@
       if (link.visiting)
         reject('ERR_ARCHIVE_LINK_CYCLE', link.name, 'Cyclic archive link');
       if (++budget.used > 32)
-        reject('ERR_ARCHIVE_LIMIT', link.name, 'Archive link expansion limit', RangeError);
+        quota('MAX_SYMLINK_EXPANSIONS', 'Archive link expansion limit', RangeError,
+              'maxSymlinkExpansions', 32, budget.used, 'symlinkExpansions',
+              link.name, link.entryIndex, format);
       link.visiting = true;
       let node = link.parent, offset = 0;
       for (;;) {
@@ -205,7 +233,7 @@
     }
     function destinationFailure(error) {
       if (error.code === 'ERR_QAPLET_LIMIT')
-        reject('ERR_ARCHIVE_LIMIT', null, 'Archive destination resource limit');
+        quota('DESTINATION_LIMIT', 'Archive destination resource limit');
       throw error;
     }
     function createDestination(windows) {

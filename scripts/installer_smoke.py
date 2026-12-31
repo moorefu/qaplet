@@ -31,6 +31,7 @@ def target_vectors(root):
     item = ('pkg/a/item', b'x')
     # The three independent reproductions from issue 42.
     archive('simple', item, ('pkg/a/alias', 'item'))
+    archive('deferred', ('base', b'x'), ('a/b/alias', '../../base'), ('last', b'y'))
     archive('relative', item, ('pkg/b/alias', '../a/item'))
     archive('case', item, ('pkg/a/Item', b'x'))
     archive('siblings', item, ('pkg/A/item', b'y'))
@@ -42,6 +43,9 @@ def target_vectors(root):
     archive('pivot', ('pkg/b/hop', '../../base'), ('base/data', b'x'), ('pkg/outside', b'x'),
             ('pkg/b/alias', 'hop/../../outside'))
     archive('cycle', ('pkg/a/x', '../b/y'), ('pkg/b/y', '../a/x'))
+    for n in (31, 32, 33):
+        archive(f'expand-{n}', *((f'x{i}', f'x{i+1}') for i in range(n)), (f'x{n}', b'x'))
+        archive(f'target-{n}', ('file', b'x'), ('alias', './' * (n - 1) + 'file'))
     archive('long', *((f'x{i}', f'x{i+1}') for i in range(33)), ('x33', b'x'))
     archive('write-through', ('pkg/b', 'a'), ('pkg/b/data', b'y'), item)
     archive('reverse', item, ('pkg/a', 'b'))
@@ -64,6 +68,15 @@ def vectors(root):
     zip_entries('v1.zip', [('version', b'one')])
     zip_entries('v2.zip', [('version', b'two')])
     zip_entries('ok.zip', files)
+    for n in (767, 768, 769):
+        name = ('a' * 190 + '/') * 3 + 'b' * (n - 573)
+        zip_entries(f'path-{n}.zip', [(name, b'x')])
+        with tarfile.open(root / f'path-{n}.tar', 'w', format=tarfile.GNU_FORMAT) as archive:
+            archive.addfile(tarfile.TarInfo(name))
+    # A declaration only. Do not allocate, write or decode this amount.
+    huge = tarfile.TarInfo('huge')
+    huge.size = 2**53 + 1
+    (root / 'huge.tar').write_bytes(huge.tobuf(format=tarfile.GNU_FORMAT) + bytes(1024))
     zip_entries('bad-case.zip', files + [('A', b'oops')])
     zip_entries('bad-path.zip', files + [('../escape', b'no')])
     zip_entries('bad-reserved.zip', [('aux.txt', b'no')])
@@ -158,7 +171,7 @@ def run(binary):
             transaction.replace("'./journal.mjs'", "'./journal-probe.mjs'"), encoding='utf-8')
         shutil.copyfile(fixtures / 'journal-faults.mjs', root / 'journal-faults.mjs')
         journal_cli(exe, root, fixtures, probe)
-        for name in ['fs', 'codec', 'archive', 'archive-target', 'transaction-test', 'journal-test']:
+        for name in ['fs', 'codec', 'archive', 'archive-limits', 'archive-target', 'transaction-test', 'journal-test']:
             src = root / (name + '.mjs')
             shutil.copyfile(fixtures / src.name, src)
             args = ['--', 'stream'] if name == 'codec' else []

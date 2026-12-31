@@ -138,7 +138,7 @@ def add_installer_capabilities(matrix, *, large_archives=False):
         if module == "qaplet:archive" and name == "configureLimits":
             limits = ("Seal once before first archive use. Default input/decoded/file/entries/depth/XZ "
                       "128 MiB/256 MiB/64 MiB/12000/32/16 MiB. " +
-                      ("Build ceilings 1 GiB/2 GiB/512 MiB/32768/48/32 MiB." if large_archives
+                      ("Build ceilings 1 GiB/3 GiB/640 MiB/32768/48/32 MiB." if large_archives
                        else "Build ceilings equal defaults."))
         entry(module, "export", name, shape, limits, declaration=declaration)
     entry("qaplet:fs", "platform", "syncDirectorySync", "profile",
@@ -241,7 +241,14 @@ def check_factory(report, logs, compiler, flags, archive, work, env, output, lib
         import tarfile
         with tarfile.open(work / "archive-error.tar", "w") as stream:
             stream.addfile(tarfile.TarInfo("../bad"))
-        extra.append("-Wl,--wrap=JS_NewStringLen")
+        import io
+        for codec in ("gz", "xz"):
+            with tarfile.open(work / f"archive-test.tar.{codec}", f"w:{codec}") as stream:
+                item = tarfile.TarInfo("file")
+                item.size = 65536
+                stream.addfile(item, io.BytesIO(bytes(item.size)))
+        extra.extend(["-Wl,--wrap=JS_NewStringLen", "-Wl,--wrap=js_malloc_rt",
+                      "-Wl,--wrap=install_decoder_open", "-Wl,--wrap=install_decoder_step"])
     ape.run(report, logs, "factory-test-link",
             [compiler, *flags, "-D_COSMO_SOURCE", "-include", "stdbool.h",
              ROOT / "tests/native/builtin_factory.c", archive,

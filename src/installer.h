@@ -18,8 +18,12 @@ qaplet_code install_fs_init(qaplet_runtime *);
 qaplet_code install_codec_init(qaplet_runtime *);
 void install_fs_shutdown(qaplet_runtime *);
 typedef struct install_decoder install_decoder;
-install_decoder *install_decoder_open(qaplet_runtime *, int, size_t, size_t, size_t);
+typedef struct {
+  enum { INSTALL_CODEC_OK, INSTALL_CODEC_INPUT, INSTALL_CODEC_OUTPUT, INSTALL_CODEC_XZ, INSTALL_CODEC_ALLOCATION } kind;
+  uint64_t memory;
+} install_codec_limit;
+install_decoder *install_decoder_open(qaplet_runtime *, int, size_t, size_t, size_t, install_codec_limit *);
 const char *install_decoder_step(install_decoder *, const uint8_t *, size_t, int,
-                                 size_t *, const uint8_t **, size_t *, int *);
+                                 size_t *, const uint8_t **, size_t *, int *, install_codec_limit *);
 void install_decoder_close(install_decoder *);
 #endif

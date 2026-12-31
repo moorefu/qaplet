@@ -16,7 +16,7 @@ function refuse(action, code, entry) {
     check(!existsSync(dest), 'leaked destination');
     if (e.code !== code || e.entry !== entry)
       throw Error('Expected ' + code + ' ' + entry + ', got ' + e.code + ' ' + e.entry + ' ' + e.message);
-    return;
+    return e;
   }
   throw Error('Expected ' + code + ' ' + entry);
 }
@@ -83,7 +83,16 @@ try {
   else refuse(() => extractSync('ok.tar', dest, options('ok.tar')), 'ERR_ARCHIVE_LIMIT', 'a');
   closeSync(held.pop());
   refuse(() => extractSync('case.tar', dest, options('case.tar')), 'ERR_ARCHIVE_LIMIT', item);
+  if (linux) {
+    // With three free slots, the input, root and one child fit. Opening
+    // the second deferred parent must report the link, not the last record.
+    const link = refuse(() => extractSync('deferred.tar', dest, options('deferred.tar')),
+                        'ERR_ARCHIVE_LIMIT', 'a/b/alias');
+    check(link.reason === 'DESCRIPTOR_LIMIT' && link.entryIndex === 2 && !link.cleanupError,
+          'deferred link identity and cleanup');
+  }
   closeSync(held.pop());
+  if (linux) accept('deferred.tar', r => check(r.links === 1, 'deferred descriptor reuse'));
   accept('ok.tar', r => check(r.files === 2, 'descriptor reuse'));
 } finally {
   while (held.length) closeSync(held.pop());
