@@ -57,11 +57,15 @@ void install_decoder_close(install_decoder *s) {
 }
 
 static install_decoder *codec_open(qaplet_runtime *r, int mode, size_t limit, int window,
-                                   size_t input, size_t memory) {
+                                   size_t input, size_t memory, install_codec_limit *failure) {
+  *failure = (install_codec_limit){0};
   JSRuntime *rt = r->engine;
   if (qaplet_execution_check(r)) return NULL;
   install_decoder *s = js_mallocz_rt(rt, sizeof(*s));
-  if (!s) return NULL;
+  if (!s) {
+    failure->kind = INSTALL_CODEC_ALLOCATION;
+    return NULL;
+  }
   s->runtime = r;
   s->mode = mode;
   s->input_left = input;
@@ -73,8 +77,9 @@ static install_decoder *codec_open(qaplet_runtime *r, int mode, size_t limit, in
     s->allocator = (lzma_allocator){.alloc = allocate, .free = deallocate, .opaque = rt};
     s->x = (lzma_stream)LZMA_STREAM_INIT;
     s->x.allocator = &s->allocator;
-    if (lzma_stream_decoder(&s->x, memory, LZMA_TELL_UNSUPPORTED_CHECK) == LZMA_OK)
-      return s;
+    lzma_ret status = lzma_stream_decoder(&s->x, memory, LZMA_TELL_UNSUPPORTED_CHECK);
+    if (status == LZMA_OK) return s;
+    if (status == LZMA_MEM_ERROR) failure->kind = INSTALL_CODEC_ALLOCATION;
   } else
 #endif
   {
@@ -87,14 +92,15 @@ static install_decoder *codec_open(qaplet_runtime *r, int mode, size_t limit, in
       deflateInit2(&s->z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, bits, 8, Z_DEFAULT_STRATEGY) :
       inflateInit2(&s->z, bits);
     if (status == Z_OK) return s;
+    if (status == Z_MEM_ERROR) failure->kind = INSTALL_CODEC_ALLOCATION;
   }
   install_decoder_close(s);
   return NULL;
 }
 
 install_decoder *install_decoder_open(qaplet_runtime *r, int xz, size_t max_output,
-                                      size_t input, size_t memory) {
-  return codec_open(r, xz ? XZ : GUNZIP, max_output, 15, input, memory);
+                                      size_t input, size_t memory, install_codec_limit *failure) {
+  return codec_open(r, xz ? XZ : GUNZIP, max_output, 15, input, memory, failure);
 }
 
 /* Owner thread only. Return a borrowed span until next step or close.
@@ -148,7 +154,10 @@ const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_
         limit->memory = lzma_memusage(x);
         return "XZ memory limit exceeded";
       }
-      if (status == LZMA_MEM_ERROR) return "Codec allocation failed";
+      if (status == LZMA_MEM_ERROR) {
+        limit->kind = INSTALL_CODEC_ALLOCATION;
+        return "Codec allocation failed";
+      }
       if (status != LZMA_OK && status != LZMA_STREAM_END)
         return "Invalid or unsupported XZ stream";
       s->ended = status == LZMA_STREAM_END;
@@ -166,7 +175,10 @@ const char *install_decoder_step(install_decoder *s, const uint8_t *bytes, size_
       z->next_in = NULL;
       read = n - z->avail_in;
       written = cap - z->avail_out;
-      if (status == Z_MEM_ERROR) return "Codec allocation failed";
+      if (status == Z_MEM_ERROR) {
+        limit->kind = INSTALL_CODEC_ALLOCATION;
+        return "Codec allocation failed";
+      }
       if (status != Z_OK && status != Z_STREAM_END && status != Z_BUF_ERROR)
         return s->mode >= Z_WRAP ? "Deflate processing failed" : "Gzip processing failed";
       s->ended = status == Z_STREAM_END;
@@ -220,7 +232,8 @@ JSValue install_codec_create(JSContext *c, JSValueConst self, int argc, JSValueC
     return JS_ThrowRangeError(c, "Invalid codec parameters");
   JSValue token = JS_NewObjectProtoClass(c, JS_NULL, codec_class);
   if (JS_IsException(token)) return token;
-  install_decoder *s = codec_open(JS_GetContextOpaque(c), mode, limit, window, MAX_BYTES, XZ_MEMORY);
+  install_decoder *s = codec_open(JS_GetContextOpaque(c), mode, limit, window, MAX_BYTES,
+                                  XZ_MEMORY, &(install_codec_limit){0});
   if (!s) {
     JS_FreeValue(c, token);
     return JS_ThrowInternalError(c, "Codec initialization failed");

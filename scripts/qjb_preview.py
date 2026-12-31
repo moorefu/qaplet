@@ -241,7 +241,14 @@ def check_factory(report, logs, compiler, flags, archive, work, env, output, lib
         import tarfile
         with tarfile.open(work / "archive-error.tar", "w") as stream:
             stream.addfile(tarfile.TarInfo("../bad"))
-        extra.append("-Wl,--wrap=JS_NewStringLen")
+        import io
+        for codec in ("gz", "xz"):
+            with tarfile.open(work / f"archive-test.tar.{codec}", f"w:{codec}") as stream:
+                item = tarfile.TarInfo("file")
+                item.size = 65536
+                stream.addfile(item, io.BytesIO(bytes(item.size)))
+        extra.extend(["-Wl,--wrap=JS_NewStringLen", "-Wl,--wrap=js_malloc_rt",
+                      "-Wl,--wrap=install_decoder_open", "-Wl,--wrap=install_decoder_step"])
     ape.run(report, logs, "factory-test-link",
             [compiler, *flags, "-D_COSMO_SOURCE", "-include", "stdbool.h",
              ROOT / "tests/native/builtin_factory.c", archive,

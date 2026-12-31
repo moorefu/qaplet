@@ -31,6 +31,7 @@ def target_vectors(root):
     item = ('pkg/a/item', b'x')
     # The three independent reproductions from issue 42.
     archive('simple', item, ('pkg/a/alias', 'item'))
+    archive('deferred', ('base', b'x'), ('a/b/alias', '../../base'), ('last', b'y'))
     archive('relative', item, ('pkg/b/alias', '../a/item'))
     archive('case', item, ('pkg/a/Item', b'x'))
     archive('siblings', item, ('pkg/A/item', b'y'))

@@ -55,6 +55,7 @@ JSValue install_archive_budget(JSContext *c, JSValueConst self, int argc, JSValu
 typedef struct pending_link {
   struct pending_link *next;
   char *target;
+  unsigned index;
   char path[];
 } pending_link;
 
@@ -221,7 +222,9 @@ static la_ssize_t pump(struct archive *a, void *opaque, const void **span) {
     if (s->decoder) {
       install_codec_limit limit;
       if (install_decoder_step(s->decoder, out, n, !n, &used, &out, &n, &s->done, &limit)) {
-        if (limit.kind == INSTALL_CODEC_XZ)
+        if (limit.kind == INSTALL_CODEC_ALLOCATION)
+          exceeded(s, "ALLOCATION_FAILED", NULL, UINT64_MAX, UINT64_MAX, NULL);
+        else if (limit.kind == INSTALL_CODEC_XZ)
           exceeded(s, "MAX_XZ_MEMORY", keys[XZ_MEMORY], s->limits[XZ_MEMORY],
                    limit.memory ? limit.memory : UINT64_MAX, "xzMemoryBytes");
         else if (limit.kind == INSTALL_CODEC_OUTPUT)
@@ -435,9 +438,14 @@ static const char *prepare(reader *s, struct archive *a, const char *input, cons
     int gzip = !memcmp(s->raw,"\037\213",2);
     s->format = xz ? "tar.xz" : gzip ? "tar.gz" : "tar";
     if (xz || gzip) {
+      install_codec_limit limit;
       s->decoder = install_decoder_open(s->runtime, xz, s->limits[DECODED],
-                                       s->limits[INPUT], s->limits[XZ_MEMORY]);
-      if (!s->decoder) return "Archive decoder initialization failed";
+                                       s->limits[INPUT], s->limits[XZ_MEMORY], &limit);
+      if (!s->decoder) {
+        if (limit.kind == INSTALL_CODEC_ALLOCATION)
+          exceeded(s, "ALLOCATION_FAILED", NULL, UINT64_MAX, UINT64_MAX, NULL);
+        return "Archive decoder initialization failed";
+      }
     }
     if (archive_read_support_format_tar(a) != ARCHIVE_OK) return "Archive TAR reader unavailable";
   }
@@ -512,6 +520,7 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
       }
       memcpy(p->path, name, n+1);
       p->target = memcpy(p->path+n+1, link, len);
+      p->index = s->index;
       p->next = s->links;
       s->links = p;
     } else if (root != -1) {
@@ -560,11 +569,13 @@ static const char *walk(reader *s, struct archive *a, output_handle root, int li
   for (pending_link *p=s->links; p; p=p->next) {
     output_handle file = -1;
     remember(s, p->path);
+    s->index = p->index;
     if (interrupted(s)) return "Archive interrupted";
     int status = materialize(s->runtime,root,p->path,0,0,p->target,&file,&remaining);
     if (status == OUTPUT_DESCRIPTOR_LIMIT) return descriptor_limit(s);
     if (status) return reject(s, "ERR_ARCHIVE_OUTPUT", "Cannot create archive link");
     s->entry[0] = 0;
+    s->index = 0;
   }
   return NULL;
 }
