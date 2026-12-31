@@ -66,6 +66,43 @@ static short ready(const qaplet_tcp *s, short events) {
   return wait_ready(watch(s, events));
 }
 
+/* A short burst must be able to complete the handshakes before the
+ * application starts accepting. Pending connections consume no owner slots.
+ * At the admission limit a refused accept must leave the next peer queued. */
+static void pending_peers(void) {
+  qaplet_tcp server = {0}, peers[4] = {0};
+  CHECK(!handles && qaplet_tcp_listen(&server, &owner) == QAPLET_OK);
+  struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(server.port),
+                                .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  int clients[4];
+  for (int i = 0; i < 4; ++i) {
+    clients[i] = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    CHECK(clients[i] >= 0);
+    CHECK(!connect(clients[i], (void *)&address, sizeof(address)) || errno == EINPROGRESS);
+  }
+  for (int i = 0; i < 4; ++i) {
+    struct pollfd p = {.fd = clients[i], .events = POLLOUT};
+    CHECK(wait_ready(p) & POLLOUT);
+    int error = -1;
+    socklen_t size = sizeof(error);
+    CHECK(!getsockopt(clients[i], SOL_SOCKET, SO_ERROR, &error, &size) && !error);
+  }
+  CHECK(handles == 1);
+  for (int i = 0; i < 4; ++i) {
+    CHECK(ready(&server, POLLIN) & POLLIN);
+    if (i >= 2) {
+      CHECK(qaplet_tcp_accept(&server, &peers[i]) == QAPLET_RESOURCE_LIMIT);
+      CHECK(peers[i].state == QAPLET_TCP_NEW && handles == 3);
+      CHECK(qaplet_tcp_close(&peers[i - 2]) == QAPLET_OK);
+    }
+    CHECK(qaplet_tcp_accept(&server, &peers[i]) == QAPLET_OK);
+  }
+  CHECK(qaplet_tcp_close(&peers[2]) == QAPLET_OK);
+  CHECK(qaplet_tcp_close(&peers[3]) == QAPLET_OK);
+  CHECK(qaplet_tcp_close(&server) == QAPLET_OK && !handles);
+  for (int i = 0; i < 4; ++i) CHECK(!close(clients[i]));
+}
+
 static void pair(qaplet_tcp *client, qaplet_tcp *peer) {
   qaplet_tcp server = {0};
   CHECK(qaplet_tcp_listen(&server, &owner) == QAPLET_OK && server.port);
@@ -608,6 +645,7 @@ int main(int argc, char **argv) {
     CHECK(errno == EBADF && open("/dev/null", O_RDWR | O_CLOEXEC) == fd);
     supplied[fd] = 1;
   }
+  pending_peers();
   half_close();
   refused();
   cancelled();
