@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {createHash} from 'node:crypto';
-import {createDesktopHandler} from './http.mjs';
+import {createDesktopHandler, RESPONSE_BYTES} from './http.mjs';
 
 const types = new Map(Object.entries({
   html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8',
@@ -78,6 +78,7 @@ export function createStaticHandler({files, spaFallback = false, etag = false}) 
     return owner.closing;
   }
 
+  const draining = new Set();
   let closing;
   async function handle(req, res) {
     const {url, method, headers} = req;
@@ -121,7 +122,7 @@ export function createStaticHandler({files, spaFallback = false, etag = false}) 
       return end(416);
     }
     const {start, length} = range;
-    if (length > 256 * 1024 * 1024) {
+    if (length > RESPONSE_BYTES) {
       res.removeHeader('etag');
       return end(413);
     }
@@ -136,6 +137,7 @@ export function createStaticHandler({files, spaFallback = false, etag = false}) 
     async function* stream(signal) {
       let finish;
       drained = new Promise(resolve => { finish = resolve; });
+      draining.add(drained);
       try { yield* reader.stream(start, length, {signal}); }
       catch (error) {
         if (error?.code === 'ERR_QAPLET_RESOURCE_INTEGRITY') retire(reader, owner, adapter);
@@ -156,7 +158,10 @@ export function createStaticHandler({files, spaFallback = false, etag = false}) 
     slots.add(adapter);
     try { await adapter.handle(req, res); }
     finally {
-      if (drained) await drained;
+      if (drained) {
+        await drained;
+        draining.delete(drained);
+      }
       slots.delete(adapter);
     }
   }
@@ -167,6 +172,9 @@ export function createStaticHandler({files, spaFallback = false, etag = false}) 
         Promise.allSettled(Array.from(other, adapter => adapter.onClose())),
         ...Array.from(readers, ([reader, owner]) => retire(reader, owner))
       ]);
+      // The transport signals cancellation without waiting on custom iterators.
+      // Keep ownership until every started STORE generator has unwound.
+      await Promise.all(draining);
       const failures = results.flat().filter(r => r.status === 'rejected').map(r => r.reason);
       if (failures.length) throw new AggregateError(failures, 'Static cleanup failed');
     })();

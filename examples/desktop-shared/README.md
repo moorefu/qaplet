@@ -66,7 +66,9 @@ cannot establish the integrity of unread content.
   each (4 MiB total per table) or open M7 STORE readers.
   After construction the handler owns the readers. Use a separate reader per
   session. Call `onClose()` even if launching fails. It cancels active
-  transfers and closes all readers. Repeated close is safe. The outer
+  transfers, closes all readers and waits for started STORE iterators
+  to release their batches. Repeated close is safe. A reader that never
+  settles its pending read or cancellation also delays shutdown. The outer
   `finally` above also covers construction failure.
 - GET supports one byte range, including open and suffix ranges. Malformed,
   multiple, unsafe-integer or unsatisfiable ranges receive 416. HEAD ignores

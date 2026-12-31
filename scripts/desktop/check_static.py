@@ -83,6 +83,24 @@ def delayed(client, tag):
     return dict(pending=read, returning=cleanup, drained=final)
 
 
+def close_pending(client):
+    # Retire the table, keeping the fixture's control channel available.
+    with client.open('alias.bin', status=206, Range='bytes=111-') as (_, victim):
+        check(victim.read(16) == BLOCK[111:127], 'close prefix')
+        wait_for(client, 'phase', 'next')
+        client.get('retire', method='POST')
+        waiting = wait_for(client, 'aborted', True)
+        check(not waiting['retired'] and waiting['externalStreams'] == 1, 'close skipped next')
+        client.get('release', method='POST')
+        returning = wait_for(client, 'phase', 'return')
+        check(not returning['retired'] and returning['externalStreams'] == 1, 'close skipped return')
+        client.get('release', method='POST')
+        released = wait_for(client, 'retired', True)
+        check(released['phase'] == 'done' and not released['externalStreams'], 'late release')
+        client.get('alias.bin', status=503)
+    return dict(waiting=waiting, returning=returning, released=released)
+
+
 def corrupt(client):
     # Populate the partial-window cache before discovering a damaged first block.
     offset = 524288 % len(BLOCK)
@@ -186,7 +204,7 @@ def exercise(client):
             'concurrency': saturated(client, tag), 'delayed': delayed(client, tag)}
 
 
-def serve(root, shell, damaged=False, fail_close=False):
+def serve(root, shell, damaged=False, fail_close=False, pending=False):
     args = ['--fail-close'] if fail_close else []
     with subprocess.Popen([*shell, root / 'static.com', '--private-pipe', *args], cwd=root,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
@@ -195,8 +213,8 @@ def serve(root, shell, damaged=False, fail_close=False):
             if not ticket:
                 raise RuntimeError(proc.stderr.read().decode(errors='replace'))
             client = Client(ticket)
-            if damaged:
-                report = corrupt(client)
+            if damaged or pending:
+                report = corrupt(client) if damaged else close_pending(client)
                 client.get('close', method='POST')
             else:
                 report = exercise(client)
@@ -261,7 +279,7 @@ def main():
                 shutil.copyfile(root / name, args.supply / name)
             (args.supply / 'inputs.json').write_text(json.dumps(identity, indent=2), encoding='ascii')
         report = dict(os=os.name, identity=identity, bytes=SIZE,
-                      transfers=serve(root, shell))
+                      transfers=serve(root, shell), pending=serve(root, shell, pending=True))
         with ZipFile(root / 'assets.qap') as sidecar:
             header = sidecar.getinfo('assets/data').header_offset
         with (root / 'assets.qap').open('r+b') as file:

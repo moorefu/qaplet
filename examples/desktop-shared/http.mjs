@@ -19,7 +19,7 @@ function readBody(req, limit) {
 // admission snapshots the visible range, so the producer may reuse it only
 // after this adapter requests the next chunk.
 const WRITE_BYTES = 64 * 1024;
-const RESPONSE_BYTES = 256 * 1024 * 1024;
+export const RESPONSE_BYTES = 256 * 1024 * 1024;
 
 function source(body) {
   if (body == null || body instanceof Uint8Array) return null;

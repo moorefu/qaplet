@@ -40,7 +40,7 @@ try {
   }
   // Hold one response across both async operations. Real M7 reads and socket
   // cancellation still take place. Control messages release each barrier.
-  let phase = 'idle', aborted = false, release;
+  let phase = 'idle', aborted = false, release, retired = false;
   function barrier(name) {
     phase = name;
     return new Promise(resolve => { release = resolve; });
@@ -92,7 +92,7 @@ try {
   let blocked = 0, active = 0, leaked = 0, peakExternal = 0;
   const sending = new Set();
   function snapshot() {
-    return {phase, aborted, blocked, active, leaked, observed, peakExternal, externalStreams: sending.size,
+    return {phase, aborted, retired, blocked, active, leaked, observed, peakExternal, externalStreams: sending.size,
       queue: Number(resourceUsage().socketQueuedBytes),
       embedded: embedded.resourceUsage(), external: external.resourceUsage()};
   }
@@ -104,6 +104,10 @@ try {
         res.end();
         session.close();
         return;
+      }
+      if (req.method === 'POST' && req.url === '/retire') {
+        site.onClose().then(() => { retired = true; });
+        return res.end();
       }
       if (req.method === 'POST' && req.url === '/release' && release) {
         release();
