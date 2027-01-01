@@ -15,7 +15,7 @@
 <a id="s0"></a>
 
 **查历史**　[S0 原始证据与回退](qaplet-release-history.md#s0) · [旧版工作包与估算](qaplet-release-history.md) · [依赖晋级记录](../reviews/)。
-下文保留原章节编号以便引用。§4 中的制品、能力与实测属于首个 Runtime Preview，§11–12 保留版本与验收政策。§12.3 的旧档位按 [ADR 0015](../adr/0015-ci-verification-scope.md) 和目标提交的实际计划解释。
+下文保留原章节编号以便引用。§4 记录首个 Runtime Preview。§11–12 保留版本与验收政策，§13 记录原计划风险。§11.1 的 SDK 随包说明和 §12.2 的外置包排期属于早期规划。按 [ADR 0027](../adr/0027-product-version.md#升级和验证)，v0.3.0-beta.1 的独立 SDK 仅内部核验，产品与完整平台资格都要求各原生目标读取外置 STORE 样本。§12.3 的旧档位按 [ADR 0015](../adr/0015-ci-verification-scope.md) 和目标提交的实际计划解释。
 
 ## 4. v0.1.0 — Runtime Preview
 
