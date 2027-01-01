@@ -6,7 +6,7 @@ Qaplet 用 Bellard QuickJS 和 Cosmopolitan Libc 离线运行 JavaScript。可�
 
 ## 选择应用包
 
-Windows x64 和 Ubuntu x64 共用[发行页](https://github.com/moorefu/qaplet/releases)的包，`<version>` 取所选版本。[VERSION](VERSION) 标识当前源码。
+Windows x64 和 Ubuntu x64 请用 [v0.3.0-beta.1](https://github.com/moorefu/qaplet/releases/tag/v0.3.0-beta.1)，将 `<version>` 替换为 `0.3.0-beta.1`。旧版套件不同，请按[对应发行说明](https://github.com/moorefu/qaplet/releases)操作。[VERSION](VERSION) 标识当前源码。
 
 | 包名 | 入门指南 |
 | --- | --- |

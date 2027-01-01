@@ -6,7 +6,7 @@ Run JavaScript offline with Bellard QuickJS and Cosmopolitan Libc. Pack source a
 
 ## Choose a kit
 
-On Windows x64 or Ubuntu x64, choose a ZIP from [Releases](https://github.com/moorefu/qaplet/releases). Use its version for `<version>`. [VERSION](VERSION) identifies this source tree.
+For Windows x64 or Ubuntu x64, use [v0.3.0-beta.1](https://github.com/moorefu/qaplet/releases/tag/v0.3.0-beta.1) below. Replace `<version>` with `0.3.0-beta.1`. Earlier kits differ. Follow their [release notes](https://github.com/moorefu/qaplet/releases). [VERSION](VERSION) identifies this source tree.
 
 | Kit | Start here |
 | --- | --- |

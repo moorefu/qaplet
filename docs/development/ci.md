@@ -6,7 +6,7 @@
 | --- | --- |
 | 分支 Push | 开发反馈通常为 Linux x64。纯文档轻量计划只跑工程检查。同头 PR 确实覆盖时可记录其运行，观察记录不授予准入 |
 | 默认分支非纯文档 Push，或推送提交尾段 `Verification-Intent: integration` | Integration 覆盖 Linux x64、Windows x64、Linux ARM64，按需选环境 |
-| PR 打开、更新或重开，含草稿 | 按影响选合同。产品源码、示例、高风险或未知影响升级到三端 Product Qualification。仅切换草稿状态不触发 |
+| PR 打开、更新或重开，含草稿 | 按影响选合同。产品源码、示例、高风险、未知影响或带 `ci:full-replay` 标签时升级到三端 Product Qualification。仅加标签或切换草稿状态不触发，下一次本行所列事件才重算 |
 | 手动 `developer_feedback` 或 `integration` | 前者为 Linux x64 的 smoke，后者为三端集成，可加选环境 |
 | 每日定时或手动 `development_full` | 三端扩大观察，不能签发完整资格。`extended_endurance` 另测 Linux 与 Windows x64 |
 | 手动 `qualification` | `product` 选三端，`auto` 或 `all` 加 Darwin x64 和 ARM64 共五端。`darwin`、`darwin-arm64`、`darwin-x64` 仅补测指定平台 |
