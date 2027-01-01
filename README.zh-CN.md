@@ -2,11 +2,11 @@
 
 [English](README.md) · 简体中文
 
-Qaplet 基于 Bellard QuickJS 和 Cosmopolitan Libc，可离线运行 JavaScript。把源码与本地依赖打成 QJB，编译为独立应用，或[嵌入 C 程序](examples/SDK-README.md)。运行示例无需 Node.js、npm 或编译器。
+Qaplet 用 Bellard QuickJS 和 Cosmopolitan Libc 离线运行 JavaScript。可把源码与本地依赖打成 QJB、编译独立应用或[嵌入 C](examples/SDK-README.md)。示例无需 Node.js、npm 或编译器。
 
 ## 选择应用包
 
-Windows x64 和 Ubuntu x64 用户从[发行页](https://github.com/moorefu/qaplet/releases)选包，按该版填写 `<version>`。[VERSION](VERSION) 标识当前源码。
+Windows x64 和 Ubuntu x64 共用[发行页](https://github.com/moorefu/qaplet/releases)的包，`<version>` 取所选版本。[VERSION](VERSION) 标识当前源码。
 
 | 包名 | 入门指南 |
 | --- | --- |
@@ -14,13 +14,13 @@ Windows x64 和 Ubuntu x64 用户从[发行页](https://github.com/moorefu/qaple
 | `desktop-starter-<version>.zip` | [重建专注计时器](docs/guides/desktop-starter.md) |
 | `data-explorer-<version>.zip` | [浏览内嵌与外置数据](docs/guides/data-explorer.md) |
 
-先用独立可信的摘要核对 `SHA256SUMS`，再用 `Get-FileHash` 或 `sha256sum` 计算 ZIP 的 SHA-256，与清单对应项比较。不符就停止。每个包解压到单独的新目录，目录须私有、可写。保留许可声明。
+用独立可信摘要核对 `SHA256SUMS`，再用 `Get-FileHash` 或 `sha256sum` 对照清单核验 ZIP 的 SHA-256。不符就停止。各包分别解压到私有可写的新目录，保留许可声明。
 
-**只运行可信代码。** 包未签名，校验和本身不能证明发布者身份。应用可访问文件和进程。打包包含隐藏文件，请将密钥和链接移出源码目录。
+**只运行可信代码。** 包未签名，校验和不能证明发布者身份。应用可访问文件和进程。打包包含隐藏文件，密钥与链接须放在源码目录外。
 
 ## 五分钟快速开始
 
-在解压后的**主包根目录**选择一组命令。使用新的输出名称，遇错停止。Linux 需要 IPv4 回环和可写、可执行的加载器缓存。WSL 下用 Bash 选择 Linux 加载器。
+在**主包根目录**选一组命令。用新输出名，遇错停止。Linux 需 IPv4 回环和可写、可执行的加载器缓存。WSL 用 Bash 选 Linux 加载器。
 
 **Windows x64 · PowerShell**
 

@@ -29,7 +29,7 @@
 
 不承诺：完整 Node.js API、任意 npm 包、网络产品 API、QJB、应用编译器、任意 native addon、网络 TLS、完整 pi-tui、浏览器 GUI、Windows 遗留版本。
 
-在已校验的发行目录中运行文件应用（Linux x86-64，先按[安装指南](../../README.zh-CN.md)设置执行权限）：
+在 Linux x86-64 上先按[首版说明](../releases/v0.1.0-alpha.1/RELEASE-NOTES.md#try-a-file-application)校验、解压并设置执行权限，再从发行目录运行文件应用。
 
 ```sh
 ./ape-x86_64.elf ./qaplet.com run --compat=node app.mjs -- --help

@@ -7,16 +7,18 @@
 | 分支 Push | 开发反馈通常为 Linux x64。纯文档轻量计划只跑工程检查。同头 PR 确实覆盖时可记录其运行，观察记录不授予准入 |
 | 默认分支非纯文档 Push，或推送提交尾段 `Verification-Intent: integration` | Integration 覆盖 Linux x64、Windows x64、Linux ARM64，按需选环境 |
 | PR 打开、更新或重开，含草稿 | 按影响选合同。产品源码、示例、高风险或未知影响升级到三端 Product Qualification。仅切换草稿状态不触发 |
+| 手动 `developer_feedback` 或 `integration` | 前者为 Linux x64 的 smoke，后者为三端集成，可加选环境 |
 | 每日定时或手动 `development_full` | 三端扩大观察，不能签发完整资格。`extended_endurance` 另测 Linux 与 Windows x64 |
 | 手动 `qualification` | `product` 选三端，`auto` 或 `all` 加 Darwin x64 和 ARM64 共五端。`darwin`、`darwin-arm64`、`darwin-x64` 仅补测指定平台 |
+| 手动 `release_candidate` | 五端 release 验证，仍须通过发行合同并另获发布授权 |
 | 标签与发行 | `v*rc*`、`v*RC*` 走 [m0.yml](../../.github/workflows/m0.yml)。其余 `v*` 走五端发行验证。预览另核[冻结供件与标签](tag-routing.md)。[release.yml](../../.github/workflows/release.yml) 仅手动演练，不发布 |
 
-**判断文档改动**　只有 `change_scope=["docs"]` 且 `verification_level=smoke` 才免产品供件。`README.md`、`AGENTS.md` 与 `docs/INDEX.md` 可命中。`README.zh-CN.md`、`CHANGELOG.md` 和 `.agents/skills/` 在语义计划中含 `unknown`。`docs/development.md` 等即使属于 `docs` 也要查风险分级。路线图只有 R1-03 至 R1-04 前及 §11 至 §13 前两段保持原样、标题唯一且顺序正确，才可按叙述变更处理。以完整差异的 `plan.json` 为准。
+**判断文档改动**　只有 `change_scope=["docs"]` 且 `verification_level=smoke` 才免产品供件。`README.md`、`AGENTS.md` 与 `docs/INDEX.md` 可命中。范围分类和准入风险分别计算。仅修改 `README.zh-CN.md` 或 `CHANGELOG.md` 的普通 PR 属于 `unknown`，仍跑有供件的 smoke。改 `.agents/skills/` 同属 `unknown`，但风险分级会升级到产品资格。改 `docs/development.md` 即使属于 `docs` 也会升级。路线图只有 R1-03 至 R1-04 前及 §11 至 §13 前两段保持原样、标题唯一且顺序正确，才可按叙述变更处理。以完整差异的 `plan.json` 为准。
 
 ## CI 查询与故障定位
 
 1. 固定受测 SHA、run ID 与 attempt。用 `gh run view RUN --attempt N` 找首个失败作业，再用 `gh run view RUN --attempt N --log-failed` 看原始步骤。区分排队、执行和继承的结果。
-2. 仅门禁失败时，在同轮 `evidence-bundle-*` 对照 `plan.json`、`gate.json`、`failure-inventory.json`、`lineage.json`、原始回执和 `hosted/manifest.json`。缺件先查 Producer 和上传。必需项缺失、重复、跳过、取消或身份冲突都阻断。未选平台记 `not_selected`。
+2. 仅门禁失败时，在同轮 `evidence-bundle-*` 对照 `plan.json`、`gate.json`、`failure-inventory.json` 和选中的原始回执。需供件时核对 `hosted/manifest.json`。仅在原生矩阵非空且未选 `darwin_native` 时核对 `lineage.json`。缺件先查 Producer 和上传。必需项缺失、重复、跳过、取消或身份冲突都阻断。未选平台记 `not_selected`。
 3. 先复用已保存的 API 响应。查询失败有限重试一次，仍失败就报告缺口。404 分别检查身份和仓库可见性。仅在状态未终结、重跑或需刷新时再查。详见[证据收集和离线回放](ci-history.md#小输出与可重放结果)。
 4. 同一提交重试看原运行及其工作流，保留旧失败。不得拼接不同提交、运行或尝试。修复后按影响重验。判定器、共享资源所有权、ABI、锁、工具链、启动和未知影响按 [ADR 0015](../adr/0015-ci-verification-scope.md) 和选择器升级。缺少身份阻断。
 
@@ -87,7 +89,7 @@ gh workflow run ci.yml --ref BRANCH -f delivery_intent=integration -f environmen
 
 Ubuntu 只生产一份可分发供件。独立离线任务先核对同次运行的编译缓存摘要，再按锁复核 QuickJS、工具链和 APE helper 源码，单独准备 Zig，断网重建。缺失或污染的缓存直接拒绝。[ADR 0020](../adr/0020-arm64-page-variant.md) 将架构验证交给真实 Linux ARM64。日常 Qualification 由三个平台承担产品合同，手动全量及发行验证覆盖全部五个平台，包括适用的 SDK、签名 Node 对照、公共 C 消费者、单进程 1000 次生命周期及 100 次混合负载。核对原生 ARM64 和系统模拟的实测页大小集合，缺少真实平台或无法确定页大小时阻断。旧版完整 Guest 仅供显式深度回归及历史 RC 职责使用。10000 mixed 和一小时 soak 保留为手动 `extended_endurance`。
 
-复核同一 run 和 attempt 的 `evidence-bundle-*`，核对 `plan.json` 的 head、commit、tree、inputs 和 plan_id，检查 `gate.json`、`lineage.json`、`failure-inventory.json` 与负向回放。资格还需 `core.json`、`m0-page-gap-*` 页专项原件及 Windows 试运行。Core 仅在显式指定 `--page-variant-digest` 时采用新配置，按实测结果要求对应的原生深探针或独立回读摘要。按提供方 ID、字节数与 SHA-256 重算各 ZIP。
+复核同一 run 和 attempt 的 `evidence-bundle-*`，核对 `plan.json` 的 head、commit、tree、inputs 和 plan_id，检查 `gate.json`、`failure-inventory.json` 与计划选中的来源链和负向回放。产品与完整资格还需 `core.json`、`m0-page-gap-*` 页专项原件及 Windows 试运行。Core 仅在显式指定 `--page-variant-digest` 时采用新配置，按实测结果要求对应的原生深探针或独立回读摘要。按提供方 ID、字节数与 SHA-256 重算各 ZIP。
 
 `consumers` 和 `variant-consumers` 都直接等待 plan 和 producer。前者每个目标只执行一次 startup，Linux x64 同时执行原有公共合同和负向用例。后者只下载计划和该环境的专用输入，分别交付隔离的 `pages/variant.json` 和 `isolated/variant.json`。门禁逐个核对提交、运行、尝试、工作负载、供件和原件摘要。缺件、重复、跳过、取消均阻断必要执行。
 
