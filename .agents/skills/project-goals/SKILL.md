@@ -3,9 +3,9 @@ name: project-goals
 description: 在 Qaplet 定义里程碑、验收条件、性能目标或判断交付范围时使用。目标已明确的局部实现直接沿用。
 ---
 
-读取目标提交的 [源码版本](../../../VERSION)、[发行路线图](../../../docs/plans/qaplet-release-roadmap.md#当前目标与验收)、[任务规格](../../../docs/agents/issue-tracker.md)、[开发入口](../../../docs/development.md)、[CI 指南](../../../docs/development/ci.md)、[实际计划生成器](../../../scripts/verification_plan.py)和[适用合同](../../../scripts/catalog/contracts.json)。路线图提供方向，旧数字不能当作本次测量。
+读取目标提交的 [源码版本](../../../VERSION)、[发行路线图](../../../docs/plans/qaplet-release-roadmap.md#当前目标与验收)、任务的 `.scratch/<feature-slug>/spec.md`（见[规格定位规则](../../../docs/agents/issue-tracker.md)，缺失时以提供的需求为准，标明未确认项）、[开发入口](../../../docs/development.md)、[CI 指南](../../../docs/development/ci.md)、[实际计划生成器](../../../scripts/verification_plan.py)和[适用合同](../../../scripts/catalog/contracts.json)。路线图提供方向，旧数字不能当作本次测量。
 
-获准更新目标时，写入已有 `.scratch/<feature-slug>/spec.md` 对应段落。纯咨询仅回复。每个目标一行，按以下顺序记录。
+获准更新目标时，写入已有规格的对应段落。纯咨询仅回复。每个目标一行，按以下顺序记录。
 
 交付对象及阶段 | 用户结果 | 指标与单位 | 基线及来源 | 目标与来源 | 不可退化项 | 如何复测 | 证据身份 | 当前缺口
 
