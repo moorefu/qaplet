@@ -1,4 +1,6 @@
-# Qaplet CI 的执行入口和历史迁移
+# PR #22 工作流迁移记录与 Windows 冻结试用
+
+前半部分的作业、耗时和调用关系是迁移样本。日常调度见[现行 CI](ci.md)。手工核验三份冻结文件见 [Windows 试用](#pre-release-windows-verification)。
 
 时间来自 [PR #22](https://github.com/moorefu/qaplet/pull/22) 最后一次 pull_request 事件。表中是原始 Job 执行秒数，同一行按列举顺序排列。它们包含初始化，允许并行，不是计费值或新版预测。旧主工作流墙钟 8,225 秒，所有入口合计 33 个实际执行作业，314.40 Runner 分钟。
 

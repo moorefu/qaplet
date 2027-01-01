@@ -3,7 +3,7 @@
 2026-12-19，E0 / E8 本地开发证据。Windows x64 使用 Ubuntu 构建的 M4.3 Network CLI
 `0d1859d1f9ffcdfdcccef6d545ebf3ede784ff3e0f6f6f1a2623514c1f675e25`。
 本次执行源码和导出探针。Ubuntu 与 Windows 的 QJB、APE 成绩仅来自
-[M4.3 app73](m43-npm.md)，七组源码、QJB、APE 共 21 对状态、退出码与输出均一致。
+[M4.3 app73](https://github.com/moorefu/qaplet/blob/661db632ed498057b790ff7a2d9991f9470159b2/docs/development/m43-npm.md)，七组源码、QJB、APE 共 21 对状态、退出码与输出均一致。
 不据此扩大产品支持范围。
 
 | 锁定项目 | 闭包包数 | 本机 Node 24.21.0 | 本机 Qaplet | 实测边界与下一步 |
