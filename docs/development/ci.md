@@ -4,7 +4,7 @@
 
 | 事件或意图 | 验证范围 |
 | --- | --- |
-| 分支 Push | 开发反馈通常为 Linux x64。纯文档轻量计划只跑工程检查。同头 PR 确实覆盖时可记录其运行，观察记录不授予准入 |
+| 分支 Push | 开发反馈通常为 Linux x64。Docs Smoke 保留工程检查和独立回读。同头 PR 确实覆盖时可记录其运行，观察记录不授予准入 |
 | 默认分支非纯文档 Push，或推送提交尾段 `Verification-Intent: integration` | Integration 覆盖 Linux x64、Windows x64、Linux ARM64，按需选环境 |
 | PR 打开、更新或重开，含草稿 | 按影响选合同。产品源码、示例、高风险、未知影响或带 `ci:full-replay` 标签时升级到三端 Product Qualification。仅加标签或切换草稿状态不触发，下一次本行所列事件才重算 |
 | 手动 `developer_feedback` 或 `integration` | 前者为 Linux x64 的 smoke，后者为三端集成，可加选环境 |
@@ -13,9 +13,15 @@
 | 手动 `release_candidate` | 五端 release 验证，仍须通过发行合同并另获发布授权 |
 | 标签与发行 | `v*rc*`、`v*RC*` 走 [m0.yml](../../.github/workflows/m0.yml)。其余 `v*` 走五端发行验证。预览另核[冻结供件与标签](tag-routing.md)。[release.yml](../../.github/workflows/release.yml) 仅手动演练，不发布 |
 
-**判断文档改动**　普通 PR 和分支 Push 依据[共享路径规则](../../scripts/ci_doc_impact.py)和完整 Git 差异判断。普通非可执行 Markdown 的新增或修改可走 Docs Smoke，受控范围包括双语 README、CHANGELOG、架构和指定开发指南、历史归档及三个已登记的项目技能。路线图还要核对两端 R1-03 至 R1-04 前及 §11 至 §13 前的原文、唯一标题与次序。SDK 配方文档、随包 ADR、删除、移动、变更模式、链接、未知或不完整的差异均不能据此免验。混合改动保留原有升级规则。
+## 如何判断文档改动的 CI 成本
 
-在 plan 和 build 重算时[离线检查文档](../../scripts/ci_docs.py)，包括双语示例与指南、套件版本与 CHANGELOG 发行记录、技能元数据、引用和 AGENTS 路由。仅在计划为 `change_scope=["docs"]` 且 `verification_level=smoke` 时免供件和消费者。保留 checks 的工程合同与输入锁核验，PR 仍由唯一的 `build` 核对计划、矩阵和作业结果。只记录所属 PR 的 Push 不授予准入。
+普通 PR 和分支 Push 依据[共享路径规则](../../scripts/ci_doc_impact.py)和完整 Git 差异判断。普通非可执行 Markdown 的新增或修改可走 Docs Smoke，受控范围包括双语 README、CHANGELOG、架构和指定开发指南、历史归档及三个已登记的项目技能。路线图还要核对两端 R1-03 至 R1-04 前及 §11 至 §13 前的原文、唯一标题与次序。SDK 配方文档、随包 ADR、删除、移动、变更模式、符号链接、未知或不完整的差异均不能据此免验。混合改动保留原有升级规则。
+
+核对 PR 或主线 Push 时，先打开同一次运行、同一次尝试的 `verification-plan-*`。即使 `plan.json` 的 `targets` 包含 `linux-x64`，也可能只在该平台执行工程检查。按以下步骤确认 Docs Smoke。
+
+1. 在 `plan.json` 中确认 `change_scope=["docs"]` 且 `verification_level="smoke"`。此时规划器输出 `needs_producer=false`。核对相同 `plan_id` 的 `matrix.json`，其中 `include` 和 `variants` 都应为空数组。
+2. 在 `plan` 和独立回读作业（PR 的 `build`、主线的 `push evidence`）日志中查看 `documentation` 的文件清单、链接数和代码块数。[离线检查](../../scripts/ci_docs.py)会按改动关联双语示例与指南、套件版本与 CHANGELOG 发行记录、技能元数据、引用和 AGENTS 路由。
+3. `checks` 必须通过工程合同和输入锁核验。供件、原生消费者、环境变体及独立重建应明确显示 `skipped`，缺少结果会阻断准入。在 `evidence-bundle-*` 的 `gate.json` 中核对 `status="pass"` 和 `conclusion="no_product_execution_selected"`。这次通过不授予产品资格。
 
 ## CI 查询与故障定位
 
