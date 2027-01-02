@@ -47,7 +47,7 @@ class DocumentationRouting(unittest.TestCase):
 
     def git(self, *args):
         return subprocess.check_output(["git", "-c", "user.name=CI", "-c", "user.email=ci@localhost",
-                                        "-c", "core.autocrlf=false", *args], cwd=self.root, text=True).strip()
+                                        "-c", "core.autocrlf=false", *args], cwd=self.root, encoding="utf-8").strip()
 
     def write(self, path, text):
         dest = self.root / path
@@ -65,7 +65,7 @@ class DocumentationRouting(unittest.TestCase):
         payload = dict(repository={"default_branch": "main"}, before=self.base, after=head,
                        pull_request=dict(base=dict(sha=self.base), head=dict(sha=head),
                                          labels=[{"name": "ci:full-replay"}] if replay else []))
-        event.write_text(json.dumps(payload))
+        event.write_text(json.dumps(payload), encoding="utf-8")
         return SimpleNamespace(event_name="push" if push else "pull_request", event_json=event,
                                ref="refs/heads/main" if push else "refs/pull/1/merge",
                                commit=head, changed_paths=None, conservative_diff=True, semantic=True)
@@ -160,7 +160,7 @@ class DocumentationRouting(unittest.TestCase):
     def test_only_verified_deltas_get_new_exemptions(self):
         a = self.event()
         a.changed_paths = self.root / "list.json"
-        a.changed_paths.write_text(json.dumps(["docs/development.md"]))
+        a.changed_paths.write_text(json.dumps(["docs/development.md"]), encoding="utf-8")
         plan = planner.build_semantic_plan(ci.plan(a))
         self.assertEqual(plan["verification_level"], "qualification")
         with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_EVENT_PATH=str(a.event_json)):
@@ -257,8 +257,8 @@ class DocumentationRouting(unittest.TestCase):
         self.commit()
         plan = self.plan()
         plan_file = self.root / "plan.json"
-        plan_file.write_text(json.dumps(plan))
-        self.assertIn("needs_producer=false", (self.root / "outputs").read_text().splitlines())
+        plan_file.write_text(json.dumps(plan), encoding="utf-8")
+        self.assertIn("needs_producer=false", (self.root / "outputs").read_text(encoding="utf-8").splitlines())
         matrix = self.cli("matrix", "--plan", plan_file)
         self.assertEqual((matrix["include"], matrix["variants"]), ([], []))
         self.assertEqual(self.plan(), plan)
@@ -281,9 +281,9 @@ class DocumentationRouting(unittest.TestCase):
         self.commit()
         product = self.plan()
         self.assertNotEqual(plan["plan_id"], product["plan_id"])
-        plan_file.write_text(json.dumps(product))
+        plan_file.write_text(json.dumps(product), encoding="utf-8")
         jobs["plan"]["outputs"]["plan_id"] = product["plan_id"]
         gate(False)
         product.update(change_scope=["docs"], verification_level="smoke", gate_scope="core")
-        plan_file.write_text(json.dumps(product))
+        plan_file.write_text(json.dumps(product), encoding="utf-8")
         gate(False)
