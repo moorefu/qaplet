@@ -140,6 +140,8 @@ class DocumentationRouting(unittest.TestCase):
                        POLICY + "## 12. Duplicate\n", POLICY.replace("## 12. ", ""),
                        POLICY + "  ## 11. Indented\n", POLICY + "####\tR1-03 Another\n",
                        "\n~~~markdown" + POLICY + "~~~\n",
+                       "\n<!--" + POLICY.replace("Next", "Next\n-->"),
+                       "\n<pre>" + POLICY.replace("Next", "Next\n</pre>"),
                        POLICY.replace("R1-03", "R1-04").replace("R1-04 Next", "R1-03 Next")):
             with self.subTest(policy=policy):
                 self.write(ci.ROADMAP, "Plan" + policy)
@@ -181,6 +183,36 @@ class DocumentationRouting(unittest.TestCase):
         self.write("docs/architecture.md", "# Design\n")
         self.commit()
         self.assert_heavy()
+
+    def test_full_replay_retains_support_jobs_for_new_documentation_classes(self):
+        for path in ("docs/development.md", *SKILLS):
+            self.write(path, "# Original\n")
+            self.base = self.commit()
+            self.write(path, "# Changed\n")
+            self.commit()
+            change, plan = self.select(replay=True)
+            self.assertCountEqual(ci.support_jobs(change), ci.SUPPORT_JOBS)
+            self.assertEqual(plan["verification_level"], "qualification")
+            self.assertIn("sdk_comparison", plan["artifacts"])
+
+    def test_topic_runtime_supply_ignores_verified_roadmap_prose(self):
+        self.write("src/events.c", "old\n")
+        self.base = self.commit()
+        self.write("src/events.c", "new\n")
+        self.commit()
+
+        def topic_plan():
+            a = self.event(push=True)
+            a.ref = "refs/heads/topic"
+            return planner.build_semantic_plan(ci.plan(a))
+
+        product = topic_plan()
+        self.write(ci.ROADMAP, "Only prose" + POLICY)
+        self.commit()
+        combined = topic_plan()
+        self.assertEqual(combined["artifacts"], product["artifacts"])
+        self.assertEqual(combined["contracts"], product["contracts"])
+        self.assertEqual(planner.matrix(combined)["include"], planner.matrix(product)["include"])
 
     def test_only_verified_deltas_get_new_exemptions(self):
         a = self.event()
@@ -244,7 +276,10 @@ class DocumentationRouting(unittest.TestCase):
             self.commit()
             self.assertIn(GUIDE, self.plan(False)["reason"])
         self.write(GUIDE, "# Valid\n")
-        for name in ("README.md", "README.zh-CN.md", "VERSION", "docs/guides/portable-applications.md",
+        for name in ("README.md", "README.zh-CN.md", "docs/guides/portable-applications.md",
+                     "docs/releases/v0.3.0-alpha.1.md", "docs/releases/v0.2.0-alpha.3/RELEASE-NOTES.md",
+                     "docs/development/installer.md", "examples/onedir-bootstrap/README.md",
+                     "docs/releases/v0.2.0-alpha.1/RELEASE-NOTES.md", "toolchains/cosmocc.acquisition.json",
                      "docs/guides/desktop-starter.md", "docs/guides/data-explorer.md", "examples/SDK-README.md",
                      "docs/specifications/qjb-v1.md", "docs/INDEX.md", "docs/development.md", "CHANGELOG.md", "LICENSE"):
             self.write(name, (ROOT / name).read_text(encoding="utf-8"))
@@ -254,6 +289,12 @@ class DocumentationRouting(unittest.TestCase):
         self.write("README.zh-CN.md", zh + "\n")
         self.commit()
         self.plan()
+        history = (self.root / "CHANGELOG.md").read_text(encoding="utf-8")
+        row = next(line for line in history.splitlines() if "(docs/guides/portable-applications.md)" in line)
+        self.write("CHANGELOG.md", row + "\n" + history.replace(row, ""))
+        self.commit()
+        self.assertIn("published CHANGELOG", self.plan(False)["reason"])
+        self.write("CHANGELOG.md", history)
         self.write("README.zh-CN.md", zh.replace("pack pulse", "pack other"))
         self.commit()
         self.assertIn("Quick start", self.plan(False)["reason"])
@@ -295,6 +336,11 @@ class DocumentationRouting(unittest.TestCase):
         self.commit()
         self.assertIn("AGENTS.md", self.plan(False)["reason"])
         self.write(path, text)
+        agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
+        route = next(line for line in agents.splitlines() if path in line)
+        self.write("AGENTS.md", agents.replace(route, "<!-- " + route + " -->"))
+        self.commit()
+        self.assertIn("route", self.plan(False)["reason"])
         self.write("AGENTS.md", "No routes\n")
         self.commit()
         self.assertIn("route", self.plan(False)["reason"])

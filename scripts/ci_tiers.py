@@ -245,6 +245,10 @@ def narrative_roadmap(base, after):
 
     def policy(revision):
         text = "\n" + git_read(ROOT, "show", revision + ":" + ROADMAP).decode()
+        # A raw HTML block can hide a complete, byte-identical policy slice.
+        # The roadmap uses only standalone, empty anchors for old links.
+        if "<!--" in text or re.search(r'^ {0,3}<(?!a id="[^"<>]+"></a>[ \t\r]*$)', text, re.M):
+            return None
         start, acceptance, end = "\n## 11. ", "\n## 12. ", "\n## 13. "
         m2, preview = "\n#### R1-03 ", "\n#### R1-04 "
         prose, _ = markdown_sections(text, strict=False)
@@ -527,11 +531,11 @@ def decision(args, event, commit, retained_base=None):
             raise
         # An unreadable diff is unknown impact. Event, parent and checkout identity still have to pass.
         paths, deleted, added, base, narrative, imported = [], [], [], "0" * 40, False, []
-    complete = complete_delta(base, deleted)
-    sensitive = sensitive_paths(paths, narrative=narrative, complete=complete)
-    risk, scopes, risks, windows_only, groups = classify_sensitive(sensitive)
     replay = name == "pull_request" and any(label["name"].lower() == "ci:full-replay"
                                             for label in event.get("pull_request", {}).get("labels", []))
+    complete = complete_delta(base, deleted)
+    sensitive = sensitive_paths(paths, narrative=narrative, complete=complete and not replay)
+    risk, scopes, risks, windows_only, groups = classify_sensitive(sensitive)
     manual = name == "workflow_dispatch"
     tag = name == "push" and ref.startswith("refs/tags/")
     if base == "0" * 40 or deleted or set(added).intersection(sensitive) or (not paths and name in ("push", "pull_request") and not tag):

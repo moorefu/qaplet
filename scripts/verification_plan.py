@@ -73,10 +73,10 @@ def _event_scopes(change, paths):
     scopes = _change_scopes(paths, narrative=ROADMAP not in sensitive)
     if scopes != ("docs",):
         return scopes
-    if (sensitive or change.get("diff_complete") is False
+    if (sensitive != [] or change.get("diff_complete") is False
             or not complete_delta(change.get("diff_base"), change.get("deleted_paths"))
             or not isinstance(change.get("added_paths"), list)
-            or change.get("report_kind") != "ci-tier-plan"):
+            or not change.get("event_inputs")):
         return ("unknown",)
     return scopes
 
@@ -100,10 +100,11 @@ def _intent_and_level(tier: str, event: str, ref: str) -> tuple[str, str, str, s
         raise ValueError("unsupported legacy tier: " + str(tier)) from error
 
 
-def _runtime_change(paths):
+def _runtime_change(paths, *, narrative):
     # Never extend the small runtime-only supply to newly recognized documentation.
-    product = [p for p in paths if not documentation(p) or p.startswith(".agents/")
-               or p == "CHANGELOG.md" or p.startswith("README.") and p != "README.md"]
+    product = [p for p in paths if not (narrative and p == ROADMAP)
+               and (not documentation(p) or p.startswith(".agents/") or p == "CHANGELOG.md"
+                    or p.startswith("README.") and p != "README.md")]
     return bool(product) and all(p.startswith(("src/events.", "src/node_events.", "src/node_abort.",
         "src/node_checkpoints.", "tests/contracts/test_sdk_node_endurance.",
         "tests/native/sdk_node_endurance.", "tests/fixtures/node-endurance.")) for p in product)
@@ -254,8 +255,9 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         event == "push" and ref.startswith("refs/heads/")) else []
     if event == "pull_request" and risks:
         intent, level, execution_mode, evidence_policy = "qualification", "qualification", "consume", "qualification_gate"
-    narrow = (event in {"push", "pull_request"} and level == "smoke" and _runtime_change(paths)
-              and not legacy.get("deleted_paths") and not legacy.get("added_paths"))
+    narrow = (event in {"push", "pull_request"} and level == "smoke"
+              and not legacy.get("deleted_paths") and not legacy.get("added_paths")
+              and _runtime_change(paths, narrative=ROADMAP not in legacy.get("sensitive_paths", paths)))
     # The generated header belongs to the same change only when its bytes agree.
     # Keep required PR selection and integration independent of this Push shortcut.
     if (event == "push" and level == "smoke" and not risks

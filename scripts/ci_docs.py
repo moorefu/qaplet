@@ -303,6 +303,11 @@ def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
             text = path.read_text(encoding="utf-8")
             prose, blocks = markdown_sections(text, strict=True)
             links = list(_links(prose))
+            # Preserve link validation even inside comments. Only visible links can fulfil contracts.
+            checked_links = links
+            if related and "<!--" in prose:
+                prose = re.sub(r"<!--.*?(?:-->|\Z)", "", prose, flags=re.S)
+                links = list(_links(prose))
             if skills and name in SKILLS:
                 _check_skill(name, text, links)
             if skills and name == "AGENTS.md":
@@ -313,7 +318,7 @@ def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
                 releases.add(_kit_version(prose, links))
             if name == "CHANGELOG.md":
                 changelog = prose
-            for link in links:
+            for link in checked_links:
                 _check_link(root, path, link, cache)
             if preview:
                 _preview(root, name, prose, links, blocks)
@@ -321,7 +326,7 @@ def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
                 if readme_blocks is not None and blocks != readme_blocks:
                     raise ValueError("English and Chinese README examples differ")
                 readme_blocks = blocks
-            count += len(links)
+            count += len(checked_links)
             examples += len(blocks)
         except (OSError, ValueError) as error:
             raise ValueError(f"{name}: {error}") from error
@@ -330,8 +335,10 @@ def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
             raise ValueError("English and Chinese README kit versions differ")
         if changelog is None:
             changelog, _ = _markdown(_local(root, "CHANGELOG.md"), strict=False)
+            changelog = re.sub(r"<!--.*?(?:-->|\Z)", "", changelog, flags=re.S)
         version = releases.pop()
         row = rf"^\|\s*\d{{4}}-\d{{2}}-\d{{2}}\s*\|\s*`v{re.escape(version)}`\s*\|.*\(docs/guides/portable-applications\.md\)"
-        if not re.search(row, changelog, re.M):
+        published = re.findall(r"^## Published previews\b[^\n]*\n(.*?)(?=^#{1,2}[ \t]|\Z)", changelog, re.M | re.S)
+        if len(published) != 1 or not re.search(row, published[0], re.M):
             raise ValueError("README kit version missing from published CHANGELOG.md entries")
     return {"status": "pass", "files": files, "links": count, "code_blocks": examples}
