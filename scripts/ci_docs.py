@@ -35,11 +35,12 @@ def _markdown(path, *, strict):
     return markdown_sections(path.read_text(encoding="utf-8"), strict=strict)
 
 
-def markdown_sections(text, *, strict):
+def markdown_sections(text, *, strict, visible=True):
     if strict and (not text.strip() or not text.endswith("\n") or "\0" in text):
         raise ValueError("expected nonempty Markdown with a final newline and no NUL")
     prose, blocks = [], []
     fence = ""
+    comment = False
     for n, line in enumerate(text.splitlines(), 1):
         if strict and line.rstrip(" \t") != line:
             raise ValueError(f"line {n}: trailing whitespace")
@@ -50,6 +51,16 @@ def markdown_sections(text, *, strict):
             else:
                 body.append(line)
             continue
+        # Comments can enclose entire headings and example fences. Literal code stays intact.
+        if visible and (comment or "<!--" in line):
+            if comment:
+                _, end, line = line.partition("-->")
+                if not end:
+                    continue
+                comment = False
+            line = re.sub(r"<!--.*?-->", "", line)
+            line, start_comment, _ = line.partition("<!--")
+            comment = bool(start_comment)
         opening = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
         if opening:
             fence, language = opening[1], opening[2].strip()
@@ -76,7 +87,7 @@ def _anchors(prose):
     return anchors
 
 
-def _links(prose):
+def _links(prose, *, navigation=False):
     # Keep link labels containing code, ignore link-shaped text in code spans.
     prose = re.sub(r"(?<!`)(`+)(?!`)[^`\n]*\1", "CODE", prose)
     labels = set()
@@ -94,6 +105,8 @@ def _links(prose):
                             line[match.end():].lstrip())
             if not dest:
                 raise ValueError(f"invalid Markdown link {line[match.start():][:100]}")
+            if navigation and match.start() and line[match.start() - 1] in "!\\":
+                continue
             yield dest[1].strip("<>")
     if references - labels:
         raise ValueError(f"missing link definition {min(references - labels)!r}")
@@ -302,17 +315,20 @@ def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
             path = _local(root, name)
             text = path.read_text(encoding="utf-8")
             prose, blocks = markdown_sections(text, strict=True)
-            links = list(_links(prose))
-            # Preserve link validation even inside comments. Only visible links can fulfil contracts.
-            checked_links = links
-            if related and "<!--" in prose:
-                prose = re.sub(r"<!--.*?(?:-->|\Z)", "", prose, flags=re.S)
-                links = list(_links(prose))
+            checked_links = list(_links(prose))
+            # Retain checks for original destinations even when a comment hides them.
+            if "<!--" in text:
+                original, _ = markdown_sections(text, strict=True, visible=False)
+                checked_links.extend(link for link in _links(original) if link not in checked_links)
+            links = checked_links
+            if any(marker in text for marker in ("<!--", "![", "\\[")):
+                links = list(_links(prose, navigation=True))
             if skills and name in SKILLS:
                 _check_skill(name, text, links)
             if skills and name == "AGENTS.md":
                 for route, skill in SKILLS.items():
-                    if prose.count(f"[{skill}]({route})") != 1 or links.count(route) != 1:
+                    label = re.escape(f"[{skill}]({route})")
+                    if not re.search(rf"^ {{0,3}}[-+*][ \t]+{label}[ \t]+\S", prose, re.M) or links.count(route) != 1:
                         raise ValueError(f"missing or duplicate AGENTS.md route: {route}")
             if kits and name in READMES:
                 releases.add(_kit_version(prose, links))
@@ -335,10 +351,10 @@ def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
             raise ValueError("English and Chinese README kit versions differ")
         if changelog is None:
             changelog, _ = _markdown(_local(root, "CHANGELOG.md"), strict=False)
-            changelog = re.sub(r"<!--.*?(?:-->|\Z)", "", changelog, flags=re.S)
         version = releases.pop()
-        row = rf"^\|\s*\d{{4}}-\d{{2}}-\d{{2}}\s*\|\s*`v{re.escape(version)}`\s*\|.*\(docs/guides/portable-applications\.md\)"
+        row = rf"^\|[ \t]*\d{{4}}-\d{{2}}-\d{{2}}[ \t]*\|[ \t]*`v{re.escape(version)}`[ \t]*\|(.+)$"
         published = re.findall(r"^## Published previews\b[^\n]*\n(.*?)(?=^#{1,2}[ \t]|\Z)", changelog, re.M | re.S)
-        if len(published) != 1 or not re.search(row, published[0], re.M):
+        records = re.findall(row, published[0], re.M) if len(published) == 1 else []
+        if len(records) != 1 or "docs/guides/portable-applications.md" not in _links(records[0], navigation=True):
             raise ValueError("README kit version missing from published CHANGELOG.md entries")
     return {"status": "pass", "files": files, "links": count, "code_blocks": examples}

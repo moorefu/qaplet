@@ -247,7 +247,8 @@ def narrative_roadmap(base, after):
         text = "\n" + git_read(ROOT, "show", revision + ":" + ROADMAP).decode()
         # A raw HTML block can hide a complete, byte-identical policy slice.
         # The roadmap uses only standalone, empty anchors for old links.
-        if "<!--" in text or re.search(r'^ {0,3}<(?!a id="[^"<>]+"></a>[ \t\r]*$)', text, re.M):
+        lines = "\n".join(text.splitlines())
+        if "<!--" in lines or re.search(r'^ {0,3}<(?!a id="[^"<>]+"></a>[ \t]*$)', lines, re.M):
             return None
         start, acceptance, end = "\n## 11. ", "\n## 12. ", "\n## 13. "
         m2, preview = "\n#### R1-03 ", "\n#### R1-04 "
@@ -256,7 +257,7 @@ def narrative_roadmap(base, after):
             # Require canonical delimiters in prose, and reject ambiguous ATX headings.
             level, title = mark.split()
             heading = rf"^ {{0,3}}{level}[ \t]+{re.escape(title)}(?=[ \t\r]|$)"
-            if text.count(mark) != 1 or mark not in prose or len(re.findall(heading, text, re.M)) != 1:
+            if text.count(mark) != 1 or mark not in prose or len(re.findall(heading, lines, re.M)) != 1:
                 return None
         if text.index(m2) < text.index(preview) < text.index(start) < text.index(acceptance) < text.index(end):
             return text[text.index(m2):text.index(preview)], text[text.index(start):text.index(end)]

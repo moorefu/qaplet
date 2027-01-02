@@ -137,6 +137,7 @@ class DocumentationRouting(unittest.TestCase):
     def test_policy_markers_and_bodies_must_survive(self):
         for policy in (POLICY.replace("required", "optional"), POLICY.replace("Policy", "New"),
                        POLICY.replace("## 13. ", ""), POLICY + "## 11. Again\n",
+                       POLICY + "Prose\r## 11. Duplicate\n",
                        POLICY + "## 12. Duplicate\n", POLICY.replace("## 12. ", ""),
                        POLICY + "  ## 11. Indented\n", POLICY + "####\tR1-03 Another\n",
                        "\n~~~markdown" + POLICY + "~~~\n",
@@ -275,6 +276,9 @@ class DocumentationRouting(unittest.TestCase):
             self.write(GUIDE, f"[link]({bad})\n")
             self.commit()
             self.assertIn(GUIDE, self.plan(False)["reason"])
+        self.write(GUIDE, "[go](#ghost)\n<!--\n## Ghost\n-->\n")
+        self.commit()
+        self.assertIn("missing anchor", self.plan(False)["reason"])
         self.write(GUIDE, "# Valid\n")
         for name in ("README.md", "README.zh-CN.md", "docs/guides/portable-applications.md",
                      "docs/releases/v0.3.0-alpha.1.md", "docs/releases/v0.2.0-alpha.3/RELEASE-NOTES.md",
@@ -294,7 +298,14 @@ class DocumentationRouting(unittest.TestCase):
         self.write("CHANGELOG.md", row + "\n" + history.replace(row, ""))
         self.commit()
         self.assertIn("published CHANGELOG", self.plan(False)["reason"])
+        self.write("CHANGELOG.md", history.replace("[Portable Application Runtime]", ""))
+        self.commit()
+        self.assertIn("published CHANGELOG", self.plan(False)["reason"])
         self.write("CHANGELOG.md", history)
+        hidden = zh.replace("```powershell", "<!--\n```powershell").replace("\n```\n", "\n```\n-->\n", 1)
+        self.write("README.zh-CN.md", hidden)
+        self.commit()
+        self.assertIn("Quick start", self.plan(False)["reason"])
         self.write("README.zh-CN.md", zh.replace("pack pulse", "pack other"))
         self.commit()
         self.assertIn("Quick start", self.plan(False)["reason"])
@@ -339,6 +350,9 @@ class DocumentationRouting(unittest.TestCase):
         agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
         route = next(line for line in agents.splitlines() if path in line)
         self.write("AGENTS.md", agents.replace(route, "<!-- " + route + " -->"))
+        self.commit()
+        self.assertIn("route", self.plan(False)["reason"])
+        self.write("AGENTS.md", agents.replace(route, route.replace("[", "![", 1)))
         self.commit()
         self.assertIn("route", self.plan(False)["reason"])
         self.write("AGENTS.md", "No routes\n")
