@@ -517,11 +517,11 @@ def main() -> int:
                     legacy["delivery_intent"] = "integration"
             result = build_semantic_plan(legacy)
             if legacy["diff_base"] not in (None, "0" * 40) and args.event_name in ("pull_request", "push"):
-                from ci_docs import check_change
+                from ci_docs import check
                 changed = [p for p in legacy["changed_paths"] if p not in legacy["deleted_paths"]
                            and (documentation(p) or p == ROADMAP)]
                 if changed:
-                    checked = check_change(ROOT, changed)
+                    checked = check(ROOT, changed, related=True)
                     print(json.dumps({"documentation": checked}, ensure_ascii=True))
             if args.github_output:
                 with args.github_output.open("a", encoding="utf-8") as stream:

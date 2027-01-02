@@ -20,7 +20,7 @@ import ci_tiers as ci
 import verification_evidence as evidence
 import verification_plan as planner
 from ci_doc_impact import SKILLS
-from ci_docs import check_change
+from ci_docs import check
 
 POLICY = "\n#### R1-03 Inputs\nrequired\n#### R1-04 Next\n## 11. Identity\n## 12. Policy\n## 13. Risks\n"
 GUIDE = "docs/notes/guide.md"
@@ -115,6 +115,8 @@ class DocumentationRouting(unittest.TestCase):
     def test_policy_markers_and_bodies_must_survive(self):
         for policy in (POLICY.replace("required", "optional"), POLICY.replace("Policy", "New"),
                        POLICY.replace("## 13. ", ""), POLICY + "## 11. Again\n",
+                       POLICY + "  ## 11. Indented\n", POLICY + "####\tR1-03 Another\n",
+                       "\n~~~markdown" + POLICY + "~~~\n",
                        POLICY.replace("R1-03", "R1-04").replace("R1-04 Next", "R1-03 Next")):
             with self.subTest(policy=policy):
                 self.write(ci.ROADMAP, "Plan" + policy)
@@ -123,7 +125,7 @@ class DocumentationRouting(unittest.TestCase):
 
     def test_untrusted_paths(self):
         for path in ("docs/adr/0025-application-modes.md", "docs/development/node-files.md",
-                     "docs/notes/release.md", "docs/guides/code.py.md", "LICENSE", "SBOM.json",
+                     "docs/notes/release.md", "docs/guides/code.py.md", "README.py.md", "LICENSE", "SBOM.json",
                      "docs/unreviewed.md", ".agents/skills/other/SKILL.md",
                      ".agents/skills/project-goals/run.py", "scripts/ci_doc_impact.py",
                      "scripts/ci_tiers.py", "scripts/verification_plan.py", ".github/workflows/ci.yml",
@@ -163,6 +165,10 @@ class DocumentationRouting(unittest.TestCase):
         a.changed_paths.write_text(json.dumps(["docs/development.md"]), encoding="utf-8")
         plan = planner.build_semantic_plan(ci.plan(a))
         self.assertEqual(plan["verification_level"], "qualification")
+        a.changed_paths.write_text(json.dumps(["README.md"]), encoding="utf-8")
+        unverified = ci.plan(a)
+        self.assertNotEqual(unverified["execution_profile"], "Docs")
+        self.assertEqual(planner.build_semantic_plan(unverified)["change_scope"], ["unknown"])
         with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_EVENT_PATH=str(a.event_json)):
             with self.assertRaisesRegex(ValueError, "original Git diff"):
                 ci.plan(a)
@@ -230,20 +236,36 @@ class DocumentationRouting(unittest.TestCase):
         self.write("README.zh-CN.md", zh.replace("/releases/tag/v", "/releases/tag/v9"))
         self.commit()
         self.assertIn("inconsistent", self.plan(False)["reason"])
+        for name in ("README.md", "README.zh-CN.md"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            tag = text.split("/releases/tag/v")[1].split(")")[0]
+            self.write(name, text.replace(tag, "01.2.3"))
+        self.commit()
+        self.assertIn("SemVer", self.plan(False)["reason"])
 
     def test_formal_skill_checks_are_static_and_require_routes(self):
-        self.assertEqual(set(check_change(ROOT, ["AGENTS.md"])["files"]), {"AGENTS.md", *SKILLS})
+        self.assertEqual(set(check(ROOT, ["AGENTS.md"], related=True)["files"]), {"AGENTS.md", *SKILLS})
+        for name in ("VERSION", "GLOSSARY.md", "docs/architecture.md", "docs/development.md",
+                     "docs/development/ci.md", "docs/agents/review.md", "docs/agents/issue-tracker.md",
+                     "docs/agents/triage-labels.md", "docs/agents/domain.md", "docs/adr/0014-embedded-builtins.md",
+                     "docs/adr/0018-network-buffer-lifetime.md", "docs/adr/0015-ci-verification-scope.md",
+                     "scripts/verification_plan.py", "scripts/catalog/contracts.json", ci.ROADMAP):
+            self.write(name, (ROOT / name).read_text(encoding="utf-8"))
+        self.base = self.commit()
         for name in ("AGENTS.md", *SKILLS):
             self.write(name, (ROOT / name).read_text(encoding="utf-8"))
+        self.commit()
+        self.plan()
         path = next(iter(SKILLS))
         text = (self.root / path).read_text(encoding="utf-8")
         for field in ("name:", "description:"):
             self.write(path, text.replace(field, "other:"))
             self.commit()
             self.assertIn("skill metadata", self.plan(False)["reason"])
-        self.write(path, text.replace(text.splitlines()[2], "description: null"))
-        self.commit()
-        self.assertIn("skill metadata", self.plan(False)["reason"])
+        for invalid in ("null", "[]", '"unfinished', "false", " "):
+            self.write(path, text.replace(text.splitlines()[2], "description: " + invalid))
+            self.commit()
+            self.assertIn("skill metadata" if invalid.strip() else "trailing whitespace", self.plan(False)["reason"])
         self.write(path, text.replace("../../../AGENTS.md", "../../../missing.md"))
         self.commit()
         self.assertIn("AGENTS.md", self.plan(False)["reason"])
@@ -271,6 +293,12 @@ class DocumentationRouting(unittest.TestCase):
                                 ok=ok, module=evidence)
 
         self.assertEqual(gate(True)["conclusion"], "no_product_execution_selected")
+        for edits in ({"contracts": plan["contracts"][:1]}, {"artifacts": ["portable_supply"]},
+                      {"targets": ["win-x64"]}, {"workloads": ["qualification_standard"]}):
+            plan_file.write_text(json.dumps(dict(plan, **edits)), encoding="utf-8")
+            self.assertEqual([r["reason"] for r in gate(False)["required_failures"]],
+                             ["inconsistent documentation plan"])
+        plan_file.write_text(json.dumps(plan), encoding="utf-8")
         gate(False, "failure")
         del jobs["checks"]
         gate(False)

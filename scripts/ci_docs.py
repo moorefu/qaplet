@@ -4,7 +4,8 @@ import re
 import stat
 from urllib.parse import unquote, urlsplit
 
-from ci_doc_impact import ROADMAP, SKILLS
+from ci_doc_impact import ROADMAP, SKILLS, SKILL_REFERENCES
+from version import parse_version
 
 
 def _local(root, relative):
@@ -31,7 +32,10 @@ def _local(root, relative):
 
 
 def _markdown(path, *, strict):
-    text = path.read_text(encoding="utf-8")
+    return markdown_sections(path.read_text(encoding="utf-8"), strict=strict)
+
+
+def markdown_sections(text, *, strict):
     if strict and (not text.strip() or not text.endswith("\n") or "\0" in text):
         raise ValueError("expected nonempty Markdown with a final newline and no NUL")
     prose, blocks = [], []
@@ -247,15 +251,46 @@ def _preview(root, name, prose, links, blocks):
     _examples(root, blocks)
 
 
-def check(root: Path, paths: list[str], *, preview=True) -> dict:
-    """Validate changed Markdown only. Linked documents supply anchors, never a second lint scope."""
+def _check_skill(path, text, links):
+    name = SKILLS[path]
+    metadata, end, body = text.partition("\n---\n")
+    # Accept the project's two-line front matter and plain text descriptions only.
+    match = re.fullmatch(rf"---\nname: {re.escape(name)}\ndescription: ([^\W\d_].*)", metadata)
+    if (not end or not body.strip() or not match or ": " in match[1]
+            or match[1].split(" #")[0].strip().lower() in {"null", "true", "false", "yes", "no", "on", "off"}):
+        raise ValueError(f"invalid skill metadata: {path}")
+    _require({link.partition("#")[0] for link in links},
+             *("../../../" + ref for ref in SKILL_REFERENCES[name]))
+
+
+def _kit_version(prose, links):
+    # A published kit can lag the source VERSION. Both guides must cite the same SemVer.
+    tags = [link.removeprefix(RELEASE + "tag/v") for link in links if link.startswith(RELEASE + "tag/v")]
+    if len(tags) != 1:
+        raise ValueError("expected one published kit version")
+    version = parse_version(tags[0])
+    _require(prose, f"[v{version}]({RELEASE}tag/v{version})", f"`{version}`")
+    return version
+
+
+def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
+    """Check changed Markdown. Only formal event checks expand paired contracts."""
     if not isinstance(paths, list) or any(not isinstance(name, str) for name in paths):
         raise ValueError("expected a list of changed paths")
     try:
         root = root.resolve(strict=True)
     except (OSError, RuntimeError) as error:
         raise ValueError(f"invalid repository root {root}") from error
-    files = sorted({name for name in paths if name.lower().endswith(".md")})
+    changed = {name for name in paths if name.lower().endswith(".md")}
+    kits = related and preview and changed.intersection((*READMES, "docs/guides/portable-applications.md"))
+    skills = related and (changed.intersection(SKILLS) or "AGENTS.md" in changed and (root / ".agents/skills").exists())
+    if kits:
+        changed.update(READMES)
+    if skills:
+        changed.update(SKILLS)
+        changed.add("AGENTS.md")
+    files = sorted(changed)
+    releases = set()
     cache = {}
     readme_blocks = None
     count = examples = 0
@@ -264,8 +299,17 @@ def check(root: Path, paths: list[str], *, preview=True) -> dict:
             if any(part in ("", ".", "..") for part in name.split("/")):
                 raise ValueError("expected a repository-relative changed path")
             path = _local(root, name)
-            prose, blocks = _markdown(path, strict=True)
+            text = path.read_text(encoding="utf-8")
+            prose, blocks = markdown_sections(text, strict=True)
             links = list(_links(prose))
+            if skills and name in SKILLS:
+                _check_skill(name, text, links)
+            if skills and name == "AGENTS.md":
+                for route, skill in SKILLS.items():
+                    if prose.count(f"[{skill}]({route})") != 1 or links.count(route) != 1:
+                        raise ValueError(f"missing or duplicate AGENTS.md route: {route}")
+            if kits and name in READMES:
+                releases.add(_kit_version(prose, links))
             for link in links:
                 _check_link(root, path, link, cache)
             if preview:
@@ -278,51 +322,6 @@ def check(root: Path, paths: list[str], *, preview=True) -> dict:
             examples += len(blocks)
         except (OSError, ValueError) as error:
             raise ValueError(f"{name}: {error}") from error
+    if len(releases) > 1:
+        raise ValueError("English and Chinese README kit versions differ")
     return {"status": "pass", "files": files, "links": count, "code_blocks": examples}
-
-
-def _check_skills(root):
-    agents, _ = _markdown(_local(root, "AGENTS.md"), strict=False)
-    references = {
-        "design-principles": ("AGENTS.md", "docs/architecture.md", "docs/adr/0014-embedded-builtins.md"),
-        "project-goals": ("VERSION", ROADMAP, "scripts/catalog/contracts.json"),
-        "empirical-research": ("AGENTS.md", "docs/development.md", "docs/agents/review.md"),
-    }
-    routes = list(_links(agents))
-    for path, name in SKILLS.items():
-        text = _local(root, path).read_text(encoding="utf-8")
-        metadata, end, body = text.removeprefix("---\n").partition("\n---\n")
-        if (not text.startswith("---\n") or not end or not body.strip()
-                or not re.fullmatch(rf"name: {re.escape(name)}\ndescription: [^\s#].*", metadata)
-                or metadata.partition("description: ")[2].strip().lower() in {"''", '""', "~", "null"}):
-            raise ValueError(f"invalid skill metadata: {path}")
-        if agents.count(f"[{name}]({path})") != 1 or routes.count(path) != 1:
-            raise ValueError(f"missing or duplicate AGENTS.md route: {path}")
-        prose, _ = _markdown(_local(root, path), strict=True)
-        links = {link.partition("#")[0] for link in _links(prose)}
-        _require(links, *("../../../" + ref for ref in references[name]))
-
-
-def check_change(root: Path, paths: list[str], *, preview=True) -> dict:
-    """Run on the checkout in both the plan and its independent recomputation."""
-    files = set(paths)
-    if preview and files.intersection((*READMES, "docs/guides/portable-applications.md")):
-        files.update(READMES)
-        # The published kit can lag the source VERSION. Both guides must name
-        # the same tag and show the version that replaces the placeholder.
-        releases = set()
-        for name in READMES:
-            prose, _ = _markdown(_local(root, name), strict=True)
-            tags = [link.removeprefix(RELEASE + "tag/v") for link in _links(prose)
-                    if link.startswith(RELEASE + "tag/v")]
-            if len(tags) != 1 or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[\w.-]+)?", tags[0]):
-                raise ValueError(f"{name}: expected one published kit version")
-            _require(prose, f"[v{tags[0]}]({RELEASE}tag/v{tags[0]})", f"`{tags[0]}`")
-            releases.update(tags)
-        if len(releases) != 1:
-            raise ValueError("English and Chinese README kit versions differ")
-    if files.intersection(SKILLS) or "AGENTS.md" in files and (root / ".agents/skills").exists():
-        _check_skills(root)
-        files.update(SKILLS)
-        files.add("AGENTS.md")
-    return check(root, sorted(files), preview=preview)

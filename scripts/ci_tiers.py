@@ -241,12 +241,20 @@ def branch_base(event, ref, after):
 
 def narrative_roadmap(base, after):
     # Release identity, manifest example and qualification policy are protected together.
+    from ci_docs import markdown_sections
+
     def policy(revision):
         text = "\n" + git_read(ROOT, "show", revision + ":" + ROADMAP).decode()
         start, end = "\n## 11. ", "\n## 13. "
         m2, preview = "\n#### R1-03 ", "\n#### R1-04 "
-        if all(text.count(mark) == 1 for mark in (m2, preview, start, end)) and (
-                text.index(m2) < text.index(preview) < text.index(start) < text.index(end)):
+        prose, _ = markdown_sections(text, strict=False)
+        for mark in (m2, preview, start, end):
+            # Require canonical delimiters in prose, and reject ambiguous ATX headings.
+            level, title = mark.split()
+            heading = rf"^ {{0,3}}{level}[ \t]+{re.escape(title)}(?=[ \t\r]|$)"
+            if text.count(mark) != 1 or mark not in prose or len(re.findall(heading, text, re.M)) != 1:
+                return None
+        if text.index(m2) < text.index(preview) < text.index(start) < text.index(end):
             return text[text.index(m2):text.index(preview)], text[text.index(start):text.index(end)]
     original = policy(base)
     return original is not None and original == policy(after)
@@ -578,7 +586,8 @@ def decision(args, event, commit, retained_base=None):
         windows_only = False
     else:
         raise ValueError("Unsupported CI event: " + name)
-    docs = bool(not replay and base != "0" * 40 and paths and not sensitive and not deleted and (name == "pull_request" or name == "push" and not tag))
+    docs = bool(not replay and complete and paths and not sensitive
+                and (name == "pull_request" or name == "push" and not tag))
     if docs:
         reason = "Documentation only: no product inputs or protected policy changes"
     dev_full = tier == "cross" and mode == "targeted"
@@ -1230,10 +1239,11 @@ def main():
             require(args.event_name and args.event_json, "Tier plan requires event name and payload")
             result = plan(args, allow_replay=not args.github_output)
             if os.environ.get("CI_VALIDATE_DOCS") == "true" and result["execution_profile"] == "Docs":
-                from ci_docs import check_change
+                from ci_docs import check
                 receipt = args.report.with_name("docs.json")
                 try:
-                    docs = check_change(ROOT, result["changed_paths"], preview=(ROOT / "README.zh-CN.md").is_file())
+                    docs = check(ROOT, result["changed_paths"], related=True,
+                                 preview=(ROOT / "README.zh-CN.md").is_file())
                 except (OSError, ValueError) as error:
                     write_json(receipt, {"status": "fail", "plan_id": result["plan_id"], "reason": str(error)})
                     raise
