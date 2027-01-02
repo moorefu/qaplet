@@ -112,6 +112,26 @@ class DocumentationRouting(unittest.TestCase):
         self.assert_light()
         self.assert_heavy(replay=True)
 
+    def test_locale_and_changelog_require_a_proven_delta(self):
+        paths = ["README.zh-CN.md", "CHANGELOG.md"]
+        a = self.event()
+        a.changed_paths = self.root / "paths.json"
+        a.changed_paths.write_text(json.dumps(paths), encoding="utf-8")
+        unverified = planner.build_semantic_plan(ci.plan(a))
+        self.assertTrue(unverified["artifacts"])
+        self.assertTrue(planner.matrix(unverified)["include"])
+        for path in paths:
+            self.write(path, "# Updated\n")
+        self.commit()
+        self.assert_light()
+        change, _ = self.select()
+        self.assertEqual((change["policy_version"], change["validation_profile"]), (3, "docs"))
+        self.assertFalse(change["release_ready"])
+        self.assertFalse(change["run_full"])
+        self.assertEqual(change["m3_matrix"]["include"], [])
+        for workload in ("mixed-10000", "soak-1h", "benchmark"):
+            self.assertEqual(change["scheduled_workloads"][workload], "not_run")
+
     def test_policy_markers_and_bodies_must_survive(self):
         for policy in (POLICY.replace("required", "optional"), POLICY.replace("Policy", "New"),
                        POLICY.replace("## 13. ", ""), POLICY + "## 11. Again\n",

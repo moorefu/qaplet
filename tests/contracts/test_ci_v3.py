@@ -127,7 +127,8 @@ class Policy(unittest.TestCase):
 
     def test_impact_closure(self):
         for profile, paths in (
-            ("docs", ["README.zh-CN.md", "CHANGELOG.md"]),
+            # A file list provides no modes or Git base. The matching real delta is tested in test_ci_docs_routing.
+            ("scoped", ["README.zh-CN.md", "CHANGELOG.md"]),
             ("integration", ["src/cli.c"]), ("integration", ["src/node_files.js", "src/node_files_source.h"]),
             ("full", ["src/node_files.js", "src/node_buffer.js"]),
             ("full", ["src/node_files_windows.inc"]), ("full", ["src/builtins.json"]),
@@ -141,7 +142,7 @@ class Policy(unittest.TestCase):
                 self.assertFalse(plan["release_ready"])
                 self.assertEqual(plan["run_full"], profile == "qualification")
                 self.assertEqual(len(plan["m3_matrix"]["include"]),
-                                 {"docs": 0, "integration": 2}.get(profile, 5))
+                                 {"scoped": 0, "integration": 2}.get(profile, 5))
                 self.assertEqual(plan["scheduled_workloads"]["mixed-10000"], "not_run")
                 self.assertEqual(plan["scheduled_workloads"]["soak-1h"], "not_run")
                 self.assertEqual(plan["scheduled_workloads"]["benchmark"], "not_run")
