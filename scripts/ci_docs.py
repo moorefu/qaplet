@@ -4,6 +4,12 @@ import re
 import stat
 from urllib.parse import unquote, urlsplit
 
+from ci_doc_impact import ROADMAP, SKILLS, SKILL_REFERENCES
+from version import parse_version
+
+RAW_BLOCK = re.compile(r"^ {0,3}<(pre|script|style|textarea)(?=[ \t>]|$)", re.I | re.M)
+LINK_DEFINITION = re.compile(r"^ {0,3}\[([^]\r\n]+)\]:[^\S\r\n]*(\S+)", re.M)
+
 
 def _local(root, relative):
     """Walk one component at a time, refusing links and Windows junctions."""
@@ -29,11 +35,16 @@ def _local(root, relative):
 
 
 def _markdown(path, *, strict):
-    text = path.read_text(encoding="utf-8")
+    return markdown_sections(path.read_text(encoding="utf-8"), strict=strict)
+
+
+def markdown_sections(text, *, strict, visible=True):
     if strict and (not text.strip() or not text.endswith("\n") or "\0" in text):
         raise ValueError("expected nonempty Markdown with a final newline and no NUL")
     prose, blocks = [], []
     fence = ""
+    comment = False
+    html = None
     for n, line in enumerate(text.splitlines(), 1):
         if strict and line.rstrip(" \t") != line:
             raise ValueError(f"line {n}: trailing whitespace")
@@ -44,6 +55,26 @@ def _markdown(path, *, strict):
             else:
                 body.append(line)
             continue
+        # Raw HTML blocks render Markdown literally. Preserve explicit <a id=...> anchors.
+        if visible and not comment:
+            if not html:
+                start_tag = RAW_BLOCK.match(line)
+                if start_tag:
+                    html = start_tag[1].lower()
+            if html:
+                if f"</{html}>" in line.lower():
+                    html = None
+                continue
+        # Comments can enclose entire headings and example fences. Literal code stays intact.
+        if visible and (comment or "<!--" in line):
+            if comment:
+                _, end, line = line.partition("-->")
+                if not end:
+                    continue
+                comment = False
+            line = re.sub(r"<!--.*?-->", "", line)
+            line, start_comment, _ = line.partition("<!--")
+            comment = bool(start_comment)
         opening = re.match(r" {0,3}(`{3,}|~{3,})(.*)", line)
         if opening:
             fence, language = opening[1], opening[2].strip()
@@ -70,27 +101,54 @@ def _anchors(prose):
     return anchors
 
 
-def _links(prose):
+def _reference_label(value):
+    if not value.strip():
+        raise ValueError("blank link reference label")
+    return value.casefold()
+
+
+def _links(prose, *, navigation=False, context=""):
     # Keep link labels containing code, ignore link-shaped text in code spans.
     prose = re.sub(r"(?<!`)(`+)(?!`)[^`\n]*\1", "CODE", prose)
-    labels = set()
+    labels = {}
+
+    def register(definition):
+        target = definition[2].strip("<>")
+        labels.setdefault(_reference_label(definition[1]), target)
+        return target
+
+    # A published row can refer to a definition elsewhere in the same document.
+    for definition in LINK_DEFINITION.finditer(context):
+        register(definition)
     references = set()
+    used = []
     for line in prose.splitlines():
-        definition = re.match(r"^ {0,3}\[([^]]+)\]:\s*(\S+)", line)
+        definition = LINK_DEFINITION.match(line)
         if definition:
-            labels.add(definition[1].casefold())
-            yield definition[2].strip("<>")
+            target = register(definition)
+            if not navigation:
+                yield target
             continue
-        for label, ref in re.findall(r"\[([^][]+)\]\[([^][]*)\]", line):
-            references.add((ref or label).casefold())
+        for match in re.finditer(r"\[([^][]+)\]\[([^][]*)\]", line):
+            ref = _reference_label(match[2] or match[1])
+            references.add(ref)
+            if match[1].strip() and (not match.start() or line[match.start() - 1] not in "!\\"):
+                used.append(ref)
         for match in re.finditer(r"\[[^][\n]*\]\(", line):
             dest = re.match(r"""(<[^>]+>|(?:[^\s()]|\([^()]*\))+)(?:\s+["'][^"']*["'])?\)""",
                             line[match.end():].lstrip())
             if not dest:
                 raise ValueError(f"invalid Markdown link {line[match.start():][:100]}")
+            if navigation and (not line[match.start() + 1:match.end() - 2].strip()
+                               or match.start() and line[match.start() - 1] in "!\\"):
+                continue
             yield dest[1].strip("<>")
-    if references - labels:
-        raise ValueError(f"missing link definition {min(references - labels)!r}")
+    missing = references - labels.keys()
+    if missing:
+        raise ValueError(f"missing link definition {min(missing)!r}")
+    if navigation:
+        for ref in used:
+            yield labels[ref]
 
 
 def _check_link(root, source, link, cache):
@@ -121,7 +179,6 @@ ZIP_SHA = "839e5085aa759c2180ac82df451e304d6037c0cd640468b8a1e5405a451b7268"
 OUTER_SHA = "068a04058ef561a564871b519aefdb0e00a7a2dfe643f73020985f0c610c82a8"
 INNER_SHA = "a979f0795af8f7ad1589ab8cfbf99dcce8ceaa02a6dec70fa2ec1910b63e3432"
 CLI = f"qaplet {VERSION} (Embed SDK ABI 1)"
-ROADMAP = "docs/plans/qaplet-release-roadmap.md"
 READMES = ("README.md", "README.zh-CN.md")
 
 
@@ -181,7 +238,7 @@ def _application_readme(root, name, prose, links, blocks):
         _require(body, "--version", "pack pulse", "verify quick.qjb --portable", "compile quick.qjb", "--check")
 
 
-def _preview(root, name, prose, links, blocks):
+def _preview(root, name, prose, links, blocks, *, checked_links=None):
     if name not in (*READMES, "CHANGELOG.md", "docs/INDEX.md", ROADMAP):
         return
     if name in READMES and (root / "VERSION").is_file():
@@ -192,7 +249,10 @@ def _preview(root, name, prose, links, blocks):
     if re.search(r"\bABI (?!1\b)\d|0\.1\.0-alpha\.(?!1\b)\d", prose):
         raise ValueError("conflicting first preview version or ABI")
     current = (root / "VERSION").is_file()
-    for link in links:
+    # URL restrictions cover every destination, even those that cannot prove navigation.
+    if checked_links is None:
+        checked_links = links
+    for link in checked_links:
         if current and link == RELEASE + "tag/v0.2.0-alpha.2":
             continue
         if link.startswith(RELEASE) and link not in (TAG, DOWNLOAD + ARCHIVE, DOWNLOAD + "SHA256SUMS",
@@ -246,15 +306,47 @@ def _preview(root, name, prose, links, blocks):
     _examples(root, blocks)
 
 
-def check(root: Path, paths: list[str], *, preview=True) -> dict:
-    """Validate changed Markdown only. Linked documents supply anchors, never a second lint scope."""
+def _check_skill(path, text, links):
+    name = SKILLS[path]
+    metadata, end, body = text.partition("\n---\n")
+    # Accept the project's two-line front matter and plain text descriptions only.
+    match = re.fullmatch(rf"---\nname: {re.escape(name)}\ndescription: ([^\W\d_].*)", metadata)
+    if (not end or not body.strip() or not match or ": " in match[1]
+            or match[1].split(" #")[0].strip().lower() in {"null", "true", "false", "yes", "no", "on", "off"}):
+        raise ValueError(f"invalid skill metadata: {path}")
+    _require({link.partition("#")[0] for link in links},
+             *("../../../" + ref for ref in SKILL_REFERENCES[name]))
+
+
+def _kit_version(prose, links):
+    # A published kit can lag the source VERSION. Both guides must cite the same SemVer.
+    tags = [link.removeprefix(RELEASE + "tag/v") for link in links if link.startswith(RELEASE + "tag/v")]
+    if len(tags) != 1:
+        raise ValueError("expected one published kit version")
+    version = parse_version(tags[0])
+    _require(prose, f"[v{version}]({RELEASE}tag/v{version})", f"`{version}`")
+    return version
+
+
+def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
+    """Check changed Markdown. Only formal event checks expand paired contracts."""
     if not isinstance(paths, list) or any(not isinstance(name, str) for name in paths):
         raise ValueError("expected a list of changed paths")
     try:
         root = root.resolve(strict=True)
     except (OSError, RuntimeError) as error:
         raise ValueError(f"invalid repository root {root}") from error
-    files = sorted({name for name in paths if name.lower().endswith(".md")})
+    changed = {name for name in paths if name.lower().endswith(".md")}
+    kits = related and preview and changed.intersection((*READMES, "CHANGELOG.md", "docs/guides/portable-applications.md"))
+    skills = related and (changed.intersection(SKILLS) or "AGENTS.md" in changed and (root / ".agents/skills").exists())
+    if kits:
+        changed.update(READMES)
+    if skills:
+        changed.update(SKILLS)
+        changed.add("AGENTS.md")
+    files = sorted(changed)
+    releases = set()
+    changelog = None
     cache = {}
     readme_blocks = None
     count = examples = 0
@@ -263,18 +355,47 @@ def check(root: Path, paths: list[str], *, preview=True) -> dict:
             if any(part in ("", ".", "..") for part in name.split("/")):
                 raise ValueError("expected a repository-relative changed path")
             path = _local(root, name)
-            prose, blocks = _markdown(path, strict=True)
-            links = list(_links(prose))
-            for link in links:
+            text = path.read_text(encoding="utf-8")
+            prose, blocks = markdown_sections(text, strict=True)
+            checked_links = list(_links(prose))
+            # Retain checks for original destinations even when a comment hides them.
+            if "<!--" in text or RAW_BLOCK.search(text):
+                original, _ = markdown_sections(text, strict=True, visible=False)
+                checked_links.extend(link for link in _links(original) if link not in checked_links)
+            links = list(_links(prose, navigation=True))
+            if skills and name in SKILLS:
+                _check_skill(name, text, links)
+            if skills and name == "AGENTS.md":
+                for route, skill in SKILLS.items():
+                    label = re.escape(f"[{skill}]({route})")
+                    if not re.search(rf"^ {{0,3}}[-+*][ \t]+{label}[ \t]+\S", prose, re.M) or links.count(route) != 1:
+                        raise ValueError(f"missing or duplicate AGENTS.md route: {route}")
+            if kits and name in READMES:
+                releases.add(_kit_version(prose, links))
+            if name == "CHANGELOG.md":
+                changelog = prose
+            for link in checked_links:
                 _check_link(root, path, link, cache)
             if preview:
-                _preview(root, name, prose, links, blocks)
+                _preview(root, name, prose, links, blocks, checked_links=checked_links)
             if name in READMES:
                 if readme_blocks is not None and blocks != readme_blocks:
                     raise ValueError("English and Chinese README examples differ")
                 readme_blocks = blocks
-            count += len(links)
+            count += len(checked_links)
             examples += len(blocks)
         except (OSError, ValueError) as error:
             raise ValueError(f"{name}: {error}") from error
+    if kits:
+        if len(releases) != 1:
+            raise ValueError("English and Chinese README kit versions differ")
+        if changelog is None:
+            changelog, _ = _markdown(_local(root, "CHANGELOG.md"), strict=False)
+        version = releases.pop()
+        row = rf"^\|[ \t]*\d{{4}}-\d{{2}}-\d{{2}}[ \t]*\|[ \t]*`v{re.escape(version)}`[ \t]*\|(.+)$"
+        published = re.findall(r"^## Published previews\b[^\n]*\n(.*?)(?=^#{1,2}[ \t]|\Z)", changelog, re.M | re.S)
+        records = re.findall(row, published[0], re.M) if len(published) == 1 else []
+        if len(records) != 1 or "docs/guides/portable-applications.md" not in _links(
+                records[0], navigation=True, context=changelog):
+            raise ValueError("README kit version missing from published CHANGELOG.md entries")
     return {"status": "pass", "files": files, "links": count, "code_blocks": examples}

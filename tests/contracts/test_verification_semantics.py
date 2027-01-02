@@ -11,6 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from git_fixture import modified_file_change
 from verification_catalog import load_contracts, load_policies, load_targets, validate_catalog  # noqa: E402
 from verification_evidence import evaluate  # noqa: E402
 from verification_model import EvidenceReceipt  # noqa: E402
@@ -205,7 +206,12 @@ class VerificationSemanticsContract(unittest.TestCase):
             self.assertEqual(evaluate(plan, root, jobs=jobs)["status"], "fail")
 
     def test_documentation_only_plan_does_not_claim_product_execution(self):
-        plan = build_semantic_plan(self.legacy("fast", ["docs/development.md"]))
+        path = "docs/development.md"
+        for event in ("pull_request", "push"):
+            unproven = build_semantic_plan(self.legacy("fast", [path], event=event))
+            self.assertNotEqual(unproven["change_scope"], ["docs"])
+            self.assertTrue(unproven["artifacts"])
+        plan = build_semantic_plan(modified_file_change(path, "push"))
         self.assertEqual(matrix(plan)["include"], [])
         self.assertEqual(matrix(plan)["variants"], [])
         with tempfile.TemporaryDirectory() as temp:
@@ -1105,7 +1111,7 @@ class VerificationSemanticsContract(unittest.TestCase):
                               "qualification.offline_rebuild", "qualification.windows_trial"})
 
     def test_admission_rejects_skips_cancellation_and_wrong_plan(self):
-        plan = build_semantic_plan(self.legacy("fast", ["docs/guides/a.md"], event="pull_request"))
+        plan = build_semantic_plan(modified_file_change("docs/guides/a.md", "pull_request"))
         plan["source"]["run_id"] = "123"
         jobs = {key: {"result": "skipped"} for key in ("producer", "consumers", "variant-consumers", "offline-rebuild")}
         jobs.update(plan={"result": "success", "outputs": {"plan_id": plan["plan_id"]}}, checks={"result": "success"})

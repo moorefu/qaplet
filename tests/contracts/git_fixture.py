@@ -47,3 +47,19 @@ def fixture_clone(target):
             subprocess.run(["git", *args], check=True, capture_output=True, timeout=15)
         (clone / ".git").rename(target / ".git")
     verify_clone(target)
+
+
+def modified_file_change(path, event):
+    from types import SimpleNamespace
+    from ci_tiers import decision
+    # Model raw Git plumbing here. test_ci_docs_routing exercises real temporary repositories.
+    pull = event == "pull_request"
+    ref = "refs/pull/1/merge" if pull else "refs/heads/main"
+    args = SimpleNamespace(event_name=event, ref=ref, changed_paths=None, semantic=True)
+    base, head = "a" * 40, "b" * 40
+    payload = dict(before=base, after=head, repository={"default_branch": "main"},
+                   pull_request={"base": {"sha": base}, "head": {"sha": head}})
+    raw = f":100644 100644 {'1' * 40} {'2' * 40} M\0{path}\0".encode()
+    with patch("ci_tiers.git_read", side_effect=[base.encode(), raw] if pull else [raw]):
+        change = decision(args, payload, head)
+    return change

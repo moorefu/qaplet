@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Mapping
 
+from ci_doc_impact import ROADMAP, complete_delta, documentation
 from verification_catalog import load_contracts, load_policies, load_targets, load_workloads, target_ids_for_level, validate_catalog
 from verification_catalog import native_qualification, qualification_hosts, validate_platforms
 from verification_model import ContractSelection, SCHEMA_VERSION, VerificationPlan
@@ -32,14 +33,14 @@ def _git(*args: str) -> str:
         return ""
 
 
-def _change_scopes(paths: list[str]) -> tuple[str, ...]:
+def _change_scopes(paths: list[str], *, narrative=False) -> tuple[str, ...]:
     from ci_network import ISOLATION, PROFILE_INPUTS
     if not paths:
         return ("unknown",)
     scopes: set[str] = set()
     for path in paths:
         normalized = path.replace("\\", "/")
-        if normalized.startswith(("docs/", ".scratch/")) or normalized in {"README.md", "GLOSSARY.md", "LICENSE", "AGENTS.md"}:
+        if documentation(path) or (path == ROADMAP and narrative):
             scopes.add("docs")
         elif normalized in PROFILE_INPUTS or normalized.startswith((
                 ISOLATION, "src/network", "src/crypto_provider", "src/tcp", "src/dns", "src/tls",
@@ -66,6 +67,20 @@ def _change_scopes(paths: list[str]) -> tuple[str, ...]:
     return tuple(sorted(scopes))
 
 
+def _event_scopes(change, paths):
+    # The Git planner compares both policy regions and records unverified paths.
+    sensitive = change.get("sensitive_paths", paths)
+    scopes = _change_scopes(paths, narrative=ROADMAP not in sensitive)
+    if scopes != ("docs",):
+        return scopes
+    if (sensitive != [] or change.get("diff_complete") is False
+            or not complete_delta(change.get("diff_base"), change.get("deleted_paths"))
+            or not isinstance(change.get("added_paths"), list)
+            or not change.get("event_inputs")):
+        return ("unknown",)
+    return scopes
+
+
 def _intent_and_level(tier: str, event: str, ref: str) -> tuple[str, str, str, str]:
     if event == "push" and ref.startswith("refs/tags/"):
         return "release_candidate", "release", "assemble", "release_gate"
@@ -85,15 +100,17 @@ def _intent_and_level(tier: str, event: str, ref: str) -> tuple[str, str, str, s
         raise ValueError("unsupported legacy tier: " + str(tier)) from error
 
 
-def _runtime_change(paths):
-    # Only known pure runtime changes use the small supply. Unrecognized inputs get full feedback.
-    product = [p for p in paths if _change_scopes([p]) != ("docs",)]
+def _runtime_change(paths, *, narrative):
+    # Never extend the small runtime-only supply to newly recognized documentation.
+    product = [p for p in paths if not (narrative and p == ROADMAP)
+               and (not documentation(p) or p.startswith(".agents/") or p == "CHANGELOG.md"
+                    or p.startswith("README.") and p != "README.md")]
     return bool(product) and all(p.startswith(("src/events.", "src/node_events.", "src/node_abort.",
         "src/node_checkpoints.", "tests/contracts/test_sdk_node_endurance.",
         "tests/native/sdk_node_endurance.", "tests/fixtures/node-endurance.")) for p in product)
 
 
-def _selected_contracts(paths: list[str], level: str, *, narrow=False) -> tuple[ContractSelection, ...]:
+def _selected_contracts(scopes: tuple[str, ...], level: str, *, narrow=False) -> tuple[ContractSelection, ...]:
     contracts = load_contracts()
     ids = ["planner.plan_generation", "input.lock_integrity"]
     policies = load_policies()
@@ -101,11 +118,11 @@ def _selected_contracts(paths: list[str], level: str, *, narrow=False) -> tuple[
         ids.extend(("runtime.startup", "sdk.public_abi", "runtime.lifecycle", "runtime.mixed",
                     "runtime.event_listener_lifecycle", "runtime.abort_signal", "runtime.abort_engine_cleanup",
                     "runtime.job_checkpoints"))
-    elif level != "smoke" or _change_scopes(paths) != ("docs",):
+    elif level != "smoke" or scopes != ("docs",):
         ids.extend(policies["hosted_contracts"])
         ids.extend(policies["native_contracts"])
         ids.extend(("runtime.lifecycle", "runtime.mixed"))
-        if level != "smoke" or "network" in _change_scopes(paths):
+        if level != "smoke" or "network" in scopes:
             ids.append("network.loopback")
         if level != "smoke":
             ids.append("sdk.cli_consumer")
@@ -169,9 +186,10 @@ def integration_environments(change, targets, chosen, risks):
 
 def qualification_reasons(change):
     """Use the reviewed impact rules even when the requested feedback tier is fast."""
-    from ci_tiers import classify
+    from ci_tiers import classify, classify_sensitive
     paths = list(change.get("changed_paths", ()))
-    rank, _, reasons, _, _ = classify(change.get("sensitive_paths", paths))
+    rank, _, reasons, _, _ = (classify_sensitive(change["sensitive_paths"])
+                              if "sensitive_paths" in change else classify(paths))
     risks = set(reasons if rank == 3 else ())
     if not paths or change.get("diff_complete") is False or change.get("diff_base") == "0" * 40:
         risks.add("unknown impact")
@@ -229,7 +247,7 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
             "qualification": ("qualification", "consume", "qualification_gate"),
             "release_candidate": ("release", "assemble", "release_gate"),
         }[intent]
-    scopes = _change_scopes(paths)
+    scopes = _event_scopes(legacy, paths)
     default = legacy.get("event_inputs", {}).get("repository", {}).get("default_branch")
     if event == "push" and default and ref == "refs/heads/" + default and scopes != ("docs",):
         intent, level, execution_mode, evidence_policy = "integration", "targeted", "consume", "integration_gate"
@@ -237,8 +255,9 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         event == "push" and ref.startswith("refs/heads/")) else []
     if event == "pull_request" and risks:
         intent, level, execution_mode, evidence_policy = "qualification", "qualification", "consume", "qualification_gate"
-    narrow = (event in {"push", "pull_request"} and level == "smoke" and _runtime_change(paths)
-              and not legacy.get("deleted_paths") and not legacy.get("added_paths"))
+    narrow = (event in {"push", "pull_request"} and level == "smoke"
+              and not legacy.get("deleted_paths") and not legacy.get("added_paths")
+              and _runtime_change(paths, narrative=ROADMAP not in legacy.get("sensitive_paths", paths)))
     # The generated header belongs to the same change only when its bytes agree.
     # Keep required PR selection and integration independent of this Push shortcut.
     if (event == "push" and level == "smoke" and not risks
@@ -246,7 +265,7 @@ def build_semantic_plan(legacy: Mapping[str, Any]) -> dict[str, Any]:
         from embed_node_events import generate
         generate(check=True)
         narrow = True
-    contracts = _selected_contracts(paths, level, narrow=narrow)
+    contracts = _selected_contracts(scopes, level, narrow=narrow)
     if event == "pull_request" and level == "smoke":
         from ci_tiers import node_groups
         from m3_groups import SUITES
@@ -499,6 +518,13 @@ def main() -> int:
                 if message.rstrip().endswith("\n\nVerification-Intent: integration"):
                     legacy["delivery_intent"] = "integration"
             result = build_semantic_plan(legacy)
+            if legacy["diff_base"] not in (None, "0" * 40) and args.event_name in ("pull_request", "push"):
+                from ci_docs import check
+                changed = [p for p in legacy["changed_paths"] if p not in legacy["deleted_paths"]
+                           and (documentation(p) or p == ROADMAP)]
+                if changed:
+                    checked = check(ROOT, changed, related=True)
+                    print(json.dumps({"documentation": checked}, ensure_ascii=True))
             if args.github_output:
                 with args.github_output.open("a", encoding="utf-8") as stream:
                     if os.getenv("GITHUB_STEP_SUMMARY"):

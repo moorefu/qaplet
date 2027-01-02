@@ -13,7 +13,9 @@
 | 手动 `release_candidate` | 五端 release 验证，仍须通过发行合同并另获发布授权 |
 | 标签与发行 | `v*rc*`、`v*RC*` 走 [m0.yml](../../.github/workflows/m0.yml)。其余 `v*` 走五端发行验证。预览另核[冻结供件与标签](tag-routing.md)。[release.yml](../../.github/workflows/release.yml) 仅手动演练，不发布 |
 
-**判断文档改动**　只有 `change_scope=["docs"]` 且 `verification_level=smoke` 才免产品供件。`README.md`、`AGENTS.md` 与 `docs/INDEX.md` 可命中。范围分类和准入风险分别计算。仅修改 `README.zh-CN.md` 或 `CHANGELOG.md` 的普通 PR 属于 `unknown`，仍跑有供件的 smoke。改 `.agents/skills/` 同属 `unknown`，但风险分级会升级到产品资格。改 `docs/development.md` 即使属于 `docs` 也会升级。路线图只有 R1-03 至 R1-04 前及 §11 至 §13 前两段保持原样、标题唯一且顺序正确，才可按叙述变更处理。以完整差异的 `plan.json` 为准。
+**判断文档改动**　普通 PR 和分支 Push 依据[共享路径规则](../../scripts/ci_doc_impact.py)和完整 Git 差异判断。普通非可执行 Markdown 的新增或修改可走 Docs Smoke，受控范围包括双语 README、CHANGELOG、架构和指定开发指南、历史归档及三个已登记的项目技能。路线图还要核对两端 R1-03 至 R1-04 前及 §11 至 §13 前的原文、唯一标题与次序。SDK 配方文档、随包 ADR、删除、移动、变更模式、链接、未知或不完整的差异均不能据此免验。混合改动保留原有升级规则。
+
+在 plan 和 build 重算时[离线检查文档](../../scripts/ci_docs.py)，包括双语示例与指南、套件版本与 CHANGELOG 发行记录、技能元数据、引用和 AGENTS 路由。仅在计划为 `change_scope=["docs"]` 且 `verification_level=smoke` 时免供件和消费者。保留 checks 的工程合同与输入锁核验，PR 仍由唯一的 `build` 核对计划、矩阵和作业结果。只记录所属 PR 的 Push 不授予准入。
 
 ## CI 查询与故障定位
 

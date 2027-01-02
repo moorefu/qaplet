@@ -10,6 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from git_fixture import modified_file_change
 from verification_catalog import native_qualification, validate_platforms
 from verification_evidence import evaluate
 from verification_plan import build_semantic_plan, matrix
@@ -65,7 +66,9 @@ class PlatformContracts(unittest.TestCase):
 
     def test_push_docs_schedule_and_release(self):
         for event in ("push", "schedule", "pull_request"):
-            p = build_semantic_plan(dict(event=event, changed_paths=["docs/guides/guide.md"]))
+            path = "docs/guides/guide.md"
+            change = dict(event=event, changed_paths=[path]) if event == "schedule" else modified_file_change(path, event)
+            p = build_semantic_plan(change)
             self.assertFalse(set(p["targets"]) - set(PRODUCT))
             if event != "schedule":
                 self.assertEqual(matrix(p)["include"], [])
