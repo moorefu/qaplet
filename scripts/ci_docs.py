@@ -101,26 +101,36 @@ def _anchors(prose):
     return anchors
 
 
+def _reference_label(value):
+    if not value.strip():
+        raise ValueError("blank link reference label")
+    return value.casefold()
+
+
 def _links(prose, *, navigation=False, context=""):
     # Keep link labels containing code, ignore link-shaped text in code spans.
     prose = re.sub(r"(?<!`)(`+)(?!`)[^`\n]*\1", "CODE", prose)
     labels = {}
+
+    def register(definition):
+        target = definition[2].strip("<>")
+        labels.setdefault(_reference_label(definition[1]), target)
+        return target
+
     # A published row can refer to a definition elsewhere in the same document.
     for definition in LINK_DEFINITION.finditer(context):
-        labels.setdefault(definition[1].casefold(), definition[2].strip("<>"))
+        register(definition)
     references = set()
     used = []
     for line in prose.splitlines():
         definition = LINK_DEFINITION.match(line)
         if definition:
-            label = definition[1].casefold()
-            target = definition[2].strip("<>")
-            labels.setdefault(label, target)
+            target = register(definition)
             if not navigation:
                 yield target
             continue
         for match in re.finditer(r"\[([^][]+)\]\[([^][]*)\]", line):
-            ref = (match[2] or match[1]).casefold()
+            ref = _reference_label(match[2] or match[1])
             references.add(ref)
             if match[1].strip() and (not match.start() or line[match.start() - 1] not in "!\\"):
                 used.append(ref)

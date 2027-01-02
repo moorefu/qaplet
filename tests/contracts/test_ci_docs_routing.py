@@ -371,9 +371,16 @@ class DocumentationRouting(unittest.TestCase):
                 self.write(path, text.replace(ref, invalid) + "\n[policy]: ../../../AGENTS.md\n")
                 self.commit()
                 self.assertIn("AGENTS.md", self.plan(False)["reason"])
-        self.write(path, text.replace(ref, "[项目约束][policy]") + "\n[policy]: ../../../AGENTS.md\n")
-        self.commit()
-        self.plan()
+        for definition in ("policy", " "):
+            with self.subTest(definition=definition):
+                self.write(path, text.replace(ref, "[项目约束][ ]") + f"\n[{definition}]: ../../../AGENTS.md\n")
+                self.commit()
+                self.assertIn("blank link", self.plan(False)["reason"])
+        for label, definition in (("policy", "policy"), ("", "项目约束")):
+            with self.subTest(label=label):
+                self.write(path, text.replace(ref, f"[项目约束][{label}]") + f"\n[{definition}]: ../../../AGENTS.md\n")
+                self.commit()
+                self.plan()
         self.write(path, text)
         agents = (self.root / "AGENTS.md").read_text(encoding="utf-8")
         route = next(line for line in agents.splitlines() if path in line)
