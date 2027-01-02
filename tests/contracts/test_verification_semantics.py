@@ -204,21 +204,28 @@ class VerificationSemanticsContract(unittest.TestCase):
             plan["targets"].append("win-x64")
             self.assertEqual(evaluate(plan, root, jobs=jobs)["status"], "fail")
 
-    def test_documentation_only_plan_does_not_claim_product_execution(self):
+    def documentation_plan(self, path, event):
         from types import SimpleNamespace
         from ci_tiers import decision
+        # Model raw Git plumbing here. test_ci_docs_routing exercises real temporary repositories.
+        pull = event == "pull_request"
+        ref = "refs/pull/1/merge" if pull else "refs/heads/main"
+        args = SimpleNamespace(event_name=event, ref=ref, changed_paths=None, semantic=True)
+        base, head = "a" * 40, "b" * 40
+        payload = dict(before=base, after=head, repository={"default_branch": "main"},
+                       pull_request={"base": {"sha": base}, "head": {"sha": head}})
+        raw = f":100644 100644 {'1' * 40} {'2' * 40} M\0{path}\0".encode()
+        with patch("ci_tiers.git_read", side_effect=[base.encode(), raw] if pull else [raw]):
+            change = decision(args, payload, head)
+        return build_semantic_plan(change)
+
+    def test_documentation_only_plan_does_not_claim_product_execution(self):
         path = "docs/development.md"
         for event in ("pull_request", "push"):
             unproven = build_semantic_plan(self.legacy("fast", [path], event=event))
             self.assertNotEqual(unproven["change_scope"], ["docs"])
             self.assertTrue(unproven["artifacts"])
-        # Exercise the Git parser here. Real temporary repositories cover the same path in test_ci_docs_routing.
-        args = SimpleNamespace(event_name="push", ref="refs/heads/main", changed_paths=None, semantic=True)
-        payload = dict(before="a" * 40, after="b" * 40, repository={"default_branch": "main"})
-        raw = f":100644 100644 {'1' * 40} {'2' * 40} M\0{path}\0".encode()
-        with patch("ci_tiers.git_read", return_value=raw):
-            change = decision(args, payload, payload["after"])
-        plan = build_semantic_plan(change)
+        plan = self.documentation_plan(path, "push")
         self.assertEqual(matrix(plan)["include"], [])
         self.assertEqual(matrix(plan)["variants"], [])
         with tempfile.TemporaryDirectory() as temp:
@@ -1118,7 +1125,7 @@ class VerificationSemanticsContract(unittest.TestCase):
                               "qualification.offline_rebuild", "qualification.windows_trial"})
 
     def test_admission_rejects_skips_cancellation_and_wrong_plan(self):
-        plan = build_semantic_plan(self.legacy("fast", ["docs/guides/a.md"], event="pull_request"))
+        plan = self.documentation_plan("docs/guides/a.md", "pull_request")
         plan["source"]["run_id"] = "123"
         jobs = {key: {"result": "skipped"} for key in ("producer", "consumers", "variant-consumers", "offline-rebuild")}
         jobs.update(plan={"result": "success", "outputs": {"plan_id": plan["plan_id"]}}, checks={"result": "success"})
