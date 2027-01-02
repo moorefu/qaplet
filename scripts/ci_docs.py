@@ -4,6 +4,8 @@ import re
 import stat
 from urllib.parse import unquote, urlsplit
 
+from ci_doc_impact import ROADMAP, SKILLS
+
 
 def _local(root, relative):
     """Walk one component at a time, refusing links and Windows junctions."""
@@ -121,7 +123,6 @@ ZIP_SHA = "839e5085aa759c2180ac82df451e304d6037c0cd640468b8a1e5405a451b7268"
 OUTER_SHA = "068a04058ef561a564871b519aefdb0e00a7a2dfe643f73020985f0c610c82a8"
 INNER_SHA = "a979f0795af8f7ad1589ab8cfbf99dcce8ceaa02a6dec70fa2ec1910b63e3432"
 CLI = f"qaplet {VERSION} (Embed SDK ABI 1)"
-ROADMAP = "docs/plans/qaplet-release-roadmap.md"
 READMES = ("README.md", "README.zh-CN.md")
 
 
@@ -278,3 +279,50 @@ def check(root: Path, paths: list[str], *, preview=True) -> dict:
         except (OSError, ValueError) as error:
             raise ValueError(f"{name}: {error}") from error
     return {"status": "pass", "files": files, "links": count, "code_blocks": examples}
+
+
+def _check_skills(root):
+    agents, _ = _markdown(_local(root, "AGENTS.md"), strict=False)
+    references = {
+        "design-principles": ("AGENTS.md", "docs/architecture.md", "docs/adr/0014-embedded-builtins.md"),
+        "project-goals": ("VERSION", ROADMAP, "scripts/catalog/contracts.json"),
+        "empirical-research": ("AGENTS.md", "docs/development.md", "docs/agents/review.md"),
+    }
+    routes = list(_links(agents))
+    for path, name in SKILLS.items():
+        text = _local(root, path).read_text(encoding="utf-8")
+        metadata, end, body = text.removeprefix("---\n").partition("\n---\n")
+        if (not text.startswith("---\n") or not end or not body.strip()
+                or not re.fullmatch(rf"name: {re.escape(name)}\ndescription: [^\s#].*", metadata)
+                or metadata.partition("description: ")[2].strip().lower() in {"''", '""', "~", "null"}):
+            raise ValueError(f"invalid skill metadata: {path}")
+        if agents.count(f"[{name}]({path})") != 1 or routes.count(path) != 1:
+            raise ValueError(f"missing or duplicate AGENTS.md route: {path}")
+        prose, _ = _markdown(_local(root, path), strict=True)
+        links = {link.partition("#")[0] for link in _links(prose)}
+        _require(links, *("../../../" + ref for ref in references[name]))
+
+
+def check_change(root: Path, paths: list[str], *, preview=True) -> dict:
+    """Run on the checkout in both the plan and its independent recomputation."""
+    files = set(paths)
+    if preview and files.intersection((*READMES, "docs/guides/portable-applications.md")):
+        files.update(READMES)
+        # The published kit can lag the source VERSION. Both guides must name
+        # the same tag and show the version that replaces the placeholder.
+        releases = set()
+        for name in READMES:
+            prose, _ = _markdown(_local(root, name), strict=True)
+            tags = [link.removeprefix(RELEASE + "tag/v") for link in _links(prose)
+                    if link.startswith(RELEASE + "tag/v")]
+            if len(tags) != 1 or not re.fullmatch(r"\d+\.\d+\.\d+(?:-[\w.-]+)?", tags[0]):
+                raise ValueError(f"{name}: expected one published kit version")
+            _require(prose, f"[v{tags[0]}]({RELEASE}tag/v{tags[0]})", f"`{tags[0]}`")
+            releases.update(tags)
+        if len(releases) != 1:
+            raise ValueError("English and Chinese README kit versions differ")
+    if files.intersection(SKILLS) or "AGENTS.md" in files and (root / ".agents/skills").exists():
+        _check_skills(root)
+        files.update(SKILLS)
+        files.add("AGENTS.md")
+    return check(root, sorted(files), preview=preview)

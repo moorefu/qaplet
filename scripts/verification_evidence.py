@@ -638,6 +638,14 @@ def evaluate(plan: Mapping[str, Any], results_dir: Path, manifest=None, jobs=Non
                     raise ValueError("producer origin or selected inputs differ")
     except (OSError, KeyError, ValueError, TypeError, AttributeError) as error:
         record("origin", "workflow", "fail", "core", True, "workflow_orchestration_failure", str(error))
+    if docs:
+        # A scope edit must never hide required product receipts.
+        if (intent != "developer_feedback" or plan["artifacts"] or plan.get("qualification_reasons")
+                or plan["targets"] != ["linux-x64"] or plan["workloads"] != ["feedback_short"]
+                or [(c["id"], c["required"]) for c in plan["contracts"]] != [
+                    ("planner.plan_generation", True), ("input.lock_integrity", True)]):
+            record("plan", "workflow", "invalid", "core", True, "workflow_orchestration_failure",
+                   "inconsistent documentation plan")
     if not docs:
         for path, value in _read_json_files(results_dir):
             if value.get("schema_version") == 1:

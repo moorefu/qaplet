@@ -1,0 +1,289 @@
+# SPDX-License-Identifier: MIT
+"""Real Git deltas through the semantic workflow, without network or repository history."""
+from contextlib import redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from git_fixture import fixture_clone, isolated_git_module as setUpModule
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import ci_tiers as ci
+import verification_evidence as evidence
+import verification_plan as planner
+from ci_doc_impact import SKILLS
+from ci_docs import check_change
+
+POLICY = "\n#### R1-03 Inputs\nrequired\n#### R1-04 Next\n## 11. Identity\n## 12. Policy\n## 13. Risks\n"
+GUIDE = "docs/notes/guide.md"
+
+
+class DocumentationRouting(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        fixture_clone(self.root)
+        for module in (ci, planner):
+            context = patch.object(module, "ROOT", self.root)
+            context.start()
+            self.addCleanup(context.stop)
+        env = patch.dict(os.environ, GITHUB_ACTIONS="false")
+        env.start()
+        self.addCleanup(env.stop)
+        self.write("toolchains/qaplet.lock.json", "{}")
+        self.write(".github/workflows/ci.yml", "{}")
+        self.write(ci.ROADMAP, "Plan" + POLICY)
+        self.write(GUIDE, "# Guide\n")
+        self.base = self.commit()
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-c", "user.name=CI", "-c", "user.email=ci@localhost",
+                                        "-c", "core.autocrlf=false", *args], cwd=self.root, text=True).strip()
+
+    def write(self, path, text):
+        dest = self.root / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(text.encode())
+        self.git("add", "--", path)
+
+    def commit(self):
+        self.git("commit", "-qm", "fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def event(self, push=False, replay=False):
+        head = self.git("rev-parse", "HEAD")
+        event = self.root / "event.json"
+        payload = dict(repository={"default_branch": "main"}, before=self.base, after=head,
+                       pull_request=dict(base=dict(sha=self.base), head=dict(sha=head),
+                                         labels=[{"name": "ci:full-replay"}] if replay else []))
+        event.write_text(json.dumps(payload))
+        return SimpleNamespace(event_name="push" if push else "pull_request", event_json=event,
+                               ref="refs/heads/main" if push else "refs/pull/1/merge",
+                               commit=head, changed_paths=None, conservative_diff=True, semantic=True)
+
+    def select(self, **kwargs):
+        change = ci.plan(self.event(**kwargs))
+        return change, planner.build_semantic_plan(change)
+
+    def assert_light(self):
+        for push in (False, True):
+            change, plan = self.select(push=push)
+            self.assertEqual((change["execution_profile"], change["sensitive_paths"]), ("Docs", []))
+            self.assertEqual((plan["change_scope"], plan["verification_level"]), (["docs"], "smoke"))
+            self.assertEqual([c["id"] for c in plan["contracts"] if c["required"]],
+                             ["planner.plan_generation", "input.lock_integrity"])
+            self.assertEqual(plan["artifacts"], [])
+            rows = planner.matrix(plan)
+            self.assertEqual((rows["include"], rows["variants"]), ([], []))
+
+    def assert_heavy(self, **kwargs):
+        change, plan = self.select(**kwargs)
+        self.assertEqual(change["admission_tier"], "full")
+        self.assertEqual(plan["verification_level"], "qualification")
+        self.assertEqual(plan["platform_scope"], "product")
+        self.assertTrue({"offline_rebuild", "sdk_comparison", "evidence_bundle"} <= set(plan["artifacts"]))
+        self.assertEqual(len(planner.matrix(plan)["variants"]), 2)
+        if not kwargs:
+            _, main = self.select(push=True)
+            self.assertEqual(main["verification_level"], "targeted")
+            self.assertTrue(planner.matrix(main)["include"])
+
+    def test_add_and_edit_independent_explanations(self):
+        for path in ("README.zh-CN.md", "CHANGELOG.md", "docs/architecture.md", "docs/development.md",
+                     "docs/development/ci.md", "docs/development/ci-history.md",
+                     "docs/plans/qaplet-release-history.md", *SKILLS):
+            for body in ("# Added\n", "# Modified\n"):
+                with self.subTest(path=path, body=body):
+                    self.write(path, body)
+                    self.commit()
+                    self.assert_light()
+                    self.base = self.git("rev-parse", "HEAD")
+        self.write(ci.ROADMAP, "New introduction" + POLICY)
+        self.commit()
+        self.assert_light()
+        self.assert_heavy(replay=True)
+
+    def test_policy_markers_and_bodies_must_survive(self):
+        for policy in (POLICY.replace("required", "optional"), POLICY.replace("Policy", "New"),
+                       POLICY.replace("## 13. ", ""), POLICY + "## 11. Again\n",
+                       POLICY.replace("R1-03", "R1-04").replace("R1-04 Next", "R1-03 Next")):
+            with self.subTest(policy=policy):
+                self.write(ci.ROADMAP, "Plan" + policy)
+                self.commit()
+                self.assert_heavy()
+
+    def test_untrusted_paths(self):
+        for path in ("docs/adr/0025-application-modes.md", "docs/development/node-files.md",
+                     "docs/notes/release.md", "docs/guides/code.py.md", "LICENSE", "SBOM.json",
+                     "docs/unreviewed.md", ".agents/skills/other/SKILL.md",
+                     ".agents/skills/project-goals/run.py", "scripts/ci_doc_impact.py",
+                     "scripts/ci_tiers.py", "scripts/verification_plan.py", ".github/workflows/ci.yml",
+                     "toolchains/qaplet.lock.json", "scripts/catalog/contracts.json", "src/runtime.c",
+                     "include/qaplet.h", "examples/SDK-README.md", "src/node_events_source.h"):
+            with self.subTest(path=path):
+                self.write(path, "new input\n")
+                self.commit()
+                self.assert_heavy()
+                self.git("read-tree", self.base)
+
+    def test_mixed_changes_retain_product_obligations(self):
+        for path in ("src/events.c", "src/runtime.c", "scripts/sdk.py", "src/tcp_transport.c",
+                     "src/node_files_windows.inc", "scripts/arm64_guest.py", "examples/app.js"):
+            self.write(path, "old\n")
+            self.base = self.commit()
+            self.write(path, "new\n")
+            self.commit()
+            original = [self.select(push=push)[1] for push in (False, True)]
+            self.write(GUIDE, f"# About {path}\n")
+            self.commit()
+            for push, product in zip((False, True), original):
+                with self.subTest(path=path, push=push):
+                    _, mixed = self.select(push=push)
+                    for key in ("contracts", "targets", "workloads", "artifacts", "gate_scope",
+                                "verification_level", "pending_requirements"):
+                        self.assertEqual(mixed[key], product[key], key)
+                    for key in ("include", "variants"):
+                        self.assertEqual(planner.matrix(mixed)[key], planner.matrix(product)[key])
+        self.write("docs/architecture.md", "# Design\n")
+        self.commit()
+        self.assert_heavy()
+
+    def test_only_verified_deltas_get_new_exemptions(self):
+        a = self.event()
+        a.changed_paths = self.root / "list.json"
+        a.changed_paths.write_text(json.dumps(["docs/development.md"]))
+        plan = planner.build_semantic_plan(ci.plan(a))
+        self.assertEqual(plan["verification_level"], "qualification")
+        with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_EVENT_PATH=str(a.event_json)):
+            with self.assertRaisesRegex(ValueError, "original Git diff"):
+                ci.plan(a)
+        self.write("docs/notes/more.md", "# More\n")
+        self.commit()
+        invalid = self.event(push=True)
+        invalid.ref = "refs/unknown"
+        self.assertNotEqual(planner.build_semantic_plan(ci.plan(invalid))["change_scope"], ["docs"])
+        push = ci.plan(self.event(push=True))
+        with patch("ci_evidence.actions_metadata") as fetch:
+            self.assertFalse(planner.feedback_owner(push, planner.build_semantic_plan(push)))
+            fetch.assert_not_called()
+
+    def test_missing_diff_and_unsafe_file_transitions(self):
+        self.assert_heavy()
+        self.write(GUIDE, "# Changed\n")
+        self.commit()
+        with patch.object(ci, "raw_changes", side_effect=ValueError("Incomplete Git diff")):
+            self.assert_heavy()
+        self.git("update-index", "--chmod=+x", GUIDE)
+        self.commit()
+        self.assert_heavy()
+        oid = self.git("rev-parse", "HEAD:" + GUIDE)
+        self.git("update-index", "--cacheinfo", "120000," + oid + "," + GUIDE)
+        self.commit()
+        self.assert_heavy()
+        self.git("update-index", "--force-remove", GUIDE)
+        self.commit()
+        self.assert_heavy()
+        self.write("docs/notes/moved.md", "# Guide\n")
+        self.commit()
+        self.assert_heavy()
+
+    def cli(self, *args, ok=True, module=planner):
+        report = self.root / "report.json"
+        with patch.object(sys, "argv", ["cli", *map(str, args), "--report", str(report)]), redirect_stdout(io.StringIO()):
+            status = module.main()
+        result = json.loads(report.read_bytes())
+        self.assertEqual(status, 0 if ok else 1, result)
+        return result
+
+    def plan(self, ok=True):
+        a = self.event()
+        return self.cli("plan", "--event-name", a.event_name, "--ref", a.ref, "--event-json", a.event_json,
+                        "--github-output", self.root / "outputs", ok=ok)
+
+    def test_formal_plan_rejects_links_examples_and_version_drift(self):
+        for bad in ("missing.md", "#absent"):
+            self.write(GUIDE, f"[link]({bad})\n")
+            self.commit()
+            self.assertIn(GUIDE, self.plan(False)["reason"])
+        self.write(GUIDE, "# Valid\n")
+        for name in ("README.md", "README.zh-CN.md", "VERSION", "docs/guides/portable-applications.md",
+                     "docs/guides/desktop-starter.md", "docs/guides/data-explorer.md", "examples/SDK-README.md",
+                     "docs/specifications/qjb-v1.md", "docs/INDEX.md", "docs/development.md", "CHANGELOG.md", "LICENSE"):
+            self.write(name, (ROOT / name).read_text(encoding="utf-8"))
+        self.base = self.commit()
+        zh = (self.root / "README.zh-CN.md").read_text(encoding="utf-8")
+        self.write("README.zh-CN.md", zh + "\n")
+        self.commit()
+        self.plan()
+        self.write("README.zh-CN.md", zh.replace("pack pulse", "pack other"))
+        self.commit()
+        self.assertIn("Quick start", self.plan(False)["reason"])
+        self.write("README.zh-CN.md", zh.replace("/releases/tag/v", "/releases/tag/v9"))
+        self.commit()
+        self.assertIn("inconsistent", self.plan(False)["reason"])
+
+    def test_formal_skill_checks_are_static_and_require_routes(self):
+        self.assertEqual(set(check_change(ROOT, ["AGENTS.md"])["files"]), {"AGENTS.md", *SKILLS})
+        for name in ("AGENTS.md", *SKILLS):
+            self.write(name, (ROOT / name).read_text(encoding="utf-8"))
+        path = next(iter(SKILLS))
+        text = (self.root / path).read_text(encoding="utf-8")
+        for field in ("name:", "description:"):
+            self.write(path, text.replace(field, "other:"))
+            self.commit()
+            self.assertIn("skill metadata", self.plan(False)["reason"])
+        self.write(path, text.replace(text.splitlines()[2], "description: null"))
+        self.commit()
+        self.assertIn("skill metadata", self.plan(False)["reason"])
+        self.write(path, text.replace("../../../AGENTS.md", "../../../missing.md"))
+        self.commit()
+        self.assertIn("AGENTS.md", self.plan(False)["reason"])
+        self.write(path, text)
+        self.write("AGENTS.md", "No routes\n")
+        self.commit()
+        self.assertIn("route", self.plan(False)["reason"])
+
+    def test_plan_recomputation_and_required_workflow_results(self):
+        self.write(GUIDE, "# Valid\n")
+        self.commit()
+        plan = self.plan()
+        plan_file = self.root / "plan.json"
+        plan_file.write_text(json.dumps(plan))
+        self.assertIn("needs_producer=false", (self.root / "outputs").read_text().splitlines())
+        matrix = self.cli("matrix", "--plan", plan_file)
+        self.assertEqual((matrix["include"], matrix["variants"]), ([], []))
+        self.assertEqual(self.plan(), plan)
+        jobs = {k: {"result": "skipped"} for k in ("producer", "consumers", "variant-consumers", "offline-rebuild")}
+        jobs.update(plan={"result": "success", "outputs": {"plan_id": plan["plan_id"]}}, checks={"result": "success"})
+
+        def gate(ok, recomputed="success"):
+            with patch.dict(os.environ, PLAN_RECOMPUTED=recomputed, CI_JOB_RESULTS=json.dumps(jobs)):
+                return self.cli("gate", "--workflow", "--plan", plan_file, "--results", self.root / "results",
+                                ok=ok, module=evidence)
+
+        self.assertEqual(gate(True)["conclusion"], "no_product_execution_selected")
+        gate(False, "failure")
+        del jobs["checks"]
+        gate(False)
+        jobs["checks"] = {"result": "failure"}
+        gate(False)
+        jobs["checks"] = {"result": "success"}
+        self.write("src/runtime.c", "changed")
+        self.commit()
+        product = self.plan()
+        self.assertNotEqual(plan["plan_id"], product["plan_id"])
+        plan_file.write_text(json.dumps(product))
+        jobs["plan"]["outputs"]["plan_id"] = product["plan_id"]
+        gate(False)
+        product.update(change_scope=["docs"], verification_level="smoke", gate_scope="core")
+        plan_file.write_text(json.dumps(product))
+        gate(False)

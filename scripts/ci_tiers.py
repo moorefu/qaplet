@@ -14,6 +14,7 @@ import time
 from typing import NamedTuple
 
 import ci_profiles
+from ci_doc_impact import ROADMAP, documentation, sensitive_paths
 from input_lock import component
 from arm64_guest import SDK_64K_RUN_TIMEOUT
 from workflow_support import git_read, identity, now, parse_evidence_json, read_json, write_json
@@ -194,18 +195,6 @@ TIER_OUTPUTS = PROFILE_OUTPUTS + ("m3_mode", "tier", "run_cross", "run_full", "r
                 "native_matrix", "cache_key", "workflow_scope", "plan_id")
 WINDOWS_PATHS = {"tests/native/sdk_process_winchild.c", "scripts/m2_process_pe.py",
                  "src/node_files_windows.inc", "src/node_file_remove_windows.inc"}
-DOCUMENTATION = {"README.md", "CHANGELOG.md", "docs/INDEX.md", "GLOSSARY.md", "AGENTS.md"}
-ROADMAP = "docs/plans/qaplet-release-roadmap.md"
-
-
-def documentation(path):
-    if re.search(r"(?:^|[./_-])(?:licen[cs](?:es?|ing)|copyright|copying|notices?|third.party|sbom|security|sdk|"
-                 r"contracts?|manifests?|releases?|recipes?|build|abi|attestations?|executable)(?:[./_-]|$)", path, re.I):
-        return False
-    return (path in DOCUMENTATION or
-            re.fullmatch(r"README\.[a-z]{2}(?:-[A-Za-z0-9]{2,8})*\.md", path) is not None or
-            re.fullmatch(r"\.scratch/[^/]+/(?:README|map)\.md", path) is not None or
-            path.startswith(("docs/guides/", "docs/notes/", "docs/tutorials/", "docs/adr/")) and path.endswith(".md"))
 
 
 def event_inputs(args, payload):
@@ -253,7 +242,7 @@ def branch_base(event, ref, after):
 def narrative_roadmap(base, after):
     # Release identity, manifest example and qualification policy are protected together.
     def policy(revision):
-        text = git_read(ROOT, "show", revision + ":" + ROADMAP).decode()
+        text = "\n" + git_read(ROOT, "show", revision + ":" + ROADMAP).decode()
         start, end = "\n## 11. ", "\n## 13. "
         m2, preview = "\n#### R1-03 ", "\n#### R1-04 "
         if all(text.count(mark) == 1 for mark in (m2, preview, start, end)) and (
@@ -264,10 +253,16 @@ def narrative_roadmap(base, after):
 
 
 def raw_changes(base, after):
-    data = git_read(ROOT, "diff", "--no-renames", "--raw", "--no-abbrev", "-z", base, after, "--")
+    data = git_read(ROOT, "diff", "--no-renames", "--ignore-submodules=none", "--no-ext-diff",
+                    "--raw", "--no-abbrev", "-z", base, after, "--")
     fields = data.decode().split("\0")[:-1]
     require((not data or data.endswith(b"\0")) and len(fields) % 2 == 0, "Incomplete Git diff")
-    return dict(zip(fields[1::2], fields[::2]))
+    changes = dict(zip(fields[1::2], fields[::2]))
+    require(len(changes) * 2 == len(fields) and all(changes), "Incomplete Git diff")
+    for header in changes.values():
+        require(re.fullmatch(r":[0-7]{6} [0-7]{6} [0-9a-f]{40} [0-9a-f]{40} [ADMT]", header),
+                "Invalid raw Git change")
+    return changes
 
 
 def imported_changes(before, after, ref, event):
@@ -299,6 +294,7 @@ def changed_paths(args, event, retained_base=None):
         paths = read_json(args.changed_paths)
     elif args.event_name == "pull_request" or (args.event_name == "push" and not args.ref.startswith("refs/tags/")):
         pull = args.event_name == "pull_request"
+        require(pull or re.fullmatch(r"refs/heads/.+", args.ref), "Expected a branch push")
         if pull:
             before, after = (event["pull_request"][side]["sha"] for side in ("base", "head"))
         else:
@@ -306,7 +302,8 @@ def changed_paths(args, event, retained_base=None):
         if not pull and before == "0" * 40:
             before = retained_base or branch_base(event, args.ref, after)
             require(re.fullmatch("[0-9a-f]{40}", before), "Invalid replay base")
-        base = git_read(ROOT, "merge-base", before, after).decode().strip() if pull else before
+        base = git_read(ROOT, "merge-base", "--all", before, after).decode().strip() if pull else before
+        require(re.fullmatch("[0-9a-f]{40}", base), "No unique Git diff base")
         if base == "0" * 40:
             paths = git_read(ROOT, "ls-tree", "-r", "--name-only", "-z", after).decode().split("\0")
             added = [path for path in paths if path]
@@ -323,7 +320,7 @@ def changed_paths(args, event, retained_base=None):
                 paths.append(path)
                 if status == "A":
                     added.append(path)
-                if status not in ("A", "M") or new != "100644" or old not in (":000000", ":100644"):
+                if new != "100644" or (status, old) not in {("A", ":000000"), ("M", ":100644")}:
                     deleted.append(path)  # Includes type and executable-mode changes.
                 elif path == ROADMAP and status == "M":
                     narrative = narrative_roadmap(base, after)
@@ -353,6 +350,11 @@ from ci_preview import INPUTS as CRYPTO_INPUTS, NATIVE as CRYPTO_NATIVE, install
 
 
 def classify(paths):
+    """Classify a path-only model. Hosted admission uses the actual Git delta."""
+    return classify_sensitive(sensitive_paths(paths, narrative=False, complete=True))
+
+
+def classify_sensitive(paths):
     """Admission risk is independent of the requested feedback workload."""
     groups = set()
     scopes = dict.fromkeys(("m0", "foundation", "svc_scm", "svc_job", "workflow_tools"), False)
@@ -368,8 +370,6 @@ def classify(paths):
     native_sources = {"src/" + name for name in ("work.c", "values.c", "timers.c", "runtime_internal.h", "runtime.c",
         "process.c", "loop.c", "io_internal.h", "io.c", "host_module.c", "execution.c", "events.c", "cli.c")}
     for path in paths:
-        if documentation(path):
-            continue
         windows_only &= path in WINDOWS_PATHS
         affected = node_groups(path)
         if path.startswith(".github/") or path in shared or path in ("examples/SDK-README.md", "scripts/ci_tiers.py", "Makefile") or path.startswith(
@@ -461,6 +461,8 @@ def plan(args, *, allow_replay=False):
     name, ref = args.event_name, args.ref
     commit = getattr(args, "commit", None) or os.environ.get("GITHUB_SHA")
     source = read_json(args.event_json)
+    if os.environ.get("GITHUB_ACTIONS") == "true" and str(args.event_json) == os.environ.get("GITHUB_EVENT_PATH"):
+        require(not args.changed_paths, "Hosted events require the original Git diff")
     retained = source.get("report_kind") == "ci-tier-plan"
     if retained:
         require(allow_replay and os.environ.get("GITHUB_ACTIONS") != "true",
@@ -517,8 +519,9 @@ def decision(args, event, commit, retained_base=None):
             raise
         # An unreadable diff is unknown impact. Event, parent and checkout identity still have to pass.
         paths, deleted, added, base, narrative, imported = [], [], [], "0" * 40, False, []
-    sensitive = [path for path in paths if not documentation(path) and not (narrative and path == ROADMAP)]
-    risk, scopes, risks, windows_only, groups = classify(sensitive)
+    complete = bool(base and base != "0" * 40 and not deleted)
+    sensitive = sensitive_paths(paths, narrative=narrative, complete=complete)
+    risk, scopes, risks, windows_only, groups = classify_sensitive(sensitive)
     replay = name == "pull_request" and any(label["name"].lower() == "ci:full-replay"
                                             for label in event.get("pull_request", {}).get("labels", []))
     manual = name == "workflow_dispatch"
@@ -1227,10 +1230,10 @@ def main():
             require(args.event_name and args.event_json, "Tier plan requires event name and payload")
             result = plan(args, allow_replay=not args.github_output)
             if os.environ.get("CI_VALIDATE_DOCS") == "true" and result["execution_profile"] == "Docs":
-                from ci_docs import check
+                from ci_docs import check_change
                 receipt = args.report.with_name("docs.json")
                 try:
-                    docs = check(ROOT, result["changed_paths"], preview=(ROOT / "README.zh-CN.md").is_file())
+                    docs = check_change(ROOT, result["changed_paths"], preview=(ROOT / "README.zh-CN.md").is_file())
                 except (OSError, ValueError) as error:
                     write_json(receipt, {"status": "fail", "plan_id": result["plan_id"], "reason": str(error)})
                     raise
