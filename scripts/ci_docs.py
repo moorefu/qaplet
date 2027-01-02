@@ -41,6 +41,7 @@ def markdown_sections(text, *, strict, visible=True):
     prose, blocks = [], []
     fence = ""
     comment = False
+    html = None
     for n, line in enumerate(text.splitlines(), 1):
         if strict and line.rstrip(" \t") != line:
             raise ValueError(f"line {n}: trailing whitespace")
@@ -51,6 +52,16 @@ def markdown_sections(text, *, strict, visible=True):
             else:
                 body.append(line)
             continue
+        # Raw HTML blocks render Markdown literally. Preserve explicit <a id=...> anchors.
+        if visible and not comment:
+            if not html:
+                start_tag = re.match(r"^ {0,3}<(pre|script|style|textarea)(?=[ \t>]|$)", line, re.I)
+                if start_tag:
+                    html = start_tag[1].lower()
+            if html:
+                if f"</{html}>" in line.lower():
+                    html = None
+                continue
         # Comments can enclose entire headings and example fences. Literal code stays intact.
         if visible and (comment or "<!--" in line):
             if comment:
@@ -90,26 +101,38 @@ def _anchors(prose):
 def _links(prose, *, navigation=False):
     # Keep link labels containing code, ignore link-shaped text in code spans.
     prose = re.sub(r"(?<!`)(`+)(?!`)[^`\n]*\1", "CODE", prose)
-    labels = set()
+    labels = {}
     references = set()
+    used = []
     for line in prose.splitlines():
         definition = re.match(r"^ {0,3}\[([^]]+)\]:\s*(\S+)", line)
         if definition:
-            labels.add(definition[1].casefold())
-            yield definition[2].strip("<>")
+            label = definition[1].casefold()
+            target = definition[2].strip("<>")
+            labels.setdefault(label, target)
+            if not navigation:
+                yield target
             continue
-        for label, ref in re.findall(r"\[([^][]+)\]\[([^][]*)\]", line):
-            references.add((ref or label).casefold())
+        for match in re.finditer(r"\[([^][]+)\]\[([^][]*)\]", line):
+            ref = (match[2] or match[1]).casefold()
+            references.add(ref)
+            if not match.start() or line[match.start() - 1] not in "!\\":
+                used.append(ref)
         for match in re.finditer(r"\[[^][\n]*\]\(", line):
             dest = re.match(r"""(<[^>]+>|(?:[^\s()]|\([^()]*\))+)(?:\s+["'][^"']*["'])?\)""",
                             line[match.end():].lstrip())
             if not dest:
                 raise ValueError(f"invalid Markdown link {line[match.start():][:100]}")
-            if navigation and match.start() and line[match.start() - 1] in "!\\":
+            if navigation and (not line[match.start() + 1:match.end() - 2].strip()
+                               or match.start() and line[match.start() - 1] in "!\\"):
                 continue
             yield dest[1].strip("<>")
-    if references - labels:
-        raise ValueError(f"missing link definition {min(references - labels)!r}")
+    missing = references - labels.keys()
+    if missing:
+        raise ValueError(f"missing link definition {min(missing)!r}")
+    if navigation:
+        for ref in used:
+            yield labels[ref]
 
 
 def _check_link(root, source, link, cache):
@@ -317,12 +340,10 @@ def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
             prose, blocks = markdown_sections(text, strict=True)
             checked_links = list(_links(prose))
             # Retain checks for original destinations even when a comment hides them.
-            if "<!--" in text:
+            if "<!--" in text or re.search(r"^ {0,3}<(?:pre|script|style|textarea)\b", text, re.I | re.M):
                 original, _ = markdown_sections(text, strict=True, visible=False)
                 checked_links.extend(link for link in _links(original) if link not in checked_links)
-            links = checked_links
-            if any(marker in text for marker in ("<!--", "![", "\\[")):
-                links = list(_links(prose, navigation=True))
+            links = list(_links(prose, navigation=True))
             if skills and name in SKILLS:
                 _check_skill(name, text, links)
             if skills and name == "AGENTS.md":
