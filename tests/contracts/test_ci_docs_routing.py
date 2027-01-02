@@ -36,9 +36,11 @@ class DocumentationRouting(unittest.TestCase):
             context = patch.object(module, "ROOT", self.root)
             context.start()
             self.addCleanup(context.stop)
-        env = patch.dict(os.environ, GITHUB_ACTIONS="false")
+        env = patch.dict(os.environ, GITHUB_ACTIONS="false", GITHUB_STEP_SUMMARY=str(self.root / "summary"),
+                         GITHUB_OUTPUT=str(self.root / "outputs"))
         env.start()
         self.addCleanup(env.stop)
+        os.environ.pop("GITHUB_SHA", None)
         self.write("toolchains/qaplet.lock.json", "{}")
         self.write(".github/workflows/ci.yml", "{}")
         self.write(ci.ROADMAP, "Plan" + POLICY)
@@ -135,6 +137,7 @@ class DocumentationRouting(unittest.TestCase):
     def test_policy_markers_and_bodies_must_survive(self):
         for policy in (POLICY.replace("required", "optional"), POLICY.replace("Policy", "New"),
                        POLICY.replace("## 13. ", ""), POLICY + "## 11. Again\n",
+                       POLICY + "## 12. Duplicate\n", POLICY.replace("## 12. ", ""),
                        POLICY + "  ## 11. Indented\n", POLICY + "####\tR1-03 Another\n",
                        "\n~~~markdown" + POLICY + "~~~\n",
                        POLICY.replace("R1-03", "R1-04").replace("R1-04 Next", "R1-03 Next")):
@@ -146,7 +149,7 @@ class DocumentationRouting(unittest.TestCase):
     def test_untrusted_paths(self):
         for path in ("docs/adr/0025-application-modes.md", "docs/development/node-files.md",
                      "docs/notes/release.md", "docs/guides/code.py.md", "README.py.md", "LICENSE", "SBOM.json",
-                     "docs/unreviewed.md", ".agents/skills/other/SKILL.md",
+                     "docs/unreviewed.md", "docs/guides/other/SKILL.md", ".agents/skills/other/SKILL.md",
                      ".agents/skills/project-goals/run.py", "scripts/ci_doc_impact.py",
                      "scripts/ci_tiers.py", "scripts/verification_plan.py", ".github/workflows/ci.yml",
                      "toolchains/qaplet.lock.json", "scripts/catalog/contracts.json", "src/runtime.c",
@@ -245,6 +248,7 @@ class DocumentationRouting(unittest.TestCase):
                      "docs/guides/desktop-starter.md", "docs/guides/data-explorer.md", "examples/SDK-README.md",
                      "docs/specifications/qjb-v1.md", "docs/INDEX.md", "docs/development.md", "CHANGELOG.md", "LICENSE"):
             self.write(name, (ROOT / name).read_text(encoding="utf-8"))
+        self.write("VERSION", "4.2.1-rc.7+driver\n")
         self.base = self.commit()
         zh = (self.root / "README.zh-CN.md").read_text(encoding="utf-8")
         self.write("README.zh-CN.md", zh + "\n")
@@ -256,12 +260,13 @@ class DocumentationRouting(unittest.TestCase):
         self.write("README.zh-CN.md", zh.replace("/releases/tag/v", "/releases/tag/v9"))
         self.commit()
         self.assertIn("inconsistent", self.plan(False)["reason"])
-        for name in ("README.md", "README.zh-CN.md"):
-            text = (ROOT / name).read_text(encoding="utf-8")
-            tag = text.split("/releases/tag/v")[1].split(")")[0]
-            self.write(name, text.replace(tag, "01.2.3"))
-        self.commit()
-        self.assertIn("SemVer", self.plan(False)["reason"])
+        for version, reason in (("01.2.3", "SemVer"), ("9.9.9", "published CHANGELOG")):
+            for name in ("README.md", "README.zh-CN.md"):
+                text = (ROOT / name).read_text(encoding="utf-8")
+                tag = text.split("/releases/tag/v")[1].split(")")[0]
+                self.write(name, text.replace(tag, version))
+            self.commit()
+            self.assertIn(reason, self.plan(False)["reason"])
 
     def test_formal_skill_checks_are_static_and_require_routes(self):
         self.assertEqual(set(check(ROOT, ["AGENTS.md"], related=True)["files"]), {"AGENTS.md", *SKILLS})

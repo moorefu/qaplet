@@ -205,7 +205,20 @@ class VerificationSemanticsContract(unittest.TestCase):
             self.assertEqual(evaluate(plan, root, jobs=jobs)["status"], "fail")
 
     def test_documentation_only_plan_does_not_claim_product_execution(self):
-        plan = build_semantic_plan(self.legacy("fast", ["docs/development.md"]))
+        from types import SimpleNamespace
+        from ci_tiers import decision
+        path = "docs/development.md"
+        for event in ("pull_request", "push"):
+            unproven = build_semantic_plan(self.legacy("fast", [path], event=event))
+            self.assertNotEqual(unproven["change_scope"], ["docs"])
+            self.assertTrue(unproven["artifacts"])
+        # Exercise the Git parser here. Real temporary repositories cover the same path in test_ci_docs_routing.
+        args = SimpleNamespace(event_name="push", ref="refs/heads/main", changed_paths=None, semantic=True)
+        payload = dict(before="a" * 40, after="b" * 40, repository={"default_branch": "main"})
+        raw = f":100644 100644 {'1' * 40} {'2' * 40} M\0{path}\0".encode()
+        with patch("ci_tiers.git_read", return_value=raw):
+            change = decision(args, payload, payload["after"])
+        plan = build_semantic_plan(change)
         self.assertEqual(matrix(plan)["include"], [])
         self.assertEqual(matrix(plan)["variants"], [])
         with tempfile.TemporaryDirectory() as temp:

@@ -282,7 +282,7 @@ def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
     except (OSError, RuntimeError) as error:
         raise ValueError(f"invalid repository root {root}") from error
     changed = {name for name in paths if name.lower().endswith(".md")}
-    kits = related and preview and changed.intersection((*READMES, "docs/guides/portable-applications.md"))
+    kits = related and preview and changed.intersection((*READMES, "CHANGELOG.md", "docs/guides/portable-applications.md"))
     skills = related and (changed.intersection(SKILLS) or "AGENTS.md" in changed and (root / ".agents/skills").exists())
     if kits:
         changed.update(READMES)
@@ -291,6 +291,7 @@ def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
         changed.add("AGENTS.md")
     files = sorted(changed)
     releases = set()
+    changelog = None
     cache = {}
     readme_blocks = None
     count = examples = 0
@@ -310,6 +311,8 @@ def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
                         raise ValueError(f"missing or duplicate AGENTS.md route: {route}")
             if kits and name in READMES:
                 releases.add(_kit_version(prose, links))
+            if name == "CHANGELOG.md":
+                changelog = prose
             for link in links:
                 _check_link(root, path, link, cache)
             if preview:
@@ -322,6 +325,13 @@ def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
             examples += len(blocks)
         except (OSError, ValueError) as error:
             raise ValueError(f"{name}: {error}") from error
-    if len(releases) > 1:
-        raise ValueError("English and Chinese README kit versions differ")
+    if kits:
+        if len(releases) != 1:
+            raise ValueError("English and Chinese README kit versions differ")
+        if changelog is None:
+            changelog, _ = _markdown(_local(root, "CHANGELOG.md"), strict=False)
+        version = releases.pop()
+        row = rf"^\|\s*\d{{4}}-\d{{2}}-\d{{2}}\s*\|\s*`v{re.escape(version)}`\s*\|.*\(docs/guides/portable-applications\.md\)"
+        if not re.search(row, changelog, re.M):
+            raise ValueError("README kit version missing from published CHANGELOG.md entries")
     return {"status": "pass", "files": files, "links": count, "code_blocks": examples}

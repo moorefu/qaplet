@@ -15,7 +15,7 @@
 
 **判断文档改动**　普通 PR 和分支 Push 依据[共享路径规则](../../scripts/ci_doc_impact.py)和完整 Git 差异判断。普通非可执行 Markdown 的新增或修改可走 Docs Smoke，受控范围包括双语 README、CHANGELOG、架构和指定开发指南、历史归档及三个已登记的项目技能。路线图还要核对两端 R1-03 至 R1-04 前及 §11 至 §13 前的原文、唯一标题与次序。SDK 配方文档、随包 ADR、删除、移动、变更模式、链接、未知或不完整的差异均不能据此免验。混合改动保留原有升级规则。
 
-在 plan 和 build 重算时[离线检查文档](../../scripts/ci_docs.py)，包括双语示例与指南、技能元数据、引用和 AGENTS 路由。仅在计划为 `change_scope=["docs"]` 且 `verification_level=smoke` 时免供件和消费者。保留 checks 的工程合同与输入锁核验，PR 仍由唯一的 `build` 核对计划、矩阵和作业结果。只记录所属 PR 的 Push 不授予准入。
+在 plan 和 build 重算时[离线检查文档](../../scripts/ci_docs.py)，包括双语示例与指南、套件版本与 CHANGELOG 发行记录、技能元数据、引用和 AGENTS 路由。仅在计划为 `change_scope=["docs"]` 且 `verification_level=smoke` 时免供件和消费者。保留 checks 的工程合同与输入锁核验，PR 仍由唯一的 `build` 核对计划、矩阵和作业结果。只记录所属 PR 的 Push 不授予准入。
 
 ## CI 查询与故障定位
 

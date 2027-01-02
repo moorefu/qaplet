@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Mapping
 
-from ci_doc_impact import ROADMAP, documentation
+from ci_doc_impact import ROADMAP, complete_delta, documentation
 from verification_catalog import load_contracts, load_policies, load_targets, load_workloads, target_ids_for_level, validate_catalog
 from verification_catalog import native_qualification, qualification_hosts, validate_platforms
 from verification_model import ContractSelection, SCHEMA_VERSION, VerificationPlan
@@ -73,10 +73,10 @@ def _event_scopes(change, paths):
     scopes = _change_scopes(paths, narrative=ROADMAP not in sensitive)
     if scopes != ("docs",):
         return scopes
-    if change.get("deleted_paths") or change.get("diff_complete") is False:
-        return ("unknown",)
-    # Explicit path lists have a null base. Only offline model fixtures omit the key.
-    if "diff_base" in change and (change["diff_base"] in (None, "0" * 40) or sensitive):
+    if (sensitive or change.get("diff_complete") is False
+            or not complete_delta(change.get("diff_base"), change.get("deleted_paths"))
+            or not isinstance(change.get("added_paths"), list)
+            or change.get("report_kind") != "ci-tier-plan"):
         return ("unknown",)
     return scopes
 

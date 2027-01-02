@@ -14,7 +14,7 @@ import time
 from typing import NamedTuple
 
 import ci_profiles
-from ci_doc_impact import ROADMAP, documentation, sensitive_paths
+from ci_doc_impact import ROADMAP, complete_delta, documentation, sensitive_paths
 from input_lock import component
 from arm64_guest import SDK_64K_RUN_TIMEOUT
 from workflow_support import git_read, identity, now, parse_evidence_json, read_json, write_json
@@ -245,16 +245,16 @@ def narrative_roadmap(base, after):
 
     def policy(revision):
         text = "\n" + git_read(ROOT, "show", revision + ":" + ROADMAP).decode()
-        start, end = "\n## 11. ", "\n## 13. "
+        start, acceptance, end = "\n## 11. ", "\n## 12. ", "\n## 13. "
         m2, preview = "\n#### R1-03 ", "\n#### R1-04 "
         prose, _ = markdown_sections(text, strict=False)
-        for mark in (m2, preview, start, end):
+        for mark in (m2, preview, start, acceptance, end):
             # Require canonical delimiters in prose, and reject ambiguous ATX headings.
             level, title = mark.split()
             heading = rf"^ {{0,3}}{level}[ \t]+{re.escape(title)}(?=[ \t\r]|$)"
             if text.count(mark) != 1 or mark not in prose or len(re.findall(heading, text, re.M)) != 1:
                 return None
-        if text.index(m2) < text.index(preview) < text.index(start) < text.index(end):
+        if text.index(m2) < text.index(preview) < text.index(start) < text.index(acceptance) < text.index(end):
             return text[text.index(m2):text.index(preview)], text[text.index(start):text.index(end)]
     original = policy(base)
     return original is not None and original == policy(after)
@@ -359,7 +359,7 @@ from ci_preview import INPUTS as CRYPTO_INPUTS, NATIVE as CRYPTO_NATIVE, install
 
 def classify(paths):
     """Classify a path-only model. Hosted admission uses the actual Git delta."""
-    return classify_sensitive(sensitive_paths(paths, narrative=False, complete=True))
+    return classify_sensitive(sensitive_paths(paths, narrative=False, complete=False))
 
 
 def classify_sensitive(paths):
@@ -527,7 +527,7 @@ def decision(args, event, commit, retained_base=None):
             raise
         # An unreadable diff is unknown impact. Event, parent and checkout identity still have to pass.
         paths, deleted, added, base, narrative, imported = [], [], [], "0" * 40, False, []
-    complete = bool(base and base != "0" * 40 and not deleted)
+    complete = complete_delta(base, deleted)
     sensitive = sensitive_paths(paths, narrative=narrative, complete=complete)
     risk, scopes, risks, windows_only, groups = classify_sensitive(sensitive)
     replay = name == "pull_request" and any(label["name"].lower() == "ci:full-replay"
