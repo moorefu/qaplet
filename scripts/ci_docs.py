@@ -7,6 +7,9 @@ from urllib.parse import unquote, urlsplit
 from ci_doc_impact import ROADMAP, SKILLS, SKILL_REFERENCES
 from version import parse_version
 
+RAW_BLOCK = re.compile(r"^ {0,3}<(pre|script|style|textarea)(?=[ \t>]|$)", re.I | re.M)
+LINK_DEFINITION = re.compile(r"^ {0,3}\[([^]\r\n]+)\]:[^\S\r\n]*(\S+)", re.M)
+
 
 def _local(root, relative):
     """Walk one component at a time, refusing links and Windows junctions."""
@@ -55,7 +58,7 @@ def markdown_sections(text, *, strict, visible=True):
         # Raw HTML blocks render Markdown literally. Preserve explicit <a id=...> anchors.
         if visible and not comment:
             if not html:
-                start_tag = re.match(r"^ {0,3}<(pre|script|style|textarea)(?=[ \t>]|$)", line, re.I)
+                start_tag = RAW_BLOCK.match(line)
                 if start_tag:
                     html = start_tag[1].lower()
             if html:
@@ -98,14 +101,17 @@ def _anchors(prose):
     return anchors
 
 
-def _links(prose, *, navigation=False):
+def _links(prose, *, navigation=False, context=""):
     # Keep link labels containing code, ignore link-shaped text in code spans.
     prose = re.sub(r"(?<!`)(`+)(?!`)[^`\n]*\1", "CODE", prose)
     labels = {}
+    # A published row can refer to a definition elsewhere in the same document.
+    for definition in LINK_DEFINITION.finditer(context):
+        labels.setdefault(definition[1].casefold(), definition[2].strip("<>"))
     references = set()
     used = []
     for line in prose.splitlines():
-        definition = re.match(r"^ {0,3}\[([^]]+)\]:\s*(\S+)", line)
+        definition = LINK_DEFINITION.match(line)
         if definition:
             label = definition[1].casefold()
             target = definition[2].strip("<>")
@@ -116,7 +122,7 @@ def _links(prose, *, navigation=False):
         for match in re.finditer(r"\[([^][]+)\]\[([^][]*)\]", line):
             ref = (match[2] or match[1]).casefold()
             references.add(ref)
-            if not match.start() or line[match.start() - 1] not in "!\\":
+            if match[1].strip() and (not match.start() or line[match.start() - 1] not in "!\\"):
                 used.append(ref)
         for match in re.finditer(r"\[[^][\n]*\]\(", line):
             dest = re.match(r"""(<[^>]+>|(?:[^\s()]|\([^()]*\))+)(?:\s+["'][^"']*["'])?\)""",
@@ -222,7 +228,7 @@ def _application_readme(root, name, prose, links, blocks):
         _require(body, "--version", "pack pulse", "verify quick.qjb --portable", "compile quick.qjb", "--check")
 
 
-def _preview(root, name, prose, links, blocks):
+def _preview(root, name, prose, links, blocks, *, checked_links=None):
     if name not in (*READMES, "CHANGELOG.md", "docs/INDEX.md", ROADMAP):
         return
     if name in READMES and (root / "VERSION").is_file():
@@ -233,7 +239,10 @@ def _preview(root, name, prose, links, blocks):
     if re.search(r"\bABI (?!1\b)\d|0\.1\.0-alpha\.(?!1\b)\d", prose):
         raise ValueError("conflicting first preview version or ABI")
     current = (root / "VERSION").is_file()
-    for link in links:
+    # URL restrictions cover every destination, even those that cannot prove navigation.
+    if checked_links is None:
+        checked_links = links
+    for link in checked_links:
         if current and link == RELEASE + "tag/v0.2.0-alpha.2":
             continue
         if link.startswith(RELEASE) and link not in (TAG, DOWNLOAD + ARCHIVE, DOWNLOAD + "SHA256SUMS",
@@ -340,7 +349,7 @@ def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
             prose, blocks = markdown_sections(text, strict=True)
             checked_links = list(_links(prose))
             # Retain checks for original destinations even when a comment hides them.
-            if "<!--" in text or re.search(r"^ {0,3}<(?:pre|script|style|textarea)\b", text, re.I | re.M):
+            if "<!--" in text or RAW_BLOCK.search(text):
                 original, _ = markdown_sections(text, strict=True, visible=False)
                 checked_links.extend(link for link in _links(original) if link not in checked_links)
             links = list(_links(prose, navigation=True))
@@ -358,7 +367,7 @@ def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
             for link in checked_links:
                 _check_link(root, path, link, cache)
             if preview:
-                _preview(root, name, prose, links, blocks)
+                _preview(root, name, prose, links, blocks, checked_links=checked_links)
             if name in READMES:
                 if readme_blocks is not None and blocks != readme_blocks:
                     raise ValueError("English and Chinese README examples differ")
@@ -376,6 +385,7 @@ def check(root: Path, paths: list[str], *, preview=True, related=False) -> dict:
         row = rf"^\|[ \t]*\d{{4}}-\d{{2}}-\d{{2}}[ \t]*\|[ \t]*`v{re.escape(version)}`[ \t]*\|(.+)$"
         published = re.findall(r"^## Published previews\b[^\n]*\n(.*?)(?=^#{1,2}[ \t]|\Z)", changelog, re.M | re.S)
         records = re.findall(row, published[0], re.M) if len(published) == 1 else []
-        if len(records) != 1 or "docs/guides/portable-applications.md" not in _links(records[0], navigation=True):
+        if len(records) != 1 or "docs/guides/portable-applications.md" not in _links(
+                records[0], navigation=True, context=changelog):
             raise ValueError("README kit version missing from published CHANGELOG.md entries")
     return {"status": "pass", "files": files, "links": count, "code_blocks": examples}

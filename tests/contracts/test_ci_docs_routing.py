@@ -308,6 +308,18 @@ class DocumentationRouting(unittest.TestCase):
         self.write("CHANGELOG.md", history.replace(row, definition))
         self.commit()
         self.assertIn("published CHANGELOG", self.plan(False)["reason"])
+        bad = "https://github.com/moorefu/qaplet/releases/tag/v9.9.9"
+        for extra in (f"[bad]: {bad}", f"![bad]({bad})", f"<!-- [bad]({bad}) -->"):
+            with self.subTest(extra=extra):
+                self.write("CHANGELOG.md", history + f"\n{extra}\n")
+                self.commit()
+                self.assertIn("unexpected preview URL", self.plan(False)["reason"])
+        guide = "docs/guides/portable-applications.md"
+        referenced = row.replace(f"({guide})", "[guide]")
+        self.assertNotEqual(row, referenced)
+        self.write("CHANGELOG.md", history.replace(row, referenced) + f"\n[guide]: {guide}\n")
+        self.commit()
+        self.plan()
         self.write("CHANGELOG.md", history)
         hidden = zh.replace("```powershell", "<!--\n```powershell").replace("\n```\n", "\n```\n-->\n", 1)
         self.write("README.zh-CN.md", hidden)
@@ -354,9 +366,11 @@ class DocumentationRouting(unittest.TestCase):
         self.commit()
         self.assertIn("AGENTS.md", self.plan(False)["reason"])
         ref = "[项目约束](../../../AGENTS.md)"
-        self.write(path, text.replace(ref, "![项目约束][policy]") + "\n[policy]: ../../../AGENTS.md\n")
-        self.commit()
-        self.assertIn("AGENTS.md", self.plan(False)["reason"])
+        for invalid in ("![项目约束][policy]", "[ ][policy]", "unused"):
+            with self.subTest(invalid=invalid):
+                self.write(path, text.replace(ref, invalid) + "\n[policy]: ../../../AGENTS.md\n")
+                self.commit()
+                self.assertIn("AGENTS.md", self.plan(False)["reason"])
         self.write(path, text.replace(ref, "[项目约束][policy]") + "\n[policy]: ../../../AGENTS.md\n")
         self.commit()
         self.plan()
